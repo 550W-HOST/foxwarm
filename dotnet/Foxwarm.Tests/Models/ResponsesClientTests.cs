@@ -131,6 +131,56 @@ public sealed class ResponsesClientTests
     }
 
     [Fact]
+    public async Task Tool_numbers_survive_the_HTTP_request_reload_and_cold_replay()
+    {
+        using var temp = new TempDirectory();
+        const string id = "25984997032579563";
+        var first = CompletedSse(JsonNode.Parse("""
+            [ {"type":"function_call","call_id":"bad","name":"lookup","arguments":"{\"id\":1e400}"},
+              {"type":"function_call","call_id":"ok","name":"lookup","arguments":"{\"id\":25984997032579563}"} ]
+            """)!.AsArray());
+        var done = CompletedSse(JsonNode.Parse("""
+            [{"type":"message","role":"assistant","content":[{"type":"output_text","text":"done"}]}]
+            """)!.AsArray());
+        await using var server = new ScriptedResponsesSequenceServer(
+            4,
+            (index, stream, _) => LoopbackResponsesServer.WriteResponseAsync(
+                stream, 200, "text/event-stream", Encoding.UTF8.GetBytes(index == 0 ? first : done)
+            )
+        );
+        using var http = new HttpClient();
+        var tool = new RecordingToolExecutor(new JsonObject
+        {
+            ["ids"] = new JsonArray(JsonNode.Parse(id)),
+            ["amount"] = 0.1234567890123456789012345678m,
+        });
+        var store = new PersistentSessionAuthorityStore(temp.Path, "s");
+        var registry = new SessionRegistry(store, NewService(http, server.BaseUri), tool);
+        var entry = registry.Add("s");
+        entry.State.Queue.Add(QueueItem.UserText("lookup"));
+        await registry.Runner.ProcessQueueAsync("s");
+        Assert.Equal(1, tool.Invocations);
+        Assert.Equal(2, server.RequestCount);
+        var sent = (await server.RequestAt(1)).Body;
+        Assert.Contains("Invalid tool arguments JSON", sent);
+        Assert.Contains("0.1234567890123456789012345678", sent);
+        var input = JsonNode.Parse(sent)!["input"]!.AsArray();
+        Assert.Contains(input, item => item?["arguments"]?.ToString() == "{\"id\":" + id + "}");
+        Assert.Contains(input, item => item?["output"]?.ToJsonString().Contains(id) == true);
+
+        // Replay through the tool row, excluding the final answer returned by the fixture.
+        async Task Replay(PersistentSessionAuthorityStore source, int index)
+        {
+            var saved = (await source.LoadAsync("s"))!;
+            var history = saved.History.Materialize()[..^1];
+            await NewService(http, server.BaseUri).ChatAsync("s", history, default);
+            Assert.Equal(sent, (await server.RequestAt(index)).Body);
+        }
+        await Replay(store, 2);
+        await Replay(new PersistentSessionAuthorityStore(temp.Path, "s"), 3);
+    }
+
+    [Fact]
     public async Task ToolResponseSaveFailureKeepsOneEffectButDoesNotReexecuteOrSendSecondRequest()
     {
         var root = NewTempDirectory();

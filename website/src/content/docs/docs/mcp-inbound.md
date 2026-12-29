@@ -20,9 +20,9 @@ access:
         mcp: {}
 ```
 
-Replace the token before starting Foxwarm. For another identity, add another named entry with a different token; one identity may declare both `webui` and `mcp` surfaces. Do not reuse the instance superuser or Node pairing token. These credentials are read from YAML, not from environment variables.
+Replace the token before saving. For another identity, add another named entry with a different token; one identity may declare both `webui` and `mcp` surfaces. Do not reuse the instance superuser or Node pairing token. These credentials are read from YAML, not from environment variables.
 
-Restart Foxwarm after changing the configuration. With the default port, the endpoint is `http://localhost:3001/mcp`. Behind a reverse proxy, retain the deployment prefix, for example `https://your-host.example/foxwarm/mcp`. Use HTTPS when sending credentials over an untrusted network.
+Save it in **Management › Config file** and the identity works right away. Restart Foxwarm if you edit the file on disk instead, or if the installation runs without the WebUI and its HTTP server isn't running yet. With the default port, the endpoint is `http://localhost:3001/mcp`. Behind a reverse proxy, retain the deployment prefix, for example `https://your-host.example/foxwarm/mcp`. Use HTTPS when sending credentials over an untrusted network.
 
 Configure the client to send `Authorization: Bearer <token>` on every request. WebUI cookies are not used for MCP authentication.
 
@@ -97,7 +97,7 @@ Keep a trailing slash on the base URL, including any deployment prefix. Replace 
 
 `ctl` takes `command` text and optional `values` for `@name` arguments. Each command runs the matching operation of the tools above, with the same permissions and results.
 
-`foxwarm_discover` accepts `sources: ['node']`, `['mcp']`, or `['builtin']`. The supported builtins are currently the two Node pairing actions.
+`foxwarm_discover` accepts `sources: ['node']`, `['mcp']`, or `['builtin']`. The supported builtins are the two Node pairing actions and, when the policy's `skillRunGrants` let this identity run a skill, `run_skill`, `continue_script` and `get_toolscript_run`.
 
 ### Additional rule examples
 
@@ -202,6 +202,6 @@ To pair a CLI Node, an administrator supplies the existing token from the instan
 - **First-party CLI Nodes:** must negotiate protocol v3 and advertise external-owner support. Update older clients before using them through MCP.
 - **Configured outbound MCP servers:** expose only tools permitted by the external identity's rules.
 
-The supported Node tools are `read`, `write`, `edit`, `apply_patch`, and `exec`. The endpoint does not currently expose execution on `master` or executable providers, browser tabs, cross-Node copy, Node lifecycle changes, or general internal Session/Agent tools. Model-hosted search is not a Node capability.
+The supported Node tools are `read`, `write`, `edit`, and `exec`; to submit a patch, use the `apply_patch` argument of `edit`. The endpoint does not currently expose execution on `master` or executable providers, browser tabs, cross-Node copy, Node lifecycle changes, or general internal Session/Agent tools. Model-hosted search is not a Node capability.
 
 Tool rules do not provide operating-system isolation. Granting `exec` permits commands in the selected environment; review its files, mounts, credentials, and network access accordingly.

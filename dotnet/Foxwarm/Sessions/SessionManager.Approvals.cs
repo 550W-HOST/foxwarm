@@ -85,6 +85,8 @@ internal sealed partial class SessionManager
     {
         var resolved = required.Resolved;
         var shown = ApprovalArgs(resolved);
+        if (required.CallFacts?.CopiedRules is { } copy)
+            shown["copiedRules"] = copy["rules"]!.DeepClone();
         var options = required.Approval;
         var timeout =
             options.TimeoutSeconds
@@ -114,6 +116,9 @@ internal sealed partial class SessionManager
                         : "Current rules: unavailable.")
                 : SessionToolExecutor.ToolArgsPreview(resolved.Name, shown),
         };
+        var problems = required.Checks.SelectMany(check => check.Assessment.DirectoryProblems).Distinct().ToArray();
+        if (problems.Length > 0)
+            record["summary"] = string.Join(" ", problems) + " " + SessionWait.Text(record["summary"]);
         if (origin.GrantId is not null)
         {
             record["grantId"] = origin.GrantId;
@@ -185,10 +190,24 @@ internal sealed partial class SessionManager
         record["approvers"] = new JsonArray(
             options.Approvers.Select(value => (JsonNode?)JsonValue.Create(value)).ToArray()
         );
+        var offer = origin.GrantId is null && required.Stage == ToolApprovalStage.Call
+            && required.Checks is [{ Primary: true } checkToRemember]
+            ? ApprovalRuleOffer.For(checkToRemember.Assessment) : null;
+        if (offer is not null && (!JsonNode.DeepEquals(offer.Match, RedactActivity(offer.Match, owner.Id))
+            || offer.Match.ToJsonText().Length > SessionApprovals.MaxArgsBytes))
+            offer = null;
+        if (offer is { } basic && required.Checks is [{ Assessment.ResolveRulePath: { } resolve }])
+            offer = basic with { ResolvePaths = async () =>
+            {
+                var expanded = ApprovalRuleOffer.For(await resolve(default))!;
+                return JsonNode.DeepEquals(expanded.Match, RedactActivity(expanded.Match, owner.Id))
+                    && expanded.Match.ToJsonText().Length <= SessionApprovals.MaxArgsBytes ? expanded : basic;
+            } };
         var waiter = owner.ApprovalWaiters.Register(
             id,
             (JsonObject)shown.DeepClone(),
-            token => CurrentApproversAsync(owner, required, token)
+            token => CurrentApproversAsync(owner, required, token),
+            offer
         );
         int? full = null;
         string? committed;
@@ -362,7 +381,10 @@ internal sealed partial class SessionManager
         bool approve,
         string? note,
         JsonObject decidedBy,
-        Action? beforeDecision = null
+        Action? beforeDecision = null,
+        JsonObject? ruleChoice = null,
+        string? accountId = null,
+        string? displayName = null
     )
     {
         note = string.IsNullOrWhiteSpace(note) ? null : note.Trim();
@@ -378,6 +400,18 @@ internal sealed partial class SessionManager
             && !(await current(CancellationToken.None)).Contains(SessionWait.Text(decidedBy["id"]) ?? "")
         )
             throw new ToolApprovalNotAllowedException();
+        JsonObject? rule = null;
+        if (ruleChoice is not null)
+        {
+            if (!approve || (string?)decidedBy["kind"] != "administrator" || decidedBy["channel"] is not null)
+                throw new ToolApprovalNotAllowedException();
+            if (owner.ApprovalWaiters.Offer(approvalId) is { } offer)
+            {
+                rule = offer.Current.Create(ruleChoice, approvalId, accountId, Clock.Zone, displayName);
+            }
+            else if (owner.Entry.WithState(state => SessionApprovals.Find(state.Meta, approvalId)?["status"]?.ToString()) == "pending")
+                throw new InvalidDataException("This approval does not offer a rule.");
+        }
         string? failure = null;
         var missing = false;
         JsonObject? final = null;
@@ -409,8 +443,27 @@ internal sealed partial class SessionManager
             throw new ToolApprovalNotPendingException(failure);
         if (final is null)
             throw new InvalidOperationException("The Session is stopping.");
+        // Only the winner can save a rule. Keep the one-time decision if the second write
+        // fails, and wake the waiting call only after the rule is visible to its next step.
+        bool? saved = null;
+        if (rule is not null)
+        {
+            try
+            {
+                saved = ApprovalRuleCurrent(rule, await authorization.LoadAsync(default))
+                    && await authorization.ApprovalRules.UpdateAsync(rule);
+            }
+            catch (Exception error)
+            {
+                MainLog.Diagnostic($"Approval rule could not be saved: {error.GetType().Name}", failure: true);
+                saved = false;
+            }
+        }
         owner.ApprovalWaiters.Complete(approvalId, final);
-        return final;
+        if (saved is null) return final;
+        var response = final.DeepClone().AsObject();
+        response["ruleSaved"] = saved;
+        return response;
     }
 
     // The identities the current policy admits to decide an approval for these checks: each

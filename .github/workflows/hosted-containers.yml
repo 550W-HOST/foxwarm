@@ -116,7 +116,15 @@ jobs:
             test -s /etc/ssl/certs/ca-certificates.crt && test -d /usr/share/zoneinfo
             test -s /app/packages/vscode-web/assets/foxwarm.assets'
           docker run --rm --entrypoint dpkg-query "$FOXWARM_HOSTED_IMAGE" -W -f '${Package} ${Version}\n' | tee "$RUNNER_TEMP/hosted-packages.txt"
+      - name: Cache the Kubernetes schemas of the render checks
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        with:
+          path: ${{ runner.temp }}/kubeconform-schemas
+          key: kubeconform-schemas-${{ hashFiles('deploy/hosted/check-render.sh', 'deploy/hosted/helm/**') }}
+          restore-keys: kubeconform-schemas-
       - name: Render checks
+        env:
+          FOXWARM_SCHEMA_CACHE: ${{ runner.temp }}/kubeconform-schemas
         run: deploy/hosted/check-render.sh
       - name: Compose drills
         run: node deploy/hosted/drills/run.mjs --env compose --drills smoke,partition,rolling,fence,import,master --report "$RUNNER_TEMP/hosted-drills.json"

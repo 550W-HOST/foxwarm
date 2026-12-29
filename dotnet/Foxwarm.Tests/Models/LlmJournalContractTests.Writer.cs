@@ -17,22 +17,24 @@ public abstract partial class LlmJournalContractTests
         var prepared = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var sends = 0;
         using var http = new HttpClient(new Handler(() => Interlocked.Increment(ref sends)));
-        var request = Owner(http, journal)
-            .RequestAsync(
+        var owner = Owner(http, journal);
+        var request = owner.RequestAsync(
+            new(
                 "s",
-                Catalog(),
-                "model",
-                null,
+                owner.Capture(Catalog(), "model", null),
                 "cache",
                 "turn",
-                History(),
+                RequestHistory.FromMutable(History()),
                 (_, _) => Task.FromResult("prompt"),
-                null,
-                () => prepared.SetResult(),
-                null,
-                null,
-                CancellationToken.None
-            );
+                ModelRequestScope.LowLevel,
+                "low-level"
+            ),
+            new()
+            {
+                BeginAttempt = () => prepared.SetResult(),
+            },
+            CancellationToken.None
+        );
         try
         {
             await prepared.Task.WaitAsync(TimeSpan.FromSeconds(5));
@@ -160,27 +162,28 @@ public abstract partial class LlmJournalContractTests
         );
         var sends = 0;
         using var http = new HttpClient(new Handler(() => Interlocked.Increment(ref sends)));
-        var request = Owner(http, journal)
-            .RequestAsync(
+        var owner = Owner(http, journal);
+        var request = owner.RequestAsync(
+            new(
                 "s",
-                Catalog(),
-                "model",
-                null,
+                owner.Capture(Catalog(), "model", null),
                 "cache",
                 "turn",
-                History(),
+                RequestHistory.FromMutable(History()),
                 (_, _) => Task.FromResult("prompt"),
-                null,
-                null,
-                null,
-                null,
-                CancellationToken.None,
-                journalRequestStarted: _ =>
+                ModelRequestScope.LowLevel,
+                "low-level"
+            ),
+            new()
+            {
+                JournalRequestStarted = _ =>
                 {
                     failedPreparation.SetResult();
                     throw new InvalidOperationException("Local preparation failed.");
-                }
-            );
+                },
+            },
+            CancellationToken.None
+        );
         try
         {
             await failedPreparation.Task.WaitAsync(TimeSpan.FromSeconds(5));
@@ -213,22 +216,24 @@ public abstract partial class LlmJournalContractTests
         using var cancel = new CancellationTokenSource();
         var sends = 0;
         using var http = new HttpClient(new Handler(() => Interlocked.Increment(ref sends)));
-        var request = Owner(http, journal)
-            .RequestAsync(
+        var owner = Owner(http, journal);
+        var request = owner.RequestAsync(
+            new(
                 "s",
-                Catalog(),
-                "model",
-                null,
+                owner.Capture(Catalog(), "model", null),
                 "cache",
                 "turn",
-                History(),
+                RequestHistory.FromMutable(History()),
                 (_, _) => Task.FromResult("prompt"),
-                null,
-                () => prepared.SetResult(),
-                null,
-                null,
-                cancel.Token
-            );
+                ModelRequestScope.LowLevel,
+                "low-level"
+            ),
+            new()
+            {
+                BeginAttempt = () => prepared.SetResult(),
+            },
+            cancel.Token
+        );
         try
         {
             await prepared.Task.WaitAsync(TimeSpan.FromSeconds(5));

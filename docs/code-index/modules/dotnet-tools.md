@@ -15,6 +15,7 @@ This module documents current .NET source behavior. Cross-module contracts belon
 - [Shared native file primitives](../units/dotnet-node-primitives.md)
 - [Local file, exec, delivery, and workspace tools](../units/tools-local-io.md)
 - [Tool authorization](../units/tool-authorization.md)
+- [Remote directory rules](../units/remote-directory-rules.md)
 - [Legacy isolation migration](../units/isolation-migration.md)
 - [Node list visibility](../units/node-list-visibility.md)
 - [Session and Agent list visibility](../units/session-list-visibility.md)

@@ -80,6 +80,7 @@ internal static class ArchiveSequenceProjection
             ["timing"] = Scalar(Path(message, "__meta", "llmRequestTiming")),
             ["visible"] = Scalar(Path(message, "modelVisible")),
             ["notice"] = Scalar(Path(message, "__meta", "noticeType")),
+            ["retryModel"] = Scalar(Path(message, "__meta", "retry", "modelId")),
             ["modelId"] = Scalar(Path(message, "__meta", "modelId")),
             ["usage"] = Usage(Path(message, "__meta", "usage")),
             ["segmentComplete"] = Scalar(Path(message, "__meta", "llmSegment", "complete")),

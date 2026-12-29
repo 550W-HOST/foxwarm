@@ -1,5 +1,5 @@
 import { useMemo, useState, type MouseEvent } from 'react'
-import { Bookmark, Copy, ExternalLink, ListX, SquareX, X } from 'lucide-react'
+import { Bookmark, Copy, ExternalLink, ListX, RotateCcw, SquareX, X } from 'lucide-react'
 import ContextMenu, { type ContextMenuEntry } from './ContextMenu'
 import type { WorkbenchTab } from '../workbench/types'
 import { useI18n } from '../i18n/react'
@@ -12,6 +12,8 @@ export interface WorkbenchTabMenuOptions {
   canMoveTabToNewWindow: (tabId: string) => boolean
   onCloseOtherTabs: (tabId: string) => void
   onCloseAllTabs: () => void
+  canReopenClosedTabs: boolean
+  onReopenClosedTabs: () => void
 }
 
 interface TabContextMenuState {
@@ -52,7 +54,7 @@ function getTabCopyPath(tab: WorkbenchTab) {
   return null
 }
 
-export function useWorkbenchTabMenu({ tabs, onCloseTab, onKeepTab, onMoveTabToNewWindow, canMoveTabToNewWindow, onCloseOtherTabs, onCloseAllTabs }: WorkbenchTabMenuOptions) {
+export function useWorkbenchTabMenu({ tabs, onCloseTab, onKeepTab, onMoveTabToNewWindow, canMoveTabToNewWindow, onCloseOtherTabs, onCloseAllTabs, canReopenClosedTabs, onReopenClosedTabs }: WorkbenchTabMenuOptions) {
   const { t } = useI18n()
   const [contextMenu, setContextMenu] = useState<TabContextMenuState | null>(null)
   const contextMenuTab = useMemo(
@@ -127,9 +129,17 @@ export function useWorkbenchTabMenu({ tabs, onCloseTab, onKeepTab, onMoveTabToNe
         onSelect: onCloseAllTabs,
       })
     }
+    if (canReopenClosedTabs) {
+      entries.push({
+        key: 'reopen-closed-tab',
+        label: t('workbench.menu.reopenClosed'),
+        icon: <RotateCcw className="h-4 w-4" />,
+        onSelect: onReopenClosedTabs,
+      })
+    }
 
     return entries
-  }, [canMoveTabToNewWindow, contextMenuTab, onCloseAllTabs, onCloseOtherTabs, onCloseTab, onKeepTab, onMoveTabToNewWindow, tabs.length, t])
+  }, [canMoveTabToNewWindow, canReopenClosedTabs, contextMenuTab, onCloseAllTabs, onCloseOtherTabs, onCloseTab, onKeepTab, onMoveTabToNewWindow, onReopenClosedTabs, tabs.length, t])
 
   const openContextMenu = (tabId: string, event: MouseEvent<HTMLElement>) => {
     event.preventDefault()
@@ -148,6 +158,7 @@ export function useWorkbenchTabMenu({ tabs, onCloseTab, onKeepTab, onMoveTabToNe
   return {
     openContextMenu,
     openMenuAtElement,
+    menuTabId: contextMenuTab?.id ?? null,
     menu: (
       <ContextMenu
         open={!!contextMenuTab}
@@ -155,7 +166,12 @@ export function useWorkbenchTabMenu({ tabs, onCloseTab, onKeepTab, onMoveTabToNe
         point={contextMenu?.point ?? null}
         anchor={contextMenu?.anchor ?? null}
         preferredPlacement={contextMenu?.preferredPlacement || 'point'}
-        onClose={() => setContextMenu(null)}
+        focusOnOpen={!!contextMenu?.anchor}
+        onClose={() => {
+          setContextMenu(null)
+          // Opened from the keyboard: back to the tab.
+          contextMenu?.anchor?.focus({ preventScroll: true })
+        }}
       />
     ),
   }

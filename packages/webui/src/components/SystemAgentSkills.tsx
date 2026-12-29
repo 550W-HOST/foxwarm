@@ -6,6 +6,7 @@ import { BookOpen, EyeOff, ExternalLink, FolderOpen, Play, Plus, X } from 'lucid
 import FileViewerDialog from './FileViewerDialog'
 import { OverlayOwnerVisible } from './menuPositioning'
 import { useBackdropDismiss } from './backdropDismiss'
+import { useAgentSkills } from './useAgentSkills'
 import { pill, type OpenInCode } from './SystemAgentLayers'
 import { API_BASE_PATH } from '../config'
 import { t as translate } from '../i18n/core'
@@ -16,35 +17,6 @@ import {
 } from '../agentSkills'
 
 const linkButton = 'inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-md px-1.5 py-1 text-xs font-medium text-fw-accent hover:bg-fw-accent-surface disabled:opacity-50'
-
-/**
- * The Agent's skills, read again whenever the tab becomes visible or the window regains focus:
- * skills are edited in Code, which hides this section or takes another window. A failed refresh
- * keeps the list it had, with the error beside it.
- */
-function useAgentSkills(agentId: string) {
-  const visible = useContext(OverlayOwnerVisible)
-  const [state, setState] = useState<{ catalog: AgentSkillCatalog | null; error: string } | null>(null)
-  const [generation, setGeneration] = useState(0)
-  useEffect(() => {
-    const refresh = () => setGeneration(value => value + 1)
-    window.addEventListener('focus', refresh)
-    return () => window.removeEventListener('focus', refresh)
-  }, [])
-  useEffect(() => {
-    if (!visible) return
-    let live = true
-    void fetch(`${API_BASE_PATH}/agents/${encodeURIComponent(agentId)}/skills`).then(async response => {
-      const payload = await response.json().catch(() => ({}))
-      if (!response.ok) throw new Error(payload.error || translate('systemAgents.skills.error.load', { status: response.status }))
-      return { skills: Array.isArray(payload.skills) ? payload.skills : [], local: payload.local, shared: payload.shared } as AgentSkillCatalog
-    }).then(catalog => { if (live) setState({ catalog, error: '' }) }, cause => {
-      if (live) setState(current => ({ catalog: current?.catalog ?? null, error: cause instanceof Error ? cause.message : String(cause) }))
-    })
-    return () => { live = false }
-  }, [agentId, visible, generation])
-  return { state, reload: () => setGeneration(value => value + 1) }
-}
 
 /** Read-only view of a built-in skill's `SKILL.md`, as the Agent would load it. */
 function BuiltInSkillDialog({ agentId, name, onClose }: { agentId: string; name: string; onClose: () => void }) {
@@ -123,7 +95,7 @@ function NewSkillDialog({ agentId, catalog, initialTarget, onClose, onCreated }:
         className="max-h-[calc(100dvh-2rem)] w-full min-w-0 max-w-md overflow-y-auto rounded-xl border border-fw-border bg-fw-surface p-5 shadow-xl">
         <div className="mb-4 flex items-center justify-between gap-3">
           <h2 id="new-skill-title" className="text-lg font-semibold text-fw-text-strong">{t('systemAgents.skills.new')}</h2>
-          <button type="button" onClick={close} disabled={creating} className="rounded-md p-1 text-fw-text-muted hover:bg-fw-hover disabled:opacity-50" aria-label={t('common.close')}><X className="h-5 w-5" /></button>
+          <button type="button" onClick={close} disabled={creating} className="rounded-md p-1 text-fw-text-muted hover:bg-fw-hover disabled:opacity-50" aria-label={t('common.close')} data-tooltip><X className="h-5 w-5" /></button>
         </div>
         <div className="space-y-4">
           <label className="block text-sm font-medium text-fw-text-strong">
@@ -177,7 +149,7 @@ function SkillRow({ skill, onOpen, onView }: { skill: AgentSkill; onOpen: OpenIn
         {skill.description ? <div className={`mt-0.5 truncate text-xs ${overridden ? 'text-fw-text-muted/80' : 'text-fw-text-muted'}`} title={skill.description}>{skill.description}</div> : null}
       </div>
       {skill.target
-        ? <button type="button" data-skill-open className={linkButton} title={t('systemAgents.prompt.openFile', { file: skill.name })} aria-label={t('systemAgents.prompt.openFile', { file: skill.name })} onClick={() => onOpen(skill.target!.workspace, skill.target!.path)}><ExternalLink className="h-3.5 w-3.5" />{t('systemAgents.skills.open')}</button>
+        ? <button type="button" data-skill-open className={linkButton} aria-label={t('systemAgents.prompt.openFile', { file: skill.name })} onClick={() => onOpen(skill.target!.workspace, skill.target!.path)}><ExternalLink className="h-3.5 w-3.5" />{t('systemAgents.skills.open')}</button>
         : <button type="button" data-skill-view className={linkButton} aria-label={t('systemAgents.skills.viewNamed', { name: skill.name })} onClick={() => onView(skill.name)}><BookOpen className="h-3.5 w-3.5" />{t('systemAgents.prompt.viewFramework')}</button>}
     </li>
   )

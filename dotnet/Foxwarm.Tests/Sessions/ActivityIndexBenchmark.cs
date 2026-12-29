@@ -155,12 +155,191 @@ public sealed class ActivityIndexBenchmark(ITestOutputHelper output)
             var watch = Stopwatch.StartNew();
             var files = manager.Activity.Files(ids);
             output.WriteLine(
-                $"files sessions={scope} (~{toolRows / sessionCount * scope} tool rows): {watch.ElapsedMilliseconds} ms, changed={files["changed"]!["total"]}"
+                $"files sessions={scope} (~{toolRows / sessionCount * scope} tool rows): {watch.ElapsedMilliseconds} ms, changed={files["changed"]!["items"]!.AsArray().Count}"
             );
         }
         var coverageWatch = Stopwatch.StartNew();
         Assert.True(manager.Activity.Coverage()["complete"]!.GetValue<bool>());
         output.WriteLine($"coverage: {coverageWatch.ElapsedMilliseconds} ms");
+    }
+
+    // The Session panel's Files on a busy installation: a parent with many children.
+    // FOXWARM_ACTIVITY_FILES_BENCH=<effect rows, e.g. 300000>
+    // dotnet test --filter Session_panel_files
+    [Fact]
+    public async Task Session_panel_files()
+    {
+        if (
+            !int.TryParse(
+                Environment.GetEnvironmentVariable("FOXWARM_ACTIVITY_FILES_BENCH"),
+                out var rows
+            )
+            || rows <= 0
+        )
+            return;
+        using var temp = new TempDirectory();
+        var data = Path.Combine(temp.Path, "data");
+        Directory.CreateDirectory(Path.Combine(data, "state"));
+        var archive = Path.Combine(data, "state", "archive-store.sqlite");
+        var options = new ResponsesClientOptions(new Uri("http://127.0.0.1:1"), "wire", "a", "", "", 713);
+        await using var manager = new SessionManager(
+            data,
+            Path.Combine(temp.Path, "work"),
+            options,
+            HostModels.ForTest(options)
+        );
+        await manager.LoadAsync();
+        const int Children = 300;
+        var root = await manager.CreateNamedAsync("main", "panel-root", null, null);
+        var ids = new List<string> { root.Id };
+        for (var child = 0; child < Children; child++)
+            ids.Add(
+                (await manager.CreateNamedAsync("main", "panel-child-" + child, null, null, parentSessionId: root.Id)).Id
+            );
+        var alone = (await manager.CreateNamedAsync("main", "panel-solo", null, null)).Id;
+        InsertEffects(archive, rows, ids, alone);
+        using (var connection = Open(archive))
+        {
+            foreach (var group in ArchiveToolEffects.FileGroups)
+                Run(connection, $"DROP INDEX IF EXISTS {group.Index}");
+            Run(connection, "PRAGMA wal_checkpoint(TRUNCATE)");
+        }
+        output.WriteLine($"{rows} rows, archive {new FileInfo(archive).Length / 1048576} MiB");
+        // The upgrade: indexes built after start, beside a writer.
+        DropCache(archive);
+        var probes = new List<double>();
+        using var stop = new CancellationTokenSource();
+        var build = Stopwatch.StartNew();
+        var building = manager.Activity.BackfillAsync(CancellationToken.None);
+        var probing = Task.Run(async () =>
+        {
+            while (!stop.IsCancellationRequested)
+            {
+                var watch = Stopwatch.StartNew();
+                await (await SqliteArchiveMessageStore.EnqueueWriteAsync(archive, (_, _) => true)).Completion;
+                probes.Add(watch.Elapsed.TotalMilliseconds);
+                await Task.Delay(5);
+            }
+        });
+        await building;
+        output.WriteLine($"index build, cold: {build.ElapsedMilliseconds} ms");
+        stop.Cancel();
+        await probing;
+        output.WriteLine($"longest write wait meanwhile: {probes.Max():F0} ms");
+        using (var connection = Open(archive))
+        {
+            Run(connection, "PRAGMA wal_checkpoint(TRUNCATE)");
+            output.WriteLine($"archive with indexes {new FileInfo(archive).Length / 1048576} MiB");
+        }
+        foreach (var (label, session, tree) in new[] { ("one Session", root.Id, false), ("subtree", root.Id, true), ("long single Session", alone, false) })
+        {
+            IReadOnlyCollection<string> scope = tree ? manager.Activity.TreeSessions(session) : [session];
+            Measure($"{label} ({scope.Count}) before", archive, () => WholeScope(archive, scope));
+            Measure($"{label} ({scope.Count}) after", archive, () => manager.Activity.Files(scope));
+            Measure($"{label} ({scope.Count}) 45 shown", archive, () => manager.Activity.Files(scope, new Dictionary<string, ActivityIndex.FileRead> { ["changed"] = new(45, 26) }));
+        }
+        Measure("coverage", archive, () => manager.Activity.Coverage());
+    }
+
+    private void Measure(string label, string archive, Action read)
+    {
+        read();
+        var warm = Stopwatch.StartNew();
+        read();
+        warm.Stop();
+        DropCache(archive);
+        var (calls, bytes) = ReadIo();
+        var cold = Stopwatch.StartNew();
+        read();
+        cold.Stop();
+        var (callsAfter, bytesAfter) = ReadIo();
+        output.WriteLine(
+            $"{label}: cold {cold.Elapsed.TotalMilliseconds:F1} ms, warm {warm.Elapsed.TotalMilliseconds:F1} ms, "
+                + $"{callsAfter - calls} reads, {(bytesAfter - bytes) / 1024} KiB from disk"
+        );
+    }
+
+    // The read Files made before its indexes: every file row of the scope, through the primary key.
+    private static void WholeScope(string archive, IReadOnlyCollection<string> scope)
+    {
+        using var connection = Open(archive);
+        using var command = connection.CreateCommand();
+        var tools = ArchiveToolEffects.FileGroups.SelectMany(group => group.Tools).Select(tool => "'" + tool + "'");
+        command.CommandText =
+            $"SELECT session_id,seq,started_at,tool,node,refs,agent FROM {ArchiveToolEffects.Table} INDEXED BY sqlite_autoindex_{ArchiveToolEffects.Table}_1 "
+            + $"WHERE session_id IN (SELECT value FROM json_each($sessions)) AND outcome='ok' AND refs IS NOT NULL AND tool IN ({string.Join(',', tools)})";
+        command.Parameters.AddWithValue("$sessions", new JsonArray(scope.Select(id => (JsonNode?)id).ToArray()).ToJsonString());
+        using var reader = command.ExecuteReader();
+        while (reader.Read())
+            JsonNode.Parse(reader.GetString(5));
+    }
+
+    private static void Run(SqliteConnection connection, string sql)
+    {
+        using var command = connection.CreateCommand();
+        command.CommandText = sql;
+        command.ExecuteNonQuery();
+    }
+
+    private static (long Calls, long Bytes) ReadIo()
+    {
+        var values = File.ReadLines("/proc/self/io").Select(line => line.Split(": ")).ToDictionary(pair => pair[0], pair => long.Parse(pair[1]));
+        return (values["syscr"], values["read_bytes"]);
+    }
+
+    private static void DropCache(string path)
+    {
+        using var file = new FileStream(path, FileMode.Open, FileAccess.ReadWrite, FileShare.ReadWrite);
+        file.Flush(flushToDisk: true);
+        const int DontNeed = 4;
+        Assert.Equal(0, posix_fadvise((int)file.SafeFileHandle.DangerousGetHandle(), 0, 0, DontNeed));
+    }
+
+    [System.Runtime.InteropServices.DllImport("libc")]
+    private static extern int posix_fadvise(int fd, long offset, long length, int advice);
+
+    // A third of the rows in the subtree, a tenth in one long Session, the rest elsewhere; the
+    // tool mix is mostly exec and read, one call in six changing a file.
+    private static void InsertEffects(string archive, int rows, List<string> tree, string alone)
+    {
+        var random = new Random(7);
+        using var connection = Open(archive);
+        using var transaction = connection.BeginTransaction();
+        using var insert = connection.CreateCommand();
+        insert.Transaction = transaction;
+        insert.CommandText =
+            $"INSERT INTO {ArchiveToolEffects.Table}(session_id,seq,part,sub,agent,started_at,origin,tool,source,node,outcome,summary,refs) "
+            + "VALUES($s,$q,0,0,'main',$t,'model',$tool,'builtin','master','ok',$summary,$refs)";
+        SqliteParameter Parameter(string name) => insert.Parameters.Add(name, SqliteType.Text);
+        var session = Parameter("$s");
+        var seq = Parameter("$q");
+        var time = insert.Parameters.Add("$t", SqliteType.Integer);
+        var tool = Parameter("$tool");
+        var summary = Parameter("$summary");
+        var refs = Parameter("$refs");
+        var clock = 1_700_000_000_000L;
+        for (var index = 0; index < rows; index++)
+        {
+            var place = random.Next(30);
+            session.Value = place < 10 ? tree[random.Next(tree.Count)] : place < 13 ? alone : "other-" + random.Next(1000);
+            seq.Value = index + 1;
+            time.Value = clock += 1000;
+            var pick = random.Next(1000);
+            var name = pick < 600 ? "exec" : pick < 800 ? "read" : pick < 850 ? "write" : pick < 960 ? "edit" : pick < 965 ? "edit_memory" : pick < 966 ? "send_file" : "send_to_session";
+            tool.Value = name;
+            summary.Value = "call " + new string('x', 180);
+            var file = "/work/repo/packages/module-" + random.Next(20) + "/src/file-" + random.Next(100) + ".ts";
+            refs.Value = name switch
+            {
+                "write" or "edit" => new JsonObject { ["paths"] = new JsonArray((JsonNode?)file) }.ToJsonString(),
+                "edit_memory" => new JsonObject { ["memory"] = new JsonObject { ["agent"] = "main", ["paths"] = new JsonArray((JsonNode?)("notes-" + random.Next(8) + ".md")) } }.ToJsonString(),
+                "send_file" => new JsonObject { ["sent"] = new JsonObject { ["name"] = "report.pdf", ["path"] = "/tmp/report-" + random.Next(50) + ".pdf", ["node"] = "master" } }.ToJsonString(),
+                "exec" => new JsonObject { ["execId"] = "exec-" + index, ["cwd"] = "/work/repo", ["note"] = new string('y', 200) }.ToJsonString(),
+                _ => DBNull.Value.ToString(),
+            } is { Length: > 0 } value ? value : DBNull.Value;
+            insert.ExecuteNonQuery();
+        }
+        transaction.Commit();
     }
 
     private static SqliteConnection Open(string path)

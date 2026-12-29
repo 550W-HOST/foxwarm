@@ -51,6 +51,9 @@ public sealed record ResponsesClientOptions(
     internal ModelInteractionDiagnostics.Interaction.Attempt? Diagnostics { get; init; }
     internal Func<JsonObject, bool, Task<JsonObject>>? CommitAssistantSegment { get; init; }
     internal string? ProviderPromptCacheKey { get; init; }
+
+    // The request uses a ChatGPT plan, whose API accepts fewer fields.
+    internal bool ChatGptPlan { get; init; }
     internal Func<JsonNode, Task>? AttemptPrepared { get; init; }
     internal Action<JsonObject>? ReportPlatformUsage { get; init; }
     internal bool TraceWireResult { get; init; }
@@ -199,7 +202,7 @@ public static partial class ResponsesRequestSerializer
                 if (
                     role == "assistant"
                     && outputItem is not null
-                    && !ProviderImageParts.IsBudgetOmitted(part)
+                    && !ProviderImageParts.IsLabelOnly(part)
                     && (compatibility ?? ModelHistoryCompatibility.Exact).Matches(
                         sourceModelId,
                         concreteModelId

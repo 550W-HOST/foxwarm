@@ -1,4 +1,4 @@
-import { useRef, type MouseEvent as ReactMouseEvent, type PointerEvent as ReactPointerEvent } from 'react'
+import { useRef, type MouseEvent as ReactMouseEvent, type SyntheticEvent, type PointerEvent as ReactPointerEvent } from 'react'
 
 /** The backdrop itself: the overlay element, or the area outside a native modal dialog's box (its ::backdrop). */
 function onBackdrop(event: ReactMouseEvent<HTMLElement>) {
@@ -26,5 +26,18 @@ export function useBackdropDismiss(onDismiss: () => void) {
       pressed.current = false
       onDismiss()
     },
+  }
+}
+
+/**
+ * `onCancel` of a native modal `<dialog>`: Escape (or the system's back gesture) closes this dialog
+ * through `onDismiss`. React passes the event of a dialog opened from inside this one, and that of a
+ * file field, up to here as well; those are not this dialog's.
+ */
+export function onDialogCancel(onDismiss: () => void) {
+  return (event: SyntheticEvent<HTMLDialogElement>) => {
+    if (event.target !== event.currentTarget) return
+    event.preventDefault()
+    onDismiss()
   }
 }

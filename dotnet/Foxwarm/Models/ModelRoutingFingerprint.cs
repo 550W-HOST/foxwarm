@@ -37,17 +37,9 @@ internal static class ModelRoutingFingerprint
                 ["upstreamModelId"] = leaf.UpstreamModelId,
                 ["baseUrl"] = leaf.BaseUrl,
                 ["requestCompression"] = config["requestCompression"]?.DeepClone(),
-                ["contextLimit"] = leaf.ContextLimit,
-                ["maxOutput"] = leaf.MaxOutput,
-                ["providerImageOutputFormat"] = leaf.ProviderImageOutputFormat,
-                ["imageInput"] = leaf.ImageInput,
-                ["audioInput"] = leaf.AudioInput,
                 ["streamContentInactivityTimeoutMs"] =
                     config["streamContentInactivityTimeoutMs"]?.DeepClone()
                     ?? JsonValue.Create(60000),
-                ["asyncCompact"] = !False(config["asyncCompact"]),
-                ["compactPrewarm"] = leaf.CompactPrewarm,
-                ["disallowEmptyResponse"] = True(config["disallowEmptyResponse"]),
                 ["keepReasoningOnError"] = True(config["keepReasoningOnError"]),
                 ["messageThreads"] = True(config["messageThreads"]),
                 [MessageEffort.Option] = True(config[MessageEffort.Option]),
@@ -67,10 +59,18 @@ internal static class ModelRoutingFingerprint
                 ["textRedactionHash"] = Hash(config["textRedaction"] ?? new JsonObject()),
                 ["imageGenerationHash"] = Hash(ImageGenerationRouting(config["imageGeneration"])),
             };
-            if (leaf.ProviderType != "anthropic")
+            foreach (var field in ModelFields.All.Values)
             {
-                entry["maxRequestImageBytes"] = leaf.MaxRequestImageBytes;
-                entry["maxRequestImages"] = leaf.MaxRequestImages;
+                var name = field.Name;
+                if (!field.Fingerprint || leaf.ProviderType == "anthropic" && name is "maxRequestImageBytes" or "maxRequestImages")
+                    continue;
+                entry[name] = name switch
+                {
+                    // All other settings are already normalized in the concrete configuration.
+                    "asyncCompact" => !False(config[name]),
+                    "disallowEmptyResponse" => True(config[name]),
+                    _ => (config[name] ?? field.Standard).DeepClone(),
+                };
             }
             if (leaf.ProviderType == "openai-ws")
             {

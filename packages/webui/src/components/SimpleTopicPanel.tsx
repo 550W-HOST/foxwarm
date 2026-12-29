@@ -1,4 +1,5 @@
 import { useMemo } from 'react'
+import { useApprovalDock } from './ApprovalRuleForm'
 import { QuestionDockView, ownDockItems, type DockItem } from './QuestionCard'
 import ProgressCards, { progressCardName } from './ProgressCards'
 import { useSessionQuestionsContext } from '../sessionQuestionsState'
@@ -24,7 +25,7 @@ export function topicDockItems(own: DockItem[], subtree: TopicSubtree | null, un
     const waiting = new Set(group.waitingQuestionIds ?? [])
     for (const record of group.approvals) children.push({
       kind: 'approval', id: record.id, record, sessionId, waiting: true, ownerLabel,
-      decide: async (body: ApprovalDecisionBody) => { try { await submitApprovalDecision(sessionId, record.id, body) } finally { onChanged() } },
+      decide: async (body: ApprovalDecisionBody) => { try { return await submitApprovalDecision(sessionId, record.id, body) } finally { onChanged() } },
     })
     for (const record of group.questions) children.push({
       kind: 'question', id: record.id, record, sessionId, waiting: waiting.has(record.id), ownerLabel,
@@ -56,12 +57,14 @@ export default function SimpleTopicPanel({ subtree, onChanged, onOpenChild, open
 }) {
   const { t } = useI18n()
   const questions = useSessionQuestionsContext()
+  const feedback = useApprovalDock(questions?.sessionId)
   const untitled = t('simple.background.untitled')
   const items = useMemo(() => topicDockItems(ownDockItems(questions), subtree, untitled, onChanged), [questions, subtree, untitled, onChanged])
   return (
     <>
       <ProgressCards sessions={subtree?.sessions ?? []} selectedId={openChildId} memory={cardMemory} onOpen={onOpenChild} />
-      <QuestionDockView items={items} resetKey={questions?.sessionId} isMobile={isMobile} sendKeyMode={sendKeyMode} simple />
+      {feedback.notice}
+      <QuestionDockView approvalDock={feedback} items={items} resetKey={questions?.sessionId} isMobile={isMobile} sendKeyMode={sendKeyMode} simple />
     </>
   )
 }

@@ -20,9 +20,9 @@ access:
         mcp: {}
 ```
 
-启动 Foxwarm 之前先替换令牌。需要更多身份时，再添加一个使用不同令牌的命名条目；一个身份可以同时声明 `webui` 和 `mcp` 入口。不要复用实例的管理员令牌或节点配对令牌。这些凭据从 YAML 读取，不从环境变量读取。
+保存之前先替换令牌。需要更多身份时，再添加一个使用不同令牌的命名条目；一个身份可以同时声明 `webui` 和 `mcp` 入口。不要复用实例的管理员令牌或节点配对令牌。这些凭据从 YAML 读取，不从环境变量读取。
 
-修改配置后重启 Foxwarm。使用默认端口时，端点是 `http://localhost:3001/mcp`。在反向代理后面时，请保留部署前缀，例如 `https://your-host.example/foxwarm/mcp`。在不可信的网络上传输凭据时请使用 HTTPS。
+在**管理 › 配置文件**里保存，身份会立即生效。直接修改磁盘上的文件，或者安装关闭了 WebUI、HTTP 服务器还没有运行时，需要重启 Foxwarm。使用默认端口时，端点是 `http://localhost:3001/mcp`。在反向代理后面时，请保留部署前缀，例如 `https://your-host.example/foxwarm/mcp`。在不可信的网络上传输凭据时请使用 HTTPS。
 
 让客户端在每个请求中发送 `Authorization: Bearer <token>`。MCP 认证不使用 WebUI 的 cookie。
 
@@ -97,7 +97,7 @@ try {
 
 `ctl` 接受 `command` 文本，以及为 `@name` 参数提供值的可选 `values`。每条命令执行的都是上面某个工具的对应操作，权限和结果完全相同。
 
-`foxwarm_discover` 接受 `sources: ['node']`、`['mcp']` 或 `['builtin']`。目前支持的内置工具只有两个节点配对操作。
+`foxwarm_discover` 接受 `sources: ['node']`、`['mcp']` 或 `['builtin']`。支持的内置工具是两个节点配对操作；策略用 `skillRunGrants` 授权这个身份运行技能时，还有 `run_skill`、`continue_script` 和 `get_toolscript_run`。
 
 ### 其他规则示例
 
@@ -202,6 +202,6 @@ bot:
 - **官方 CLI 节点**：必须协商协议 v3，并声明支持外部归属。通过 MCP 使用前，请先更新旧版客户端。
 - **已配置的出站 MCP 服务器**：只提供外部身份的规则所允许的工具。
 
-支持的节点工具有 `read`、`write`、`edit`、`apply_patch` 和 `exec`。这个端点目前不提供在 `master` 或可执行 Provider 上执行、浏览器标签页、跨节点复制、节点生命周期变更，也不提供一般的内部会话或 Agent 工具。模型托管的搜索不属于节点能力。
+支持的节点工具有 `read`、`write`、`edit` 和 `exec`；要提交补丁，用 `edit` 的 `apply_patch` 参数。这个端点目前不提供在 `master` 或可执行 Provider 上执行、浏览器标签页、跨节点复制、节点生命周期变更，也不提供一般的内部会话或 Agent 工具。模型托管的搜索不属于节点能力。
 
 工具规则不提供操作系统层面的隔离。授予 `exec` 就允许在选中的环境里运行命令，请相应地检查那里的文件、挂载、凭据和网络访问。

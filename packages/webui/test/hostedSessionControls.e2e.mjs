@@ -1,6 +1,7 @@
 import test, { before, after } from 'node:test'
 import assert from 'node:assert/strict'
 import { createServer } from 'node:http'
+import { screenshotDir } from './screenshots.mjs'
 import { catalog } from './i18nCatalog.mjs'
 import { readdir, readFile } from 'node:fs/promises'
 import { build } from './browserFixtureBundle.mjs'
@@ -18,11 +19,15 @@ before(async () => {
     import Chat from './src/components/Chat'
     import NodePicker from './src/components/NodePicker'
     import { InterleavedToolGroup } from './src/components/ToolTimelineItems'
+    import { initializeThemeRuntime } from './src/theme/runtime'
+    import { setLocalePreference } from './src/i18n'
+    import { QuestionDockView } from './src/components/QuestionCard'
     import { ApprovalDecisionForm } from './src/components/ApprovalCard'
     import { activityRuleLabel } from './src/activity'
     import SessionRowContent from './src/components/SessionRowContent'
     import { refreshNodeDirectory, useNodeDirectory, useNodeDirectoryState } from './src/useNodeDirectory'
     import { setMasterNodeOffered, useMasterNodeOffered } from './src/masterNode'
+    import { conversationResponse, conversationTail, createConversationStore, userRow } from './test/conversationFixture.mjs'
     function Directory() {
       React.useState(() => { setMasterNodeOffered(null); return null })
       const { reload, error, loaded, nodes } = useNodeDirectory()
@@ -48,8 +53,10 @@ before(async () => {
       return <NodePicker sessionId="s" currentNode={node} disabled={false} onChangeNode={async id => setNode(id)} />
     }
     const messages = [{ role: 'user', parts: [{ text: 'Ready' }], __meta: { seq: 1, timestamp: 1 } }]
+    const conversation = createConversationStore([userRow(1, 1, 'Ready')], { latestSeq: 1 })
     let processing = false, stopping = false
-    const session = () => ({ id: 'fixture/status', busy: false, messageCount: 1, historyVersion: 1, runtimeState: { state: 'idle', processing, stopping } })
+    const session = () => ({ id: 'fixture/status', busy: false, messageCount: 1, latestMessageSeq: 1, historyVersion: 1, runtimeState: { state: 'idle', processing, stopping } })
+    const tail = () => conversationTail({ ...session() }, { latestUserInputAt: 1 })
     window.commands = []
     window.directoryFails = false
     window.fetch = async (url, init) => {
@@ -60,31 +67,41 @@ before(async () => {
         if (text === '/stop' && controlRequestId) queueMicrotask(() => {
           emit({type:'session-event', event:{type:'session-control-feedback', requestId:controlRequestId, feedback:{action:'stop', status:'accepted', message:'Accepted'}}})
           stopping = true
-          emit({type:'session-state', session:session()})
+          emitState()
         })
         return Response.json({accepted:true})
       }
       if (url.endsWith('/nodes') && window.directoryFails) return Response.json({ error: 'unavailable' }, { status: 503 })
+      if (url.includes('/history/conversation')) return conversationResponse(url, conversation, tail)
       return Response.json(url.includes('/history') ? { session: session(), messages, queuedMessages: [], queueLength: 0, historyVersion: 1 }
         : url.endsWith('/nodes') ? { nodes: options, masterNode: false } : url.includes('/models') ? { models: [] } : {})
     }
     class Socket {
       static CLOSED = 3
       static current
-      constructor() { Socket.current = this; this.readyState = 0; queueMicrotask(() => { this.readyState = 1; this.onopen?.({}); this.emit({ type: 'connected' }) }) }
+      constructor() { Socket.current = this; this.readyState = 0; this.conversation = null; this.technical = false; queueMicrotask(() => { this.readyState = 1; this.onopen?.({}); this.emit({ type: 'connected' }) }) }
       close() { this.readyState = Socket.CLOSED }
       emit(payload) { this.onmessage?.({ data: JSON.stringify(payload) }) }
       send(raw) { const payload = JSON.parse(raw); if (payload.type === 'set-subscriptions') queueMicrotask(() => {
         this.emit({ type: 'subscriptions-accepted', revision: payload.revision, sessionListResolutions: {}, sessionResolutions: { 'fixture/status': 'fixture/status' } })
+        this.conversation = (payload.conversations || []).find(watch => watch.sessionId === 'fixture/status') || null
+        this.technical = !!payload.sessionIds?.includes('fixture/status')
+        if (this.technical) this.emit({ type: 'session-state', sessionId: 'fixture/status', session: session() })
+        if (this.conversation) this.emit({ type: 'conversation-start', sessionId: 'fixture/status', projection: this.conversation.projection, state: session(), latestSeq: 1, historyVersion: 1 })
         this.emit({ type: 'subscriptions-applied', revision: payload.revision })
       }) }
     }
     window.WebSocket = Socket
     const emit = event => Socket.current.emit({ ...event, sessionId: 'fixture/status' })
+    const emitState = () => {
+      if (Socket.current?.conversation) Socket.current.emit({ type: 'conversation-patch', sessionId: 'fixture/status',
+        projection: Socket.current.conversation.projection, state: session(), baseSeq: 1, latestSeq: 1, historyVersion: 1 })
+      else emit({ type: 'session-state', session: session() })
+    }
     window.setProcessing = value => {
       stopping = false
       processing = value
-      emit({type:'session-state', session:session()})
+      emitState()
     }
     const root = createRoot(document.getElementById('root'))
     window.refreshTargets = refreshNodeDirectory
@@ -93,15 +110,30 @@ before(async () => {
     if (location.search === '?picker') root.render(<Picker />)
     else if (location.search === '?directory') { window.directoryFails = true; root.render(<Directory />) }
     else if (location.search === '?rows') root.render(<PlacementRows />)
+    else if (location.search.startsWith('?github=')) {
+      const access = new URLSearchParams(location.search).get('github')
+      const connection = { provider:'github', agent:'docs', accountId:'9', repositoryId:'31', fullName:'tidepool-labs/field-notes', access }
+      const locale = new URLSearchParams(location.search).get('lang')
+      const command = access === 'read' ? 'git fetch origin' : (access === 'pr' ? '' : 'git push origin HEAD:docs && ') + 'gh api --method POST repos/tidepool-labs/field-notes/pulls -f head=docs -f base=main -f title=Docs'
+      const kinds = access === 'read' ? ['repository', 'command'] : ['command', 'repository']
+      const choices = kinds.map(kind => ({ node:'sandbox', tool:'exec', connection, kind, command:kind === 'command' ? command : undefined }))
+      const record = { id:'github', status:'pending', canDecide:true, tool:{source:'node',name:'exec',executionNode:'sandbox'}, workingDirectory:'checkout',
+        args:{command}, facts:{connection}, approvers:[], rules:[], ruleOffer:{choices, agent:'docs',session:'docs/review'} }
+      const item = { id:'github', sessionId:'docs/review', kind:'approval', waiting:true, record }
+      initializeThemeRuntime()
+      setLocalePreference(locale).then(() => root.render(<div className="mx-auto max-w-3xl p-3">
+        <QuestionDockView items={[item]} approvalDock={{ lastView:{current:null} }} uncapped isMobile={innerWidth < 600} />
+      </div>))
+    }
     else if (location.search === '?ceiling') {
       const rule = { layer: 'ceiling', id: 'operator-exec', reason: 'Operator review of commands', effect: 'ask' }
-      root.render(<><span id="activity-rule">{activityRuleLabel(rule)}</span><ApprovalDecisionForm sessionId="s" onDecide={async () => {}} record={{ id:'a', status:'pending', canDecide:true, tool:{source:'builtin',name:'exec'}, approvers:[], rules:[rule] }} /></>)
+      root.render(<><span id="activity-rule">{activityRuleLabel(rule)}</span><ApprovalDecisionForm sessionId="s" lastView={{current:null}} onDecide={async () => {}} record={{ id:'a', status:'pending', canDecide:true, tool:{source:'builtin',name:'exec'}, approvers:[], rules:[rule] }} /></>)
     } else if (location.search === '?path') {
       const path = 'docs/b.md'
       const msg = {role:'model',parts:[{functionCall:{id:'call',name:'read',args:{filePath:path}}}]}
       const nextMsg = {role:'tool',parts:[{functionResponse:{tool_use_id:'call',name:'read',response:{output:'ok'},__meta:{resolvedPaths:[{raw:path,resolved:'$fw_agentdir/docs/b.md',nodeId:'@agent'}]}}}]}
       root.render(<InterleavedToolGroup msg={msg} nextMsg={nextMsg} messageKeyPrefix="read" onOpenCodeFile={() => {throw new Error('Unexpected Code target')}} />)
-    } else root.render(<Chat historyMode="active" sessionId="fixture/status" canonicalSessionId="fixture/status" sessionDisplayName="Session" />)
+    } else root.render(<Chat sessionId="fixture/status" canonicalSessionId="fixture/status" sessionDisplayName="Session" />)
   `
   const bundle = await build({ stdin: { contents: source, resolveDir: webui, sourcefile: 'hosted-session-controls.tsx', loader: 'tsx' }, bundle: true, format: 'iife', platform: 'browser', target: 'chrome120', write: false, define: { 'process.env.NODE_ENV': JSON.stringify('test') }, logLevel: 'silent' })
   server = createServer((_request, response) => {
@@ -114,6 +146,36 @@ before(async () => {
   page = await browser.newPage()
 })
 after(async () => { await browser?.close(); if (server) await new Promise(resolve => server.close(resolve)) })
+
+test('GitHub approval and remembered rule both name the repository and effective permissions', async () => {
+  const shots = screenshotDir(import.meta.url)
+  const approval = await browser.newPage()
+  try {
+    for (const mobile of [false, true]) {
+      const locale = mobile ? 'zh-CN' : 'en'
+      const copy = await catalog('approvals', locale)
+      await approval.emulateMediaFeatures([{ name: 'prefers-color-scheme', value: mobile ? 'dark' : 'light' }])
+      await approval.setViewport(mobile ? { width: 390, height: 844, isMobile: true, hasTouch: true } : { width: 960, height: 800 })
+      for (const access of ['read', 'pr', 'push_pr']) {
+        await approval.goto(`${fixtureUrl}/?github=${access}&lang=${locale}`)
+        await approval.waitForSelector('[data-rule-add]:enabled')
+        const capture = async stage => {
+          if (shots) await approval.screenshot({ path: `${shots}/github-${access}-${locale}-${stage}.png`, fullPage: true })
+        }
+        await capture('approval')
+        await approval.click('[data-rule-add]')
+        await approval.waitForSelector('[data-rule-save]:enabled')
+        for (const selector of ['[data-approval-github]', '[data-approval-rule-form]']) {
+          const text = await approval.$eval(selector, element => element.textContent)
+          assert.ok(text.includes('tidepool-labs/field-notes'))
+          assert.ok(text.includes(copy.text(`approvals.github.${access}`)))
+          assert.ok(!text.includes('Cloudflare'))
+        }
+        await capture('rule')
+      }
+    }
+  } finally { await approval.close() }
+})
 
 test('a Session without a Node shows no selection and can be placed on a listed Node', async () => {
   await page.goto(fixtureUrl + '/?picker')

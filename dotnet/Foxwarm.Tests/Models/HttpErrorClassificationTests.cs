@@ -110,22 +110,24 @@ public sealed class HttpErrorClassificationTests
         );
         using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(10));
         var result = await owner.RequestAsync(
-            "s",
-            catalog,
-            "route",
-            null,
-            "cache",
-            "turn",
-            [],
-            (_, _) => Task.FromResult("prompt"),
-            retry =>
+            new(
+                "s",
+                owner.Capture(catalog, "route", null),
+                "cache",
+                "turn",
+                RequestHistory.FromMutable([]),
+                (_, _) => Task.FromResult("prompt"),
+                ModelRequestScope.LowLevel,
+                "low-level"
+            ),
+            new()
             {
-                retries.Add(retry);
-                return Task.FromResult(false);
+                Retry = retry =>
+                {
+                    retries.Add(retry);
+                    return Task.FromResult(false);
+                },
             },
-            null,
-            null,
-            null,
             deadline.Token
         );
         Assert.Contains("fallback accepted", result.AssistantMessage!.ToJsonString());

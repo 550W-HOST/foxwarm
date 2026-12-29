@@ -221,20 +221,18 @@ public sealed partial class LlmFailureStateTests
 
         internal Task<ChatResult> Request(ModelRequestScope scope) =>
             Requests.RequestAsync(
-                "s",
-                Models,
-                Models.DefaultKey,
-                null,
-                "cache",
-                "turn",
-                [],
-                (_, _) => Task.FromResult("instructions"),
-                null,
-                null,
-                null,
-                null,
-                default,
-                scope
+                new(
+                    "s",
+                    Requests.Capture(Models, Models.DefaultKey, null),
+                    "cache",
+                    "turn",
+                    RequestHistory.FromMutable([]),
+                    (_, _) => Task.FromResult("instructions"),
+                    scope,
+                    "low-level"
+                ),
+                new(),
+                default
             );
 
         internal Task Enqueue(string text) =>

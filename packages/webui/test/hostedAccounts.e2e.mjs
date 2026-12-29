@@ -211,8 +211,11 @@ async function shareWithGuest(browser, front, admin, adminId) {
   await guest.waitForFunction(() => document.querySelectorAll('[data-user-message-source]').length === 2)
   assert.deepEqual(await guest.evaluate(names), ['Alice Example', 'David Chen'])
   assert.equal(await guest.$eval('[data-signed-in-guest]', el => el.textContent), 'David Chen')
-  const shared = (await history(guest)).filter(row => row.__meta?.author)
-  assert.equal(shared.length, 2)
+  // A message being sent shows its byline before history holds it.
+  const shared = await until(async () => {
+    const rows = (await history(guest)).filter(row => row.__meta?.author)
+    return rows.length === 2 && rows
+  }, 'history holds both authors’ messages')
   assert.ok(shared.every(row => !row.__meta.sender))
   assert.ok(!JSON.stringify(shared).includes(adminId))
   assert.ok(shared[1].parts.some(part => part.system?.includes('sender="David Chen"')))
@@ -462,6 +465,9 @@ test('account origin, operator approval, grant sign-in and the WebUI with real p
     service.stdout.pipe(log); service.stderr.pipe(log)
     await until(() => new Promise(done => httpRequest({ host: '127.0.0.33', port: accountsPort, path: '/api/me', headers: { host: APEX } }, reply => { reply.resume(); done(reply.statusCode === 401) }).on('error', () => done(false)).end()), 'the account service listens', 30000)
     await env.start('r1')
+    // Wait for it: until it listens the tenant origin answers 502, and the next CLI call rewrites
+    // the deployment file it may still be reading.
+    await until(() => fetch(env.replicaUrl('r1')).catch(() => null), 'the replica listens')
     const bearer = (await env.cli(['operator', 'token', 'create'])).stdout.trim()
     assert.match(bearer, /^fwop_/)
 

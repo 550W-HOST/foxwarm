@@ -154,7 +154,7 @@ internal static class DesktopActions
                     CheckText(text, label);
                     textUnits += text.Length;
                     if (textUnits > MaxTextUnits)
-                        throw new DesktopArgumentException("type text in one group is limited to " + MaxTextUnits + " UTF-16 units; split it across calls.");
+                        throw new DesktopArgumentException("Total text in one group is limited to " + MaxTextUnits + " UTF-16 units; split it across calls.");
                     action = action with { Text = text };
                     break;
                 case DesktopActionType.Wait:

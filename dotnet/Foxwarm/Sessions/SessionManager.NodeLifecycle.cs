@@ -88,13 +88,15 @@ internal sealed partial class SessionManager
                 ["connected"] = project is not null || NodeProviders.Connected(current),
             };
             // An unset Session cwd means commands start in the Node's default directory.
-            var cwd = owner.Entry.WithState(state => SessionWait.Text(state.AuthorityEnvelope["cwd"]));
+            var cwd = ExecutionPlacement(owner).Cwd;
             if (!string.IsNullOrWhiteSpace(cwd))
                 status["cwd"] = cwd;
             var defaultCwd =
                 current == "master" ? agents.AgentDirectory(owner.Agent) : project?.Binding.Cwd ?? NodeProviders.DefaultCwd(current);
             if (defaultCwd is not null)
                 status["defaultCwd"] = defaultCwd;
+            if (project?.Directories.Count > 0)
+                status["additionalDirectories"] = project.Directories.DeepClone();
             return status;
         }
         if (action == "select")
@@ -226,7 +228,7 @@ internal sealed partial class SessionManager
         var full = false;
         var totalBytes = Encoding.UTF8.GetByteCount("{\"nodes\":[]}");
         var current = context.CurrentNode;
-        foreach (var summary in (await NodeSummariesAsync(token: token, session: context.Session)).OfType<JsonObject>())
+        foreach (var summary in (await NodeSummariesAsync(token: token, session: context.Session, fresh: true)).OfType<JsonObject>())
         {
             var id = SessionWait.Text(summary["id"])!;
             var type = SessionWait.Text(summary["type"]);

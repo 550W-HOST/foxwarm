@@ -154,6 +154,7 @@ public sealed partial class SessionSaveLane
 
     private static bool Eligible(QueueItem item) =>
         !item.SentToModel
+        && item.ScriptRunId is null
         && item.Delivery != QueueDelivery.WhenIdle
         && (item.Trigger || item.Delivery == QueueDelivery.NoWake)
         && item.Type is QueueItemType.User or QueueItemType.Intersession

@@ -41,7 +41,7 @@ export function UsageReferenceCopyButton({ reference }: { reference: string }) {
       type="button"
       data-usage-seq-copy
       aria-label={label}
-      title={label}
+      data-tooltip
       className="shrink-0 cursor-pointer rounded p-0.5 text-fw-text-muted hover:bg-fw-hover hover:text-fw-text-strong focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-fw-focus-ring"
       onClick={() => { void copy(reference) }}
     >

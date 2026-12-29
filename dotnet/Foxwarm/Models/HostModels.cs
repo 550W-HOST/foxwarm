@@ -1,4 +1,5 @@
 using System.Text.Json.Nodes;
+using Foxwarm.ChatGpt;
 using Foxwarm.Sessions;
 
 namespace Foxwarm.Models;
@@ -45,6 +46,12 @@ internal sealed record ConcreteHostModel(
     internal bool IsVirtual => ProviderType is "session-hash" or "failover";
     internal bool IsPlatform { get; init; }
 
+    /// <summary>Requests use the installation's ChatGPT plan, with a token from its account.</summary>
+    internal bool UsesChatGptPlan => Resolution?.DeclaredServiceId == ChatGptAccount.ServiceId;
+
+    // The account's own facts about this model, when it was listed.
+    internal ChatGptModel? AccountModel { get; init; }
+
     // Anthropic requests ask the API to drop thinking whose prefix changed instead of failing.
     internal bool DropsMismatchedThinking { get; init; }
     internal IReadOnlyList<string> MissingSecrets { get; init; } = [];
@@ -89,11 +96,9 @@ internal sealed partial class HostModels
     internal static readonly string[] Efforts = ["none", "low", "medium", "high", "xhigh", "max"];
     private readonly Dictionary<string, ConcreteHostModel> entries = new(StringComparer.Ordinal);
     private readonly string[] displayKeys = [];
-    // Keys of string-shorthand aliases. Each maps to its target leaf in `entries` but stays the
-    // key that is listed, stored and reported.
     // Setup drops these concrete-only fields when a provider is converted to a virtual route.
-    internal static readonly IEnumerable<string> VirtualProviderConcreteFields = new[]
-    {
+    internal static readonly string[] VirtualProviderConcreteFields =
+    [
         "models",
         "model",
         "service",
@@ -105,36 +110,29 @@ internal sealed partial class HostModels
         "extraFields",
         "extraHeaders",
         "pricing",
-        "contextLimit",
-        "maxOutput",
-        "providerImageOutputFormat",
-        "maxRequestImageBytes",
-        "maxRequestImages",
-        "imageInput",
-        "audioInput",
+        .. ModelFields.Inputs,
         "textRedaction",
         "streamContentInactivityTimeoutMs",
         "effort",
         "historyReasoningField",
-        "asyncCompact",
-        "compactPrewarm",
-        "idleCompactMinutes",
-        "idleCompactMinContextPercent",
-        "idleCompactSessions",
-        "disallowEmptyResponse",
+        .. ModelFields.Behavior,
         "keepReasoningOnError",
         MessageEffort.Option,
         "messageThreads",
         "webSearch",
         "imageGeneration",
         "sameProviderAs",
-    }.Concat(ResponsesWsSettings.Fields);
+        .. ResponsesWsSettings.Fields,
+    ];
 
+    // Keys of string-shorthand aliases. Each maps to its target leaf in `entries` but stays the
+    // key that is listed, stored and reported.
     private readonly HashSet<string> namedAliases = new(StringComparer.Ordinal);
     private readonly string defaultKey = "";
     private readonly ModelConfiguration? owner;
     internal ModelConfiguration? ConfigurationOwner => owner;
     internal PlatformBudget? PlatformBudget { get; set; }
+    internal ChatGptAccount? ChatGpt { get; private init; }
     internal TextRedactionKnownLabels KnownLabels { get; private init; } =
         TextRedactionKnownLabels.Default;
     private IReadOnlyList<int> defaultRetryIntervals = DefaultRetryIntervalsMs;
@@ -328,7 +326,10 @@ internal sealed partial class HostModels
         string? KnownAs,
         string? SameModelAs,
         bool SingleModelAlias
-    );
+    )
+    {
+        internal ChatGptModel? AccountModel { get; init; }
+    }
 
     internal static ConcreteHostModel RebuildLeafForPreview(
         ConcreteHostModel existingLeaf,
@@ -357,7 +358,10 @@ internal sealed partial class HostModels
             Text(existingLeaf.Configuration, "knownAs"),
             Text(existingLeaf.Configuration, "sameModelAs"),
             SingleModelAlias: false
-        );
+        )
+        {
+            AccountModel = existingLeaf.AccountModel,
+        };
         return Build(
             spec,
             existingLeaf.Resolution?.Match ?? KnownModelMatch.None,
@@ -373,7 +377,8 @@ internal sealed partial class HostModels
         KnownModels? knownModels = null,
         PlatformModels? platform = null,
         Func<string, string?>? lookupSecret = null,
-        bool install = false
+        bool install = false,
+        ChatGptAccount? chatGpt = null
     )
     {
         var known = knownModels ?? KnownModels.Default;
@@ -445,6 +450,9 @@ internal sealed partial class HostModels
                 if (provider.ContainsKey("baseUrl"))
                     throw new InvalidDataException("service cannot be combined with baseUrl.");
             }
+            var plan = declaredService?.Id == ChatGptAccount.ServiceId;
+            if (plan)
+                RequireChatGptProvider(source, providerKey, provider);
             var type = explicitType ?? declaredService?.ProviderType ?? "openai";
             if (!SetupProviderRequests.IsSupportedProviderType(type))
                 throw new InvalidDataException("Unsupported providerType: " + type + ".");
@@ -545,7 +553,10 @@ internal sealed partial class HostModels
                     knownAs,
                     sameModelAs,
                     SingleModelAlias: members.Length == 1
-                );
+                )
+                {
+                    AccountModel = plan ? chatGpt?.FindModel(upstream ?? id) : null,
+                };
                 rawLeaves.Add(spec);
                 rawLeavesByKey[key] = spec;
                 display.Add(key);
@@ -594,6 +605,8 @@ internal sealed partial class HostModels
             var visiting = new HashSet<string>(StringComparer.Ordinal) { spec.Key };
             var match = ResolveKnownMatch(spec, visiting);
             var leaf = Build(spec, match, known, defaults, llm, lookupSecret);
+            if (leaf.UsesChatGptPlan && chatGpt is not null)
+                leaf = leaf with { BaseUrl = chatGpt.Endpoints.Api };
             models[spec.Key] = leaf;
             // The bare provider key of a single-model provider stays a lookup alias; the
             // provider-qualified key is the one listed and reported.
@@ -656,6 +669,9 @@ internal sealed partial class HostModels
                     return leaf;
                 })
                 .ToArray();
+            // Another target would change who pays without the user choosing it.
+            if (leaves.Any(leaf => leaf.UsesChatGptPlan))
+                throw new InvalidDataException("ChatGPT models can't be targets of a virtual model.");
             if (leaves.Select(leaf => leaf.Key).Distinct().Count() != leaves.Length)
                 throw new InvalidDataException("Virtual provider has duplicate canonical targets.");
             var resolved = (JsonObject)config.DeepClone();
@@ -741,6 +757,7 @@ internal sealed partial class HostModels
             DefaultChildModel = child,
             DefaultChildEffort = EffortPreference("defaultChildEffort"),
             ProviderConnections = connections,
+            ChatGpt = chatGpt,
             Live = ParseLive(root, lookupSecret),
             KnownLabels = TextRedactionKnownLabels.FromDefaults(defaults),
             defaultRetryIntervals = ReadRetryIntervals(defaults),
@@ -755,6 +772,25 @@ internal sealed partial class HostModels
             MemoryWarningThresholdFraction =
                 SessionWait.Number(llm["memoryWarningThresholdPercent"]) ?? .15,
         };
+    }
+
+    // The plan's token may go only to OpenAI, and one installation has one account.
+    private static void RequireChatGptProvider(JsonObject providers, string key, JsonObject provider)
+    {
+        foreach (var scope in Members(provider).OfType<JsonObject>().Prepend(provider))
+            foreach (var field in new[] { "apiKey", "apiKeyFile", "baseUrl", "extraHeaders" })
+                if (scope.ContainsKey(field))
+                    throw new InvalidDataException("The ChatGPT provider doesn't accept " + field + ".");
+        if (Members(provider).Length == 0)
+            throw new InvalidDataException("The ChatGPT provider requires models.");
+        if (
+            providers.Any(other =>
+                other.Key != key
+                && other.Value is JsonObject value
+                && Text(value, "service")?.Trim() == ChatGptAccount.ServiceId
+            )
+        )
+            throw new InvalidDataException("Only one ChatGPT provider can be configured.");
     }
 
     // Report only when loading a catalog, never while previewing drafts or rebuilding leaves.

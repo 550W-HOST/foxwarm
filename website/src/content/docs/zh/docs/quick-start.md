@@ -37,9 +37,11 @@ docker run -d --name foxwarm --init -p 3001:3001 \
 
 安装完成后，脚本会启动 Foxwarm，并输出一个登录链接，形如 `http://localhost:3001/#token=...`。请像对待密码一样保管它。
 
+用 Docker 时，`docker run` 不会输出登录链接。启动后运行 `sudo cat foxwarm-data/state/token` 查看令牌，再打开 `http://localhost:3001/#token=<令牌>`。
+
 ## 2. 添加模型
 
-打开登录链接。新安装的实例会先显示**连接模型**页面：
+打开登录链接。新安装的实例会先显示**连接模型**页面。页面上有**使用你的 ChatGPT 套餐**时，可以点**使用 ChatGPT 继续**，登录后选择模型，不需要 API 密钥，见[使用 ChatGPT 套餐](/zh/docs/model-setup/#使用-chatgpt-套餐)。使用 API 密钥时：
 
 1. 选择你使用的服务，例如 **OpenAI** 或 **Anthropic**。本地服务、网关或其他兼容端点请选**其他服务**，填写 **API 地址**并选择 **API 类型**。
 2. 粘贴 API 密钥，点**获取模型列表**。Foxwarm 会检查密钥，显示“已连接”和找到的模型数量，并勾选推荐的模型。

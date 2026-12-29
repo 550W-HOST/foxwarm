@@ -17,6 +17,8 @@ const sensitiveParameter = /([?&#;](?:[^=&#;\s"'?<>]*(?:token|sig|key|secret|pas
 const sensitivePair = /((?:token|secret|password|passwd|authorization|cookie|signature|api[-_]?key)["']?\s*[:=]\s*)(?!["']?(?:\[redacted\]|(?:present|missing|null|undefined|true|false)\b))("[^"]*"|'[^']*'|[^\s,;&}\])]+)/gi
 const tokenShapes = /\b(?:sk-[A-Za-z0-9_-]{12,}|gh[pousr]_[A-Za-z0-9]{16,}|github_pat_[A-Za-z0-9_]{20,}|xox[abprs]-[A-Za-z0-9-]{10,}|AIza[A-Za-z0-9_-]{30,}|eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]*|[a-fA-F0-9]{32,})\b/g
 const opaque = /[A-Za-z0-9_+=-]{40,}/g
+/** What precedes a request's trace ID in an HTTP diagnostic. It looks like a key but finds the server's log. */
+const traceLabel = /\b(?:trace=|traceId: ")$/
 
 /** Removes credentials from free text. `known` holds values that must never appear, such as this browser's sign-in. */
 export function redact(text: string, known: readonly string[] = []): string {
@@ -27,7 +29,9 @@ export function redact(text: string, known: readonly string[] = []): string {
     .replace(/(\/\/)[^/\s:@"']+:[^/\s@"']+@/g, `$1${REDACTED}@`)
     .replace(sensitiveParameter, `$1=${REDACTED}`)
     .replace(sensitivePair, `$1${REDACTED}`)
-    .replace(tokenShapes, REDACTED)
+    // Looks behind by hand: older Safari rejects a lookbehind, and with it the whole startup script.
+    .replace(tokenShapes, (match: string, offset: number, whole: string) =>
+      /^[a-f0-9]{32}$/i.test(match) && traceLabel.test(whole.slice(Math.max(0, offset - 16), offset)) ? match : REDACTED)
     .replace(opaque, run => /[a-z]/.test(run) && /[A-Z]/.test(run) && /\d/.test(run) ? REDACTED : run)
 }
 

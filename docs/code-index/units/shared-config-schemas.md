@@ -1,11 +1,13 @@
 # Unit: Shared config schemas
 
-Files: packages/shared/src/configSchemas.ts, packages/shared/src/toolAuthorizationPolicySchema.ts, packages/shared/src/toolAuthorizationPolicySchema.fixtures.json
+Files: packages/shared/src/configSchemas.ts, packages/shared/src/modelFields.json, packages/shared/src/toolAuthorizationPolicySchema.ts, packages/shared/src/toolAuthorizationPolicySchema.fixtures.json
 Secondary files: packages/shared/src/agentRulesSchema.ts, packages/shared/src/index.ts, packages/shared/package.json, packages/webui/src/yamlConfigSchemas.ts, packages/vscode-web/foxwarm-fs/src/configSchemas.ts
 
 ## Purpose
 
 Owns pure, public-safe Draft-07 schema objects for Foxwarm Models and App configuration and the global tool authorization policy so build-time browser consumers reuse one definition without exposing runtime configuration data. The application schema includes optional Vector connection/enablement, startup-only session/vector worker placement, trusted executable Node-provider definitions, the bounded session-worker idle setting, and the vector-maintenance boolean/object toggle.
+
+`modelFields.json` supplies ordinary leaf settings to the editor schemas, Setup’s known provider fields and the [Main server resolver](./model-configuration.md). The Main server embeds it at build time. Add ordinary switches under `behavior`: the outermost scope, standard value, built-in shadow check, routing fingerprint inclusion and editor schema travel together. Under `behavior`, only new boolean fields get automatic server validation. Validate numbers and enums explicitly in `HostModels.ValidateDefaults`. `inputs` have explicit endpoint, account or built-in sources. Keep field order stable within each group: virtual validation reports the first forbidden setting. Rebuild the Code extension for changes to either schema source.
 
 ## Key exports
 
@@ -21,6 +23,8 @@ The package exports these through `@foxwarm/shared/configSchemas`; browser bundl
 [2026-12-06, user-accepted] Code's filesystem extension is shipped from its committed bundle `packages/vscode-web/foxwarm-fs/dist/extension.js` and `extension.js.map`, which embed `MODELS_CONFIG_SCHEMA` and `APP_CONFIG_SCHEMA` (imported by `packages/vscode-web/foxwarm-fs/src/configSchemas.ts`). A change to `configSchemas.ts` therefore rebuilds that bundle (`npm run build` in `packages/vscode-web/foxwarm-fs`) and commits both files in the same change; otherwise the next root asset build regenerates them and leaves the checkout dirty. A merge conflict in those files is resolved by rebuilding them from the merged source, never by editing the bundle.
 
 ## Behavior
+
+`APP_CONFIG_SCHEMA` includes the startup-only, default-off [`toolCallConfirmation`](./tools-registry.md#model-confirmation) boolean.
 
 - Models advertise the positive integer [request image limits](../threads/image-blob-lifecycle.md#d-image-request-budget) `maxRequestImageBytes` and `maxRequestImages` under `defaults`, concrete providers and models. Both fields are forbidden on virtual providers.
 

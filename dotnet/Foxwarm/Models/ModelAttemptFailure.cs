@@ -26,6 +26,9 @@ internal sealed class ModelAttemptFailure(
     internal string? LimitCode { get; init; }
     internal ModelStop? Stop { get; init; }
 
+    /// <summary>The attempt ended before its request was prepared, so nothing was sent.</summary>
+    internal bool BeforeSend { get; init; }
+
     /// <summary>
     /// A provider configuration problem that repeating the same request cannot repair:
     /// <c>authentication</c>, <c>permission</c> or <c>model-not-found</c>. The request owner
@@ -121,6 +124,16 @@ internal sealed class ModelAttemptFailure(
                 $"The {leaf.ProviderKey} provider denied access to the model {leaf.UpstreamModelId}.",
             "model-not-found" =>
                 $"The {leaf.ProviderKey} provider does not recognize the model {leaf.UpstreamModelId}.",
+            Foxwarm.ChatGpt.ChatGptFailures.SignIn =>
+                "ChatGPT is disconnected. Sign in again in Management Center › Models.",
+            Foxwarm.ChatGpt.ChatGptFailures.Verification =>
+                "ChatGPT couldn't verify your sign-in. Try again later. If this keeps happening, sign out of ChatGPT in model settings and sign in again.",
+            Foxwarm.ChatGpt.ChatGptFailures.UsageLimit =>
+                "You've reached a ChatGPT plan usage limit. Check https://chatgpt.com/settings/usage and try again once it resets.",
+            Foxwarm.ChatGpt.ChatGptFailures.NotEligible =>
+                "This ChatGPT account can't use its plan in Foxwarm.",
+            Foxwarm.ChatGpt.ChatGptFailures.Unsupported =>
+                "The ChatGPT plan doesn't support something in this request.",
             _ => $"The {leaf.ProviderKey} provider rejected the request.",
         };
 
@@ -306,6 +319,8 @@ internal sealed record ModelRetryEvent(
         if (!Final || Explanation is null)
             return null;
         var response = Status is null ? Reason : Status + ": " + Reason;
+        if (Cause is ChatGpt.ChatGptFailures.UsageLimit or ChatGpt.ChatGptFailures.SignIn or ChatGpt.ChatGptFailures.Verification)
+            return $"{Explanation}\nProvider response: {response}";
         return $"{Explanation} Check Management Center › Models.\nProvider response: {response}";
     }
 }

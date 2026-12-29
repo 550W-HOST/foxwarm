@@ -291,6 +291,7 @@ internal sealed partial class NodeConnectionHub
                 ["restrictToAgentDir"] = restrict,
             };
             AddSessionCwd(request, sessionCwd);
+            ExpectPath(request, connection, owner, kind, path);
             if (bytes is not null)
             {
                 request["dataBase64"] = Convert.ToBase64String(bytes);

@@ -32,6 +32,7 @@ internal sealed partial class SessionToolExecutor
     }
     internal bool Programmatic => scriptScope.Value is not null;
     internal CancellationToken ScriptShutdown { get; init; }
+    internal ScriptResume? ScriptResume { get; init; }
 
     // The gate of a ToolScript model request, in its own approval scope like a nested call: an
     // outer approval never covers it, and a wait keeps the slice's deadline and wait accounting.
@@ -45,7 +46,7 @@ internal sealed partial class SessionToolExecutor
         CancellationToken token
     )
     {
-        var scope = new ToolApprovalScope(hosted) { Primary = slice };
+        var scope = new ToolApprovalScope(hosted) { Primary = slice, Placement = sliceScope?.Placement };
         using var entered = ToolApprovalScope.Enter(scope);
         while (true)
         {
@@ -151,13 +152,17 @@ internal sealed partial class SessionToolExecutor
                                 hosted,
                                 outcome,
                                 Guid.NewGuid().ToString("N"),
-                                deliveries
+                                deliveries,
+                                purpose: ToolActivity.StatedSummary(name, args)
                             ),
                     }
                     : null
             );
         // A run nested in a detached run is detached from the turn as well.
         var effectiveDetach = detach ?? scriptScope.Value?.Detach;
+        var parallel = batchPlacement.Value?.Script;
+        if (!nested && parallel is not null)
+            parallel.Detach = effectiveDetach ?? new ToolScriptDetach();
         ToolScriptContext context = null!;
         context = new ToolScriptContext(
             hosted,
@@ -168,6 +173,8 @@ internal sealed partial class SessionToolExecutor
                 // slices without one (for example a timer or a detached run), numbered across
                 // the whole run.
                 var detached = effectiveDetach?.Detached == true;
+                if (detached && parallel is not null)
+                    await parallel.Published;
                 var parentDelivery = detached ? null : rootCall?.DeliverySeq(script: true);
                 var subCallDelivery = SessionManager.SubCallDeliverySeq(
                     parentDelivery,
@@ -191,8 +198,9 @@ internal sealed partial class SessionToolExecutor
                     var resolved = await registry.ResolveAsync(
                         "call_tool",
                         wrapper,
-                        sessions.CurrentNode(hosted),
-                        currentToken
+                        parallel?.Current?.Node ?? sessions.CurrentNode(hosted),
+                        currentToken,
+                        unattended ? null : hosted
                     );
                     var concrete = new JsonObject
                     {
@@ -457,11 +465,14 @@ internal sealed partial class SessionToolExecutor
         )
         {
             Shutdown = ScriptShutdown,
+            Sessions = sessions,
+            Automatic = nested ? null : ScriptResume,
             WaitScope = waitScope,
             Detach = detach,
             SourceSkill = skill,
             Nested = nested,
             Grant = grant,
+            CanReadPreviousCalls = !unattended && grant is null,
         };
         try
         {

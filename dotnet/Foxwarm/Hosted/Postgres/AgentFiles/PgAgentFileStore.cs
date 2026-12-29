@@ -750,7 +750,8 @@ internal sealed partial class PgAgentFileStore : IAgentStore
         string sourcePath,
         string targetAgent,
         string targetPath,
-        CancellationToken token
+        CancellationToken token,
+        IReadOnlySet<string>? selectedFiles = null
     )
     {
         AgentCatalog.ValidateName(sourceAgent);
@@ -784,6 +785,9 @@ internal sealed partial class PgAgentFileStore : IAgentStore
                         await using (var reader = await command.ExecuteReaderAsync(cancel).ConfigureAwait(false))
                             while (await reader.ReadAsync(cancel).ConfigureAwait(false))
                                 rows.Add((reader.GetString(0), reader.GetString(1), reader.GetInt64(2)));
+                        if (selectedFiles is not null)
+                            rows.RemoveAll(row => row.Kind != "file" || row.Path.Length <= sourcePath.Length
+                                || !selectedFiles.Contains(row.Path[(sourcePath.Length + 1)..]));
                         rows.Sort((left, right) => string.CompareOrdinal(left.Path, right.Path));
                         string Target(string path)
                         {

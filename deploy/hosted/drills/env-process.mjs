@@ -9,7 +9,7 @@ import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, rmSync, existsSync
 import { randomBytes } from 'node:crypto'
 import { join, dirname } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { partitionableProxy, roundRobinProxy, freePort } from './net.mjs'
+import { partitionableProxy, roundRobinProxy, freePort, freePorts } from './net.mjs'
 import { until, sleep, getJson } from './util.mjs'
 
 const here = dirname(fileURLToPath(import.meta.url))
@@ -30,9 +30,9 @@ export async function processEnvironment(options = {}) {
   const pgEnv = { ...process.env, LD_LIBRARY_PATH: pgLib, LC_ALL: 'C.UTF-8' }
   const pgPort = await freePort()
   const superPassword = secret(), ownerPassword = secret(), appPassword = secret(), operatorPassword = secret(), accountsPassword = secret()
-  const publicPort = await freePort(), healthPort = await freePort(), meshPort = await freePort()
   const slots = ['r1', 'r2', 'r3']
   const address = slot => `127.0.0.${11 + slots.indexOf(slot)}`
+  const [publicPort, healthPort, meshPort] = await freePorts(3, address('r1'))
   const replicas = new Map()
   const routes = new Map()
   let front, mock, mockPort, s3Port

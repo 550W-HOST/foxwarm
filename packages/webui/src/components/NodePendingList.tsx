@@ -86,7 +86,7 @@ export default function NodePendingList({ pending, onNodesChanged, variant, onSh
 
   return (
     <div className="mt-5 border-t border-fw-border pt-4">
-      <div className="flex items-center justify-between"><h3 className="text-sm font-semibold text-fw-text-strong">{pending.total ? t('nodeSetup.pending.titleCount', { count: pending.total }) : t('nodeSetup.pending.title')}</h3><button type="button" onClick={() => { setError(''); setNotice(''); void pending.refresh() }} aria-label={t('nodeSetup.pending.refresh')} className="rounded-lg p-2 hover:bg-fw-hover"><RefreshCw className="h-4 w-4" /></button></div>
+      <div className="flex items-center justify-between"><h3 className="text-sm font-semibold text-fw-text-strong">{pending.total ? t('nodeSetup.pending.titleCount', { count: pending.total }) : t('nodeSetup.pending.title')}</h3><button type="button" onClick={() => { setError(''); setNotice(''); void pending.refresh() }} aria-label={t('nodeSetup.pending.refresh')} data-tooltip className="rounded-lg p-2 hover:bg-fw-hover"><RefreshCw className="h-4 w-4" /></button></div>
       <p className="mt-1 text-xs text-fw-text-muted">{t('nodeSetup.pending.hint')}</p>
       {failure ? <p role="alert" className="mt-2 text-sm text-fw-danger">{failure}</p> : null}
       {notice ? <p role="status" className="mt-2 text-sm text-fw-accent">{notice}</p> : null}

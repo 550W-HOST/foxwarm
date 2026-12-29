@@ -1,9 +1,10 @@
 import { useState, type ReactNode } from 'react'
-import { Archive, Bell, Copy, GitFork, Inbox, LayoutList, ListTree, MessagesSquare, MoreHorizontal, Pencil, Pin, Plus, RefreshCw, TextQuote, Trash2 } from 'lucide-react'
+import { Archive, Bell, Copy, GitFork, Inbox, Layers, LayoutList, ListTree, MessagesSquare, MoreHorizontal, Pencil, Pin, Plus, RefreshCw, Search, TextQuote, Trash2 } from 'lucide-react'
 import ContextMenu, { type ContextMenuEntry } from '../components/ContextMenu'
 import Select, { type SelectOption } from '../components/Select'
 import MultiSelect from '../components/MultiSelect'
 import SegmentedControl from '../components/SegmentedControl'
+import Switch from '../components/Switch'
 import FormDialog from '../components/FormDialog'
 import { ConfirmDialog } from '../components/ConfirmDialog'
 import { StatusBadge } from '../components/StatusBadge'
@@ -12,6 +13,7 @@ import { SelectionActionBar } from '../components/SelectionActionBar'
 import { useI18n } from '../i18n/react'
 import { setLocalePreference } from '../i18n'
 import { setThemeSelection, useTheme } from '../theme'
+import { tooltip } from '../tooltip'
 
 /*
  * The component gallery is the visual reference for shared WebUI components: each specimen is the
@@ -118,9 +120,9 @@ function ButtonsSection() {
         <div className="flex flex-wrap items-center gap-2">
           <button type="button" className="fw-button fw-button-primary"><Plus className="h-4 w-4" aria-hidden="true" />{t('members.invite.title')}</button>
           <button type="button" className="fw-button fw-button-compact">{t('common.retry')}</button>
-          <button type="button" className="fw-button fw-button-icon" aria-label={t('common.refresh')} title={t('common.refresh')}><RefreshCw className="h-4 w-4" aria-hidden="true" /></button>
-          <button type="button" className="fw-button fw-button-ghost fw-button-icon fw-button-compact" aria-label={t('common.copy')} title={t('common.copy')}><Copy className="h-4 w-4" aria-hidden="true" /></button>
-          <button type="button" className="fw-button fw-button-ghost fw-button-icon fw-button-compact" aria-label="⋯" title="⋯" data-gallery-force="hover"><MoreHorizontal className="h-4 w-4" aria-hidden="true" /></button>
+          <button type="button" className="fw-button fw-button-icon" aria-label={t('common.refresh')} data-tooltip><RefreshCw className="h-4 w-4" aria-hidden="true" /></button>
+          <button type="button" className="fw-button fw-button-ghost fw-button-icon fw-button-compact" aria-label={t('common.copy')} data-tooltip><Copy className="h-4 w-4" aria-hidden="true" /></button>
+          <button type="button" className="fw-button fw-button-ghost fw-button-icon fw-button-compact" aria-label="⋯" data-tooltip data-gallery-force="hover"><MoreHorizontal className="h-4 w-4" aria-hidden="true" /></button>
         </div>
       </Specimen>
     </Section>
@@ -156,6 +158,14 @@ function FieldsSection() {
             <Select aria-label="detail" className={GALLERY_FIELD_CLASS} value="alice" options={PEOPLE} onChange={() => {}} />
             <Select aria-label="focus" className={GALLERY_FIELD_CLASS} value="member" options={roles} onChange={() => {}} data-gallery-force="focus-visible" />
             <Select aria-label="disabled" className={GALLERY_FIELD_CLASS} value="member" options={roles} onChange={() => {}} disabled />
+          </div>
+        </Specimen>
+        <Specimen name="switch-states" label="Switch: off, on, focus-visible, disabled">
+          <div className="flex flex-wrap items-center gap-4">
+            <Switch aria-label="off" checked={false} onChange={() => {}} />
+            <Switch aria-label="on" checked onChange={() => {}} />
+            <Switch aria-label="focus" checked onChange={() => {}} data-gallery-force="focus-visible" />
+            <Switch aria-label="disabled" checked={false} disabled onChange={() => {}} />
           </div>
         </Specimen>
         <Specimen name="toolbar-filters" label="Toolbar filters: search, Select variant=toolbar, SegmentedControl size=toolbar" className="md:col-span-2">
@@ -272,8 +282,8 @@ function MenusSection() {
     <Section id="menus" title="Context menu">
       <Specimen name="context-menu" label="Groups, disabled item with note, submenu with current value, radio and toggle items, danger item">
         <div className="relative h-[640px]">
-          <button ref={setAnchor} type="button" data-gallery-menu-trigger className="fw-button fw-button-icon" aria-label="⋯" title="⋯"
-            aria-expanded={open} onClick={() => setOpen(value => !value)}><MoreHorizontal className="h-4 w-4" aria-hidden="true" /></button>
+          <button ref={setAnchor} type="button" data-gallery-menu-trigger className="fw-button fw-button-icon" aria-label="⋯" data-tooltip
+            aria-haspopup="menu" aria-expanded={open} onClick={() => setOpen(value => !value)}><MoreHorizontal className="h-4 w-4" aria-hidden="true" /></button>
           <ContextMenu open={open && !!anchor} anchor={anchor} trigger={anchor} preferredPlacement="bottom-start" entries={entries} title="Ship the proration fix" onClose={() => setOpen(false)} />
         </div>
       </Specimen>
@@ -401,8 +411,13 @@ function SurfacesSection() {
               <kbd className="rounded-fw-sm border border-fw-border bg-fw-surface-sunken px-1.5 text-fw-caption text-fw-text-muted">Ctrl K</kbd>
             </div>
           </Specimen>
-          <Specimen name="tooltip" label="Tooltip: the native title (no shared tooltip component)">
-            <button type="button" className="fw-button fw-button-icon" aria-label={t('common.copy')} title={t('common.copy')}><Copy className="h-4 w-4" aria-hidden="true" /></button>
+          <Specimen name="tooltip" label="Tooltip: name, name and shortcut, name and description, disabled with its reason">
+            <div className="flex gap-2">
+              <button type="button" className="fw-button fw-button-icon" aria-label={t('common.copy')} data-tooltip><Copy className="h-4 w-4" aria-hidden="true" /></button>
+              <button type="button" className="fw-button fw-button-icon" aria-label={t('globalSearch.field')} {...tooltip({ keys: 'Ctrl+K' })}><Search className="h-4 w-4" aria-hidden="true" /></button>
+              <button type="button" className="fw-button fw-button-icon" aria-label={t('sessionMenu.view.grouped')} {...tooltip({ detail: t('sessionMenu.view.groupedDetail') })}><Layers className="h-4 w-4" aria-hidden="true" /></button>
+              <button type="button" className="fw-button fw-button-icon" disabled aria-label={t('sidebar.newSession')} {...tooltip({ detail: t('agentCreation.frozen') })}><Plus className="h-4 w-4" aria-hidden="true" /></button>
+            </div>
           </Specimen>
         </div>
       </div>

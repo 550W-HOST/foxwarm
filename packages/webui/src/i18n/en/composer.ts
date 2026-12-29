@@ -151,7 +151,6 @@ export default {
   'composer.stop': 'Stop session',
   'composer.stopShort': 'Stop',
   'composer.send': 'Send message',
-  'composer.sendWithKey': 'Send ({key})',
   'composer.delivery.options': 'Send options',
   'composer.delivery.now': 'Send now',
   'composer.delivery.nowDescription': 'Wakes the Session, or joins its current work at the next step',

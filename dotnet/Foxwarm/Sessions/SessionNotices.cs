@@ -98,7 +98,15 @@ internal sealed partial class SessionOwner
             operationId is null ? null : "compact:" + operationId
         );
         // A failed retry append or an independent planner can leave this as the only notice.
-        if (error is ModelRequestException { Final.Platform: not null } request)
+        if (
+            error is ModelRequestException request
+            && (
+                request.Final.Platform is not null
+                || request.Final.Cause is ChatGpt.ChatGptFailures.UsageLimit
+                    or ChatGpt.ChatGptFailures.SignIn
+                    or ChatGpt.ChatGptFailures.Verification
+            )
+        )
             message["__meta"]!["retry"] = request.Final.ToJson();
         // An empty catalog fails before a provider attempt or retry exists.
         if (source == "session" && error.Data["modelFailureCause"] is string modelCause)

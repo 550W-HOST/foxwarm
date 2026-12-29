@@ -1,14 +1,14 @@
 import { useCallback, useState } from 'react'
 import { X } from 'lucide-react'
 import Select from './Select'
+import Switch from './Switch'
 import { formatDateTime } from '../i18n'
 import { useI18n } from '../i18n/react'
 import { proposalsApi, useProposalRead, type AgentReview } from '../proposals'
 import { ProposalChip, runKindLabel, runStatusLabel } from './proposalLabels'
 
 function Toggle({ checked, disabled, label, onChange, data }: { checked: boolean; disabled?: boolean; label: string; onChange: (value: boolean) => void; data: string }) {
-  return <button type="button" role="switch" aria-checked={checked} aria-label={label} disabled={disabled}
-    className="proposals-toggle" data-proposal-setting={data} onClick={() => onChange(!checked)} />
+  return <Switch checked={checked} aria-label={label} disabled={disabled} data-proposal-setting={data} onChange={onChange} />
 }
 
 /** An Agent's review switch, weekly fact promotion, a manual fact-promotion run and its run history. */
@@ -48,7 +48,7 @@ export default function AgentReviewPanel({ agent, agents, onAgentChange, onClose
   return <aside data-proposal-agent-panel={agent} aria-label={t('proposals.agent.title')} aria-busy={loading} className="tasks-detail-panel text-fw-text">
     <div className="tasks-detail-head mb-4 flex items-center justify-between gap-2">
       <h3 className="text-sm font-semibold">{t('proposals.agent.title')}</h3>
-      <button type="button" className="task-button task-icon-button" aria-label={t('proposals.detail.close')} onClick={onClose}><X className="h-4 w-4" /></button>
+      <button type="button" className="task-button task-icon-button" aria-label={t('proposals.detail.close')} data-tooltip onClick={onClose}><X className="h-4 w-4" /></button>
     </div>
     <Select variant="toolbar" data-proposal-agent-select aria-label={t('proposals.filter.agent')} value={agent} onChange={onAgentChange} className="w-full" options={agents.map(name => ({ value: name, label: name }))} />
     {loading && !value ? <p role="status" className="mt-4 text-sm text-fw-text-muted">{t('proposals.detail.loading')}</p>

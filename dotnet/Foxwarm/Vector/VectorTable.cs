@@ -230,6 +230,30 @@ internal sealed class VectorTable : IDisposable
         MutationCompleted?.Invoke();
     }
 
+    internal async Task<HashSet<string>> FactIdsAsync(params string[] sessions)
+    {
+        var predicate = "memory_kind = 'fact' AND block_id IS NOT NULL";
+        if (sessions.Length > 0)
+        {
+            var names = sessions.Select(id => $"'{VectorRuntime.Escape(id)}'");
+            predicate += $" AND session_id IN ({string.Join(',', names)})";
+        }
+        using var query = table.Query().Where(predicate).Select(new[] { "id" });
+        using var batches = await query.ToBatches(maxBatchLength: 4096);
+        var result = new HashSet<string>(StringComparer.Ordinal);
+        await foreach (var batch in batches)
+        {
+            using (batch)
+            {
+                var ids = (StringArray)batch.Column(0);
+                for (var i = 0; i < batch.Length; i++)
+                    if (ids.GetString(i) is { } id)
+                        result.Add(id);
+            }
+        }
+        return result;
+    }
+
     internal async Task DeleteAsync(string predicate)
     {
         await table.Delete(predicate);

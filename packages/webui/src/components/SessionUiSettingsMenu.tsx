@@ -11,6 +11,7 @@ import BottomSheet from './BottomSheet'
 import SegmentedControl from './SegmentedControl'
 import TimelineViewSwitch from './TimelineViewSwitch'
 import { listenForUserNavigation } from '../appNavigation'
+import { useBelowTabStrip } from './WorkbenchPaneContext'
 import { useI18n } from '../i18n/react'
 import { workbenchShortcutLabel } from '../workbenchShortcuts'
 import { usePrimaryPointerCoarse } from '../pointerQueries'
@@ -118,6 +119,7 @@ export default function SessionUiSettingsMenu({
   onOpenBrief,
   briefUnread,
 }: SessionUiSettingsMenuProps) {
+  const belowTabStrip = useBelowTabStrip()
   const { t } = useI18n()
   const [open, setOpen] = useState(false)
   const canShare = useAccountSpace() && !isMember() && !!session
@@ -362,9 +364,10 @@ export default function SessionUiSettingsMenu({
         type="button"
         ref={triggerRef}
         onClick={() => setOpen(current => !current)}
-        className={`${mobile ? 'inline-flex h-11 w-11 items-center justify-center' : 'p-2'} rounded-lg text-fw-text hover:bg-fw-hover hover:text-fw-text-strong dark:text-fw-text-muted dark:hover:bg-fw-hover dark:hover:text-fw-text-inverse`}
-        title={t('sessionMenu.title')}
+        className={`${mobile ? 'inline-flex h-11 w-11 items-center justify-center' : belowTabStrip ? 'p-1.5' : 'p-2'} rounded-lg text-fw-text hover:bg-fw-hover hover:text-fw-text-strong dark:text-fw-text-muted dark:hover:bg-fw-hover dark:hover:text-fw-text-inverse`}
+        data-tooltip={t('sessionMenu.title')}
         aria-label={t(mobile && briefUnread ? 'sessionPanel.brief.menuUnread' : 'sessionMenu.open')}
+        aria-haspopup="dialog"
         aria-expanded={open}
       >
         {mobile ? <MoreVertical size={20} /> : <Menu size={20} />}

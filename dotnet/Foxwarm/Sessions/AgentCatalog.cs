@@ -175,6 +175,24 @@ internal sealed partial class AgentCatalog
             throw new InvalidDataException($"Agent names can be at most {MaxNewNameLength} characters.");
     }
 
+    internal string NewChildAgentName(JsonObject args)
+    {
+        var suffix = SessionWait.Text(args["suffix"]) ?? "";
+        ValidateName(suffix);
+        var stem = args["newAgent"] is JsonObject settings && settings.ContainsKey("name")
+            ? SessionWait.Text(settings["name"]) ?? "" : suffix;
+        ValidateName(stem);
+        ValidateNewName(stem);
+        var snapshot = MetadataSnapshot();
+        var name = stem;
+        for (var serial = 2; Exists(name) || snapshot.ContainsKey(name) || DirectoryReserved(name); serial++)
+        {
+            var tail = "_" + serial.ToString(System.Globalization.CultureInfo.InvariantCulture);
+            name = stem[..Math.Min(stem.Length, MaxNewNameLength - tail.Length)] + tail;
+        }
+        return name;
+    }
+
     public bool Exists(string name)
     {
         lock (stateGate)
@@ -253,7 +271,8 @@ internal sealed partial class AgentCatalog
         bool unlimitedChildren = false,
         string? displayName = null,
         string? description = null,
-        Guid? assistantScope = null
+        Guid? assistantScope = null,
+        bool temporary = false
     )
     {
         ValidateName(name);
@@ -376,6 +395,8 @@ internal sealed partial class AgentCatalog
                 initialMetadata["defaultCwd"] = defaultCwd;
             if (inherit is not null)
                 initialMetadata["inherit"] = inherit;
+            if (temporary)
+                initialMetadata["temporary"] = true;
             if (assistantScope is not null)
                 initialMetadata["assistantScope"] = assistantScope.Value.ToString();
             if (displayName is not null)

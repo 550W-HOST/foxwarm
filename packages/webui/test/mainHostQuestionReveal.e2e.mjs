@@ -312,10 +312,10 @@ try {
   await sleep(300)
   assert.equal((await geometry(page, FIRST)).card, undefined, 'first ask not loaded in Conversation')
   const pages = []
-  page.on('request', request => { if (request.url().includes('/history/continuous')) pages.push(request.url()) })
+  page.on('request', request => { if (request.url().includes('/history/conversation')) pages.push(request.url()) })
   await toggle(page)
   seen = await revealed(page, FIRST, 'conversation reveals an unloaded card')
-  assert(pages.some(url => url.includes(`beforeSeq=${firstSeq + 1}`)), 'Archive pages loaded around the ask ' + JSON.stringify(pages))
+  assert(pages.some(url => url.includes(`aroundSeq=${firstSeq}`)), 'Archive pages loaded around the ask ' + JSON.stringify(pages))
   assert.equal(seen.context.scrolls, false)
   await shot(page, 'dock-reveal-conversation-dark')
 

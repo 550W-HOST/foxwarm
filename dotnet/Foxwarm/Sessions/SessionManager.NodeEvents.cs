@@ -82,7 +82,8 @@ internal sealed partial class SessionManager
                 ? await owner.Entry.SaveLane.CommitRemoteExecCompletionAsync(
                     execId!,
                     CompletionEvent(text),
-                    receipt!
+                    receipt!,
+                    purpose: claim?.Purpose
                 )
                 : await owner.Entry.SaveLane.AdmitAsync(
                     new QueueItem(queueType, [new JsonObject { ["system"] = text }]),

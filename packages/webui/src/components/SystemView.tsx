@@ -1,10 +1,12 @@
 import { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { FileCode2, ListChecks } from 'lucide-react'
 import { ManagementSectionActions, useManagementNavigator, type ManagementTarget } from '../management/ManagementRuntime'
+import type { TimelineScope } from './SessionTimeline'
 import type { ManagementSection, SystemSectionId } from '../management/sections'
 import type { Session } from './SessionListCore'
 import type { TokenUsage } from './TokenUsageDetails'
 import AgentCreationMenu from './AgentCreationMenu'
+import AcpEditorsPanel from './AcpEditorsPanel'
 import SystemNodes, { type SystemNodeLaunch } from './SystemNodes'
 import type { useNodePendingApprovals } from './NodeOnboardingModal'
 import SystemTimers, { SessionTimersSection } from './SystemTimers'
@@ -18,12 +20,13 @@ import SystemAgents, { type AgentRegistryChanges, type AgentRegistryEntry, type 
 import { installationLocation, type InstallationPrompt, type OpenInCode } from './SystemAgentLayers'
 import { SessionFilterBar, SessionInspector, SystemSessionsList } from './SystemSessions'
 import { SYSTEM_INSPECTOR_HEADING_CLASS, renderMetaBadge } from './SystemShared'
-import SegmentedControl from './SegmentedControl'
 import { useSessionSelection } from './SessionSelection'
-import { buildAgentCreationBody, type AgentSettingsChanges, type SessionRuntimeSelection } from '../agentCreation'
+import { createAgent } from '../createAgent'
+import { agentDisplayNames, type AgentCreationRequest, type SessionRuntimeSelection } from '../agentCreation'
+import { deleteAgent } from '../temporaryAgents'
 import { useNodeDirectory } from '../useNodeDirectory'
 import { missingNodeTarget, type NodeStartUse, type WebUiNodeTarget } from '../nodeTargets'
-import { getSessionRuntimeStateName, isSessionRuntimeActive, isSessionTurnActive } from '../sessionRuntimeState'
+import { getSessionRuntimeStateName, isSessionRuntimeActive } from '../sessionRuntimeState'
 import { API_BASE_PATH } from '../config'
 import { AGENTS_CHANGED_EVENT } from '../agentTransfers'
 import { createSessionListRefreshScheduler, requestSessionListStreamOpenResync } from '../sessionListRefresh'
@@ -45,20 +48,26 @@ export interface SystemViewProps {
   /** The System sections to render, each placed where the Management runtime shows it. */
   targets: ManagementTarget<SystemSection>[]
   /** Shows another Management section, such as Sessions from an Agent's row. */
-  navigate: (section: ManagementSection) => void
+  navigate: (section: ManagementSection, scope?: TimelineScope) => void
+  timelineScope: TimelineScope
+  setTimelineScope: (scope: TimelineScope) => void
+  /** The latest request to open Activity with filters; its owner outlives this view. */
+  activityRequest: { filters: ActivityFilters; period?: 'recent' } | null
+  setActivityRequest: (request: { filters: ActivityFilters; period?: 'recent' }) => void
   currentSession?: string
   onSelectSession: (sessionId: string) => void
-  onCreateAgent?: (agentId: string, settings: AgentSettingsChanges) => Promise<void>
+  onCreateAgent?: (request: AgentCreationRequest) => Promise<void>
   onCreateSession?: (agentId: string, sessionId?: string, runtime?: SessionRuntimeSelection) => Promise<void>
   onAgentsChanged?: () => void | Promise<void>
   onOpenAgentMemory?: OpenInCode
   /** Opens Tool authorization in Management. */
   onOpenSetupAuthorization?: () => void
   /** Opens the Agents section with this Agent's settings; a new nonce repeats the request. */
-  agentRequest?: { agent: string; nonce: number } | null
+  agentRequest?: { agent: string; tab: AgentTab; nonce: number } | null
   /** Opens the Sessions list filtered by this state; a new nonce repeats the request. */
   sessionsRequest?: { status: ArchitectureStatusFilter; nonce: number } | null
   /** Opens the Usage section for this period; a new nonce repeats the request. */
+  onOpenUsage: (period: UsagePeriod) => void
   usageRequest?: { period: UsagePeriod; nonce: number } | null
   /** Code and Terminal actions on Node rows. */
   nodeLaunch?: SystemNodeLaunch
@@ -81,7 +90,7 @@ function compareDisplayNodes(left: WebUiNodeTarget, right: WebUiNodeTarget) {
 
 /**
  * The System sections of the Management center (Overview, Sessions, Agents, Nodes, Timers,
- * Webhooks, Usage, Activity). One instance owns the bounded Session catalog, the Node directory
+ * Webhooks, Timeline, Usage, Activity). One instance owns the bounded Session catalog, the Node directory
  * and the Agent registry these sections share, and renders each requested section.
  */
 export default function SystemView({
@@ -97,6 +106,11 @@ export default function SystemView({
   agentRequest,
   sessionsRequest,
   usageRequest,
+  onOpenUsage,
+  timelineScope,
+  setTimelineScope,
+  activityRequest,
+  setActivityRequest,
   nodeLaunch,
   nodePendingApprovals,
 }: SystemViewProps) {
@@ -119,7 +133,6 @@ export default function SystemView({
   const [searchQuery, setSearchQuery] = useState('')
   const [nodeFilter, setNodeFilter] = useState<string | null>(null)
   const [modelFilter, setModelFilter] = useState<string | null>(null)
-  const [sessionsView, setSessionsView] = useState<'list' | 'timeline'>('list')
   const [inspectedSessionId, setInspectedSessionId] = useState<string | null>(currentSession || null)
   const visible = targets.some(target => target.active)
   const { nodes: nodeTargets, agentDefaultNode, previewSupport, error: nodeTargetsError, loaded: nodeDirectoryLoaded, reload: reloadNodes } = useNodeDirectory({ enabled: visible })
@@ -131,12 +144,13 @@ export default function SystemView({
   const openSection = useManagementNavigator(setSection)
   const agentsActive = targets.some(target => target.section === 'agents' && target.active)
   const [agentRegistry, setAgentRegistry] = useState<AgentRegistryEntry[]>([])
+  const pairingAgentNames = useMemo(() => agentDisplayNames(agentRegistry), [agentRegistry])
   // An Agent request applies once; a remount doesn't replay it.
   const pendingAgentRequest = agentRequest && agentRequest.nonce !== agentSelectionMemory.request ? agentRequest : null
   const [selectedRegistryAgentId, setSelectedRegistryAgentId] = useState<string | null>(pendingAgentRequest?.agent || agentSelectionMemory.agent || 'main')
   const [agentFiles, setAgentFiles] = useState(false)
   const [installationPrompt, setInstallationPrompt] = useState<InstallationPrompt>(null)
-  const [agentTab, setAgentTab] = useState<AgentTab>(pendingAgentRequest ? 'settings' : agentSelectionMemory.tab)
+  const [agentTab, setAgentTab] = useState<AgentTab>(pendingAgentRequest?.tab ?? agentSelectionMemory.tab)
   // Opening a file in Code replaces this tab's content; coming back restores the inspected Agent.
   useEffect(() => { agentSelectionMemory.agent = selectedRegistryAgentId; agentSelectionMemory.tab = agentTab }, [selectedRegistryAgentId, agentTab])
   // Requests that open a selection's details when the pane shows the list alone.
@@ -146,28 +160,25 @@ export default function SystemView({
     if (!agentRequest || agentRequest.nonce === agentSelectionMemory.request) return
     agentSelectionMemory.request = agentRequest.nonce
     setSelectedRegistryAgentId(agentRequest.agent)
-    setAgentTab('settings')
+    setAgentTab(agentRequest.tab)
     setAgentDetailRequest(value => value + 1)
   }, [agentRequest?.agent, agentRequest?.nonce])
   useEffect(() => {
     if (!sessionsRequest || sessionsRequest.nonce <= appliedSessionsRequest) return
     appliedSessionsRequest = sessionsRequest.nonce
-    setSessionsView('list')
     setSearchQuery(''); setNodeFilter(null); setModelFilter(null)
     setStatusFilter(sessionsRequest.status)
   }, [sessionsRequest?.status, sessionsRequest?.nonce])
   const [timersSessionFilter, setTimersSessionFilter] = useState<string | null>(null)
-  const [activityRequest, setActivityRequest] = useState<{ filters: ActivityFilters; nonce: number } | null>(null)
-  const showActivity = useCallback((filters: ActivityFilters) => {
-    setActivityRequest(current => ({ filters, nonce: (current?.nonce || 0) + 1 }))
+  const showActivity = useCallback((filters: ActivityFilters, period?: 'recent') => {
+    setActivityRequest({ filters, period })
     setSection('activity')
-  }, [setSection])
+  }, [setSection, setActivityRequest])
   const showSessionTimers = (sessionId: string) => {
     setTimersSessionFilter(sessionId)
     setSection('timers')
   }
   const [agentRegistryError, setAgentRegistryError] = useState('')
-  const [now, setNow] = useState(Date.now())
   const generationRef = useRef(0)
   const rowStoreRef = useRef(createEpochRows<Session>())
   const branchTargetsRef = useRef(new Map<string, number>())
@@ -238,7 +249,7 @@ export default function SystemView({
     void replayArchitecture(rootTargetRef.current, new Map(branchTargetsRef.current)).catch(error => console.error('Failed Architecture focus replay', error))
   }, [currentSession])
 
-  const loadAgentRegistry = useCallback(async () => {
+  const loadAgentRegistry = useCallback(async (): Promise<AgentRegistryEntry[]> => {
     try {
       const response = await fetch(`${API_BASE_PATH}/agents`)
       const payload = await response.json().catch(() => ({}))
@@ -249,8 +260,10 @@ export default function SystemView({
       setInstallationPrompt(payload.prompt?.installation ? { ...payload.prompt.installation, hasOperatorPrompt: payload.prompt.operatorPrompt === true } : null)
       setSelectedRegistryAgentId(previous => previous && nextAgents.some(agent => agent.id === previous) ? previous : nextAgents.find(agent => agent.id === 'main')?.id || nextAgents[0]?.id || null)
       setAgentRegistryError('')
+      return nextAgents
     } catch (error) {
       setAgentRegistryError(error instanceof Error ? error.message : String(error))
+      return []
     }
   }, [])
 
@@ -283,14 +296,6 @@ export default function SystemView({
     })
     return () => { scheduler.dispose(); unsubscribe() }
   }, [visible, selectedAgent, architectureSubscriptionIds.join('\0')])
-
-  useEffect(() => {
-    const hasBusySession = sessions.some(session => isSessionTurnActive(session))
-    if (!visible || !hasBusySession) return
-
-    const timer = window.setInterval(() => setNow(Date.now()), 1000)
-    return () => window.clearInterval(timer)
-  }, [sessions, visible])
 
   // Archived Sessions sit anywhere in the tree, so their filter has its own server list.
   const archivedShown = statusFilter === 'archived'
@@ -437,15 +442,19 @@ export default function SystemView({
   ]
 
 
-  const createAgentFromRegistry = async (agentId: string, settings: AgentSettingsChanges) => {
-    if (onCreateAgent) await onCreateAgent(agentId, settings)
-    else {
-      const response = await fetch(`${API_BASE_PATH}/agents`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(buildAgentCreationBody(agentId, settings)) })
-      const payload = await response.json().catch(() => ({}))
-      if (!response.ok) throw new Error(payload.error || t('system.agents.error.create'))
-      if (payload.sessionId) onSelectSession(payload.sessionId)
+  const createAgentFromRegistry = async (request: AgentCreationRequest) => {
+    try {
+      if (onCreateAgent) await onCreateAgent(request)
+      else {
+        const sessionId = await createAgent(request)
+        if (!request.editRules) onSelectSession(sessionId)
+      }
+    } catch (error) {
+      // An Agent whose creation stopped halfway is in the list all the same.
+      await loadAgentRegistry()
+      throw error
     }
-    await loadAgentRegistry(); setSelectedRegistryAgentId(agentId); await onAgentsChanged?.()
+    await loadAgentRegistry(); setSelectedRegistryAgentId(request.agentId); await onAgentsChanged?.()
   }
 
   const createSessionFromRegistry = async (agentId: string, sessionId?: string, runtime: SessionRuntimeSelection = 'foxwarm') => {
@@ -467,16 +476,19 @@ export default function SystemView({
   const saveRegistryAgent = async (agentId: string, changes: AgentRegistryChanges) => {
     const response = await fetch(`${API_BASE_PATH}/agents/${encodeURIComponent(agentId)}`, { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(changes) })
     const payload = await response.json().catch(() => ({}))
+    if (payload.code === 'AGENT_RULES_CHANGED') {
+      await loadAgentRegistry()
+      throw new Error(t('agentCreation.permissions.changedMeanwhile'))
+    }
     if (!response.ok) throw new Error(payload.error || t('system.agents.error.update'))
     await loadAgentRegistry(); await onAgentsChanged?.()
   }
 
   const deleteRegistryAgent = async (agentId: string) => {
-    const response = await fetch(`${API_BASE_PATH}/agents/${encodeURIComponent(agentId)}`, { method: 'DELETE', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ confirmAgentId: agentId }) })
-    const payload = await response.json().catch(() => ({}))
-    if (!response.ok) throw new Error(payload.error || t('system.agents.error.delete'))
-    setSelectedRegistryAgentId(null); await loadAgentRegistry(); await onAgentsChanged?.()
+    await deleteAgent(agentId)
+    setSelectedRegistryAgentId(null); await reloadAgents()
   }
+  const reloadAgents = async () => { const agents = await loadAgentRegistry(); await onAgentsChanged?.(); return agents }
 
   const sessionsSummary = [
     { id: 'active' as const, label: 'system.sessions.summary.active' as const, value: summary.activeCount },
@@ -496,25 +508,22 @@ export default function SystemView({
   /** Shows a Session in the Sessions list with its details. */
   const showSession = (sessionId: string) => {
     setStatusFilter('all'); setSearchQuery(''); setNodeFilter(null); setModelFilter(null)
-    setSessionsView('list')
     setSection('sessions')
     inspectSession(sessionId)
     setSessionDetailRequest(value => value + 1)
   }
   const showAgentSessions = (agentId: string) => {
     setStatusFilter('all'); setSearchQuery(''); setNodeFilter(null); setModelFilter(null); setSelectedAgent(agentId)
-    setSessionsView('list')
     setSection('sessions')
   }
-  const showAgent = (agent: string) => {
+  const showAgent = (agent: string, tab: AgentTab = 'overview') => {
     setSelectedRegistryAgentId(agent)
-    setAgentTab('overview')
+    setAgentTab(tab)
     setSection('agents')
     setAgentDetailRequest(value => value + 1)
   }
   const showNodeSessions = (nodeId: string) => {
     setStatusFilter('all'); setSearchQuery(''); setModelFilter(null); setNodeFilter(nodeId)
-    setSessionsView('list')
     setSection('sessions')
   }
   // Creates the empty installation additions file through Code's file route, then opens it.
@@ -543,7 +552,6 @@ export default function SystemView({
     children={detachedSession ? detached?.children ?? [] : inspectedChildren}
     childTotal={detachedSession ? detached?.childTotal ?? 0 : inspectedChildTotal}
     hasMoreChildren={!!(inspectedSession && childCursors.get(inspectedSession.id))}
-    now={now}
     current={!!inspectedSession && inspectedSession.id === currentSession}
     node={inspectedNode}
     onInspect={id => sessionMap.has(id) ? inspectSession(id) : onSelectSession(id)}
@@ -561,19 +569,16 @@ export default function SystemView({
   )
   const selection = useSessionSelection({
     rows: visibleSessions,
-    enabled: sessionsView === 'list' && !isMember() && targets.some(target => target.section === 'sessions' && target.active),
+    enabled: !isMember() && targets.some(target => target.section === 'sessions' && target.active),
     onChanged: archived.reload,
   })
-  const canSelect = sessionsView === 'list' && !isMember()
+  const canSelect = !isMember()
   const sessionsHeaderRow = (phone: boolean) => (
-  <div className="flex flex-wrap items-center justify-between gap-3 px-1">
-    <SegmentedControl label={t('system.sessions.view')} value={sessionsView} onChange={setSessionsView} attribute="data-sessions-view"
-      options={[{ value: 'list', label: t('system.sessions.view.list') }, { value: 'timeline', label: t('system.sessions.view.timeline') }]} />
-    <div className="flex flex-wrap items-center gap-1 text-xs" data-system-summary="sessions">
+    <div className="flex flex-wrap items-center justify-end gap-1 px-1 text-fw-small" data-system-summary="sessions">
       {sessionsSummary.map(item => (
-        <button key={item.id} type="button" aria-pressed={sessionsView === 'list' && statusFilter === item.id}
-          onClick={() => { setSessionsView('list'); setStatusFilter(statusFilter === item.id ? 'all' : item.id) }}
-          className={`rounded-md px-2 py-1 ${sessionsView === 'list' && statusFilter === item.id ? 'bg-fw-accent-surface text-fw-accent' : 'text-fw-text-muted hover:bg-fw-hover'}`}>
+        <button key={item.id} type="button" aria-pressed={statusFilter === item.id}
+          onClick={() => setStatusFilter(statusFilter === item.id ? 'all' : item.id)}
+          className={`rounded-fw-control px-2 py-1 ${statusFilter === item.id ? 'bg-fw-accent-surface text-fw-accent' : 'text-fw-text-muted hover:bg-fw-hover'}`}>
           {rich(item.label, { value: <strong className="font-semibold tabular-nums text-fw-text-strong">{item.value}</strong> })}
         </button>
       ))}
@@ -581,7 +586,6 @@ export default function SystemView({
         <ListChecks aria-hidden="true" className="h-4 w-4" /> {t('system.sessions.select')}
       </button> : null}
     </div>
-  </div>
   )
   const sessionsFilterBar = (
   <SessionFilterBar
@@ -622,7 +626,7 @@ export default function SystemView({
     <>
       <ManagementSectionActions>
         <AgentCreationMenu kind="agent" agents={agentRegistry} currentAgent={selectedRegistryAgentId || undefined} triggerLabel={t('agentCreation.title.agent')}
-          triggerClassName="fw-button fw-button-primary fw-button-compact" onCreateAgent={createAgentFromRegistry} onCreateSession={createSessionFromRegistry} />
+          triggerClassName="fw-button fw-button-primary fw-button-compact" onCreateAgent={createAgentFromRegistry} onCreateSession={createSessionFromRegistry} onShowAgent={showAgent} />
       </ManagementSectionActions>
       <span className="text-fw-small tabular-nums text-fw-text-muted" data-system-summary="agents">{t('system.agents.count', { count: agentRegistry.length || summary.agentCount })}</span>
     </>
@@ -630,25 +634,24 @@ export default function SystemView({
   const inspectSessionFromSection = (sessionId: string) => sessionMap.has(sessionId) ? showSession(sessionId) : onSelectSession(sessionId)
   const renderSection = (section: SystemSection, phone: boolean) => (
     section === 'overview' ? (
-      <div className="pb-4">
+      <div className={phone ? 'pb-4' : 'flex min-h-full flex-col pb-4'}>
         {managedBadge && <ManagementSectionActions>{managedBadge}</ManagementSectionActions>}
-        <SystemOverview phone={phone} onOpenSession={onSelectSession} onInspectSession={inspectSessionFromSection} onShowAgent={showAgent}
-          onShowNodes={() => setSection('nodes')} onShowSection={setSection} onShowActivity={showActivity} />
+        <SystemOverview phone={phone} onShowTimeline={sessionId => navigate('timeline', { sessionId: sessionId || currentSession, connectedOnly: !!sessionId })}
+          onOpenSession={onSelectSession} onInspectSession={inspectSessionFromSection} onShowAgent={agent => showAgent(agent)}
+          onShowNodes={() => setSection('nodes')} onShowSection={section => section === 'usage' ? onOpenUsage('today') : setSection(section)} onShowActivity={showActivity} />
       </div>
+    ) : section === 'timeline' ? (
+      <Suspense fallback={<div className="p-6 text-fw-ui text-fw-text-muted">{t('system.sessions.loadingTimeline')}</div>}>
+        <SessionTimeline scope={timelineScope} onScopeChange={setTimelineScope} currentSession={currentSession} onSelectSession={onSelectSession} />
+      </Suspense>
     ) : section === 'sessions' ? (
       <>
         {(managedBadge || phone && canSelect) && <ManagementSectionActions>
           {managedBadge}
-          {phone && canSelect && !selection.active ? <button type="button" data-session-select aria-label={t('system.sessions.select.label')} className="fw-button fw-button-ghost inline-flex h-11 w-11 items-center justify-center p-0" onClick={() => selection.enter()}>
+          {phone && canSelect && !selection.active ? <button type="button" data-session-select aria-label={t('system.sessions.select.label')} data-tooltip className="fw-button fw-button-ghost inline-flex h-11 w-11 items-center justify-center p-0" onClick={() => selection.enter()}>
             <ListChecks aria-hidden="true" className="h-5 w-5" />
           </button> : null}
         </ManagementSectionActions>}
-        {sessionsView === 'timeline' ? (
-          <div className="space-y-4 pb-4">
-            {sessionsHeaderRow(phone)}
-            <Suspense fallback={<div className="p-6 text-sm text-fw-text-muted">{t('system.sessions.loadingTimeline')}</div>}><SessionTimeline currentSession={currentSession} onSelectSession={onSelectSession} /></Suspense>
-          </div>
-        ) : (
           <SystemSessionsList
             phone={phone}
             detailRequest={sessionDetailRequest}
@@ -657,7 +660,6 @@ export default function SystemView({
             sessions={visibleSessions}
             selectedId={inspectedSessionId}
             currentId={currentSession}
-            now={now}
             nodeLabels={nodeLabels}
             onSelect={inspectSession}
             onOpen={onSelectSession}
@@ -667,12 +669,10 @@ export default function SystemView({
             empty={!archivedShown ? undefined : !archived.loaded ? t('common.loading') : archived.total === 0 && !searchQuery.trim() ? t('system.sessions.noArchived') : undefined}
             detail={renderSessionInspector()}
           />
-        )}
       </>
     ) : section === 'agents' ? (
       <SystemAgents
         phone={phone}
-        now={now}
         agents={agentRegistry}
         error={agentRegistryError}
         sessions={sessions}
@@ -698,12 +698,13 @@ export default function SystemView({
         onOpenSetupAuthorization={onOpenSetupAuthorization}
         onSave={saveRegistryAgent}
         onDelete={deleteRegistryAgent}
+        onDeleted={reloadAgents}
       />
     ) : section === 'webhooks' ? (
       <>
         {/* Webhooks are read-only here; they are defined in the config file. */}
         <ManagementSectionActions>
-          <button type="button" data-webhooks-edit-config aria-label={t('management.webhooks.editConfig')} title={t('management.webhooks.editConfig')} onClick={() => setSection('config')} className="inline-flex items-center gap-1.5 rounded-md border border-fw-border px-2.5 py-1 text-xs font-medium text-fw-text hover:bg-fw-hover">
+          <button type="button" data-webhooks-edit-config aria-label={t('management.webhooks.editConfig')} data-tooltip onClick={() => setSection('config')} className="inline-flex items-center gap-1.5 rounded-md border border-fw-border px-2.5 py-1 text-xs font-medium text-fw-text hover:bg-fw-hover">
             <FileCode2 className="h-3.5 w-3.5" aria-hidden="true" /><span className="management-action-label">{t('management.webhooks.editConfig')}</span>
           </button>
         </ManagementSectionActions>
@@ -720,6 +721,7 @@ export default function SystemView({
         {nodeTargetsError ? <ManagementSectionActions>{renderMetaBadge(t('system.header.nodeStatusUnavailable'), 'warning')}</ManagementSectionActions> : null}
         <SystemNodes nodes={nodeTargets} previewSupport={previewSupport} loaded={nodeTargetsSettled} directoryLoaded={nodeDirectoryLoaded} error={nodeTargetsError} sessions={sessions} sessionCounts={nodeSessionCounts} startNodes={startNodes} phone={phone} onNodesChanged={reloadNodes} onShowSessions={showNodeSessions} launch={nodeLaunch} pending={nodePendingApprovals} onOpenConfig={() => setSection('config')}
           onOpenPermissions={nodeId => openSection({ section: 'authorization', focus: { authorizationNode: nodeId } })} />
+        <AcpEditorsPanel agentNames={pairingAgentNames} directory={nodeTargets} />
       </>
     )
   )
@@ -727,11 +729,11 @@ export default function SystemView({
   // Desktop sections scroll below the section header, or fill it and scroll their list and
   // details separately. Phones scroll the whole page beneath the floating page header.
   return <>{targets.map(({ section, phone, render }) => {
-    const split = section === 'agents' || section === 'timers' || section === 'webhooks' || (section === 'sessions' && sessionsView === 'list')
+    const split = section === 'agents' || section === 'timers' || section === 'webhooks' || section === 'sessions'
     return render(
       <div className={phone ? 'h-full overflow-y-auto overflow-x-hidden px-4' : 'mx-auto flex min-h-0 w-full max-w-[1500px] flex-1 flex-col px-4 pt-4'} data-system-section={section} data-system-scroll={phone ? '' : undefined}>
         <div className={phone ? '' : 'min-h-0 flex-1 overflow-y-auto'} data-system-scroll={phone ? undefined : ''}>
-          <div className={!phone && split ? 'h-full pb-4' : ''}>{renderSection(section, phone)}</div>
+          <div className={phone ? '' : split ? 'h-full pb-4' : section === 'overview' ? 'h-full' : ''}>{renderSection(section, phone)}</div>
         </div>
       </div>,
     )

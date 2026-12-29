@@ -156,7 +156,6 @@ internal static partial class NodeAppText
     internal const string MenuUpdateAvailable = "menu.updateAvailable";
     internal const string MenuForget = "menu.forget";
     internal const string MenuQuit = "menu.quit";
-    internal const string MenuDesktopControl = "menu.desktopControl";
 
     // Two or more connections: the summary line, a row per connection, Pause all.
     internal const string SummaryConnected = "summary.connected";

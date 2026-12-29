@@ -1,7 +1,7 @@
 # Unit: Bounded raw model interaction diagnostics
 
 Files: `dotnet/Foxwarm/Models/ModelInteractionDiagnostics.cs`, `dotnet/Foxwarm/Models/ModelCredentialRedactor.cs`
-Secondary files: `dotnet/Foxwarm/Models/ConfiguredModelRequests.cs`, `dotnet/Foxwarm/Models/ModelRequestOwner.cs`, `dotnet/Foxwarm/Models/OpenAIHttp.cs`, `dotnet/Foxwarm/Models/Anthropic/AnthropicMessagesService.cs`, `dotnet/Foxwarm/Models/Responses/WebSockets/ResponsesWsResource.cs`, `dotnet/Foxwarm/Sessions/SessionManager.cs`, `dotnet/Foxwarm/Sessions/SessionManager.Setup.cs`, `dotnet/Foxwarm/CliCommands.cs`
+Secondary files: `dotnet/Foxwarm/Models/ConfiguredModelRequests.cs`, `dotnet/Foxwarm/Models/ModelRequestOwner.Preparation.cs`, `dotnet/Foxwarm/Models/ModelRequestOwner.Selection.cs`, `dotnet/Foxwarm/Models/OpenAIHttp.cs`, `dotnet/Foxwarm/Models/Anthropic/AnthropicMessagesService.cs`, `dotnet/Foxwarm/Models/Responses/WebSockets/ResponsesWsResource.cs`, `dotnet/Foxwarm/Sessions/SessionManager.cs`, `dotnet/Foxwarm/Sessions/SessionManager.Setup.cs`, `dotnet/Foxwarm/CliCommands.cs`
 
 ## Design decisions
 

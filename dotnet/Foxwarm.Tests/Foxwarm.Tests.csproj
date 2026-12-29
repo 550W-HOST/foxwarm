@@ -15,6 +15,7 @@
     <None Update="Tools/Fixtures/*.py" CopyToOutputDirectory="PreserveNewest" />
     <None Update="Tools/Fixtures/*.json" CopyToOutputDirectory="PreserveNewest" />
     <None Update="Mcp/Fixtures/*.mjs" CopyToOutputDirectory="PreserveNewest" />
+    <None Update="ChatGpt/Fixtures/*.mjs" CopyToOutputDirectory="PreserveNewest" />
     <None Update="Images/Fixtures/*.heic" CopyToOutputDirectory="PreserveNewest" />
     <None Update="Hosted/Fixtures/*.yaml" CopyToOutputDirectory="PreserveNewest" />
     <None Include="../../packages/vscode-web/foxwarm-fs/dist/extension.js" Link="packages/vscode-web/foxwarm-fs/dist/chunk-R6TTN2K4.js" CopyToOutputDirectory="PreserveNewest" />

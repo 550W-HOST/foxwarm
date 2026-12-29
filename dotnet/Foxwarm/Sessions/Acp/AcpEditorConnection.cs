@@ -28,6 +28,7 @@ internal sealed partial class AcpEditorConnection(
     private int invalidating;
 
     internal string Identity => identity;
+    internal AcpSurface Grant => grant;
     internal SessionManager Sessions => sessions;
     internal CancellationToken Token => token;
 
@@ -57,8 +58,10 @@ internal sealed partial class AcpEditorConnection(
     private bool Current => !token.IsCancellationRequested
         && access.Snapshot.TryGetValue(identity, out var current) && AccessConfiguration.SameAcp(original, current);
 
-    internal bool Allows(string agent) => Current && grant.Agents.Contains(agent)
-        && sessions.AgentCatalog.Exists(agent) && !sessions.AgentCatalog.FrozenForTransfer(agent);
+    internal bool AllowsAttached(string agent) => Current && grant.Agents.Contains(agent)
+        && !sessions.AgentCatalog.FrozenForTransfer(agent);
+
+    private bool Allows(string agent) => AllowsAttached(agent) && sessions.AgentCatalog.Exists(agent);
 
     private Task AccessChanged(AccessChange change)
     {
@@ -74,7 +77,7 @@ internal sealed partial class AcpEditorConnection(
             {
                 Interlocked.Exchange(ref invalidating, 0);
                 foreach (var project in attached.Values)
-                    if (!project.Current())
+                    if (!project.Current() || !sessions.AgentCatalog.Exists(project.Agent))
                     {
                         // Its outstanding RPCs can no longer be answered from this owner.
                         // Break the stream so the editor reloads instead of waiting indefinitely.
@@ -192,6 +195,15 @@ internal sealed partial class AcpEditorConnection(
         }
         if (id is null)
             return;
+        // One long-lived socket can carry many independent requests. Keep cancellation,
+        // interaction replies and workspace receipts flowing even at the tenant limit.
+        if (sessions.Admission is { } admission && !admission.Requests.TryTake(out _))
+        {
+            if (method is "session/new" or "session/load" && Text(frame["project"]) is { } key)
+                ReleaseProject(key);
+            Answer(Error(id, -32003, "Too many requests. Try again in a moment."));
+            return;
+        }
         try
         {
             if (!Allows(agent))
@@ -204,10 +216,13 @@ internal sealed partial class AcpEditorConnection(
                 case "session/load" or "session/new":
                     _ = SetupAsync(id, agent, args, method == "session/load", frame);
                     return;
-                case "session/prompt":
+                case "session/set_config_option" or "session/prompt":
                     if (!attached.TryGetValue(publicId, out var project) || project.Agent != agent || !project.Current())
                         throw new KeyNotFoundException();
-                    project.Prompt(id, args);
+                    if (method == "session/set_config_option")
+                        _ = project.SetOptionAsync(id, args);
+                    else
+                        project.Prompt(id, args);
                     return;
                 default:
                     Answer(Error(id, -32601, "Method not found."));
@@ -227,7 +242,7 @@ internal sealed partial class AcpEditorConnection(
 
     private void List(JsonNode id, string agent, JsonObject args)
     {
-        var rows = ((SessionCatalog)sessions.Catalog).AcpRows(agent, grant.GrantId, Text(args["cwd"]), null, Text(args["cursor"]));
+        var rows = sessions.Catalog.AcpRows(agent, grant.GrantId, Text(args["cwd"]), null, Text(args["cursor"]));
         var items = new JsonArray();
         var listed = new List<(string Id, AcpBinding Binding)>();
         var result = new JsonObject { ["sessions"] = items };
@@ -237,6 +252,8 @@ internal sealed partial class AcpEditorConnection(
                 continue;
             var sessionId = Required(row, "id");
             var item = new JsonObject { ["sessionId"] = binding.PublicId, ["cwd"] = binding.Cwd };
+            if (sessions.AcpProjects.TryGetValue(binding.NodeId, out var project) && project.Current() && project.Directories.Count > 0)
+                item["additionalDirectories"] = project.Directories.DeepClone();
             if (Text(row["displayName"]) is { } title)
                 item["title"] = sessions.RedactActivity(title, sessionId);
             if (SessionWait.Number(row["meta"]?["lastMessageTime"]) is > 0 and var stamp)
@@ -274,13 +291,14 @@ internal sealed partial class AcpEditorConnection(
             entered = true;
             Check();
             var cwd = Required(args, "cwd");
-            if (cwd.Length > 4096)
+            var directories = args["additionalDirectories"] as JsonArray ?? [];
+            if (cwd.Length > 4096 || directories.Count > 128 || directories.Any(x => Text(x) is not { Length: > 0 and <= 4096 }))
                 throw new InvalidDataException();
             AcpBinding binding;
             if (load)
             {
                 var publicId = Required(args, "sessionId");
-                var row = ((SessionCatalog)sessions.Catalog).AcpRows(agent, grant.GrantId, cwd, publicId, null).Single();
+                var row = sessions.Catalog.AcpRows(agent, grant.GrantId, cwd, publicId, null).Single();
                 binding = AcpBinding.Read(row) ?? throw new KeyNotFoundException();
                 var exact = Required(row, "id");
                 lease = await sessions.UseRequiredAsync(exact, token);
@@ -312,7 +330,8 @@ internal sealed partial class AcpEditorConnection(
                 lease = sessions.TryUseOwner(created) ?? throw new KeyNotFoundException();
             }
             project = new(this, lease, binding, key, capabilities, frame["live"]?.GetValue<bool>() == true,
-                frame["notices"]?.GetValue<bool>() == true, frame["compaction"]?.GetValue<bool>() == true);
+                frame["notices"]?.GetValue<bool>() == true, frame["compaction"]?.GetValue<bool>() == true,
+                frame["form"]?.GetValue<bool>() == true, directories);
             lease = null;
             if (!sessions.AcpProjects.TryAdd(binding.NodeId, project) || !attached.TryAdd(binding.PublicId, project))
             {
@@ -322,6 +341,7 @@ internal sealed partial class AcpEditorConnection(
             await project.StartAsync(id, load);
             installed = true;
         }
+        catch (Limits.TenantLimitException limit) { error = Error(id, -32003, limit.Message); }
         catch (InvalidDataException) { error = Error(id, -32004, "Incomplete Session replay or unavailable editor workspace. Reload the Agent."); }
         catch (Exception) { }
         finally

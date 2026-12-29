@@ -174,6 +174,7 @@ public sealed class TenantLimitsTests
     {
         var owners = new Owners();
         using var budget = new HotOwnerBudget(100, null, owners);
+        Assert.Equal(TimeSpan.FromSeconds(30), budget.Wait);
         var older = await budget.ReserveAsync(40);
         var newer = await budget.ReserveAsync(40);
         owners.Idle.Add((2, newer.Dispose));

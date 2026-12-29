@@ -96,7 +96,7 @@ export function PastedTextModal({ text, onClose, onSave, onRestoreToText }: Past
             type="button"
             onClick={onClose}
             className="inline-flex h-8 w-8 items-center justify-center rounded-lg text-fw-text-muted hover:bg-fw-hover hover:text-fw-text-strong"
-            aria-label={t('timeline.pasted.close')}
+            aria-label={t('timeline.pasted.close')} data-tooltip
           >
             <X size={17} aria-hidden="true" />
           </button>

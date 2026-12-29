@@ -1,6 +1,5 @@
-import { WorkbenchHeaderDragArea, WorkbenchPaneControls, WorkbenchTabClose, WorkbenchTabIcon, useWorkbenchTabHeader } from './WorkbenchTabHeader'
 import { useEffect, useMemo, useRef, useState } from 'react'
-import { ArrowLeft, SquareTerminal, Trash2 } from 'lucide-react'
+import { ArrowLeft, Trash2 } from 'lucide-react'
 import { Terminal } from '@xterm/xterm'
 import { FitAddon } from '@xterm/addon-fit'
 import '@xterm/xterm/css/xterm.css'
@@ -21,6 +20,7 @@ import { attachTerminalInput, replayTerminalBacklog } from '../terminalInput'
 import { requestTerminalKill, terminalKillConfirmation } from '../terminalRegistry'
 import { terminalThemeFromSnapshot } from '../theme/integrations'
 import { getThemeSnapshot, THEME_CHANGED_EVENT } from '../theme/runtime'
+import { useBelowTabStrip } from './WorkbenchPaneContext'
 import { useI18n } from '../i18n/react'
 
 type TerminalStatus = 'connecting' | 'ready' | 'disconnected' | 'closed' | 'error'
@@ -59,7 +59,6 @@ interface TerminalViewProps {
 }
 
 export default function TerminalView({ initialCwd, initialNodeId, initialTerminalId, workSessionId, createMode = 'reuse', onBack, onSessionsChanged, onTerminalReady, onTerminalClosed, onTerminalKilled }: TerminalViewProps) {
-  const tabHeader = useWorkbenchTabHeader()
   const hostRef = useRef<HTMLDivElement | null>(null)
   const xtermRef = useRef<Terminal | null>(null)
   const fitAddonRef = useRef<FitAddon | null>(null)
@@ -72,6 +71,7 @@ export default function TerminalView({ initialCwd, initialNodeId, initialTermina
   const onTerminalClosedRef = useRef(onTerminalClosed)
   const parsingBacklogRef = useRef(false)
 
+  const belowTabStrip = useBelowTabStrip()
   const { t } = useI18n()
   const [status, setStatus] = useState<TerminalStatus>('connecting')
   const statusRef = useRef<TerminalStatus>(status)
@@ -465,21 +465,16 @@ export default function TerminalView({ initialCwd, initialNodeId, initialTermina
 
   return (
     <div className="flex h-full min-h-0 flex-col bg-fw-canvas">
-      <WorkbenchHeaderDragArea data-terminal-header className="border-b border-fw-border bg-fw-neutral-surface px-2.5 py-1.5 dark:border-fw-border dark:bg-fw-canvas">
-        <div data-workbench-pane-drag-blank className="flex items-start justify-between gap-3">
-          <div data-workbench-pane-drag-blank className="min-w-0 flex-1">
-            <div data-workbench-pane-drag-blank className="flex flex-wrap items-center gap-x-2 gap-y-1 text-[11px] text-fw-text">
-              {tabHeader ? (
-                <span className="inline-flex shrink-0 items-center gap-2">
-                  <WorkbenchTabClose className="inline-flex items-center justify-center rounded text-fw-text-muted hover:bg-fw-hover hover:text-fw-text-strong" iconClassName="h-3.5 w-3.5" />
-                  <WorkbenchTabIcon className="inline-flex items-center justify-center text-fw-text-muted"><SquareTerminal className="h-3.5 w-3.5" /></WorkbenchTabIcon>
-                </span>
-              ) : onBack && (
+      <div data-terminal-header className={`border-b border-fw-border ${belowTabStrip ? 'box-content flex min-h-10 flex-col justify-center bg-fw-workbench-header-surface pl-3.5 pr-2' : 'bg-fw-neutral-surface px-2.5 py-1.5 dark:bg-fw-canvas'}`}>
+        <div className={`flex justify-between gap-3 ${belowTabStrip ? 'items-center' : 'items-start'}`}>
+          <div className="min-w-0 flex-1">
+            <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-[11px] text-fw-text">
+              {onBack && (
                 <button
                   type="button"
                   onClick={onBack}
                   className="inline-flex h-7 w-7 items-center justify-center rounded-md text-fw-text-muted hover:bg-fw-hover hover:text-fw-text-strong dark:text-fw-text-muted dark:hover:bg-fw-hover dark:hover:text-fw-text-strong md:hidden"
-                  aria-label={t('common.back')}
+                  aria-label={t('common.back')} data-tooltip
                 >
                   <ArrowLeft className="h-4 w-4" />
                 </button>
@@ -522,7 +517,7 @@ export default function TerminalView({ initialCwd, initialNodeId, initialTermina
               )}
             </div>
             {error && (
-              <div className="mt-2 rounded-md border border-fw-danger-border bg-fw-danger-surface px-2.5 py-1.5 text-xs text-fw-danger dark:border-fw-danger-border/60 dark:bg-fw-danger-surface-strong/20 dark:text-fw-danger">
+              <div className={`${belowTabStrip ? 'my-2' : 'mt-2'} rounded-md border border-fw-danger-border bg-fw-danger-surface px-2.5 py-1.5 text-xs text-fw-danger dark:border-fw-danger-border/60 dark:bg-fw-danger-surface-strong/20 dark:text-fw-danger`}>
                 {error}
               </div>
             )}
@@ -532,18 +527,17 @@ export default function TerminalView({ initialCwd, initialNodeId, initialTermina
               <button
                 type="button"
                 onClick={() => { void killTerminal() }}
-                title={t('nodes.terminals.kill')}
+                data-tooltip
                 aria-label={t('nodes.terminals.kill')}
                 data-terminal-kill
-                className="foxwarm-terminal-kill inline-flex h-5 w-5 items-center justify-center rounded text-fw-text-muted hover:bg-fw-hover hover:text-fw-danger"
+                className={`foxwarm-terminal-kill inline-flex ${belowTabStrip ? 'h-7 w-7' : 'h-5 w-5'} items-center justify-center rounded text-fw-text-muted hover:bg-fw-hover hover:text-fw-danger`}
               >
                 <Trash2 className="h-3.5 w-3.5" />
               </button>
             )}
-            <WorkbenchPaneControls />
           </div>
         </div>
-      </WorkbenchHeaderDragArea>
+      </div>
 
       <div className="min-h-0 flex-1 overflow-hidden bg-fw-terminal-background">
         <div ref={hostRef} className="h-full w-full" />

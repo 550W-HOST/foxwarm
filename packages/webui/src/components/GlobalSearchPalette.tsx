@@ -516,7 +516,7 @@ export default function GlobalSearchPalette({ variant = 'workbench', initialQuer
             role="combobox" aria-expanded="true" aria-controls={listId} aria-autocomplete="list" aria-activedescendant={active >= 0 ? `${listId}-row-${active}` : undefined}
             aria-label={placeholder} placeholder={placeholder} spellCheck={false} autoComplete="off" data-bare-field data-global-search-input data-global-search-variant={variant}
             className="min-w-0 flex-1 bg-transparent text-base text-fw-text-strong outline-none placeholder:text-fw-text-muted" />
-          <button type="button" onClick={onClose} aria-label={t('globalSearch.close')} title={t('globalSearch.close')} className="shrink-0 rounded"><Kbd>Esc</Kbd></button>
+          <button type="button" onClick={onClose} aria-label={t('globalSearch.close')} data-tooltip className="shrink-0 rounded"><Kbd>Esc</Kbd></button>
         </div>
         <div ref={listRef} id={listId} role="listbox" aria-label={t('globalSearch.field')} className="min-h-0 flex-1 overflow-y-auto p-1.5" data-global-search-list>
           {emptyBox && <p className="px-3 py-3 text-sm text-fw-text-muted" data-global-search-empty-hint>{simple ? t('globalSearch.simple.emptyHint') : messagesOff ? t('globalSearch.emptyHintNoMessages', { example: REFERENCE_EXAMPLE }) : t('globalSearch.emptyHint', { keys: `${modKey} ↵`, example: REFERENCE_EXAMPLE })}</p>}

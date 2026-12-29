@@ -66,7 +66,7 @@ try {
   await page.click('.session-row[data-session-id="trip-plan"]')
   await page.waitForSelector('[data-chat-session-id="trip-plan"]', { visible: true })
   await until(() => current('trip-plan'), 'the opened Session is current', 5000)
-  await page.click('[data-workbench-tab-close="chat:trip-plan"], [data-tab-id="chat:trip-plan"] button[title="Close tab"]')
+  await page.click('[data-tab-id="chat:trip-plan"] button')
   await page.waitForSelector('[data-chat-session-id="trip-plan"]', { hidden: true })
   await until(async () => !(await current('trip-plan')), 'the closed Session is no longer current', 5000)
 

@@ -326,10 +326,12 @@ internal sealed partial class NodeConnectionHub
                 request["completionCapability"] = claim.Grant;
                 claim.Command = SessionWait.Text(args["command"]);
                 claim.Summary = ToolActivity.CaptionSummary("exec", args);
+                claim.Purpose = ToolActivity.StatedSummary("exec", args);
                 claim.DispatchedAt = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
             }
             if (currentNode == connection.Id && cwd is not null)
                 request["sessionCwd"] = cwd;
+            ExpectPaths(request, connection, tool, args, owner);
             if (environment is not null)
                 request["env"] = environment.DeepClone();
             if (

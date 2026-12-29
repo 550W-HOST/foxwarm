@@ -68,11 +68,11 @@ Ask the agent to recall the subject or decision you need, mentioning a Session o
 /history search --limit 5 why we chose this deployment layout
 ```
 
-Add `--session <session-id>` or `--agent <agent-name>` to narrow the search within your permitted scope.
+Put `--session-id <session-id>` or `--agent-name <agent-name>` before the query to choose which Session or Agent to search, within your permitted scope.
 
 Results lead back to archived source messages or summaries. They do not replace the active conversation or rewrite Agent memory.
 
-**Search** in the WebUI (<kbd>Ctrl</kbd>+<kbd>K</kbd>) always finds Sessions by name. Searching inside messages needs semantic search enabled; otherwise it says that message search isn't available on this server.
+To search the current Session in the WebUI, use **Find in chat** in the Session options menu, then **Search the whole session**; this doesn't need semantic search. **Search** in the sidebar (<kbd>Ctrl</kbd>+<kbd>K</kbd>) always finds Sessions by name. Searching inside messages across Sessions needs semantic search enabled; otherwise it says that message search isn't available on this server.
 
 To turn semantic search off, use `vector: false` and restart. Compaction, archived history, and exact message reads remain available.
 

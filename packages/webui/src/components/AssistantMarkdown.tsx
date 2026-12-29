@@ -1,4 +1,4 @@
-import { memo, useCallback, useLayoutEffect, useMemo, useRef } from 'react'
+import { memo, useCallback, useContext, useLayoutEffect, useMemo, useRef } from 'react'
 import ArtifactView from '../artifacts/ArtifactView'
 import type { CodeLinkBase } from '../codeFileLinks'
 import { handleMarkdownLinkClick } from './chatShared'
@@ -10,6 +10,8 @@ import { decorateCodeBlocks, handleCodeCopyClick } from './markdownCodeBlocks'
 import SpecialBlock, { MermaidDiagram } from './SpecialBlock'
 import type { CitationRenderOptions } from './webSearchCitations'
 import { useMasterNodeOffered } from '../masterNode'
+import { parseSearchReference } from '../globalSearch'
+import { decorateReferences, REFERENCE_ATTRIBUTE, ReferenceLinksContext } from './referenceLinks'
 
 // Markdown images load from this server's blobs only, under the WebUI's base path.
 configureMarkdownImages({ origin: window.location.origin, blobBase: makeApiUrl('/blobs/').toString() })
@@ -22,18 +24,30 @@ export function MessageMarkdownSurface(props: React.HTMLAttributes<HTMLDivElemen
 /**
  * Assistant Markdown: the sanitized renderer with math, Mermaid, artifacts and Code file links.
  * With `onCodeLink`, file links resolve against `linkBase` and open the file-link menu.
+ * With `references`, message and Task references link where the Chat can open them.
  */
-export const MarkdownContent = memo(function MarkdownContent({ text, artifactSessionId, streaming, citations, linkBase, onCodeLink, rendered }: { text: string; rendered?: readonly MarkdownRenderSegment[]; artifactSessionId?: string; streaming?: boolean; citations?: CitationRenderOptions | false; linkBase?: CodeLinkBase; onCodeLink?: CodeLinkActivate }) {
+export const MarkdownContent = memo(function MarkdownContent({ text, artifactSessionId, streaming, citations, linkBase, onCodeLink, rendered, references }: { text: string; rendered?: readonly MarkdownRenderSegment[]; artifactSessionId?: string; streaming?: boolean; citations?: CitationRenderOptions | false; linkBase?: CodeLinkBase; onCodeLink?: CodeLinkActivate; references?: boolean }) {
   // File links need the app's Code handler; without one, links keep their ordinary rendering.
   const fileLinks = !!onCodeLink
   const masterOffered = useMasterNodeOffered()
+  const offered = useContext(ReferenceLinksContext)
+  const links = references ? offered : null
   // A revisit reuses this browser context's sanitized output for the same complete inputs.
   const segments = useMemo(() => rendered ?? renderCachedAssistantMarkdownSegments(text, { enabled: !!artifactSessionId, streaming }, citations,
-    fileLinks ? { key: JSON.stringify([linkBase ?? null, masterOffered]), render: codeFileLinkRenderer(linkBase, masterOffered) } : undefined), [rendered, text, artifactSessionId, streaming, citations, fileLinks, linkBase, masterOffered])
+    fileLinks ? { key: JSON.stringify([linkBase ?? null, masterOffered]), render: codeFileLinkRenderer(linkBase, masterOffered) } : undefined,
+    links ? { key: links.key, decorate: (renderer, inLink) => decorateReferences(renderer, inLink, links.accepts, false) } : undefined), [rendered, text, artifactSessionId, streaming, citations, fileLinks, linkBase, masterOffered, links?.key])
   const handleClick = useCallback((event: React.MouseEvent<HTMLDivElement>) => {
     if (handleCodeCopyClick(event)) return
+    const written = links && (event.target as Element).closest(`a[${REFERENCE_ATTRIBUTE}]`)?.getAttribute(REFERENCE_ATTRIBUTE)
+    const reference = written ? parseSearchReference(written) : null
+    if (reference) {
+      event.preventDefault()
+      event.stopPropagation()
+      links!.open(reference)
+      return
+    }
     if (!handleRenderedCodeLinkClick(event, onCodeLink)) handleMarkdownLinkClick(event)
-  }, [onCodeLink])
+  }, [onCodeLink, links])
   // Code blocks get their bar each time their HTML is set; a streaming reply isn't highlighted yet.
   const rootRef = useRef<HTMLDivElement>(null)
   useLayoutEffect(() => rootRef.current ? decorateCodeBlocks(rootRef.current, !streaming) : undefined, [segments, streaming])

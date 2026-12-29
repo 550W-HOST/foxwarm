@@ -86,8 +86,10 @@ internal static class McpNodeFileDownload
                 // The external read an MCP `read` of the same file would be, without an MCP
                 // context: each check takes the current Node forest, so ancestor selectors
                 // match as they do for that read.
-                ToolAuthorizationRequest Permission() =>
-                    new(
+                ToolAuthorizationRequest? located = null;
+                ToolAuthorizationRequest Permission()
+                {
+                    var request = new ToolAuthorizationRequest(
                         "node",
                         "read",
                         null,
@@ -104,12 +106,17 @@ internal static class McpNodeFileDownload
                         NodeTargets: targets,
                         NodeForest: targets is { Count: > 0 } ? sessions.Nodes.Registry.Forest() : null
                     );
+                    return located is null
+                        ? request
+                        : request with { Paths = located.Paths, NodePaths = located.NodePaths };
+                }
                 void AssertRead()
                 {
                     if (
                         !principal.Current
                         || node == "master"
                         || !sessions.Nodes.SupportsExternalRead(node)
+                        || located?.Paths[0].Resolved is not null && !sessions.Nodes.ResolvesPaths(node)
                     )
                         throw new McpInboundSafeException("File download is not permitted.");
                     var permission = Permission();
@@ -122,13 +129,25 @@ internal static class McpNodeFileDownload
                 }
                 try
                 {
-                    await sessions.Authorization.LoadAsync(context.RequestAborted);
+                    var policy = await sessions.Authorization.LoadAsync(context.RequestAborted);
+                    located = (
+                        await RemotePaths.ResolveAsync(
+                            sessions.Nodes,
+                            sessions.Authorization.GlobalLayers(policy),
+                            Permission(),
+                            _ => null,
+                            context.RequestAborted
+                        )
+                    ).Request;
+                    var read = new JsonObject { ["path"] = path };
+                    if (located.Paths[0].Resolved is { } expected)
+                        read["expectedPath"] = expected;
                     AssertRead();
                     var target = sessions.Nodes.Service(node, "vscode-fs");
                     var result = await sessions.Nodes.RequestServiceAsync(
                         target,
                         "read-file",
-                        new() { ["path"] = path },
+                        read,
                         context.RequestAborted,
                         beforeSend: AssertRead
                     );

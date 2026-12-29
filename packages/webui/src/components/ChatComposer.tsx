@@ -54,6 +54,7 @@ import {
 } from '../composerDraft'
 import { useI18n } from '../i18n/react'
 import { loadCommandCopy, localizeCommands, type CommandCopy } from '../i18n/commandCopy'
+import { tooltip } from '../tooltip'
 
 export type InsertQuote = (reference: QuoteReference, text: string) => void
 
@@ -696,7 +697,9 @@ const ChatComposer = memo(function ChatComposer({
     const chat = rootRef.current?.closest<HTMLElement>('.foxwarm-chat-root')
     if (!chat || unavailable) return
     let timer = 0
+    // The Session panel shows other Sessions too, so it takes no files for this one.
     const files = (event: DragEvent) => !!event.dataTransfer?.types.includes('Files')
+      && !(event.target instanceof Element && event.target.closest('[data-session-panel-frame]'))
     const over = (event: DragEvent) => {
       if (!files(event) || recordingLockRef.current) return
       event.preventDefault()
@@ -999,7 +1002,7 @@ const ChatComposer = memo(function ChatComposer({
       className="foxwarm-chat-composer foxwarm-content-gutter pointer-events-none absolute inset-x-0 bottom-0 z-20 pt-10"
     >
       {isDragging && (
-        <div className="absolute inset-0 flex items-center justify-center bg-fw-accent-surface/80 dark:bg-fw-accent-surface-strong/40 pointer-events-none">
+        <div data-composer-drop-hint className="absolute inset-0 flex items-center justify-center bg-fw-accent-surface/80 dark:bg-fw-accent-surface-strong/40 pointer-events-none">
           <div className="inline-flex items-center gap-2 rounded-lg border border-fw-accent-border dark:border-fw-accent-border bg-fw-surface/90 dark:bg-fw-canvas/80 px-4 py-3 text-fw-accent dark:text-fw-accent text-base font-semibold shadow-sm">
             <Paperclip size={18} />
             <span>{t('composer.dropFiles')}</span>
@@ -1169,8 +1172,8 @@ const ChatComposer = memo(function ChatComposer({
                 type="button"
                 onClick={() => { if (!recordingLockRef.current) fileInputRef.current?.click() }}
                 disabled={recordingLocked}
-                className="foxwarm-touch-target foxwarm-touch-target-32 inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-full text-fw-text-muted transition hover:bg-fw-hover hover:text-fw-text disabled:pointer-events-none disabled:opacity-50 dark:hover:bg-fw-hover dark:hover:text-fw-text-inverse"
-                title={t('composer.attachFiles')}
+                className="foxwarm-touch-target foxwarm-touch-target-32 inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-full text-fw-text-muted transition hover:bg-fw-hover hover:text-fw-text disabled:cursor-not-allowed disabled:opacity-50 disabled:hover:bg-transparent dark:hover:bg-fw-hover dark:hover:text-fw-text-inverse"
+                data-tooltip
                 aria-label={t('composer.attachFiles')}
               >
                 <Plus size={18} aria-hidden="true" />
@@ -1181,7 +1184,7 @@ const ChatComposer = memo(function ChatComposer({
                   onClick={() => void handleRecordToggle()}
                   disabled={transcribingAudio || live?.active}
                   className={`foxwarm-touch-target foxwarm-touch-target-32 inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-full transition disabled:cursor-not-allowed ${isRecordingAudio ? 'bg-fw-danger-surface text-fw-danger hover:bg-fw-danger-surface-strong dark:bg-fw-danger-surface-strong/40 dark:text-fw-danger dark:hover:bg-fw-danger-surface-strong/60' : 'text-fw-text hover:bg-fw-hover hover:text-fw-text-strong dark:hover:bg-fw-hover dark:hover:text-fw-text-inverse'} ${transcribingAudio ? 'bg-fw-accent-surface text-fw-accent dark:bg-fw-accent-surface-strong/40 dark:text-fw-accent' : ''}`}
-                  title={transcribingAudio ? t('composer.recording.finalizing') : isRecordingAudio ? t('composer.recording.stop') : t('composer.recording.start')}
+                  data-tooltip
                   aria-label={transcribingAudio ? t('composer.recording.finalizing') : isRecordingAudio ? t('composer.recording.stop') : t('composer.recording.start')}
                 >
                   {isRecordingAudio ? <Square size={13} className="shrink-0" /> : <Mic size={13} className="shrink-0" />}
@@ -1189,7 +1192,7 @@ const ChatComposer = memo(function ChatComposer({
               )}
               {live?.status?.enabled && !webUiIdentityMode && !isExternalRuntime(sessionRuntime) && !live.active && (
                 <button type="button" data-live-dial disabled={unavailable || live.recording || recordingLocked}
-                  onClick={() => live.request(sessionId)} title={t('composer.live.dial')} aria-label={t('composer.live.dial')}
+                  onClick={() => live.request(sessionId)} data-tooltip aria-label={t('composer.live.dial')}
                   className="foxwarm-touch-target foxwarm-touch-target-32 inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-full text-fw-text-muted hover:bg-fw-hover hover:text-fw-text disabled:opacity-50">
                   <Phone size={16} />
                 </button>
@@ -1247,7 +1250,7 @@ const ChatComposer = memo(function ChatComposer({
             disabled={sessionMissing || recordingLocked || stopPending}
             className="foxwarm-touch-target foxwarm-touch-target-32 inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-full border border-fw-border-strong bg-fw-surface text-fw-text transition-colors duration-fw hover:bg-fw-hover hover:text-fw-text-strong disabled:cursor-not-allowed disabled:opacity-40 disabled:hover:bg-fw-surface"
             aria-label={t('composer.stop')}
-            title={t('composer.stopShort')}
+            data-tooltip={t('composer.stopShort')}
           >
             <Square size={11} fill="currentColor" />
           </button>}
@@ -1259,7 +1262,7 @@ const ChatComposer = memo(function ChatComposer({
             aria-haspopup="menu"
             aria-expanded={!!sendMenuAnchor}
             aria-label={t('composer.delivery.options')}
-            title={t('composer.delivery.options')}
+            data-tooltip
           >
             <ChevronUp size={16} />
           </button>}
@@ -1286,7 +1289,7 @@ const ChatComposer = memo(function ChatComposer({
             } : undefined}
             data-composer-action={showStop ? 'stop' : 'send'}
             aria-label={showStop ? t('composer.stop') : t('composer.send')}
-            title={showStop ? t('composer.stop') : t('composer.sendWithKey', { key: sendShortcutLabel(sendKeyMode) })}
+            {...tooltip({ keys: showStop ? undefined : sendShortcutLabel(sendKeyMode) })}
           >
             {showStop ? <Square size={14} fill="currentColor" /> : <ArrowUp size={18} />}
           </button>

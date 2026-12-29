@@ -136,7 +136,11 @@ public sealed partial class WorkspaceTools
                     first,
                     last,
                     (offset, count) => reader.ReadAsync(offset, count, token),
-                    Programmatic ? value => data = value : null
+                    Programmatic ? value => data = value : null,
+                    // Each Provider part is an adapter process; take as much as a copy does.
+                    files is Foxwarm.Nodes.ProviderFileOperations
+                        ? TargetFileContent.ChunkBytes
+                        : 65536
                 ),
             };
         if (data is not null)

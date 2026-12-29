@@ -12,7 +12,7 @@ import { createServer } from 'node:http'
 import { once } from 'node:events'
 import { mkdir, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
-import { createHostFixture, until, sleep } from './mainHostFixture.mjs'
+import { chooseManagementSection, createHostFixture, until, sleep } from './mainHostFixture.mjs'
 import { functionCall } from './ctlModelCalls.mjs'
 import { screenshotDir } from './screenshots.mjs'
 
@@ -169,6 +169,25 @@ try {
   await until(async () => { const [models, tools, failures, denied] = await counters(); return models >= 4 && tools >= 1 && failures >= 1 && denied >= 1 }, 'the counters')
   const latest = await page.$$eval('[data-overview-latest]', nodes => nodes.map(node => node.dataset.overviewLatest))
   assert.ok(latest.includes('deny'), latest.join(' '))
+  // View all opens every call each time, also after the system sections were unmounted.
+  const activityKind = '[data-management-section="activity"] [data-activity-kind="all"]'
+  for (let visit = 1; visit <= 2; visit++) {
+    await page.click('[data-overview-latest-all]')
+    await page.waitForSelector('[data-management-section="activity"] [data-system-activity]')
+    await page.waitForSelector(activityKind, { timeout: 3000 }).catch(() => assert.fail(`View all, visit ${visit}, does not show all calls`))
+    await chooseManagementSection(page, 'tasks')
+    await page.waitForFunction(() => !document.querySelector('[data-system-activity]'))
+    await page.click('[data-status-running]')
+    await page.waitForSelector('[data-system-overview][data-overview-ready]')
+  }
+  // The feed and the Activity index record the end of a call within the margin the list matches them by.
+  const ends = socketFrames.filter(frame => !frame.sent && frame.data.includes('"overview-delta"')).flatMap(frame => JSON.parse(frame.data).events || []).filter(item => item.kind === 'tool' && item.phase === 'end')
+  const indexed = (await host.api('POST', '/api/activity', { kind: 'all', limit: 40 })).body.items.filter(item => item.outcome === 'ok')
+  assert.ok(ends.length && indexed.length)
+  for (const item of indexed) {
+    const gap = Math.min(...ends.map(end => Math.abs(end.at - item.startedAt - item.durationMs)))
+    assert.ok(gap < 250, `${item.tool} ended ${gap} ms apart in the two records`)
+  }
 
   // Three Sessions at once: an approval pending, a held request in another Agent, a command running.
   // Start the short-lived command last so a slow retry or approval save cannot outlast it.
@@ -244,6 +263,47 @@ try {
   const trace = `[data-overview-trace="${watch}"]`
   await page.waitForSelector(`${trace} .ov-pill.ov-tone-model`)
   assert.match(await page.$eval(trace, node => node.textContent), /requesting/)
+  // A trace targets the selected Session even while another Session is current.
+  await page.click(`${trace} [data-overview-trace-action="timeline"]`)
+  const connected = '[data-sequence-shown="connected"]'
+  const all = '[data-sequence-shown="all"]'
+  const scope = async (id, related) => {
+    await page.waitForSelector(`${related ? connected : all}[aria-pressed="true"]`, { timeout: 8000 })
+    await page.waitForFunction((selector, name) => document.querySelector(selector)?.textContent.includes(name), { timeout: 8000 }, connected, id.split('/').at(-1))
+  }
+  const overview = async () => {
+    await page.click('[data-status-running]')
+    await page.waitForSelector(watchRow)
+  }
+  const showWatch = async () => {
+    await page.click(watchRow)
+    await page.waitForSelector(trace)
+    await page.click(`${trace} [data-overview-trace-action="timeline"]`)
+  }
+  await scope(watch, true)
+  await page.waitForSelector(`[data-waterfall-key="session|${watch}"]`)
+  // Explicit navigation resets the scope to the current Chat; returning to a tab retains it.
+  await page.click('[data-management-nav="usage"]')
+  await page.waitForSelector('[data-management-section-content="usage"]')
+  await page.click('[data-management-nav="timeline"]')
+  await scope(main, true)
+  await overview()
+  await page.click('[data-overview-timeline]')
+  await scope(main, false)
+  await overview()
+  await showWatch()
+  await scope(watch, true)
+  await page.click(all)
+  await page.evaluate(id => window.foxwarmTest.switchToSession(id), main)
+  await page.waitForSelector('[data-chat-timeline="committed"]')
+  await page.click('[data-tab-id="system:agents"]')
+  await scope(watch, false)
+
+  await page.evaluate(() => { location.hash = '#tab/manage:timeline' })
+  await scope(main, true)
+  await overview()
+  await page.click(watchRow)
+  await page.waitForSelector(trace)
   // Inspect selects that Session in System › Sessions.
   await page.click(`${trace} [data-overview-trace-action="inspect"]`)
   await page.waitForSelector('[data-management-section="sessions"]')
@@ -272,6 +332,20 @@ try {
     await page.screenshot({ path: join(shots, 'overview-zh-CN.png'), captureBeyondViewport: false })
     await page.setViewport({ width: 1440, height: 940 })
   }
+  // Put Overview and the detached Timeline in the same pane. Switching tabs unmounts SystemView.
+  await page.click('[data-overview-timeline]')
+  await page.waitForSelector('[data-session-waterfall]')
+  await page.click('[data-management-open-beside]')
+  await page.waitForSelector('[data-management-center="detached"]')
+  await page.click('[data-tab-id="system:agents"] button[aria-label="关闭标签页"]')
+  await page.click('[data-waterfall-span]')
+  await overview()
+  assert.equal(await page.$('[data-session-waterfall]'), null)
+  await showWatch()
+  await scope(watch, true)
+  await overview()
+  await page.click('[data-overview-timeline]')
+  await scope(main, false)
   await decide(main, 'reject')
   holds.get('hold-late')?.()
   await Promise.all([idle(main), idle(watch)])

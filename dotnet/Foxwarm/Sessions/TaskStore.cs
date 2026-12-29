@@ -861,6 +861,29 @@ internal sealed class TaskStore : IDisposable
         return result;
     });
 
+    internal bool HasOpenOwnedTasks(string[] sessions)
+    {
+        if (!rows.Exists)
+            return false;
+        using (gate.Enter())
+            return rows.Run(TaskRowAccess.Direct, db => HasOpenOwnedTasks(db, sessions));
+    }
+
+    internal Task<bool> HasOpenOwnedTasksAsync(string[] sessions) =>
+        Gated(false, db => HasOpenOwnedTasks(db, sessions));
+
+    private bool HasOpenOwnedTasks(ITaskRows db, string[] sessions) =>
+        sessions.SelectMany(References).Distinct(StringComparer.Ordinal).Chunk(100)
+            .Any(ids => db.Count(new(null, ids, true)) > 0);
+
+    internal Task<bool> HasDelegatedWorkAsync(string creator) => Gated(false, db =>
+    {
+        var ids = References(creator);
+        return db.List(new(null, ids, false), int.MaxValue).Any(row =>
+            Text(row["createdBySessionId"]) is { } source && ids.Contains(source)
+            && Text(row["ownerSessionId"]) is { } owner && !ids.Contains(owner));
+    });
+
     // Status only, for surfaces that must not expose Task content. Unknown IDs are absent.
     internal IReadOnlyDictionary<string, string> Statuses(IReadOnlyList<string> ids)
     {

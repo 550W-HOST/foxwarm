@@ -42,7 +42,7 @@ before(async () => {
       { id: 'master', type: 'master', displayName: 'master', online: true, services: {} },
       { id: 'gpu-1', type: 'cli-node', displayName: 'GPU box', online: true, services: { node: '1.4.0' }, lastSeenAt: now },
       // A real Node with its own warnings stays an ordinary row.
-      { id: 'build-box', type: 'cli-node', displayName: 'build-box', online: false, services: {}, lastSeenAt: now - 3 * 3600_000, protocolStatus: 'upgrade-required', protocolMessage: 'upgrade required' },
+      { id: 'build-box', type: 'cli-node', displayName: 'build-box', online: false, services: {}, protocolStatus: 'upgrade-required', protocolMessage: 'upgrade required' },
     ]
     const sessionCounts = new Map(${JSON.stringify(counts)})
     const startNodes = new Map([
@@ -101,6 +101,9 @@ test('missing Node IDs fold into one collapsed row below the real Nodes', async 
   assert.deepEqual(await page.$$eval('[data-node-start-note]', notes => notes.map(note => note.textContent)), ['Start Node of Agents builder, reviewer', 'Default start Node of the installation'])
   assert.match(await page.$eval('[data-system-node-id="agent-start-gone"]', row => row.textContent), /Unavailable/)
   await shoot('collapsed-light')
+  await page.click('[data-system-node-id="build-box"] button[aria-expanded]')
+  assert.match(await page.$eval('[data-node-details="build-box"]', details => details.textContent), /offline/i)
+  await shoot('offline-details')
 })
 
 test('the fold expands 50 IDs at a time, most Sessions first, as ordinary rows', async () => {

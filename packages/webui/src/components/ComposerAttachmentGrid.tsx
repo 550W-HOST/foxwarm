@@ -43,7 +43,7 @@ function AttachmentTile({ attachment, file, number, disabled, onOpen, onRemove }
       <span className="composer-attachment-filename">{attachment.name}</span>
       {!file && <span className="composer-attachment-missing">{t('composer.attachment.reattach')}</span>}
     </button>
-    <button type="button" disabled={disabled} onClick={onRemove} aria-label={t('composer.attachment.removeNamed', { name: attachment.name })}
+    <button type="button" disabled={disabled} onClick={onRemove} aria-label={t('composer.attachment.removeNamed', { name: attachment.name })} data-tooltip
       className="composer-attachment-remove"><X size={14} aria-hidden="true" /></button>
   </div>
 }

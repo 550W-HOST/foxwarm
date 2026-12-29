@@ -70,11 +70,7 @@ internal sealed record SessionAuthorityCallbacks(
     Func<SessionSnapshot, Task>? PublishProjection = null,
     Func<string, JsonObject?>? MainFields = null,
     Action<string>? CheckLifetime = null,
-    Action<
-        SessionSnapshot,
-        IReadOnlyList<ArchiveMessageRecord>,
-        IReadOnlyList<ArchiveBlockRecord>
-    >? ArchiveCommitted = null,
+    Action<SessionSnapshot, IReadOnlyList<ArchiveMessageRecord>>? ArchiveCommitted = null,
     // The blob store the authority's image writer uses instead of the backend's: the tenant's
     // limited one, so queue ingress, tool results and migrations count against its limit.
     Foxwarm.Storage.IBlobStore? ImageBlobs = null

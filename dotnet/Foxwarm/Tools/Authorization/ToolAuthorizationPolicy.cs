@@ -512,9 +512,11 @@ internal sealed record ToolAuthorizationPolicy(JsonObject Value)
 
     // Literal names a normalized selector can match. An unconstrained name can apply to
     // non-self capabilities too, so it never justifies marking a whole rule ineffective.
-    private static IEnumerable<string> ExplicitNames(JsonNode tool)
+    private static IEnumerable<string> ExplicitNames(JsonNode tool) =>
+        MatcherNames(tool is JsonObject selected ? selected["name"] : tool);
+
+    internal static IEnumerable<string> MatcherNames(JsonNode? requested)
     {
-        var requested = tool is JsonObject selected ? selected["name"] : tool;
         var names = requested switch
         {
             JsonArray list => list.Select(SessionWait.Text),

@@ -93,21 +93,25 @@ internal sealed partial class SessionManager
                 SessionAutoTitle.Effort
             );
             result = await requests.RequestAsync(
-                snapshot.Id,
-                captured,
-                SessionAutoTitle.CacheLineage,
-                Guid.NewGuid().ToString(),
-                [SessionAutoTitle.RequestMessage(exchange)],
-                (_, _) => Task.FromResult(SessionAutoTitle.Instructions),
-                null,
-                null,
-                null,
-                error => Trace.TraceWarning("Automatic Session title warning: {0}", error.Message),
-                timeout.Token,
-                ModelRequestScope.LowLevel,
-                _ => new JsonArray(),
-                journalPurpose: SessionAutoTitle.JournalPurpose,
-                maxAttempts: 1
+                new(
+                    snapshot.Id,
+                    captured,
+                    SessionAutoTitle.CacheLineage,
+                    Guid.NewGuid().ToString(),
+                    RequestHistory.FromMutable([SessionAutoTitle.RequestMessage(exchange)]),
+                    (_, _) => Task.FromResult(SessionAutoTitle.Instructions),
+                    ModelRequestScope.LowLevel,
+                    SessionAutoTitle.JournalPurpose
+                )
+                {
+                    Definitions = _ => new JsonArray(),
+                    MaxAttempts = 1,
+                },
+                new()
+                {
+                    Warning = error => Trace.TraceWarning("Automatic Session title warning: {0}", error.Message),
+                },
+                timeout.Token
             );
             var title = SessionAutoTitle.Normalize(
                 SessionAutoTitle.AssistantText(result.AssistantMessage)

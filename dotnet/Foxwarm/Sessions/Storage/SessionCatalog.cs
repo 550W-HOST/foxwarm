@@ -1,3 +1,5 @@
+using System.Diagnostics;
+using System.Runtime.CompilerServices;
 using System.Text.Json.Nodes;
 using Microsoft.Data.Sqlite;
 
@@ -50,6 +52,46 @@ internal sealed partial class SessionCatalog : ISessionCatalogStore, ICatalogRow
         {
             Execute(db!, "COMMIT");
             if (changed) revision++;
+        }
+    }
+
+    private long lastSlowHold;
+    private long lastSlowWait;
+
+    private CatalogWrite WriteGate([CallerMemberName] string operation = "") => new(this, operation);
+
+    private readonly ref struct CatalogWrite
+    {
+        private readonly SessionCatalog owner;
+        private readonly string operation;
+        private readonly long started;
+        private readonly long acquired;
+
+        internal CatalogWrite(SessionCatalog owner, string operation)
+        {
+            this.owner = owner;
+            this.operation = operation;
+            started = Stopwatch.GetTimestamp();
+            Monitor.Enter(owner.gate);
+            acquired = Stopwatch.GetTimestamp();
+        }
+
+        public void Dispose()
+        {
+            var end = Stopwatch.GetTimestamp();
+            Monitor.Exit(owner.gate);
+            var held = Stopwatch.GetElapsedTime(acquired, end).TotalMilliseconds;
+            var waited = Stopwatch.GetElapsedTime(started, acquired).TotalMilliseconds;
+            if (held < 500 && waited < 500)
+                return;
+            // A queue of slow waiters must not suppress the next slow holder.
+            ref var last = ref (held >= 500 ? ref owner.lastSlowHold : ref owner.lastSlowWait);
+            var prior = Volatile.Read(ref last);
+            if (prior != 0 && Stopwatch.GetElapsedTime(prior, end).TotalSeconds < 30)
+                return;
+            if (Interlocked.CompareExchange(ref last, end, prior) == prior)
+                Console.Error.WriteLine(FormattableString.Invariant(
+                    $"Slow catalog write operation={operation} waitMs={waited:F1} holdMs={held:F1}"));
         }
     }
 
@@ -120,7 +162,7 @@ internal sealed partial class SessionCatalog : ISessionCatalogStore, ICatalogRow
 
     public void Initialize()
     {
-        lock (gate)
+        using (WriteGate())
             EnsureInitialized();
     }
 
@@ -254,7 +296,7 @@ internal sealed partial class SessionCatalog : ISessionCatalogStore, ICatalogRow
         var connectionString = Volatile.Read(ref readerConnectionString);
         if (connectionString is null)
         {
-            lock (gate)
+            using (WriteGate())
             {
                 EnsureInitialized();
                 connectionString = readerConnectionString!;
@@ -312,6 +354,12 @@ internal sealed partial class SessionCatalog : ISessionCatalogStore, ICatalogRow
                 .ToArray();
     }
 
+    public JsonObject[] AgentSessions(string agent)
+    {
+        using (ReadGate())
+            return Rows($"SELECT {Columns} FROM session_catalog WHERE agent=$p0", agent).ToArray();
+    }
+
     public JsonObject[] BriefRows()
     {
         lock (gate)
@@ -324,6 +372,22 @@ internal sealed partial class SessionCatalog : ISessionCatalogStore, ICatalogRow
         using (ReadGate())
             return Rows(
                     $"SELECT {Columns} FROM session_catalog WHERE json_extract(metadata_json,'$.meta.questions.open')>0 ORDER BY recent_rank,session_id LIMIT $p0",
+                    limit
+                )
+                .ToArray();
+    }
+
+    public JsonObject[] WaitAndFailureRows(long since, int limit)
+    {
+        using (ReadGate())
+            return Rows(
+                    $"""
+                    SELECT {Columns} FROM session_catalog
+                    WHERE json_type(metadata_json,'$.meta.wait.id')='text'
+                       OR (archived=0 AND last_message_time>=$p0 AND json_extract(metadata_json,'$.meta.llmFailed')=1)
+                    ORDER BY json_type(metadata_json,'$.meta.wait.id') IS NULL, recent_rank,session_id LIMIT $p1
+                    """,
+                    since,
                     limit
                 )
                 .ToArray();
@@ -417,7 +481,7 @@ internal sealed partial class SessionCatalog : ISessionCatalogStore, ICatalogRow
     internal void Upsert(IEnumerable<JsonObject> input)
     {
         var records = input.Select(Project).ToArray();
-        lock (gate)
+        using (WriteGate())
             UpsertLocked(records);
         Changed?.Invoke();
     }
@@ -446,22 +510,8 @@ internal sealed partial class SessionCatalog : ISessionCatalogStore, ICatalogRow
         foreach (var row in records)
         {
             var id = Text(row["id"])!;
-            references.Add(id);
-            if (Text(row["parentSessionId"]) is { } parentReference)
-                references.Add(parentReference);
-            using (
-                var command = Command(
-                    db!,
-                    "SELECT alias FROM session_alias WHERE session_id=$p0",
-                    id
-                )
-            )
-            using (var reader = command.ExecuteReader())
-                while (reader.Read())
-                    references.Add(reader.GetString(0));
-            Insert(db!, row);
-            foreach (var alias in row["aliases"]!.AsArray())
-                references.Add(Text(alias)!);
+            using var command = Command(db!, SessionCatalogRules.TopologySql("$p0"), id);
+            Insert(db!, row, preserveTopology: SessionCatalogRules.PreserveTopology(command, row, references));
         }
         NormalizeParents(db!, references);
     }
@@ -470,18 +520,24 @@ internal sealed partial class SessionCatalog : ISessionCatalogStore, ICatalogRow
     {
         var id = Text(authority["id"])!;
         BeforeAuthorityProjection?.Invoke(id);
-        lock (gate)
-            UpsertLocked([PrepareAuthorityLocked(authority, allowInsert)]);
+        using (WriteGate())
+            WriteTransactionLocked(() => WriteAuthorityLocked(authority, allowInsert));
         Changed?.Invoke();
     }
 
-    private JsonObject PrepareAuthorityLocked(JsonObject authority, bool allowInsert)
+    private void WriteAuthorityLocked(JsonObject authority, bool allowInsert)
     {
         if (Get(Text(authority["id"])!) is { } main)
+        {
+            // OverlayMain restores the stored aliases and raw parent. Keep the resolved
+            // parent as well: publishing state cannot change any reference's target.
             OverlayMain(authority, main);
-        else if (!allowInsert)
+            Insert(db!, Project(authority), preserveTopology: true);
+            return;
+        }
+        if (!allowInsert)
             throw new InvalidOperationException("Session catalog membership is no longer current.");
-        return Project(authority);
+        WriteRowsLocked([Project(authority)]);
     }
 
     internal void PublishFinalAuthorities(JsonObject[] authorities)
@@ -492,11 +548,11 @@ internal sealed partial class SessionCatalog : ISessionCatalogStore, ICatalogRow
         {
             foreach (var row in authorities)
                 BeforeAuthorityProjection?.Invoke(Text(row["id"])!);
-            lock (gate)
+            using (WriteGate())
                 WriteTransactionLocked(() =>
                 {
                     foreach (var row in authorities)
-                        WriteRowsLocked([PrepareAuthorityLocked(row, false)]);
+                        WriteAuthorityLocked(row, false);
                 });
         }
         catch (Exception batchError)
@@ -539,7 +595,7 @@ internal sealed partial class SessionCatalog : ISessionCatalogStore, ICatalogRow
 
     public void Rename(string id, string? name)
     {
-        lock (gate)
+        using (WriteGate())
         {
             var row = Get(id) ?? throw new InvalidDataException("Session not found.");
             if (name is null)
@@ -554,7 +610,7 @@ internal sealed partial class SessionCatalog : ISessionCatalogStore, ICatalogRow
     // Sets a label only while none is present; the check and write share the catalog gate.
     public bool RenameIfUnnamed(string id, string name, string? provisional = null)
     {
-        lock (gate)
+        using (WriteGate())
         {
             var row = Get(id);
             if (row is null || Text(row["displayName"]) is { Length: > 0 } current && current != provisional)
@@ -575,7 +631,7 @@ internal sealed partial class SessionCatalog : ISessionCatalogStore, ICatalogRow
         if (string.IsNullOrEmpty(excerpt))
             return false;
         var updated = false;
-        lock (gate)
+        using (WriteGate())
         {
             EnsureInitialized();
             using var command = Command(
@@ -598,7 +654,7 @@ internal sealed partial class SessionCatalog : ISessionCatalogStore, ICatalogRow
         return updated;
     }
 
-    private static void Insert(SqliteConnection connection, JsonObject row)
+    private static void Insert(SqliteConnection connection, JsonObject row, bool preserveTopology = false)
     {
         var fields = new[]
         {
@@ -666,9 +722,13 @@ internal sealed partial class SessionCatalog : ISessionCatalogStore, ICatalogRow
         Execute(
             connection,
             $"INSERT INTO session_catalog({string.Join(',', fields)}) VALUES({Parameters(fields.Length)}) ON CONFLICT(session_id) DO UPDATE SET "
-                + string.Join(',', fields.Skip(1).Select(field => field + "=excluded." + field)),
+                + string.Join(',', fields.Skip(1)
+                    .Where(field => !preserveTopology || field != "parent_session_id")
+                    .Select(field => field + "=excluded." + field)),
             values
         );
+        if (preserveTopology)
+            return;
         Execute(connection, "DELETE FROM session_alias WHERE session_id=$p0", id);
         var ordinal = 0;
         foreach (var alias in row["aliases"]!.AsArray())
@@ -688,22 +748,28 @@ internal sealed partial class SessionCatalog : ISessionCatalogStore, ICatalogRow
     {
         if (references?.Count == 0)
             return;
+        // Resolve each written row and any rows naming a changed ID or alias. A
+        // written row's own parent reference does not invalidate its siblings.
         var args = references?.Cast<object?>().ToArray() ?? [];
         using var command = Command(
             connection,
-            "SELECT session_id,parent_reference FROM session_catalog"
+            "SELECT session_id,parent_reference,parent_session_id FROM session_catalog"
                 + (
                     references is null
                         ? ""
-                        : $" WHERE parent_reference IN ({Parameters(args.Length)})"
+                        : $" WHERE session_id IN ({Parameters(args.Length)}) OR parent_reference IN ({Parameters(args.Length)})"
                 ),
             args
         );
-        var rows = new List<(string Id, string? Reference)>();
+        var rows = new List<(string Id, string? Reference, string? Parent)>();
         using (var reader = command.ExecuteReader())
             while (reader.Read())
-                rows.Add((reader.GetString(0), reader.IsDBNull(1) ? null : reader.GetString(1)));
-        foreach (var (id, reference) in rows)
+                rows.Add((
+                    reader.GetString(0),
+                    reader.IsDBNull(1) ? null : reader.GetString(1),
+                    reader.IsDBNull(2) ? null : reader.GetString(2)
+                ));
+        foreach (var (id, reference, parent) in rows)
         {
             string? canonical = null;
             if (!string.IsNullOrEmpty(reference))
@@ -735,9 +801,11 @@ internal sealed partial class SessionCatalog : ISessionCatalogStore, ICatalogRow
             }
             if (canonical == id)
                 canonical = null;
+            if (canonical == parent)
+                continue;
             Execute(
                 connection,
-                "UPDATE session_catalog SET parent_session_id=$p0 WHERE session_id=$p1 AND parent_session_id IS NOT $p0",
+                "UPDATE session_catalog SET parent_session_id=$p0 WHERE session_id=$p1",
                 canonical,
                 id
             );

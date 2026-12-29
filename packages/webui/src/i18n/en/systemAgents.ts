@@ -16,6 +16,8 @@ export default {
   'systemAgents.pill.invalid': 'Invalid',
   'systemAgents.pill.script': 'Script',
   'systemAgents.pill.frozen': 'Frozen',
+  'systemAgents.pill.temporary': 'Temporary',
+  'systemAgents.pill.archived': 'Archived',
 
   'systemAgents.row.memoryFrom': 'memory from {agent}',
   'systemAgents.row.ownMemory': 'own memory',
@@ -146,6 +148,18 @@ export default {
   'systemAgents.settings.deleteConfirm': 'Deletes {count} session(s), this workspace, and self-owned memory. Durable session archives remain reserved. Type {agent} to confirm.',
   'systemAgents.settings.agentName': 'Agent name',
   'systemAgents.settings.deleteConfirmButton': 'Delete',
+
+  'systemAgents.temporary.finishedGroup': 'Finished temporary agents ({count})',
+  'systemAgents.temporary.inUse': 'It is working again.',
+  'systemAgents.temporary.cleanUp': 'Clean up…',
+  'systemAgents.temporary.deleteTitle': { one: 'Delete temporary agent?', other: 'Delete {count} temporary agents?' },
+  'systemAgents.temporary.deleteBody': { one: 'Deletes this agent, its {sessions}, and everything in its folder: memory, skills, documents and received files.', other: 'Deletes these {count} agents, their {sessions}, and everything in their folders: memory, skills, documents and received files.' },
+  'systemAgents.temporary.deleteNote': 'The message history stays in the archive. This can’t be undone.',
+  'systemAgents.temporary.delete': { one: 'Delete agent', other: 'Delete {count} agents' },
+  'systemAgents.temporary.progress': 'Deleting {current} of {total}…',
+  'systemAgents.temporary.partial': { one: 'Deleted {deleted} of {total}. {count} agent remains, listed above with the reason.', other: 'Deleted {deleted} of {total}. {count} agents remain, listed above with the reasons.' },
+  'systemAgents.temporary.remaining': 'Agents that remain',
+  'systemAgents.temporary.tryAgain': 'Try again',
 
   'systemAgents.error.memoryQuery': 'Memory query failed ({status})',
   'systemAgents.error.loadPrompt': "Couldn't load the prompt ({status})",

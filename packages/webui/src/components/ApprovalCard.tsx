@@ -1,6 +1,8 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState, type MouseEvent, type MutableRefObject } from 'react'
+import ApprovalRuleForm from './ApprovalRuleForm'
 import { ChevronRight, ShieldAlert, ShieldCheck, ShieldX } from 'lucide-react'
 import {
+  gitHubAccessLabel,
   ApprovalDecisionError,
   approvalCommandAndArgs,
   approvalCheckLines,
@@ -77,15 +79,49 @@ function ApprovalArguments({ record, sessionId, part = 'all' }: { record: ToolAp
   )
 }
 
+// A new action can occupy the previous button's screen position, even after an empty dock.
+// Start the guard after a paint opportunity. Ignore clicks queued while the UI was stalled.
+function useApprovalGuard(lastView: MutableRefObject<string | null>, view: string) {
+  const [blocked, setBlocked] = useState(false)
+  const readyAt = useRef(0)
+  useLayoutEffect(() => {
+    const previous = lastView.current
+    lastView.current = view
+    if (!previous || (previous === view && !readyAt.current)) return
+    setBlocked(true)
+    readyAt.current = Infinity
+    let timer: number | undefined
+    let frame = requestAnimationFrame(() => {
+      frame = requestAnimationFrame(() => {
+        readyAt.current = performance.now() + 600
+        timer = window.setTimeout(() => setBlocked(false), 600)
+      })
+    })
+    return () => { cancelAnimationFrame(frame); window.clearTimeout(timer) }
+  }, [lastView, view])
+  return {
+    blocked,
+    onClickCapture(event: MouseEvent) {
+      if (event.timeStamp < readyAt.current && (event.target as Element).closest('[data-approval-actions]')) {
+        event.preventDefault()
+        event.stopPropagation()
+      }
+    },
+  }
+}
+
 /**
  * Review and decision form for one pending tool approval. The `simple` presentation leads with
  * a plain line and the request's own summary (or the kind of action) and keeps every technical
  * detail behind one collapsed disclosure; the decision and its rules are the same.
  */
-export function ApprovalDecisionForm({ record, sessionId, onDecide, focusToken = 0, simple = false, lead, batch }: {
+export function ApprovalDecisionForm({ record, sessionId, onDecide, adding, setAdding, lastView, focusToken = 0, simple = false, lead, batch }: {
   record: ToolApprovalRecord
   sessionId: string
   onDecide: (body: ApprovalDecisionBody) => Promise<void>
+  adding: boolean
+  setAdding: (open: boolean) => void
+  lastView: MutableRefObject<string | null>
   /** Changing a nonzero value moves keyboard focus into the form. */
   focusToken?: number
   simple?: boolean
@@ -95,6 +131,8 @@ export function ApprovalDecisionForm({ record, sessionId, onDecide, focusToken =
   batch?: { index: number; total: number }
 }) {
   const { t } = useI18n()
+  const view = `${sessionId}\n${record.id}\n${adding}`
+  const { blocked: approvalBlocked, onClickCapture } = useApprovalGuard(lastView, view)
   const [note, setNote] = useState('')
   const [pending, setPending] = useState(false)
   const [error, setError] = useState<string | null>(null)
@@ -106,14 +144,15 @@ export function ApprovalDecisionForm({ record, sessionId, onDecide, focusToken =
     rootRef.current?.scrollIntoView({ block: 'nearest' })
     rootRef.current?.focus({ preventScroll: true })
   }, [focusToken])
-  const send = async (decision: ApprovalDecisionBody['decision']) => {
+  const send = async (decision: ApprovalDecisionBody['decision'], rule?: ApprovalDecisionBody['rule']) => {
     if (pending) return
     setPending(true)
     setError(null)
-    try { await onDecide(buildApprovalDecisionBody(decision, note)) }
+    try { await onDecide({ ...buildApprovalDecisionBody(decision, note), rule }) }
     catch (cause) {
-      setError(cause instanceof ApprovalDecisionError && cause.notPending ? t('approvals.alreadySettled') : cause instanceof Error ? cause.message : t('approvals.decisionFailed'))
-    } finally { setPending(false) }
+      setError(cause instanceof ApprovalDecisionError ? cause.notPending ? t('approvals.alreadySettled') : cause.message : t('approvals.decisionFailed'))
+      setPending(false)
+    }
   }
   const targets = approvalTargets(record)
   const checks = approvalCheckLines(record)
@@ -170,7 +209,7 @@ export function ApprovalDecisionForm({ record, sessionId, onDecide, focusToken =
     </>
   )
   return (
-    <div ref={rootRef} tabIndex={-1} data-approval-form={record.id} data-approval-presentation={simple ? 'simple' : undefined} className="min-w-0 outline-none">
+    <div ref={rootRef} onClickCapture={onClickCapture} tabIndex={-1} data-approval-form={record.id} data-approval-presentation={simple ? 'simple' : undefined} className="min-w-0 outline-none">
       {simple ? (
         <>
           {lead && <div data-approval-lead className="text-xs font-medium text-fw-text-muted">{lead}</div>}
@@ -186,6 +225,11 @@ export function ApprovalDecisionForm({ record, sessionId, onDecide, focusToken =
           {detailsOpen && <div data-approval-details-body className="mt-1.5 min-w-0 rounded-md border border-fw-border-muted px-2.5 py-2">{details}</div>}
         </>
       ) : details}
+      {connection?.provider === 'github' && <div data-approval-github className="mt-2 min-w-0 space-y-1 break-words text-fw-control text-fw-text-strong">
+        <p>{t('approvals.github', { agent: connection.agent, node: record.tool.executionNode ?? '', repository: connection.fullName })}</p>
+        <p className="font-medium">{t('approvals.github.access', { access: t(gitHubAccessLabel[connection.access]) })}</p>
+        {connection.access !== 'read' && <p className="text-fw-warning">{t(connection.access === 'pr' ? 'approvals.github.prScope' : 'approvals.github.writeScope')}</p>}
+      </div>}
       {connection?.provider === 'cloudflare' && (
         <div className="mt-2 min-w-0 space-y-1 break-words text-fw-control text-fw-text-strong">
           <p>{t('approvals.cloudflare', { agent: connection.agent, node: record.tool.executionNode ?? '', project: connection.project, account: connection.accountName })}</p>
@@ -203,15 +247,19 @@ export function ApprovalDecisionForm({ record, sessionId, onDecide, focusToken =
               className="mt-1 block w-full resize-y rounded-md border border-fw-border bg-fw-surface px-2 py-1.5 text-sm text-fw-text-strong outline-none placeholder:text-fw-text-muted focus:border-fw-accent-border focus:ring-1 focus:ring-fw-focus-ring" />
           </label>
           {error && <div role="alert" className="mt-2 text-xs text-fw-danger">{error}</div>}
-          <div className="mt-3 flex flex-wrap items-center gap-2">
-            <button type="button" data-approval-decision="reject" disabled={pending} onClick={() => void send('reject')}
-              className="foxwarm-touch-target rounded-md border border-fw-border px-2.5 py-1.5 text-sm text-fw-text hover:bg-fw-hover disabled:opacity-50">{batch ? t('approvals.rejectOne') : t('approvals.reject')}</button>
-            <span className="flex-1" />
-            <button type="button" data-approval-decision="approve" disabled={pending} onClick={() => void send('approve')}
-              className="foxwarm-touch-target rounded-md bg-fw-accent px-3 py-1.5 text-sm font-medium text-fw-accent-text hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-50">
-              {pending ? t('approvals.sending') : batch ? t('approvals.approveOne', batch) : t('approvals.approve')}
-            </button>
-          </div>
+          {record.ruleUnavailable === 'multipleAsks' && <p className="mt-2 text-fw-small text-fw-text-muted">{t('approvals.rules.multiple')}</p>}
+          {adding && record.ruleOffer ? <ApprovalRuleForm offer={record.ruleOffer} approvalId={record.id} sessionId={sessionId} pending={pending} approvalBlocked={approvalBlocked}
+            back={() => setAdding(false)} submit={rule => void send('approve', rule)} /> : (
+            <div data-approval-actions className="mt-3 flex flex-wrap items-center gap-2">
+              <button type="button" data-approval-decision="reject" disabled={pending || approvalBlocked} onClick={() => void send('reject')}
+                className="fw-button foxwarm-touch-target">{batch ? t('approvals.rejectOne') : t('approvals.reject')}</button>
+              <span className="flex-1" />
+              {record.ruleOffer && <button type="button" data-rule-add disabled={pending || approvalBlocked} className="fw-button fw-button-ghost foxwarm-touch-target" onClick={() => setAdding(true)}>{t('approvals.rules.add')}</button>}
+              <button type="button" data-approval-decision="approve" disabled={pending || approvalBlocked} onClick={() => void send('approve')} className="fw-button fw-button-primary foxwarm-touch-target">
+                {pending ? t('approvals.sending') : batch ? t('approvals.approveOne', batch) : t('approvals.approve')}
+              </button>
+            </div>
+          )}
         </>
       )}
     </div>

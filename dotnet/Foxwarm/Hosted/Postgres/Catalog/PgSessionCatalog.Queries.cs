@@ -55,6 +55,27 @@ internal sealed partial class PgSessionCatalog
         + string.Join(',', CursorArgs(after, columns).Select(args.Add))
         + ")";
 
+    public JsonObject[] AcpRows(string agent, string grant, string? cwd, string? exact, string? after)
+    {
+        if (!Storable(agent) || !Storable(grant) || !Storable(cwd) || !Storable(exact) || !Storable(after))
+            return [];
+        using (ReadGate())
+        {
+            const string binding = "metadata_json::json->'acpBinding'";
+            const string node = binding + "->>'nodeId'";
+            var args = new Arguments();
+            var sql = $"SELECT {Columns} FROM session_catalog WHERE agent={args.Add(agent)}"
+                + $" AND {binding}->>'grantId'={args.Add(grant)}"
+                + $" AND {node}>{args.Add(AcpBinding.Prefix + after)}";
+            if (cwd is not null)
+                sql += $" AND {binding}->>'cwd'={args.Add(cwd)}";
+            if (exact is not null)
+                sql += $" AND {node}={args.Add(AcpBinding.Prefix + exact)}";
+            sql += $" ORDER BY {node} LIMIT 51";
+            return Read(tx => Rows(tx, sql, args.ToArray())).ToArray();
+        }
+    }
+
     public string[] RestartIds()
     {
         using (ReadGate())
@@ -469,18 +490,18 @@ internal sealed partial class PgSessionCatalog
         return result;
     }
 
-    public Dictionary<string, (int Total, int Active, int Queued)> AgentActivityCounts()
+    public Dictionary<string, (int Total, int Active, int Queued, int Waiting)> AgentActivityCounts()
     {
         using (ReadGate())
             return Read(tx =>
             {
-                var result = new Dictionary<string, (int Total, int Active, int Queued)>(
+                var result = new Dictionary<string, (int Total, int Active, int Queued, int Waiting)>(
                     StringComparer.Ordinal
                 );
                 using (var command = Command(tx, "SELECT agent,session_count FROM catalog_agent_count"))
                 using (var reader = command.ExecuteReader())
                     while (reader.Read())
-                        result[reader.GetString(0)] = (checked((int)reader.GetInt64(1)), 0, 0);
+                        result[reader.GetString(0)] = (checked((int)reader.GetInt64(1)), 0, 0, 0);
                 using (
                     var command = Command(tx, 
                         "SELECT agent,COUNT(*) FROM session_catalog WHERE busy=1 GROUP BY agent"
@@ -491,7 +512,7 @@ internal sealed partial class PgSessionCatalog
                     {
                         var agent = reader.GetString(0);
                         var value = result[agent];
-                        result[agent] = (value.Total, checked((int)reader.GetInt64(1)), value.Queued);
+                        result[agent] = (value.Total, checked((int)reader.GetInt64(1)), value.Queued, 0);
                     }
                 using (
                     var command = Command(tx, 
@@ -503,7 +524,15 @@ internal sealed partial class PgSessionCatalog
                     {
                         var agent = reader.GetString(0);
                         var value = result[agent];
-                        result[agent] = (value.Total, value.Active, checked((int)reader.GetInt64(1)));
+                        result[agent] = (value.Total, value.Active, checked((int)reader.GetInt64(1)), 0);
+                    }
+                using (var command = Command(tx, "SELECT agent,COUNT(*) FROM session_catalog WHERE (question_open>0 OR wait_present) AND busy=0 GROUP BY agent"))
+                using (var reader = command.ExecuteReader())
+                    while (reader.Read())
+                    {
+                        var agent = reader.GetString(0);
+                        var value = result[agent];
+                        result[agent] = (value.Total, value.Active, value.Queued, checked((int)reader.GetInt64(1)));
                     }
                 return result;
             });

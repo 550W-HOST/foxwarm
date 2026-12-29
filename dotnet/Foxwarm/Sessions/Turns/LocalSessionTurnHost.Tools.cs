@@ -10,118 +10,171 @@ public sealed partial class LocalSessionTurnHost
             ? value.DeepClone()
             : new JsonObject { ["output"] = value?.DeepClone() };
 
-    private async Task<JsonArray> ExecuteToolBatchAsync(
+    // Keep the structure (including error and media fields) and just quote the
+    // numbers that cannot survive Archive admission. The tool has already run.
+    private static void PreserveResultNumbers(JsonNode? node)
+    {
+        if (node is JsonObject obj)
+        {
+            for (var i = 0; i < obj.Count; i++)
+            {
+                var child = obj.GetAt(i).Value;
+                if (child is JsonValue value && EcmaJson.NeedsNumberText(value))
+                    obj.SetAt(i, value.ToJsonText());
+                else
+                    PreserveResultNumbers(child);
+            }
+        }
+        else if (node is JsonArray array)
+        {
+            for (var i = 0; i < array.Count; i++)
+                if (array[i] is JsonValue value && EcmaJson.NeedsNumberText(value))
+                    array[i] = value.ToJsonText();
+                else
+                    PreserveResultNumbers(array[i]);
+        }
+    }
+
+    internal async Task<JsonArray> ExecuteToolBatchAsync(
         IReadOnlyList<(JsonObject Call, JsonObject? Preset)> planned,
-        CancellationToken token
+        CancellationToken token,
+        bool modelCalls = true
     )
     {
         var results = new TurnToolExecution?[planned.Count];
         // The Session's Node and cwd once each call settled, including a cwd it changed.
         var placements = new (string? Node, string? Cwd)?[planned.Count];
-        // The Session's Node before each call that isn't part of an exec segment (exec never
-        // selects a Node): a call that moved the Session, directly or from a ToolScript, records it.
         var nodesBefore = new (string? Node, bool Known)[planned.Count];
-        (string? Node, string? Cwd)? Placement() =>
-            tools is SessionToolExecutor executor ? executor.SessionPlacement : null;
-        var cursor = 0;
+        var executor = tools as SessionToolExecutor;
+        var order = planned.Select(item => ToolBatchOrder.Describe(item.Call)).ToArray();
+        var snapshots = new SessionToolExecutor.BatchPlacement?[planned.Count];
+        var preparation = new TurnToolPreparation?[planned.Count];
+        var pending = Enumerable.Range(0, planned.Count).ToList();
+        var queue = new Queue<int>();
+        var running = new Dictionary<int, Task<TurnToolExecution>>();
+        var replay = 0;
         var selectionFailed = false;
-        while (cursor < planned.Count)
+        const int limit = 8;
+        // Leave room for one nested run per outer script or skill. The tenant's
+        // normal admission check still applies to every run, nested or otherwise.
+        var scriptLimit = executor?.Manager.Capabilities.Limits is { } limits
+            ? Math.Max(1, limits.ToolScriptRuns / 2) : int.MaxValue;
+
+        async Task<TurnToolExecution> RunAsync(int index)
+        {
+            using var scope = snapshots[index] is { } snapshot ? executor!.UseBatchPlacement(snapshot) : null;
+            return await ExecutePlannedToolAsync(planned[index], token, preparation[index], index, planned.Count);
+        }
+
+        async Task DispatchReadyAsync()
         {
             if (selectionFailed)
             {
-                var call = planned[cursor].Call;
-                results[cursor++] = TraceUnstarted(
-                    call,
-                    new(
-                        ToolFailure.Result(
-                            "Tool call was not started because Node selection failed.",
-                            "tool_call_skipped"
-                        )
-                    )
-                );
-                continue;
+                foreach (var index in pending)
+                    results[index] = TraceUnstarted(planned[index].Call, new(ToolFailure.Result(
+                        "Tool call was not started because Node selection failed.", "tool_call_skipped")));
+                pending.Clear();
+                return;
             }
-            if (SessionWait.Text(planned[cursor].Call["name"]) != "exec")
+            if (queue.Count == 0 && running.Count < limit && pending.Count > 0)
             {
-                if (Placement() is { } before)
-                    nodesBefore[cursor] = (before.Node, true);
-                results[cursor] = await ExecutePlannedToolAsync(
-                        planned[cursor],
-                        token,
-                        index: cursor,
-                        total: planned.Count
-                    )
-                    .ConfigureAwait(false);
-                placements[cursor] = Placement();
-                if (
-                    IsNodeSelection(planned[cursor].Call)
-                    && !SelectionSucceeded(results[cursor]!.Response)
-                )
-                    selectionFailed = true;
-                cursor++;
-                continue;
-            }
-            var start = cursor;
-            while (
-                cursor < planned.Count && SessionWait.Text(planned[cursor].Call["name"]) == "exec"
-            )
-                cursor++;
-            var end = cursor;
-            var next = start - 1;
-            // Preserve declared execution context. An absent/blank cwd leaves Agent defaults
-            // to each call's current binding; already-started effects retain their resolved environment.
-            using var environment = tools is SessionToolExecutor current
-                ? current.CaptureDirectExecSegment()
-                : null;
-            var preparation = new TurnToolPreparation?[end - start];
-            if (tools is SessionToolExecutor preparing)
-                for (var index = start; index < end; index++)
+                var placement = executor?.CapturePlacement();
+                var scripts = running.Keys.Count(i => order[i].Kind == ToolBatchKind.Script);
+                bool Ready(int index)
                 {
-                    var value = planned[index];
-                    if (
-                        value.Preset is not null
-                        || value.Call["argsParseError"] is not null
-                        || token.IsCancellationRequested
-                        || Closing
-                    )
+                    for (var i = 0; i < index; i++)
+                    {
+                        // A settled command may still be waiting to publish its cwd.
+                        var awaitingReplay = executor is not null && i >= replay && order[i].Moves;
+                        if ((results[i] is null || awaitingReplay) && order[index].WaitsFor(order[i], placement?.Cwd))
+                            return false;
+                    }
+                    return order[index].Kind != ToolBatchKind.Script || ++scripts <= scriptLimit;
+                }
+                var ready = pending.Where(Ready).ToArray();
+                var parallel = ready.Length + running.Count > 1;
+                var group = new TurnToolPreparation?[ready.Length];
+                using var scope = placement is null ? null : executor!.UseBatchPlacement(placement);
+                for (var i = 0; i < ready.Length; i++)
+                {
+                    var index = ready[i];
+                    pending.Remove(index);
+                    queue.Enqueue(index);
+                    var item = planned[index];
+                    if (placement is null || !parallel && order[index].Kind != ToolBatchKind.Command)
                         continue;
-                    preparation[index - start] = await preparing
-                        .PrepareDirectExecAsync(value.Call, token)
-                        .ConfigureAwait(false);
+                    snapshots[index] = order[index].Kind == ToolBatchKind.Script
+                        ? placement with { Script = new(executor!.Hosted, placement.Node, placement.Cwd) }
+                        : placement;
+                    if (item.Preset is null && item.Call["argsParseError"] is null
+                        && !token.IsCancellationRequested && !Closing && !executor!.PolicyUnavailable)
+                        group[i] = await executor.PrepareBatchCallAsync(item.Call, token);
                 }
-            if (tools is SessionToolExecutor settling)
-                await settling.SettleApprovalsAsync(preparation, token).ConfigureAwait(false);
-            var parallel = Math.Min(4, end - start);
-            async Task WorkAsync()
-            {
-                while (true)
+                if (executor is not null && group.Length > 0)
+                    await executor.SettleApprovalsAsync(group, token);
+                for (var i = 0; i < group.Length; i++)
                 {
-                    var index = Interlocked.Increment(ref next);
-                    if (index >= end)
-                        return;
-                    // A member queued behind the parallel limit starts later than its
-                    // preparation: it discovers its Node again.
-                    var prepared = preparation[index - start];
-                    if (index - start >= parallel && prepared?.Resolution is not null)
-                        prepared = prepared with { Resolution = null };
-                    results[index] = await ExecutePlannedToolAsync(
-                            planned[index],
-                            token,
-                            prepared,
-                            index,
-                            planned.Count
-                        )
-                        .ConfigureAwait(false);
+                    var prepared = group[i];
+                    // A call queued behind the cap must discover its Node again on admission.
+                    if (i + running.Count >= limit && prepared?.Resolution is { } resolution)
+                        prepared = prepared with { Resolution = new(resolution.Fresh) };
+                    preparation[ready[i]] = prepared;
                 }
             }
-            var workers = Enumerable.Range(0, parallel).Select(_ => WorkAsync()).ToArray();
-            await Task.WhenAll(workers).ConfigureAwait(false);
-            for (var index = start; index < end; index++)
+            while (running.Count < limit && queue.TryDequeue(out var index))
             {
-                if (tools is SessionToolExecutor replay)
-                    results[index] = await replay.ReplayCwdAsync(results[index]!);
-                placements[index] = Placement();
+                if (order[index].Kind is ToolBatchKind.Barrier or ToolBatchKind.Script && executor is not null)
+                    nodesBefore[index] = (executor.SessionPlacement.Node, true);
+                running.Add(index, RunAsync(index));
             }
+            await Task.WhenAny(running.Values);
+            foreach (var (index, work) in running.Where(pair => pair.Value.IsCompleted).ToArray())
+            {
+                running.Remove(index);
+                results[index] = await work;
+                if (IsNodeSelection(planned[index].Call) && !SelectionSucceeded(results[index]!.Response))
+                    selectionFailed = true;
+            }
+            // An earlier call must have captured its placement before a later one
+            // publishes changes. A running query already has its own snapshot.
+            while (executor is not null && replay < planned.Count)
+            {
+                var index = replay;
+                if (results[index] is null && !running.ContainsKey(index))
+                    break;
+                if (order[index].Moves || order[index].Kind == ToolBatchKind.Barrier)
+                {
+                    if (results[index] is not { } result)
+                        break;
+                    if (snapshots[index]?.Script is { } script)
+                    {
+                        nodesBefore[index] = (executor.SessionPlacement.Node, true);
+                        try { await executor.PublishScriptPlacementAsync(script); }
+                        catch (Exception error) when (error is IOException or InvalidOperationException or ArgumentException)
+                        {
+                            results[index] = result with { Response = ToolFailure.Result(error.Message) };
+                        }
+                    }
+                    else
+                        results[index] = await executor.ReplayCwdAsync(result);
+                }
+                placements[index] = executor.SessionPlacement;
+                replay++;
+            }
+        }
+        try
+        {
+            while (pending.Count + queue.Count + running.Count > 0)
+                await DispatchReadyAsync();
+        }
+        catch
+        {
+            // An unexpected host failure aborts admission and replay. Detached
+            // subcalls must not be left waiting on a publication that cannot run.
+            foreach (var snapshot in snapshots)
+                snapshot?.Script?.AbandonPublication();
+            await Task.WhenAll(running.Values);
+            throw;
         }
         var parts = new JsonArray();
         for (var index = 0; index < planned.Count; index++)
@@ -140,6 +193,9 @@ public sealed partial class LocalSessionTurnHost
                 ["name"] = SessionWait.Text(call["name"]) ?? "",
                 ["response"] = ModelToolResponse(result.Response),
             };
+            if (modelCalls && executor is not null
+                && SessionCatalog.Flag((result.Response as JsonObject)?["canceled"]) != true)
+                executor.RememberCall(call, response["response"] as JsonObject);
             if (result.Timing is not null)
                 response["executionTiming"] = result.Timing.DeepClone();
             if (
@@ -232,6 +288,7 @@ public sealed partial class LocalSessionTurnHost
                     );
                 }
             }
+            PreserveResultNumbers(wrapper["parts"]);
             foreach (var part in wrapper["parts"]!.AsArray())
                 parts.Add(part!.DeepClone());
         }
@@ -287,7 +344,7 @@ public sealed partial class LocalSessionTurnHost
             );
         if (planned.Preset is JsonObject preset)
             return TraceUnstarted(call, new((JsonObject)preset.DeepClone()));
-        if (tools is ITurnToolControl fatal && fatal.PolicyUnavailable)
+        if (tools is ITurnToolControl fatal && fatal.PolicyUnavailable && prepared?.PolicyUnavailable != true)
             return await Skipped(
                 new(
                     ToolFailure.Result(

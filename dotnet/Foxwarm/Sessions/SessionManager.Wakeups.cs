@@ -23,6 +23,7 @@ internal sealed partial class SessionManager
             if (!accepting || LocalTerminals?.HasLiveShells == true || !deferredRecovery.IsCompleted || ManagedChannels?.HasLiveTransport == true
                 || Nodes.HasConnections || ToolScript.HasActiveRuns || executor.TrackedCount != 0
                 || waitTimeouts.DueWithin(now + (long)Foxwarm.Timers.MainTimers.WakeLead.TotalMilliseconds)
+                || NextScriptDue() <= DateTimeOffset.UtcNow + Foxwarm.Timers.MainTimers.WakeLead
                 || timers.NeedsActiveRuntime(now))
                 return false;
             lock (copyGate)

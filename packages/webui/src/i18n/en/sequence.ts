@@ -13,6 +13,8 @@ export default {
   'sequence.task.update': 'Task update',
   'sequence.unavailable': 'Timeline unavailable ({status})',
   'sequence.openAtPoint': 'Open the session at this point',
+  'sequence.retrySucceeded': 'Retry succeeded after a failure',
+  'sequence.requestHadFailure': 'Model request had a failure',
   'sequence.failed': 'Failed',
   'sequence.canceled': 'Canceled',
   'sequence.responding': 'Responding',

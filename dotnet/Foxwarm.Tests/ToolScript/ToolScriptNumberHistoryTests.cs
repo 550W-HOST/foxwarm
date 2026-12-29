@@ -6,7 +6,7 @@ using Foxwarm.ToolScript;
 
 namespace Foxwarm.Tests.ToolScript;
 
-// ToolScript values reach Session history and its Archive as finite binary64 numbers.
+// Exercise the worker, nested calls, record reader and canonical Session history together.
 [Trait("Backend", "neutral")]
 public sealed class ToolScriptNumberHistoryTests
 {
@@ -33,8 +33,13 @@ public sealed class ToolScriptNumberHistoryTests
                         new JsonObject
                         {
                             ["code"] =
-                                "call_tool('read', {'filePath': 'input.txt'})\nreturn {'ratio': 0.1, 'arg': args['x'], 'large': 1e20}\n",
-                            ["argsJson"] = "{\"x\": 0.25}",
+                                """
+                                call_tool('read', {'filePath': 'input.txt'})
+                                data = call_tool('lookup_id', {'id': args['id'] + 1})
+                                print(data['id'])
+                                return {'ratio': 0.1, 'arg': args['x'], 'large': 1e20, 'id': data['id'] - 1}
+                                """,
+                            ["argsJson"] = "{\"x\": 0.25, \"id\": 12345678901234567891}",
                         }
                     )
                 );
@@ -88,7 +93,7 @@ public sealed class ToolScriptNumberHistoryTests
     }
 
     [Fact]
-    public async Task Stored_run_record_with_fractional_numbers_is_persisted_into_Session_history()
+    public async Task Stored_run_record_with_fractions_and_large_ids_is_persisted_into_Session_history()
     {
         using var temp = new TempDirectory();
         var data = Path.Combine(temp.Path, "data");
@@ -108,6 +113,17 @@ public sealed class ToolScriptNumberHistoryTests
         foreach (var definition in ToolScriptToolDefinitions.Definitions())
             definitions.Add(definition?.DeepClone());
         var registry = SessionToolExecutor.CreateRegistry(definitions, mcp, _ => work);
+        string? received = null;
+        registry.Register(
+            new JsonObject { ["name"] = "lookup_id", ["parameters"] = new JsonObject() },
+            "builtin",
+            false,
+            (_, args, _) =>
+            {
+                received = args["id"]!.ToJsonString();
+                return Task.FromResult(new JsonObject { ["id"] = ulong.MaxValue });
+            }
+        );
         var tools = new SessionToolExecutor(new WorkspaceTools(work), owner, manager, registry);
         var host = new LocalSessionTurnHost(
             owner.Entry,
@@ -127,6 +143,9 @@ public sealed class ToolScriptNumberHistoryTests
             .ToDictionary(response => response["name"]!.GetValue<string>());
         var started = responses["run_script"]["response"]!;
         Assert.Equal("completed", SessionWait.Text(started["status"]));
+        Assert.Equal("12345678901234567892", received);
+        Assert.Equal("18446744073709551615\n", SessionWait.Text(started["stdout"]));
+        Assert.Equal("18446744073709551614", started["result"]!["id"]!.ToJsonString());
         var inspected = responses["get_toolscript_run"]["response"]!;
         Assert.Equal("completed", SessionWait.Text(inspected["status"]));
         Assert.Equal(0.1, inspected["result"]!["ratio"]!.GetValue<double>());
@@ -146,8 +165,10 @@ public sealed class ToolScriptNumberHistoryTests
             Assert.DoesNotContain('.', value!.ToJsonString());
             Assert.True(value.GetValue<long>() >= 0);
         }
-        var subcall = Assert.Single(inspected["subCalls"]!.AsArray())!;
-        WholeMilliseconds(subcall["durationMs"]);
+        var subcalls = inspected["subCalls"]!.AsArray();
+        Assert.Equal(2, subcalls.Count);
+        foreach (var subcall in subcalls)
+            WholeMilliseconds(subcall!["durationMs"]);
         WholeMilliseconds(inspected["lastHostCall"]!["durationMs"]);
         foreach (var response in responses.Values)
             WholeMilliseconds(response["executionTiming"]!["durationMs"]);
@@ -165,5 +186,6 @@ public sealed class ToolScriptNumberHistoryTests
             .Single(response => response?["name"]?.ToString() == "get_toolscript_run");
         Assert.Equal("0.1", persisted!["response"]!["result"]!["ratio"]!.ToJsonString());
         Assert.Equal("0.25", persisted["response"]!["result"]!["arg"]!.ToJsonString());
+        Assert.Equal("18446744073709551614", persisted["response"]!["result"]!["id"]!.ToJsonString());
     }
 }

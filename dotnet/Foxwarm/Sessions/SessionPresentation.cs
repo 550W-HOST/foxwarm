@@ -25,8 +25,6 @@ internal static class SessionPresentation
         {
             ["id"] = meta.Id,
             ["agent"] = meta.Agent,
-            ["parentSessionId"] = meta.ParentSessionId,
-            ["displayName"] = meta.DisplayName,
             ["busy"] = meta.Busy,
             ["busyStartedAt"] = meta.BusyStartedAt,
             ["queueLength"] = meta.QueueLength,
@@ -34,9 +32,6 @@ internal static class SessionPresentation
             ["sequenceMessageCount"] = Math.Max(0, meta.NextMessageSeq - 1),
             ["latestMessageSeq"] = Math.Max(0, meta.NextMessageSeq - 1),
             ["historyVersion"] = meta.HistoryVersion,
-            ["lastMessageTime"] = meta.LastMessageTime,
-            ["archived"] = meta.Archived,
-            ["pinned"] = meta.Pinned,
             ["runtimeState"] = runtime,
             // Stored lookup aliases are reported under their canonical keys.
             ["model"] = catalog.Canonical(meta.Model),
@@ -45,8 +40,6 @@ internal static class SessionPresentation
                     ? catalog.Canonical(meta.Model)
                     : catalog.DefaultKey,
             ["defaultModelKey"] = catalog.DefaultKey,
-            ["compactPrewarm"] = meta.CompactPrewarm,
-            ["effort"] = meta.Effort,
             ["effectiveEffort"] = effort,
             ["effortAllowed"] = new JsonArray(
                 allowed.Select(value => (JsonNode?)JsonValue.Create(value)).ToArray()
@@ -70,8 +63,7 @@ internal static class SessionPresentation
             result["brief"] = brief.DeepClone();
         if (meta.LastReplyExcerpt is { Length: > 0 } lastReplyExcerpt)
             result["lastReplyExcerpt"] = lastReplyExcerpt;
-        if (meta.LastResultAt is { } lastResultAt)
-            result[SessionTurnResult.Field] = lastResultAt;
+        SessionDisplayFields.WriteDto(meta.Display, result);
         var policyModel = ExternalRuntimeState.IsExternalKind(meta.Runtime)
             ? null
             : catalog.Canonical(meta.Model);
@@ -81,7 +73,7 @@ internal static class SessionPresentation
             ["effort"] = meta.Effort,
             ["childModelDefault"] = catalog.Canonical(meta.ChildModel),
             ["childEffortDefault"] = meta.ChildEffort,
-            ["compactThresholdTokens"] = meta.CompactThreshold,
+            ["compactThresholdTokens"] = meta.Display["compactThresholdTokens"]?.DeepClone(),
         };
         foreach (var (key, value) in SessionModelSettings.Presentation(settings, catalog, meta.Id))
             result[key] = value?.DeepClone();

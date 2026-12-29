@@ -324,7 +324,7 @@ public abstract class SessionCatalogContractTests(ITestOutputHelper output)
             "[{\"agent\":\"beta\",\"count\":1},{\"agent\":\"main\",\"count\":2}]",
             catalog.AgentCounts().ToJsonString()
         );
-        Assert.Equal((2, 0, 0), catalog.AgentActivityCounts()["main"]);
+        Assert.Equal((2, 0, 0, 0), catalog.AgentActivityCounts()["main"]);
         Assert.Equal(["one", "three", "two"], catalog.SequenceSessions().Select(row => row.Id).Order(StringComparer.Ordinal));
         Assert.Throws<InvalidDataException>(() =>
             catalog.GetMany(Enumerable.Range(0, 201).Select(index => "s" + index))
@@ -529,7 +529,12 @@ public abstract class SessionCatalogContractTests(ITestOutputHelper output)
         approving["meta"]!["questions"] = new JsonObject { ["open"] = 1, ["revision"] = 1, ["approvals"] = 1 };
         var old = Row("old-wait", 5);
         old["meta"]!["wait"] = new JsonObject { ["id"] = "w2" };
-        catalog.Upsert([busy, queued, managed, waiting, asking, approving, old, Row("idle", 70)]);
+        var failed = Row("failed", 65);
+        failed["meta"]!["llmFailed"] = true;
+        catalog.Upsert([busy, queued, managed, waiting, asking, approving, old, failed]);
+        Assert.Equal(["waiting", "old-wait", "failed"], Ids(catalog.WaitAndFailureRows(60, 10)));
+        Assert.Equal(["waiting", "old-wait"], Ids(catalog.WaitAndFailureRows(70, 10)));
+        Assert.Equal(4, catalog.AgentActivityCounts()["main"].Waiting);
         Assert.Equal(["busy", "managed", "queued"], catalog.RestartIds());
         Assert.Equal(["approving"], catalog.PendingApprovalIds());
         Assert.Equal(["approving", "asking"], Ids(catalog.QuestionRows(10)));
@@ -537,7 +542,7 @@ public abstract class SessionCatalogContractTests(ITestOutputHelper output)
         Assert.Equal(["waiting"], catalog.RecentWaitIds(30));
         Assert.Equal(["old-wait", "waiting"], catalog.RecentWaitIds(0).Order(StringComparer.Ordinal));
         Assert.Equal(
-            ["idle", "approving", "asking", "waiting", "managed", "queued", "busy", "old-wait"],
+            ["failed", "approving", "asking", "waiting", "managed", "queued", "busy", "old-wait"],
             Ids(catalog.List())
         );
         Assert.Equal(["asking", "waiting"], Ids(catalog.List(2, 2)));
@@ -614,8 +619,38 @@ public abstract class SessionCatalogContractTests(ITestOutputHelper output)
         var channel = catalog.SetLastChannel("new", new JsonObject { ["channelId"] = "c", ["channelUserId"] = "u" });
         Assert.Equal(["new"], channel.ChangedIds);
         Assert.Equal("c", catalog.Get("new")!["meta"]!["lastChannel"]!["channelId"]!.GetValue<string>());
+        revision = catalog.Revision;
+        var repeat = catalog.SetLastChannel("n", new JsonObject { ["channelUserId"] = "u", ["channelId"] = "c" });
+        Assert.Empty(repeat.ChangedIds);
+        Assert.Equal(revision, catalog.Revision);
         // Three more: the rename to the provisional name, its replacement and the rename back.
         Assert.Equal(10, changes);
+        AssertMaintained(subject);
+    }
+
+    [Fact]
+    public async Task Publication_preserves_resolved_parents_across_alias_changes()
+    {
+        using var subject = Create();
+        var catalog = subject.Store;
+        catalog.PublishAuthority(Row("child", 5, "ref", aliases: ["c"]), allowInsert: true);
+        catalog.PublishAuthority(Row("first", 1, aliases: ["ref"]), allowInsert: true);
+        catalog.PublishAuthority(Row("child", 6, "other"));
+        Assert.Equal("first", SessionCatalog.Text(catalog.Presentation("child")!["parentSessionId"]));
+        Assert.Equal(6, Subtree(catalog, "first"));
+        Assert.Equal("child", SessionCatalog.Text(catalog.Resolve("c")["sessionId"]));
+
+        catalog.PublishAuthority(Row("second", 2, aliases: ["ref"]), allowInsert: true);
+        await catalog.PublishFinalAuthoritiesAsync([Row("child", 7)]);
+        Assert.Null(catalog.Presentation("child")!["parentSessionId"]);
+        Assert.Equal("ref", SessionCatalog.Text(catalog.Get("child")!["parentSessionId"]));
+        Assert.Equal(1, Subtree(catalog, "first"));
+
+        catalog.RemoveForDeletion("second");
+        Assert.Equal(7, Subtree(catalog, "first"));
+        catalog.PublishAuthority(Row("ref", 3), allowInsert: true);
+        Assert.Equal(7, Subtree(catalog, "ref"));
+        Assert.Equal(1, Subtree(catalog, "first"));
         AssertMaintained(subject);
     }
 
@@ -641,6 +676,8 @@ public abstract class SessionCatalogContractTests(ITestOutputHelper output)
             With(Row("child", 6, "talked"), "messageCount", 2),
             With(Row("other", 7, agent: "other"), "messageCount", 2),
         ]);
+        Assert.Equal(["child", "empty-new", "empty-old", "queued", "sending", "talked"],
+            Ids(catalog.AgentSessions("main")).Order(StringComparer.Ordinal));
         Assert.Equal(["empty-new", "empty-old"], Ids(catalog.AgentRoots("main", 2)));
         Assert.Equal(["queued", "sending"], Ids(catalog.AgentRoots("main", 2, empty: false)));
         Assert.Equal(["queued", "sending", "talked"], Ids(catalog.AgentRoots("main", 10, empty: false)));
@@ -693,6 +730,81 @@ public abstract class SessionCatalogContractTests(ITestOutputHelper output)
                 )
                 .GetAwaiter()
                 .GetResult();
+    }
+
+    [Fact]
+    public void Subtree_operations_match_full_raw_parent_resolution()
+    {
+        using var subject = Create();
+        var catalog = subject.Store;
+        var random = new Random(730);
+        var rows = Enumerable.Range(0, 120).Select(i =>
+        {
+            string? parent = i switch
+            {
+                0 => null,
+                < 6 => "alias" + (i - 1),
+                _ => random.Next(8) switch
+                {
+                    0 => "missing",
+                    1 => "shared",
+                    2 => "id0",
+                    _ => (random.Next(2) == 0 ? "alias" : "id") + random.Next(i),
+                },
+            };
+            string[] aliases = i switch
+            {
+                1 => ["alias1", "shared", "id0"],
+                2 => ["alias2", "shared"],
+                _ => ["alias" + i],
+            };
+            var row = Row("id" + i, i, parent, aliases: aliases);
+            row["archived"] = random.Next(3) == 0;
+            return row;
+        }).ToArray();
+        catalog.Upsert(rows.Reverse());
+        // Reference behavior: resolve every raw parent individually before walking the tree.
+        var all = catalog.List().OrderBy(row => SessionCatalog.Text(row["id"]), StringComparer.Ordinal);
+        var children = all.ToLookup(row => SessionCatalog.Text(row["parentSessionId"]) is { } raw
+            ? SessionCatalog.Text(catalog.Resolve(raw)["sessionId"]) : null);
+        var order = Comparer<string>.Create((a, b) => SessionCatalog.SidebarCollation.Compare(a, b));
+        string[] Direct(string id) => Ids(children[id]).OrderBy(child => child, order).ToArray();
+        foreach (var root in Ids(rows))
+        {
+            var targets = new List<string>();
+            var post = new List<string>();
+            void Visit(string id)
+            {
+                targets.Add(id);
+                foreach (var child in Direct(id))
+                    Visit(child);
+                post.Add(id);
+            }
+            Visit(root);
+            var tree = catalog.SelectDeletion(root, true);
+            Assert.Equal(targets, tree.Targets);
+            Assert.Equal(post, tree.Post);
+            Assert.Equal(Direct(root), tree.Direct);
+            Assert.Equal(tree.Direct, catalog.SelectDeletion(root, false).Direct);
+        }
+        string[] roots = ["id0", "id3", "id30"];
+        var seen = roots.ToHashSet();
+        var pending = new Queue<string>(roots);
+        var unarchived = new List<string>();
+        while (pending.TryDequeue(out var parent))
+            foreach (var child in children[parent])
+            {
+                var id = SessionCatalog.Text(child["id"])!;
+                if (!seen.Add(id))
+                    continue;
+                pending.Enqueue(id);
+                if (!SessionCatalog.Flag(child["archived"]))
+                    unarchived.Add(id);
+            }
+        Assert.Equal(unarchived.Count, catalog.ArchiveDescendantCount(roots));
+        var expected = roots.Where(id => !SessionCatalog.Flag(catalog.Get(id)!["archived"])).Concat(unarchived).ToArray();
+        Assert.Equal(expected, catalog.ArchiveMany(roots, true, true).ChangedIds);
+        AssertMaintained(subject);
     }
 
     [Fact]

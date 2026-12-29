@@ -62,7 +62,8 @@ internal sealed partial class SessionManager
         string taskId,
         string eventName,
         string recipient,
-        Action<SessionDelivery>? delivered = null
+        Action<SessionDelivery>? delivered = null,
+        string? status = null
     )
     {
         if (sourceId is null)
@@ -102,6 +103,7 @@ internal sealed partial class SessionManager
                 ["taskId"] = taskId,
                 ["event"] = eventName,
                 ["recipient"] = recipient,
+                ["status"] = status,
             },
             delivered: delivered
         );

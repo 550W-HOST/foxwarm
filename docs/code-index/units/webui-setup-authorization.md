@@ -1,6 +1,6 @@
 # Unit: WebUI Tool authorization panel
 
-Files: packages/webui/src/components/ToolAuthorizationPanel.tsx, packages/webui/src/components/ManagementAgentsDialog.tsx, packages/webui/test/mainHostSetupAuthorization.e2e.mjs, packages/webui/test/mainHostSetupManagementPolicy.e2e.mjs
+Files: packages/webui/src/components/ToolAuthorizationPanel.tsx, packages/webui/src/components/ApprovalRulesList.tsx, packages/webui/test/mainHostApprovalRules.e2e.mjs, packages/webui/src/components/ManagementAgentsDialog.tsx, packages/webui/test/mainHostSetupAuthorization.e2e.mjs, packages/webui/test/mainHostSetupManagementPolicy.e2e.mjs
 
 ## Purpose
 
@@ -8,9 +8,12 @@ The Tool authorization section of [Setup](./webui-setup-view.md): the global pol
 
 ## Behavior
 
+- The header switches between Policy and Approval rules. Switching keeps the policy draft mounted. A Node permissions link selects Policy. `ApprovalRulesList` loads [managed rules](./tool-operation-approval-staging.md#approval-rules) on entry and refresh. It shows condition, scope, expiry and status in columns, stacked in narrow panes. Source expands in place with the original trigger, administrator, Session and any reason for inactivity. Confirming Revoke removes one rule; a later approval can set a different duration.
 - `ToolAuthorizationPanel` loads on mount and Refresh, preserving drafts and their base revisions. A save conflict keeps edits; **Reload policy** or Cancel then fetches the current revision. An absent policy explains the defaults and shows the [starter](#d-setup-authorization-entry) and the [management Agents template](#d-setup-management-agents). Save and Ctrl/Meta+S skip unedited text. Load, preview and save reveal located errors only in the matching document. Scripted drafts use **Preview rules**. The collapsible `RuleList` below `SaveBar` shows the server expansion and any non-allow default or preview error; saved policies also show load warnings and expose the list for [ineffective rules](./tool-authorization.md#setup-editor).
 
 ## Tests
+
+- `mainHostApprovalRules.e2e.mjs`: approve with a rule, inspect its source, revoke, and surface a save failure while the call completes.
 
 - `mainHostSetupAuthorization.e2e.mjs`: `explain-auth` on starter rules, Node navigation and draft retention, field focus, self-only badges, scoped denial, absent and invalid policies, immediate activation, stale revisions and Reload.
 - `mainHostSetupManagementPolicy.e2e.mjs`: the management Agents template drafts without saving, waits for unsaved edits, loses to a policy installed meanwhile, and once saved allows `set_config` only for the chosen Agents (all three targets; later and descendant Agents denied) while inbound MCP stays denied. `FOXWARM_SCREENSHOT_DIR` saves its steps.

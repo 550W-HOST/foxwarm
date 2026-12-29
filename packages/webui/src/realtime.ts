@@ -40,7 +40,8 @@ type ListSubscription = { ids: Set<string>; handlers: WebUiRealtimeHandlers; reg
 export type WebUiLogCursor = { fileId: string; offset: number }
 type LogsSubscription = { handlers: WebUiRealtimeHandlers; registeredGeneration: number }
 type OverviewSubscription = { handlers: WebUiRealtimeHandlers; registeredGeneration: number }
-type SessionSubscription = { sessionId: string; handlers: WebUiRealtimeHandlers; registeredGeneration: number }
+type View = { projection: string; expanded: boolean }
+type SessionSubscription = { sessionId: string; view?: View; handlers: WebUiRealtimeHandlers; registeredGeneration: number }
 
 const SOCKET_OPEN = 1
 export const SESSION_STATE_UNAVAILABLE = 'SESSION_STATE_UNAVAILABLE'
@@ -108,15 +109,23 @@ export class WebUiRealtimeTransport {
     }
   }
 
-  subscribeSession(sessionId: string, handlers: WebUiRealtimeHandlers): () => void {
+  subscribeSession(sessionId: string, handlers: WebUiRealtimeHandlers, view?: View) {
     const subscriptionId = this.nextSubscriptionId++
-    this.sessionSubscriptions.set(subscriptionId, { sessionId, handlers, registeredGeneration: 0 })
+    this.sessionSubscriptions.set(subscriptionId, { sessionId, view, handlers, registeredGeneration: 0 })
     this.subscriptionChanged()
     handlers.onStatus?.(this.status)
-    return () => {
+    const unsubscribe = () => {
       if (!this.sessionSubscriptions.delete(subscriptionId)) return
       this.subscriptionChanged()
     }
+    return Object.assign(unsubscribe, {
+      setExpanded: (expanded: boolean) => {
+        const current = this.sessionSubscriptions.get(subscriptionId)?.view
+        if (!current || current.expanded === expanded) return
+        current.expanded = expanded
+        this.subscriptionChanged()
+      },
+    })
   }
 
   subscribeLogs(handlers: WebUiRealtimeHandlers): () => void {
@@ -321,6 +330,12 @@ export class WebUiRealtimeTransport {
     for (const subscription of this.sessionSubscriptions.values()) {
       const canonical = this.sessionResolutions.get(subscription.sessionId) || subscription.sessionId
       if (canonical === message.sessionId || subscription.sessionId === message.sessionId) {
+        if (message.projection !== undefined) {
+          if (subscription.view?.projection !== message.projection) continue
+        } else if (subscription.view && (message.type === 'history-append' || message.type === 'session-state'
+          || message.type === 'message' && !message.message?.__meta?.temporary
+          || message.type === 'model-stream-snapshot' || message.type === 'session-event'
+            && ['model-stream-reset', 'model-stream-update', 'toolscript-progress'].includes(message.event?.type))) continue
         subscription.handlers.onMessage(message)
       }
     }
@@ -333,13 +348,19 @@ export class WebUiRealtimeTransport {
       for (const id of subscription.ids) sessionListIds.add(id)
     }
     const sessionIds = new Set<string>()
-    for (const subscription of this.sessionSubscriptions.values()) sessionIds.add(subscription.sessionId)
+    const conversations = new Map<string, View & { sessionId: string }>()
+    for (const { sessionId, view } of this.sessionSubscriptions.values()) {
+      if (!view) { sessionIds.add(sessionId); continue }
+      const key = `${sessionId}\n${view.projection}`
+      if (!conversations.has(key) || view.expanded) conversations.set(key, { sessionId, ...view })
+    }
     this.socket.send(JSON.stringify({
       type: 'set-subscriptions',
       revision: this.subscriptionRevision,
       sessionListActive: this.listSubscriptions.size > 0,
       sessionListIds: [...sessionListIds],
       sessionIds: [...sessionIds],
+      ...(conversations.size ? { conversations: [...conversations.values()] } : {}),
       ...(this.logsSubscriptions.size ? { logs: { id: this.logsId, ...(this.logsCursor ? { cursor: this.logsCursor } : {}) } } : {}),
       ...(this.overviewSubscriptions.size ? { overview: { id: this.overviewId } } : {}),
     }))

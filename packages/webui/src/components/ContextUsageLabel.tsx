@@ -1,12 +1,9 @@
 import { memo, useMemo } from 'react'
 import {
-  buildContextScrollbarSegments,
-  getContextScrollbarContextUsage,
-  getContextScrollbarLegendStats,
   type ContextScrollbarContextUsage,
   type ContextScrollbarLegendStat,
 } from './contextScrollbarModel'
-import type { Message } from './chatShared'
+import type { ConversationTail } from './conversationActivity'
 import type { MemorySize } from './useChatConversationSync'
 import { useI18n } from '../i18n/react'
 import { formatCompactCount, formatCount } from '../i18n/format'
@@ -74,12 +71,12 @@ const ContextUsageLabel = memo(function ContextUsageLabel({ legendStats, context
       >
         {usagePercent === null ? '–' : formatCount(usagePercent / 100, { style: 'percent', maximumFractionDigits: 0 })}
       </button>
-      <div className="foxwarm-context-scrollbar-tooltip" role="tooltip">
-        {memorySize && <div className={`foxwarm-memory-size mb-2 text-xs leading-5 border-b border-fw-border pb-2 ${memorySize.overThreshold ? "text-fw-warning" : ""}`} data-memory-warning={memorySize.overThreshold}>
+      <div className="fw-popover foxwarm-context-scrollbar-tooltip" role="tooltip">
+        {memorySize && <div className={`foxwarm-memory-size mb-1 border-b border-fw-border pb-2 ${memorySize.overThreshold ? "text-fw-warning" : ""}`} data-memory-warning={memorySize.overThreshold}>
           <div>{t('contextScrollbar.memory', { size: formatCount(memorySize.bytes / 1024, { minimumFractionDigits: 1, maximumFractionDigits: 1 }), tokens: formatCount(memorySize.estimatedTokens) })}</div>
           {memorySize.overThreshold && <div>{t('contextScrollbar.memoryOver', { percent: formatCount(memorySize.thresholdFraction * 100) })}</div>}
         </div>}
-        {contextUsage?.estimated && <div className="mb-1 text-xs">{t('contextScrollbar.estimated')}</div>}
+        {contextUsage?.estimated && <div>{t('contextScrollbar.estimated')}</div>}
         {contextUsage && <>
           <div className="foxwarm-context-scrollbar-usage-summary">{t('contextScrollbar.usedOfCapacity', { used: formatCompactCount(contextUsage.usedTokens), capacity: formatCompactCount(contextUsage.capacityTokens) })}</div>
           <div className="foxwarm-context-scrollbar-usage-bar" aria-hidden="true">
@@ -112,16 +109,19 @@ const ContextUsageLabel = memo(function ContextUsageLabel({ legendStats, context
  * pages): it measures active history and the persistent snapshot, as the Detailed overview
  * does, never the rows the view has loaded.
  */
-export const ActiveContextUsageLabel = memo(function ActiveContextUsageLabel({ activeMessages, persistentMemorySnapshot, compactThreshold, contextWindow, reportedContext, memorySize }: {
-  activeMessages: Message[]
-  persistentMemorySnapshot: Message | null
+export const ActiveContextUsageLabel = memo(function ActiveContextUsageLabel({ context, compactThreshold, contextWindow, reportedContext, memorySize }: {
+  context?: ConversationTail['context']
   compactThreshold: number | null | undefined
   contextWindow?: number | null
   reportedContext?: ContextScrollbarContextUsage | null
   memorySize?: MemorySize | null
 }) {
-  const legendStats = useMemo(() => getContextScrollbarLegendStats(buildContextScrollbarSegments(activeMessages, persistentMemorySnapshot)), [activeMessages, persistentMemorySnapshot])
-  const contextUsage = useMemo(() => getContextScrollbarContextUsage(activeMessages, compactThreshold), [activeMessages, compactThreshold])
+  const legendStats = context?.legendStats ?? []
+  const used = context?.usedTokens
+  const contextUsage = used != null && compactThreshold && compactThreshold > 0 ? {
+    usedTokens: Math.min(used, compactThreshold), freeTokens: Math.max(0, compactThreshold - used),
+    capacityTokens: compactThreshold, usageAnchorKey: null, estimated: context?.estimated,
+  } : null
   return <ContextUsageLabel legendStats={legendStats} contextUsage={contextUsage} compaction={!!compactThreshold} contextWindow={contextWindow} reportedContext={reportedContext} memorySize={memorySize} />
 })
 

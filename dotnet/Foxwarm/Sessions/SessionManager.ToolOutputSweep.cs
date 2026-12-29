@@ -2,6 +2,33 @@ namespace Foxwarm.Sessions;
 
 internal sealed partial class SessionManager
 {
+    private Task? scriptRunSweep;
+
+    private async Task RunScriptSweepAsync(CancellationToken token)
+    {
+        using var timer = new PeriodicTimer(TimeSpan.FromHours(1));
+        try
+        {
+            do
+            {
+                try
+                {
+                    // A terminal record can still owe its parent an acknowledgement after a long outage.
+                    HashSet<string> pending;
+                    lock (listeners)
+                        pending = listeners.Keys.ToHashSet(StringComparer.Ordinal);
+                    await ToolScript.Store.SweepAsync(DateTimeOffset.UtcNow.AddDays(-30).ToUnixTimeMilliseconds(), token, pending);
+                }
+                catch (OperationCanceledException) when (token.IsCancellationRequested) { return; }
+                catch (Exception error)
+                {
+                    Console.Error.WriteLine("ToolScript run sweep failed: " + error.Message);
+                }
+            } while (await timer.WaitForNextTickAsync(token));
+        }
+        catch (OperationCanceledException) when (token.IsCancellationRequested) { }
+    }
+
     /// <summary>How long a spilled tool output stays in an Agent store.</summary>
     internal static readonly TimeSpan ToolOutputRetention = TimeSpan.FromHours(24);
 

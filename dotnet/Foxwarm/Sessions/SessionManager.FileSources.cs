@@ -80,10 +80,13 @@ internal sealed partial class SessionManager
                 Foxwarm.Nodes.NodeConnectionHub.RemoteFileName(path)
             );
         }
+        var transfer = resolvedPath ?? RemoteSourcePath(file, cwd);
+        if (ToolApprovalScope.Current is { } scope && ReferenceEquals(scope.Owner, hosted))
+            scope.AdmitAlias(node, "read", file, transfer);
         return await ReadNodeFileAsync(
             hosted,
             node,
-            resolvedPath ?? RemoteSourcePath(file, cwd),
+            transfer,
             files,
             token,
             beforeMaterialize

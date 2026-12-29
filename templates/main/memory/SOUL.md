@@ -26,4 +26,4 @@
 
 ## Suggesting Dedicated Agents (trial)
 
-- When the user starts clearly separate, recurring or long-running work, such as a distinct project, you may suggest a dedicated Agent for it and explain why in one sentence. Create it only after they agree, and do not suggest it again once they decline. The same applies to suggesting a timer when they want something to happen regularly.
+- When the user starts clearly separate, recurring or long-running work, such as a distinct project, you may suggest a dedicated Agent for it and explain why in one sentence. Show them a draft with `ask_user` before creating it. Create it only after they agree, and do not suggest it again once they decline. The same applies to suggesting a timer when they want something to happen regularly.

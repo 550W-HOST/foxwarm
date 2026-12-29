@@ -1,4 +1,4 @@
-import { liveSequenceEvents, orderSequenceColumns, sequenceEventKey, type SequenceColumnState, type SequenceData, type SequenceEvent } from './sessionSequence'
+import { sequenceCalls, liveSequenceEvents, orderSequenceColumns, sequenceEventKey, type SequenceColumnState, type SequenceData, type SequenceEvent } from './sessionSequence'
 
 /** One bar: a model call, a tool call, a ToolScript subcall of one, or a wait for a tool call's approval. */
 export interface WaterfallCall {
@@ -33,7 +33,7 @@ export interface WaterfallSession {
   label: string
   agent?: string
   state: SequenceColumnState
-  /** When the Session began, which fixes its place among its parent's calls. */
+  /** When the Session began, for stable sibling order. */
   createdAt?: number
   parentId?: string
   children: string[]
@@ -93,7 +93,7 @@ export function buildWaterfallModel(data: SequenceData, now: number, only?: Set<
     if (only && !only.has(column.id)) continue
     sessions.set(column.id, { id: column.id, label: column.label, agent: column.agent, state: column.state, createdAt: created.get(column.id), children: [], calls: [] })
   }
-  for (const event of [...data.events, ...liveSequenceEvents(data.sessions, now)]) {
+  for (const event of [...sequenceCalls(data), ...liveSequenceEvents(data.sessions, now)]) {
     // The event that completes the request stands for all of it.
     if (event.partial) continue
     const calls = sessions.get(event.sessionId)?.calls
@@ -286,7 +286,7 @@ export function waterfallTotals(calls: Iterable<WaterfallCall>): WaterfallTotals
     if (call.live) totals.running++
     if (call.kind === 'tool') { totals.toolCalls++; continue }
     totals.modelCalls++
-    if (call.live) continue
+    if (call.live || call.failed) continue
     if (!call.tokensComplete) totals.withoutTokens++
     // A lone zero says nothing about the counts that are missing.
     if (call.tokensComplete || call.tokens) { totals.withTokens++; totals.tokens += call.tokens ?? 0; totals.cachedTokens += call.cachedTokens ?? 0 }
@@ -311,61 +311,49 @@ export function busyIntervals(calls: Iterable<WaterfallCall>, from: number, to: 
 export const intervalsMs = (intervals: Array<[number, number]>) => intervals.reduce((sum, [start, end]) => sum + end - start, 0)
 
 export type WaterfallRow = { key: string; depth: number; sessionId: string } & (
-  | { type: 'session'; session: WaterfallSession; expanded: boolean; expandable: boolean; calls: WaterfallCall[]; sessionCount: number }
+  | { type: 'session'; session: WaterfallSession; expanded: boolean; calls: WaterfallCall[]; sessionCount: number }
   | { type: 'call'; call: WaterfallCall; expanded: boolean }
-  | { type: 'group'; calls: WaterfallCall[]; expanded: boolean }
+  | { type: 'group' | 'summary'; calls: WaterfallCall[]; expanded: boolean }
 )
 
-export interface WaterfallWindow {
-  scale: TimeScale
-  left: number
-  right: number
-  /** How far outside the window a row that is already shown stays. */
-  keep: number
-}
-
-/**
- * Rows for one time window: Sessions with activity in it and those calls, plus the ancestors that
- * place them. A row joins when its bar enters the window and leaves only once it is `keep` pixels
- * outside, so rows don't flicker at the edge.
- */
-export function waterfallRows(model: WaterfallModel, items: Map<string, WaterfallItem[]>, view: WaterfallWindow, shown: ReadonlySet<string>, collapsed: ReadonlySet<string>, opened: ReadonlySet<string>): WaterfallRow[] {
-  const near = (key: string, start: number, end: number) => {
-    const margin = shown.has(key) ? view.keep : 0
-    return view.scale.x(end) >= view.left - margin && view.scale.x(start) <= view.right + margin
-  }
+/** Only Sessions linger at the edge. Expand the tree down to the Sessions by default;
+ * explicit choices survive pages, changes in scale and changes in the visible tree. */
+export function waterfallRows(model: WaterfallModel, items: Map<string, WaterfallItem[]>, inView: (call: WaterfallCall) => boolean, keepSession: (session: WaterfallSession) => boolean, expansion: ReadonlyMap<string, boolean>): WaterfallRow[] {
   const visit = (id: string, depth: number): { start: number; rows: WaterfallRow[]; calls: WaterfallCall[]; count: number } | null => {
     const session = model.sessions.get(id)!
-    const visible = (items.get(id) || []).flatMap((item): Array<{ item: WaterfallItem; calls: WaterfallCall[] }> => {
-      const calls = item.type === 'call' ? [item.call] : item.calls
-      return near(item.key, calls[0].start, item.type === 'call' ? item.call.end : Math.max(...calls.map(call => call.end))) ? [{ item, calls }] : []
-    })
+    const own = session.calls.filter(inView)
     const children = session.children.map(child => visit(child, depth + 1)).filter(child => child !== null)
-    if (!visible.length && !children.length) return null
-    const expanded = !collapsed.has(id)
-    const own = visible.flatMap(entry => entry.calls)
+    if (!own.length && !children.length && !keepSession(session)) return null
+    const key = `session|${id}`
+    const summary = `summary|${id}`
+    const branch = children.length > 0
+    const callsOpen = expansion.get(summary) ?? false
+    const expanded = branch ? expansion.get(key) ?? true : callsOpen
     const count = 1 + children.reduce((sum, child) => sum + child.count, 0)
     const all = [...own, ...children.flatMap(child => child.calls)]
-    const rows: WaterfallRow[] = [{ type: 'session', key: `session|${id}`, depth, sessionId: id, session, expanded, expandable: true, calls: expanded ? own : all, sessionCount: count }]
-    if (expanded) {
-      const blocks = visible.map(({ item, calls }) => {
-        const block: WaterfallRow[] = []
-        const pushCall = (call: WaterfallCall, level: number) => {
-          const open = call.subs.length > 0 && opened.has(call.key)
-          block.push({ type: 'call', key: call.key, depth: level, sessionId: id, call, expanded: open })
-          if (open) for (const sub of call.subs) if (near(sub.key, sub.start, sub.end)) block.push({ type: 'call', key: sub.key, depth: level + 1, sessionId: id, call: sub, expanded: false })
+    const rows: WaterfallRow[] = [{ type: 'session', key, depth, sessionId: id, session, expanded, calls: expanded ? own : all, sessionCount: count }]
+    if (expanded && own.length) {
+      if (branch) rows.push({ type: 'summary', key: summary, depth: depth + 1, sessionId: id, calls: own, expanded: callsOpen })
+      if (!branch || callsOpen) {
+        const level = depth + (branch ? 2 : 1)
+        const pushCall = (call: WaterfallCall, depth: number) => {
+          if (!inView(call)) return
+          const open = call.subs.length > 0 && !!expansion.get(call.key)
+          rows.push({ type: 'call', key: call.key, depth, sessionId: id, call, expanded: open })
+          if (open) for (const sub of call.subs) if (inView(sub)) rows.push({ type: 'call', key: sub.key, depth: depth + 1, sessionId: id, call: sub, expanded: false })
         }
-        if (item.type === 'call') pushCall(item.call, depth + 1)
-        else {
-          const open = calls.some(call => opened.has(`group|${call.key}`))
-          block.push({ type: 'group', key: item.key, depth: depth + 1, sessionId: id, calls, expanded: open })
-          if (open) for (const call of calls) if (near(call.key, call.start, call.end)) pushCall(call, depth + 2)
+        for (const item of items.get(id) ?? []) {
+          if (item.type === 'call') pushCall(item.call, level)
+          else if (item.calls.some(inView)) {
+            // Keep the full membership for toggling even when only part of a group is visible.
+            const open = item.calls.some(call => expansion.get(`group|${call.key}`))
+            rows.push({ type: 'group', key: item.key, depth: level, sessionId: id, calls: item.calls, expanded: open })
+            if (open) for (const call of item.calls) pushCall(call, level + 1)
+          }
         }
-        return { start: calls[0].start, rows: block }
-      })
-      // Child Sessions sit where they began, after the call that created them.
-      for (const block of [...blocks, ...children].sort((a, b) => a.start - b.start)) rows.push(...block.rows)
+      }
     }
+    if (expanded) for (const child of children.sort((a, b) => a.start - b.start)) rows.push(...child.rows)
     const start = session.createdAt ?? session.calls[0]?.start ?? Math.min(...children.map(child => child.start))
     return { start, rows, calls: all, count }
   }

@@ -55,7 +55,7 @@ export function AudioCard({ part, number, name: shownName }: { part: MessagePart
         <span className="foxwarm-audio-card-name" title={name}>{name}</span>
         {duration && <span className="foxwarm-audio-card-duration">{duration}</span>}
         {src && (
-          <button type="button" className="foxwarm-audio-card-download" disabled={downloadPending} onClick={() => { void download() }} title={t('timeline.audio.download')} aria-label={t('timeline.audio.download')}>
+          <button type="button" className="foxwarm-audio-card-download" disabled={downloadPending} onClick={() => { void download() }} data-tooltip aria-label={t('timeline.audio.download')}>
             <Download aria-hidden="true" size={13} />
           </button>
         )}

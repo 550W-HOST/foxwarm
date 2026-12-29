@@ -2,9 +2,9 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { API_BASE_PATH } from './config'
 import { getLatestCommittedMessageSeq } from './chatHistoryState'
 import type { Message } from './components/chatShared'
-import { getConversationTurn, type ConversationTurn } from './conversationTurns'
+import { getConversationTurn, mergeTurnPages, type ConversationTurn, type TurnIndexPage } from './conversationTurns'
 
-type TurnIndex = { sessionId: string; turns: ConversationTurn[]; latestSeq: number; hasEarlier: boolean }
+type TurnIndex = TurnIndexPage & { sessionId: string; failedAt?: number }
 
 /** The largest page the server returns (`WebUiTurnIndex.MaxLimit`), used to load every earlier turn. */
 export const TURN_PAGE_MAX = 2000
@@ -14,7 +14,8 @@ export type EarlierTurnsRequest = 'page' | 'all'
 
 /**
  * The server's tail page of turns once per Session, extended locally from committed rows
- * after its `latestSeq`, so new turns appear without another request. Earlier pages load
+ * after its `latestSeq`, so new turns appear without another request. The tail page is read
+ * again every 100 messages, before the rows of those turns can leave memory. Earlier pages load
  * on request; `hasEarlier` says turns before the first loaded one exist.
  */
 export type ConversationTurnsState = {
@@ -29,8 +30,11 @@ const RETRY_MS = 5000
 const turnsUrl = (sessionId: string, query = '') => `${API_BASE_PATH}/sessions/${encodeURIComponent(sessionId)}/history/turns${query}`
 
 const readTurns = (data: { turns?: unknown }): ConversationTurn[] => Array.isArray(data.turns) ? data.turns : []
+const readTailPage = (data: { turns?: unknown; latestSeq?: unknown; hasEarlier?: unknown }): TurnIndexPage =>
+  ({ turns: readTurns(data), latestSeq: Number(data.latestSeq) || 0, hasEarlier: data.hasEarlier === true })
 
-export function useConversationTurns(sessionId: string, enabled: boolean, messages: Message[], windowVersion?: number): ConversationTurnsState {
+export function useConversationTurns(sessionId: string, enabled: boolean, messages: Message[], windowVersion: number,
+  { turns: pushed, latestSeq, turnGap }: { turns: ConversationTurn[]; latestSeq: number; turnGap: number }): ConversationTurnsState {
   const [index, setIndex] = useState<TurnIndex | null>(null)
   const [failed, setFailed] = useState<string | null>(null)
   // The earlier-page load in flight for the current index, the strongest request it serves
@@ -39,9 +43,6 @@ export function useConversationTurns(sessionId: string, enabled: boolean, messag
   const retryAtRef = useRef(0)
   const indexRef = useRef(index)
   indexRef.current = index
-  // With a bounded live tail, refresh before the first live turns age out of that tail.
-  // Temporary replies and optimistic rows do not move the committed page boundary.
-  const tailPage = windowVersion === undefined ? 0 : Math.floor(getLatestCommittedMessageSeq(messages) / 100)
   useEffect(() => {
     if (!enabled) return
     const controller = new AbortController()
@@ -49,14 +50,31 @@ export function useConversationTurns(sessionId: string, enabled: boolean, messag
     retryAtRef.current = 0
     fetch(turnsUrl(sessionId), { signal: controller.signal })
       .then(response => response.ok ? response.json() : Promise.reject(new Error(String(response.status))))
-      .then(data => setIndex({ sessionId, turns: readTurns(data), latestSeq: Number(data.latestSeq) || 0, hasEarlier: data.hasEarlier === true }))
+      .then(data => setIndex({ sessionId, ...readTailPage(data) }))
       .catch(() => { if (!controller.signal.aborted) setFailed(sessionId) })
     return () => {
       controller.abort()
       earlierRef.current?.controller.abort()
       earlierRef.current = null
     }
-  }, [enabled, sessionId, windowVersion, tailPage])
+  }, [enabled, sessionId, windowVersion])
+
+  // The next hundred starts at the last attempt if refresh failed. HTTP
+  // recovery can also bridge a smaller gap without receiving turn events.
+  const latest = Math.max(latestSeq, getLatestCommittedMessageSeq(messages))
+  const behind = enabled && index?.sessionId === sessionId ? Math.max(0, Math.floor((latest - (index.failedAt ?? index.latestSeq)) / 100)) : 0
+  const gap = !behind && enabled && index?.sessionId === sessionId && index.failedAt === undefined && index.latestSeq < turnGap ? turnGap : 0
+  useEffect(() => {
+    if (!behind && !gap) return
+    const controller = new AbortController()
+    fetch(turnsUrl(sessionId), { signal: controller.signal })
+      .then(response => response.ok ? response.json() : Promise.reject(new Error(String(response.status))))
+      .then(data => setIndex(previous => ({ sessionId, ...(previous?.sessionId === sessionId ? mergeTurnPages(previous, readTailPage(data)) : readTailPage(data)) })))
+      .catch(() => {
+        if (!controller.signal.aborted) setIndex(current => current?.sessionId === sessionId ? { ...current, failedAt: latest } : current)
+      })
+    return () => controller.abort()
+  }, [behind, gap, sessionId])
 
   const loadEarlier = useCallback((request: EarlierTurnsRequest) => {
     const current = indexRef.current
@@ -94,16 +112,16 @@ export function useConversationTurns(sessionId: string, enabled: boolean, messag
 
   const turns = useMemo(() => {
     if (!enabled || !index || index.sessionId !== sessionId) return null
-    const live = messages.flatMap(message => {
+    const live = [...pushed.filter(turn => turn.seq > index.latestSeq), ...messages.flatMap(message => {
       const seq = message.__meta?.seq
       if (typeof seq !== 'number' || seq <= index.latestSeq) return []
       const turn = getConversationTurn(message)
       return turn ? [turn] : []
-    })
+    })]
     if (live.length === 0) return index.turns
     const seen = new Set(index.turns.map(turn => turn.seq))
-    return [...index.turns, ...live.filter(turn => !seen.has(turn.seq)).sort((a, b) => a.seq - b.seq)]
-  }, [enabled, index, messages, sessionId])
+    return [...index.turns, ...live.filter(turn => !seen.has(turn.seq) && seen.add(turn.seq)).sort((a, b) => a.seq - b.seq)]
+  }, [enabled, index, messages, sessionId, pushed])
   const current = !!index && index.sessionId === sessionId
   return { turns, failed: failed === sessionId, hasEarlier: current && enabled && index.hasEarlier, loadEarlier }
 }

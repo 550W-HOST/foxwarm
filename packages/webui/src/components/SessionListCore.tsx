@@ -32,6 +32,7 @@ import { workbenchShortcutLabel } from '../workbenchShortcuts'
 import { dispatchSessionIdleDeleted } from '../sessionIdleAttention'
 import { isGeneratedSessionName, sessionDisplayTitle } from '../sessionTitle'
 import { getSessionQuestionAttention, type SessionQuestionsProjection } from '../sessionQuestions'
+import { tooltip } from '../tooltip'
 
 export interface Session {
   brief?: import('../sessionBrief').BriefStamp
@@ -1173,9 +1174,10 @@ export default function SessionListCore({ sessions, currentSession, onSelectSess
   // title column of the rows it continues. `contentX` is those rows' content start. `owner` names
   // the list being continued (a parent Session ID, `roots`, `pinned` or `group:<key>`), and with
   // `data-session-continuation` gives tests and tools a stable anchor independent of the copy.
-  const continuationRow = (props: { onClick: () => void; label: string; contentX: number; owner: string; attributes?: Record<string, string> }) => (
+  const continuationRow = (props: { onClick: () => void; label: string; contentX: number; owner: string; disabled?: boolean; attributes?: Record<string, string> }) => (
     <button
       type="button"
+      disabled={props.disabled}
       onClick={props.onClick}
       data-session-continuation="more"
       data-session-continuation-owner={props.owner}
@@ -1255,7 +1257,7 @@ export default function SessionListCore({ sessions, currentSession, onSelectSess
                     // A frozen Agent takes no new Sessions; the tooltip says why.
                     disabled={frozenAgents.has(group.key)}
                     aria-label={t('sessionList.group.newSession', { agent: label })}
-                    title={frozenAgents.has(group.key) ? t('agentCreation.frozen') : t('sessionList.group.newSession', { agent: label })}
+                    {...tooltip({ detail: frozenAgents.has(group.key) ? t('agentCreation.frozen') : undefined })}
                     data-session-group-create={group.key}
                     className="mr-1 inline-flex h-6 w-6 shrink-0 items-center justify-center rounded text-fw-text-muted opacity-0 hover:bg-fw-selected hover:text-fw-text-strong focus:opacity-100 focus:outline-none focus:ring-2 focus:ring-fw-focus-ring/40 group-hover/header:opacity-100 disabled:cursor-not-allowed disabled:hover:bg-transparent disabled:hover:text-fw-text-muted"
                   >
@@ -1292,9 +1294,9 @@ export default function SessionListCore({ sessions, currentSession, onSelectSess
     const emptyWindow = !!boundedChildPage && !branchLoadState && children.length === 0
     const isExpanded = isFiltering || (expandedSessions.has(session.id) && !emptyWindow)
     const hiddenCount = childTotal === null ? 0 : Math.max(0, childTotal - children.length)
-    const showBranchLoading = branchLoadState?.status === 'loading'
+    const showBranchLoading = branchLoadState?.status === 'loading' && children.length === 0
     const showBranchRetry = branchLoadState?.status === 'error' || (!boundedChildPage && !branchLoadState)
-    const showMoreChildren = hiddenCount > 0 && !!boundedChildPage && !branchLoadState
+    const showMoreChildren = hiddenCount > 0 && !!boundedChildPage && !showBranchLoading && !showBranchRetry
     const contentPaddingLeft = `${12 + level * 16}px`
 
     // Get display ID (with parent prefix removed if applicable)
@@ -1329,11 +1331,11 @@ export default function SessionListCore({ sessions, currentSession, onSelectSess
         onKeyDown={(e) => e.stopPropagation()}
         onDoubleClick={(e) => e.stopPropagation()}
         className="inline-flex h-6 w-4 items-center justify-center rounded text-left text-fw-text-muted hover:text-fw-text focus:outline-none focus:ring-2 focus:ring-fw-focus-ring/40 dark:text-fw-text-muted dark:hover:text-fw-text-strong"
-        title={[
+        {...tooltip({ name: [
           isExpanded ? t('sessionList.children.collapse') : t('sessionList.children.expand'),
           childTotal === null ? t('sessionList.children.unknown') : t('sessionList.children.count', { count: childTotal }),
           ...(descendantBusyCount ? [t('sessionList.children.active', { count: descendantBusyCount })] : []),
-        ].join(' · ')}
+        ].join(' · '), describe: true })}
         aria-label={isExpanded ? t('sessionList.children.collapse') : t('sessionList.children.expand')}
         aria-expanded={isExpanded}
       >
@@ -1462,7 +1464,7 @@ export default function SessionListCore({ sessions, currentSession, onSelectSess
                 aria-label={t('sessionList.row.moreOptionsFor', { name: title })}
                 aria-haspopup="menu"
                 aria-expanded={isMenuTarget}
-                title={t('sessionList.row.moreOptions')}
+                data-tooltip={t('sessionList.row.moreOptions')}
               >
                 {overlayMenuTrigger ? <MoreHorizontal className="w-4 h-4" /> : <MoreVertical className="w-4 h-4" />}
               </button>
@@ -1479,7 +1481,7 @@ export default function SessionListCore({ sessions, currentSession, onSelectSess
                 className="p-2 text-xs text-fw-text-muted"
                 style={{ paddingLeft: `${28 + (level + 1) * 16}px` }}
               >
-                {children.length ? t('sessionList.children.loadingMore') : t('sessionList.children.loading')}
+                {t('sessionList.children.loading')}
               </div>
             ))}
             {showBranchRetry && branchRow('retry', (
@@ -1490,7 +1492,7 @@ export default function SessionListCore({ sessions, currentSession, onSelectSess
                 onPointerDown={(event) => event.stopPropagation()}
                 className="w-full p-2 text-left text-xs text-fw-danger hover:text-fw-danger dark:text-fw-danger dark:hover:text-fw-danger"
                 style={{ paddingLeft: `${28 + (level + 1) * 16}px` }}
-                title={branchLoadState?.message || t('sessionList.children.loadFailed')}
+                {...tooltip({ detail: branchLoadState?.message || t('sessionList.children.loadFailed') })}
               >
                 {branchLoadState?.status === 'error'
                   ? children.length ? t('sessionList.children.retryMore') : t('sessionList.children.retry')
@@ -1498,7 +1500,14 @@ export default function SessionListCore({ sessions, currentSession, onSelectSess
               </button>
             ))}
             {showMoreChildren && branchRow('more', (
-              continuationRow({ onClick: () => bounded.onLoadMoreChildren(session.id), label: t('sessionList.showMore', { count: Math.min(hiddenCount, MORE_VISIBLE_CHILDREN_STEP) }), contentX: SESSION_ROW_PADDING_PX + (level + 1) * 16, owner: session.id })
+              continuationRow({
+                onClick: () => bounded.onLoadMoreChildren(session.id),
+                disabled: branchLoadState?.status === 'loading',
+                label: branchLoadState?.status === 'loading' ? t('common.loading')
+                  : t('sessionList.showMore', { count: Math.min(hiddenCount, MORE_VISIBLE_CHILDREN_STEP) }),
+                contentX: SESSION_ROW_PADDING_PX + (level + 1) * 16,
+                owner: session.id,
+              })
             ))}
           </div>
         )}
@@ -1701,7 +1710,6 @@ export default function SessionListCore({ sessions, currentSession, onSelectSess
                   event.preventDefault()
                   onOpenSearch(event.key)
                 }}
-                title={t('globalSearch.fieldTitle', { shortcut: workbenchShortcutLabel('open-search') })}
                 data-global-search-field
                 className="flex min-w-0 flex-1 items-center gap-2 rounded-lg border border-fw-border bg-fw-surface py-1 pl-2.5 pr-1.5 text-left text-sm text-fw-text-muted outline-none transition hover:border-fw-accent-border focus-visible:border-fw-accent-border focus-visible:ring-2 focus-visible:ring-fw-focus-ring/20 dark:bg-fw-canvas"
               >
@@ -1725,7 +1733,7 @@ export default function SessionListCore({ sessions, currentSession, onSelectSess
                   onClick={() => setFilterText('')}
                   className="absolute inset-y-0 right-1.5 my-auto inline-flex h-6 w-6 items-center justify-center rounded text-fw-text-muted hover:bg-fw-hover hover:text-fw-text-muted dark:hover:bg-fw-hover dark:hover:text-fw-text-strong"
                   aria-label={t('sessionList.clearSearch')}
-                  title={t('sessionList.clearSearchTitle')}
+                  data-tooltip={t('sessionList.clearSearchTitle')}
                 >
                   <X className="h-3.5 w-3.5" />
                 </button>
@@ -1741,7 +1749,7 @@ export default function SessionListCore({ sessions, currentSession, onSelectSess
               aria-expanded={!!displayAnchor}
               data-session-list-display-options
               data-session-list-grouping={groupView?.grouping}
-              title={t('sessionList.display.title')}
+              data-tooltip={t('sessionList.display.title')}
               className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-lg border border-fw-border bg-fw-surface text-fw-text-muted transition hover:border-fw-accent-border hover:text-fw-accent focus:outline-none focus:ring-2 focus:ring-fw-focus-ring/30 dark:border-fw-border dark:bg-fw-canvas dark:text-fw-text"
             >
               <SlidersHorizontal className="h-3.5 w-3.5" />
@@ -1755,7 +1763,7 @@ export default function SessionListCore({ sessions, currentSession, onSelectSess
         <ContextMenu open={!!displayAnchor} entries={displayEntries} anchor={displayAnchor} preferredPlacement="bottom-end" onClose={() => { setDisplayAnchor(null); displayButtonRef.current?.focus({ preventScroll: true }) }} />
         <ContextMenu open={!!mobileViewAnchor} entries={displayEntries} anchor={mobileViewAnchor} preferredPlacement="bottom-end" title={t('sessionList.display.label')} onClose={() => {setMobileViewAnchor(null); mobileViewRef.current?.focus({preventScroll:true})}} />
         <div className="relative flex min-h-0 flex-1 flex-col">
-          <SessionListQuestionHint scroller={listScroller} section={questionSection} count={questionRoots.length} />
+          <SessionListQuestionHint currentSession={resolvedCurrentSessionId} scroller={listScroller} section={questionSection} count={questionRoots.length} />
           <div ref={setListScroller} className="min-h-0 flex-1 touch-pan-y overflow-y-auto" data-session-list-scroll-container>
             <div className={listContainerClassName}>
               {rootSessions.length > 0 || (groupedRoots && groupView!.groups.length > 0) ? (

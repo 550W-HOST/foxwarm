@@ -41,8 +41,11 @@ import {
   type ListedProviderModel,
   type RawProviderInfo,
 } from '../setupModels'
+import { CHATGPT_SERVICE, useChatGptAccount } from '../chatGptAccount'
 import { ServiceMark } from './BrandMarks'
+import { ChatGptBar, ChatGptModels, ChatGptOffer, ChatGptSignInPanel } from './ChatGptConnect'
 import { modelFieldClass, ModelDialog, useModelFormatters } from './modelUiHelpers'
+import { useConfirm } from './ConfirmDialog'
 import Select from './Select'
 
 type CandidateModel = {
@@ -93,7 +96,7 @@ const VALID_PROVIDER_KEY = /^[A-Za-z0-9._-]+$/
 
 export default function AddProviderDialog({
   mode,
-  services,
+  services: allServices,
   knownModels,
   allEntryKeys,
   existingServiceIds,
@@ -105,6 +108,17 @@ export default function AddProviderDialog({
 }: AddProviderDialogProps) {
   const { t } = useI18n()
   const { protocolLabel } = useModelFormatters()
+
+  // ChatGPT signs in instead of taking a key, so it isn't one of the services below.
+  const services = useMemo(() => allServices.filter((service) => service.id !== CHATGPT_SERVICE), [allServices])
+  const chatGpt = allServices.find((service) => service.id === CHATGPT_SERVICE)
+  const offerChatGpt = Boolean(chatGpt) && !existingProvider && !existingServiceIds.includes(CHATGPT_SERVICE)
+  const existingChatGpt = (existingProvider?.resolvedServiceDeclared ?? existingProvider?.raw.service) === CHATGPT_SERVICE
+  const account = useChatGptAccount(offerChatGpt || existingChatGpt)
+  const [planOpen, setPlanOpen] = useState(false)
+  // A sign-in that a reload interrupted, or one started from the offer, continues to the models.
+  useEffect(() => { if (account.signingIn) setPlanOpen(true) }, [account.signingIn])
+  const closePlan = () => { if (account.signingIn) account.cancel(); setPlanOpen(false) }
 
   const isAddModelsMode = Boolean(existingProvider)
   const [step, setStep] = useState<'pick' | 'connect'>(isAddModelsMode ? 'connect' : 'pick')
@@ -138,6 +152,8 @@ export default function AddProviderDialog({
   const [modelTab, setModelTab] = useState<'recommended' | 'all'>('recommended')
   const [modelFilter, setModelFilter] = useState('')
   const [defaultModelId, setDefaultModelId] = useState('')
+  // A service starts with recommended models ticked; only the user's own choice is worth asking about.
+  const [pickedModels, setPickedModels] = useState(false)
   const [validationError, setValidationError] = useState<string | null>(null)
   const [submitting, setSubmitting] = useState(false)
   const autoListRef = useRef<string>('')
@@ -427,7 +443,7 @@ export default function AddProviderDialog({
 
   // In "Add models to existing provider" mode, trigger listing on open if supported.
   useEffect(() => {
-    if (!existingProvider) return
+    if (!existingProvider || existingChatGpt) return
     const key = `existing:${existingProvider.key}`
     if (autoListRef.current === key) return
     autoListRef.current = key
@@ -451,6 +467,7 @@ export default function AddProviderDialog({
   ) => {
     invalidateListing()
     setValidationError(null)
+    setPickedModels(false)
     setModelFilter('')
     setCustomAddedModels(opts?.modelHint ? [opts.modelHint] : [])
     // Always default saveAsSecret on when a key is entered (Q7), including local services.
@@ -520,6 +537,7 @@ export default function AddProviderDialog({
   }
 
   const toggleModel = (id: string) => {
+    setPickedModels(true)
     setSelectedModelIds((prev) => {
       const exists = prev.includes(id)
       const next = exists ? prev.filter((item) => item !== id) : [...prev, id]
@@ -533,6 +551,7 @@ export default function AddProviderDialog({
   const addCustomModelId = (rawId: string) => {
     const id = rawId.trim()
     if (!id) return
+    setPickedModels(true)
     if (!customAddedRef.current.includes(id)) customAddedRef.current = [...customAddedRef.current, id]
     setCustomAddedModels((prev) => (prev.includes(id) ? prev : [...prev, id]))
     setSelectedModelIds((prev) => (prev.includes(id) ? prev : [...prev, id]))
@@ -733,10 +752,49 @@ export default function AddProviderDialog({
     setProviderType(value)
   }
 
+  const planShown = planOpen || existingChatGpt || account.signingIn
+  const { confirm, dialog: closeConfirm } = useConfirm()
+  const confirmingClose = useRef(false)
+  // Closing a new provider drops what was entered, or a ChatGPT sign-in that added no model yet.
+  const requestClose = onClose && (async () => {
+    if (confirmingClose.current) return
+    const chatGptPending = !isAddModelsMode && planShown && !account.signingIn
+      && account.status?.state === 'connected' && (account.status.models?.length ?? 0) > 0
+    const entered = !isAddModelsMode && !planShown && (step === 'connect'
+      ? Boolean(apiKey.trim() || baseUrl.trim() || pickedModels)
+      : Boolean(detected))
+    if (chatGptPending || entered) {
+      confirmingClose.current = true
+      const confirmed = await confirm({
+        title: t('setup.models.add.closeTitle'),
+        body: t(chatGptPending ? 'setup.models.add.closeChatGptBody' : 'setup.models.add.closeBody'),
+        confirmLabel: t('common.close'),
+        cancelLabel: t('setup.models.add.keepAdding'),
+        tone: 'default',
+      })
+      confirmingClose.current = false
+      if (!confirmed) return
+    }
+    onClose()
+  })
+
   const body = (
     <div className={mode === 'modal' ? 'min-h-0 flex-1 overflow-y-auto px-5 py-4' : 'space-y-4'}>
       {step === 'pick' ? (
         <div className="space-y-4">
+          {offerChatGpt && (
+            <>
+              <ChatGptOffer
+                account={account}
+                onContinue={() => {
+                  setPlanOpen(true)
+                  if (account.status?.state !== 'connected') void account.begin()
+                  else if (!account.status.models.length) void account.refreshModels()
+                }}
+              />
+              <h2 className="pt-2 text-fw-ui font-semibold text-fw-text-strong">{t('setup.chatgpt.orKey')}</h2>
+            </>
+          )}
           {/* Smart search / paste input */}
           <div className="relative">
             <span className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-fw-text-muted">
@@ -754,13 +812,13 @@ export default function AddProviderDialog({
                   ? t('setup.firstRun.pastePlaceholder')
                   : t('setup.models.add.searchPlaceholder')
               }
-              autoFocus
+              autoFocus={!offerChatGpt}
               className={`w-full rounded-lg border border-fw-border-strong bg-fw-input py-2.5 pl-9 ${hasDetectedKeyInSearch ? 'pr-9 font-mono' : 'pr-3'} text-sm text-fw-text-strong outline-none focus:border-fw-accent-border focus:ring-2 focus:ring-fw-focus-ring/20`}
             />
             {hasDetectedKeyInSearch && (
               <button
                 type="button"
-                aria-label={t('setup.models.sheet.clearKnownAs')}
+                aria-label={t('setup.models.sheet.clearKnownAs')} data-tooltip
                 onClick={() => setSearchOrPaste('')}
                 className="absolute right-2.5 top-1/2 -translate-y-1/2 rounded p-1 text-fw-text-muted hover:bg-fw-hover hover:text-fw-text-strong"
               >
@@ -1051,7 +1109,7 @@ export default function AddProviderDialog({
                     className="inline-flex h-[38px] items-center gap-1.5 rounded-lg border border-fw-border bg-fw-surface px-3 text-xs font-medium text-fw-text-strong hover:bg-fw-hover disabled:opacity-50"
                   >
                     {listing ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <RefreshCw className="h-3.5 w-3.5" />}
-                    {listing ? t('setup.models.add.listingModels') : t('setup.models.add.listModels')}
+                    {t('setup.models.add.listModels')}
                   </button>
                 )}
               </div>
@@ -1070,18 +1128,38 @@ export default function AddProviderDialog({
             </div>
           )}
 
-          {/* List status / error */}
-          {listedModels && !listError && (
-            <div className="flex items-center gap-2 rounded-lg border border-fw-success-border bg-fw-success-surface px-3 py-2 text-xs text-fw-success">
-              <Check className="h-3.5 w-3.5 shrink-0" />
-              <span>{t('setup.models.add.connectedListed', { count: listedModels.length })}</span>
-            </div>
-          )}
-          {listError && (
-            <div data-add-list-error className="rounded-lg border border-fw-warning-border bg-fw-warning-surface px-3 py-2 text-xs text-fw-warning">
-              <div>{listError}</div>
-              {/* Only when the rows come from the built-in catalog, not a kept listing or typed IDs alone. */}
-              {!listedModels?.length && knownForService.length > 0 && <div data-add-list-fallback className="mt-1">{t('setup.models.add.listFailedFallback')}</div>}
+          {/* List status / error. One box of a fixed height from the start of a listing, so the result
+              replaces the progress line in place and a long error scrolls inside it. */}
+          {(listing || listedModels || listError) && (
+            <div
+              data-add-list-status={listing ? 'loading' : listError ? 'error' : 'listed'}
+              className={`flex h-[4.25rem] flex-col overflow-y-auto break-words rounded-lg border px-3 text-xs sm:h-[3.25rem] ${
+                listing
+                  ? 'border-fw-border bg-fw-surface-sunken/50 text-fw-text-muted'
+                  : listError
+                    ? 'border-fw-warning-border bg-fw-warning-surface text-fw-warning'
+                    : 'border-fw-success-border bg-fw-success-surface text-fw-success'
+              }`}
+            >
+              <div className="my-auto py-2">
+                {listing ? (
+                  <div className="flex items-center gap-2">
+                    <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin" />
+                    <span>{t('setup.models.add.listingModels')}</span>
+                  </div>
+                ) : listError ? (
+                  <div data-add-list-error>
+                    <div>{listError}</div>
+                    {/* Only when the rows come from the built-in catalog, not a kept listing or typed IDs alone. */}
+                    {!listedModels?.length && knownForService.length > 0 && <div data-add-list-fallback>{t('setup.models.add.listFailedFallback')}</div>}
+                  </div>
+                ) : (
+                  <div className="flex items-center gap-2">
+                    <Check className="h-3.5 w-3.5 shrink-0" />
+                    <span>{t('setup.models.add.connectedListed', { count: listedModels?.length ?? 0 })}</span>
+                  </div>
+                )}
+              </div>
             </div>
           )}
           {!listedModels && !listing && selectedService && !selectedService.listModels && (
@@ -1091,32 +1169,6 @@ export default function AddProviderDialog({
           {/* Model selection */}
           <div className="space-y-2">
             <div className="flex flex-wrap items-center gap-2">
-              {recommendedCount > 0 && (
-                <div className="inline-flex rounded-lg border border-fw-border p-0.5 text-xs">
-                  <button
-                    type="button"
-                    onClick={() => setModelTab('recommended')}
-                    className={`rounded-md px-2.5 py-1 font-medium ${
-                      modelTab === 'recommended'
-                        ? 'bg-fw-accent-surface text-fw-accent'
-                        : 'text-fw-text-muted hover:text-fw-text-strong'
-                    }`}
-                  >
-                    {t('setup.models.add.tabRecommended')} ({recommendedCount})
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setModelTab('all')}
-                    className={`rounded-md px-2.5 py-1 font-medium ${
-                      modelTab === 'all'
-                        ? 'bg-fw-accent-surface text-fw-accent'
-                        : 'text-fw-text-muted hover:text-fw-text-strong'
-                    }`}
-                  >
-                    {t('setup.models.add.tabAll')} ({candidates.length})
-                  </button>
-                </div>
-              )}
               <div className="relative min-w-44 flex-1">
                 <input
                   type="text"
@@ -1157,6 +1209,34 @@ export default function AddProviderDialog({
                 </button>
               )}
             </div>
+
+            {/* Below the filter: a listing can bring these tabs, and they must not move it. */}
+            {recommendedCount > 0 && (
+              <div className="inline-flex rounded-lg border border-fw-border p-0.5 text-xs">
+                <button
+                  type="button"
+                  onClick={() => setModelTab('recommended')}
+                  className={`rounded-md px-2.5 py-1 font-medium ${
+                    modelTab === 'recommended'
+                      ? 'bg-fw-accent-surface text-fw-accent'
+                      : 'text-fw-text-muted hover:text-fw-text-strong'
+                  }`}
+                >
+                  {t('setup.models.add.tabRecommended')} ({recommendedCount})
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setModelTab('all')}
+                  className={`rounded-md px-2.5 py-1 font-medium ${
+                    modelTab === 'all'
+                      ? 'bg-fw-accent-surface text-fw-accent'
+                      : 'text-fw-text-muted hover:text-fw-text-strong'
+                  }`}
+                >
+                  {t('setup.models.add.tabAll')} ({candidates.length})
+                </button>
+              </div>
+            )}
 
             <div className="max-h-56 divide-y divide-fw-border overflow-y-auto rounded-lg border border-fw-border bg-fw-surface">
               {visibleCandidates.length === 0 ? (
@@ -1332,13 +1412,13 @@ export default function AddProviderDialog({
     </div>
   )
 
+  const footerClass =
+    mode === 'modal'
+      ? 'flex flex-wrap items-center gap-2 border-t border-fw-border bg-fw-surface-sunken/50 px-5 py-3'
+      : 'mt-4 flex flex-wrap items-center gap-3'
   const footer = step === 'connect' && (
     <div
-      className={
-        mode === 'modal'
-          ? 'flex flex-wrap items-center gap-2 border-t border-fw-border bg-fw-surface-sunken/50 px-5 py-3'
-          : 'mt-4 flex flex-wrap items-center gap-3'
-      }
+      className={footerClass}
     >
       <span className="text-fw-small text-fw-text-muted">
         {mode === 'inline' && trimmedFilter && !idsToSave.length
@@ -1349,7 +1429,7 @@ export default function AddProviderDialog({
       {mode === 'modal' && onClose && (
         <button
           type="button"
-          onClick={onClose}
+          onClick={requestClose}
           className="h-9 rounded-lg border border-fw-border px-3 text-sm font-medium text-fw-text hover:bg-fw-hover"
         >
           {t('setup.models.sheet.cancel')}
@@ -1371,18 +1451,53 @@ export default function AddProviderDialog({
     </div>
   )
 
+  const planContent = !planShown ? null : account.signingIn ? (
+    <div className={mode === 'modal' ? 'min-h-0 flex-1 space-y-4 overflow-y-auto px-5 py-4' : 'space-y-4'}>
+      <ChatGptBar onBack={closePlan} />
+      <ChatGptSignInPanel account={account} onCancel={closePlan} onUseKey={closePlan} />
+    </div>
+  ) : (
+    <ChatGptModels
+      account={account}
+      existing={existingChatGpt ? existingModelSet : null}
+      firstRun={mode === 'inline'}
+      busy={busy}
+      footerClassName={footerClass}
+      onBack={existingChatGpt ? undefined : closePlan}
+      onClose={mode === 'modal' ? requestClose : undefined}
+      onAdd={(models, model) => {
+        if (existingProvider) onAddModels?.(existingProvider.key, models)
+        else
+          void onAddProvider?.({
+            providerKey: uniqueProviderKey(CHATGPT_SERVICE, allEntryKeys),
+            serviceId: CHATGPT_SERVICE,
+            serviceDefaultProtocol: chatGpt?.providerType ?? null,
+            providerType: chatGpt?.providerType ?? 'openai-responses',
+            apiKey: '',
+            requiresKey: false,
+            // Written into the file, so the choice is visible and existing providers stay as they are.
+            webSearch: true,
+            models,
+            defaultModelId: model,
+            setAsDefault: mode === 'inline' || allEntryKeys.length === 0,
+          })
+      }}
+    />
+  )
+
   if (mode === 'inline') {
     return (
       <div data-first-run-add-flow className="space-y-4">
-        {body}
-        {footer}
+        {planContent ?? <>{body}{footer}</>}
       </div>
     )
   }
 
   return (
-    <ModelDialog aria-labelledby="add-provider-title" data-add-provider-dialog onClose={onClose}>
-      <div className="flex max-h-[90vh] w-full max-w-2xl flex-col overflow-hidden rounded-xl border border-fw-border bg-fw-surface shadow-2xl">
+    <>
+    <ModelDialog aria-labelledby="add-provider-title" data-add-provider-dialog onClose={requestClose}>
+      {/* Anchored at the top, so content that grows or shrinks below never moves the controls above it. */}
+      <div className="mt-[calc(5vh-1rem)] flex max-h-[90vh] w-full max-w-2xl flex-col self-start overflow-hidden rounded-xl border border-fw-border bg-fw-surface shadow-2xl">
         <div className="flex items-center justify-between border-b border-fw-border px-5 py-4">
           <h3 id="add-provider-title" className="text-base font-semibold text-fw-text-strong">
             {isAddModelsMode && existingProvider
@@ -1392,17 +1507,18 @@ export default function AddProviderDialog({
           {onClose && (
             <button
               type="button"
-              onClick={onClose}
-              aria-label={t('setup.models.sheet.cancel')}
+              onClick={requestClose}
+              aria-label={t('setup.models.sheet.cancel')} data-tooltip
               className="rounded-lg p-1.5 text-fw-text-muted hover:bg-fw-hover hover:text-fw-text-strong"
             >
               <X className="h-4 w-4" />
             </button>
           )}
         </div>
-        {body}
-        {footer}
+        {planContent ?? <>{body}{footer}</>}
       </div>
     </ModelDialog>
+    {closeConfirm}
+    </>
   )
 }

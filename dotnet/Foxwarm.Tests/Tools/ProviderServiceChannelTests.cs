@@ -105,6 +105,44 @@ public sealed class ProviderServiceChannelTests
     }
 
     [Fact]
+    public async Task Concurrent_lists_never_hide_a_Node_with_a_live_channel()
+    {
+        if (!OperatingSystem.IsLinux())
+            return;
+        await using var rig = new Rig();
+        const string node = "fixture/svc";
+        var target = await rig.Registry.ServiceAsync(node, "vscode-fs", 1, default);
+        await rig.Registry.ListAsync(default);
+        var shown = rig.Registry.Projection;
+        using var done = new CancellationTokenSource();
+        var watching = Task.Run(() =>
+        {
+            while (!done.IsCancellationRequested)
+                Assert.True(rig.Registry.Online(node));
+        });
+        for (var round = 0; round < 3; round++)
+        {
+            rig.Registry.ForgetInventories();
+            var lists = Enumerable
+                .Range(0, 100)
+                .Select(_ => Task.Run(() => rig.Registry.ListAsync(default)));
+            await Task.WhenAll(lists);
+        }
+        done.Cancel();
+        await watching;
+        // Nothing changed, so nothing was published again and the channel stayed.
+        Assert.Same(shown, rig.Registry.Projection);
+        Assert.Empty(rig.Disconnects);
+        await rig.Registry.RequestServiceAsync(
+            target,
+            "stat",
+            new() { ["path"] = rig.Work },
+            default
+        );
+        Assert.Equal(1, rig.Count("connect"));
+    }
+
+    [Fact]
     public async Task Filesystem_operations_round_trip_with_service_error_codes_and_statuses()
     {
         if (!OperatingSystem.IsLinux())

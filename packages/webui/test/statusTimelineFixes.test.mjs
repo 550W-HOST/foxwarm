@@ -1,5 +1,5 @@
-// The status bar's Waiting list and its row labels, the edit card's line counts, Conversation
-// Activity's timer source line and approval outcomes, and inline code file links in replies.
+// The status bar's Waiting list and its row labels, the edit card's line counts, and inline
+// code file links in replies.
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import { build } from 'esbuild'
@@ -19,7 +19,6 @@ const { getSessionRuntimeSummary } = await load('../src/sessionRuntimeState.ts')
 const { getLegacyEditLineCounts } = await load('../src/components/legacyEditCounts.ts')
 const { inlineCodeFileHref } = await load('../src/inlineCodePaths.ts')
 const { renderAssistantMarkdownSegmentsWithSanitizer } = await load('../src/components/markdownRenderer.ts')
-const { buildTimelineRows } = await load('../src/components/timelineRows.ts')
 
 const runtime = (state, extra = {}) => ({ state, busy: state !== 'idle', queueLength: 0, ...extra })
 
@@ -80,73 +79,4 @@ test('reply inline code links through the file link renderer; fenced code and li
   assert.match(html, /<a [^>]*href="https:\/\/example\.com\/"><code>src\/x\.ts<\/code><\/a>/)
   assert.match(html, /<pre><code>src\/cart\.js:18\n<\/code><\/pre>/)
   assert.deepEqual(resolved, ['src/cart.js:18', 'missing/a.ts:3'])
-})
-
-let seq = 0
-const row = (role, parts) => ({ role, parts, __meta: { seq: ++seq, timestamp: 1_700_000_000_000 + seq * 1000 } })
-const timerInput = message => row('user', [{ system: `<foxwarm-message type="timer" timerId="t1" mode="once" firedAt="2026-12-21T03:00:00.000Z" time="2026-12-21 11:00:00 +0800" hint="Timer fired">\n${message}\n</foxwarm-message>` }])
-const conversation = messages => buildTimelineRows({ messages, timelineView: 'conversation', showUsageBadge: false, showTimeDividers: false, nestedDepth: 0, expandedGroupKeys: new Set() }, null).rows
-
-test('a timer-started Activity carries the timer message; a timer later in an Activity does not', () => {
-  const started = conversation([
-    row('user', [{ text: 'Remind me later.' }]),
-    row('model', [{ text: 'Done.' }]),
-    timerInput('Check the  nightly\nbuild'),
-    row('model', [{ text: 'The nightly build passed.' }]),
-  ])
-  const activity = started.find(item => item.activity)
-  assert.equal(activity.activity.timer, 'Check the nightly build')
-  // The reply follows its Activity.
-  assert.equal(started.at(-1).msg.parts[0].text, 'The nightly build passed.')
-
-  const later = conversation([
-    row('user', [{ text: 'Run it.' }]),
-    row('model', [{ functionCall: { id: 'c1', name: 'exec', args: { command: 'true' } } }]),
-    timerInput('Unrelated reminder'),
-    row('tool', [{ functionResponse: { tool_use_id: 'c1', name: 'exec', response: { output: 'ok' } } }]),
-    row('model', [{ text: 'Finished.' }]),
-  ])
-  assert.equal(later.find(item => item.activity).activity.timer, null)
-
-  // The turn ended in `wait`; the timer started the next one, which replies directly.
-  const waited = conversation([
-    row('user', [{ text: 'Check the report in a moment.' }]),
-    row('model', [{ functionCall: { id: 't1', name: 'create_timer', args: { message: 'Check report' } } }]),
-    row('tool', [{ functionResponse: { tool_use_id: 't1', name: 'create_timer', response: { output: 'ok' } } }]),
-    row('model', [{ functionCall: { id: 'w1', name: 'wait', args: { waitForInput: true } } }]),
-    row('tool', [{ functionResponse: { tool_use_id: 'w1', name: 'wait', response: { output: 'waiting' } } }]),
-    timerInput('Check report'),
-    row('model', [{ text: 'The report is ready.' }]),
-  ])
-  assert.equal(waited.filter(item => item.activity).length, 1)
-  assert.equal(waited.find(item => item.activity).activity.timer, 'Check report')
-
-  // A later wake by something else started the replying turn: no timer line.
-  const woken = conversation([
-    row('user', [{ text: 'Go.' }]),
-    row('model', [{ functionCall: { id: 'w2', name: 'wait', args: { waitExecIds: ['e1'] } } }]),
-    row('tool', [{ functionResponse: { tool_use_id: 'w2', name: 'wait', response: { output: 'waiting' } } }]),
-    timerInput('First reminder'),
-    row('model', [{ functionCall: { id: 's1', name: 'send_to_session', args: { sessionId: 'x', message: 'hi', currentSessionTurnAction: 'end_turn' } } }]),
-    row('tool', [{ functionResponse: { tool_use_id: 's1', name: 'send_to_session', response: { output: 'sent' } } }]),
-    row('user', [{ system: '<foxwarm-system kind="event" type="background-process-finished">\n[e1] Finished: exit code 0\n</foxwarm-system>' }]),
-    row('model', [{ text: 'The command finished.' }]),
-  ])
-  assert.equal(woken.filter(item => item.activity).at(-1).activity.timer, null)
-})
-
-test('an Activity summarizes how its approvals were decided', () => {
-  const approval = (id, status) => ({ __meta: { approval: { id, status } } })
-  const rows = conversation([
-    row('user', [{ text: 'Run both.' }]),
-    row('model', [{ functionCall: { id: 'c1', name: 'exec', args: { command: 'echo one' } } }, { functionCall: { id: 'c2', name: 'exec', args: { command: 'echo two' } } }]),
-    row('tool', [
-      { functionResponse: { tool_use_id: 'c1', name: 'exec', response: { output: 'one' }, ...approval('a-1', 'approved') } },
-      { functionResponse: { tool_use_id: 'c2', name: 'exec', response: { error: 'Rejected' }, ...approval('a-2', 'rejected') } },
-    ]),
-    row('model', [{ text: 'One ran, one was rejected.' }]),
-  ])
-  assert.deepEqual(rows.find(item => item.activity).activity.approvals, { approved: 1, rejected: 1 })
-  const plain = conversation([row('user', [{ text: 'Hi' }]), row('model', [{ functionCall: { id: 'c3', name: 'read', args: { filePath: 'a' } } }]), row('tool', [{ functionResponse: { tool_use_id: 'c3', name: 'read', response: { output: 'a' } } }]), row('model', [{ text: 'Read.' }])])
-  assert.equal(plain.find(item => item.activity).activity.approvals, null)
 })

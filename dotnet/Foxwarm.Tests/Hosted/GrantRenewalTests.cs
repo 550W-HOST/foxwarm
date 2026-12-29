@@ -546,29 +546,33 @@ public sealed class GrantRenewalTests
         await using var control = PgDatabase.Control(database.AppConnectionString);
         var grant = await AcquireAsync(control, tenants[0], LeaseTimings.Default);
         var tenant = new TenantDb(app, grant.TenantId, grant.Epoch, maxInFlight: 1);
-        var competitorDone = false;
-        var competitorDoneAtVerify = false;
+        var competitorContext = ExecutionContext.Capture()!;
+        var competitorRead = false;
+        var competitorReadAtVerify = false;
         Task? competitor = null;
         int Write(PgTx tx)
         {
             tx.Execute($"INSERT INTO {Table} (key, value) VALUES ('lost', 'commit')");
-            // Waits for the only slot, which this transaction holds.
-            // Another flow's transaction (not this body's), an async waiter: a released slot
-            // is handed to it before any later caller.
-            using (ExecutionContext.SuppressFlow())
-                competitor = Task.Run(async () =>
+            // Start in the flow captured outside the transaction. ReadAsync queues for
+            // the only slot before returning its task, so the waiter is already in line.
+            ExecutionContext.Run(competitorContext, _ =>
+            {
+                competitor = tenant.ReadAsync(inner =>
                 {
-                    await tenant.ReadAsync<object?>((inner, token) => Task.FromResult(inner.Scalar("SELECT 1")));
-                    Volatile.Write(ref competitorDone, true);
+                    var value = inner.Scalar("SELECT 1");
+                    // Publish before releasing the slot: the caller's continuation can
+                    // otherwise run after the verifier has already acquired it.
+                    Volatile.Write(ref competitorRead, true);
+                    return value;
                 });
-            Thread.Sleep(200);
+            }, null);
             // COMMIT reaches the server, its reply doesn't.
             proxy.HoldExisting(toServer: false, toClient: true);
             return 7;
         }
         var options = new PgWriteOptions(Verify: tx =>
         {
-            competitorDoneAtVerify = Volatile.Read(ref competitorDone);
+            competitorReadAtVerify = Volatile.Read(ref competitorRead);
             return true;
         });
         var result = asyncWriter ? await tenant.WriteAsync(Write, options) : tenant.Write(Write, options);
@@ -576,7 +580,7 @@ public sealed class GrantRenewalTests
         await competitor!;
         // The verification is a transaction of its own, queued for the slot after the waiting
         // one: the failed transaction gave its slot and connection back first.
-        Assert.True(competitorDoneAtVerify);
+        Assert.True(competitorReadAtVerify);
         Assert.Equal(0, tenant.InFlight);
     }
 

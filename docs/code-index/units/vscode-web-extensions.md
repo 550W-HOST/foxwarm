@@ -66,6 +66,7 @@ The filesystem and SCM extensions share the URI reader and builder in `foxwarm-f
 - `foxwarm-webui.waitForEditorRestore` is a hidden contributed command returning the existing single startup-restoration promise. Its activation completes without waiting for restoration; the filesystem extension awaits the receipt before `showTextDocument`. Restoration keeps its per-target error handling, and an explicit editor-open failure propagates without a retry.
 - Tab-group events publish the active Foxwarm target for singular sidebar selection plus all active Foxwarm Chat editor-group session IDs for the browser-local unread visibility contract; ordinary editors clear singular sidebar selection.
 - Embedded Chat can request `open-setup` with the fixed `focus: models` field. The controller activates the stable Setup editor, waits for its nonce-bound ready message, and forwards one fixed Models-focus signal; arbitrary focus targets or commands are not bridged.
+- `open-agents` may name an Agent and its Overview or Rules tab. The controller opens the Agents editor and, once that leaf reports `agents-ready`, sends one `show-agent`; a later `open-agents` without an Agent leaves the shown page alone.
 - Sidebar terminal actions invoke the Code terminal extension rather than nesting a WebUI terminal.
 - Same-origin cookie auth is current. Separate isolated webview origins do not yet have scoped credential exchange.
 

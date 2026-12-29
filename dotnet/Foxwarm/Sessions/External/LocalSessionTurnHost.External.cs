@@ -37,7 +37,7 @@ public sealed partial class LocalSessionTurnHost
         RuntimeTools.BeginBatch(assistant[^1]);
         try
         {
-            var parts = await ExecuteToolBatchAsync(ToolCallControls.Plan([call]), token)
+            var parts = await ExecuteToolBatchAsync(ToolCallControls.Plan([call], ConfirmModelCalls), token)
                 .ConfigureAwait(false);
             var parent = ParentSessionId();
             if (

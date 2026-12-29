@@ -35,7 +35,7 @@ const fixture = await createHostFixture('tool-status', {
 const call = (id, name, args) => ({ type: 'function_call', call_id: id, name, arguments: JSON.stringify(args) })
 const exec = (id, command) => call(id, 'exec', { command, summary: id, timeout: 60 })
 const batches = {
-  // Non-exec calls separate the execs, so every call runs after the previous one.
+  // Each read waits for earlier commands; the commands themselves can overlap.
   SEQUENTIAL: [
     exec('seq-a', 'sleep 1.2; echo one'),
     call('seq-read', 'read', { filePath: 'note.txt' }),
@@ -47,7 +47,7 @@ const batches = {
   PARALLEL: [exec('par-a', 'sleep 0.8; echo a'), exec('par-b', 'sleep 1.6; echo b'), exec('par-c', 'sleep 2.4; echo c')],
   RELOAD: [call('rel-read', 'read', { filePath: 'note.txt' }), exec('rel-long', 'sleep 9; echo long'), call('rel-after', 'read', { filePath: 'two.txt' })],
   STOP: [exec('stop-long', 'sleep 30'), call('stop-after', 'read', { filePath: 'note.txt' })],
-  // A script waiting its turn, one with a nested call and one without.
+  // A command alongside a script with a nested call and one without.
   SCRIPT: [
     exec('scr-wait', 'sleep 1.5; echo w'),
     call('scr-calls', 'run_script', { summary: 'scr-calls', code: 'call_tool("exec", {"command": "sleep 1.5; echo s", "summary": "nested"})\nreturn "done"' }),
@@ -59,7 +59,7 @@ const batches = {
     call('str-read', 'read', { filePath: 'two.txt' }),
     call('str-b', 'exec', { summary: 'str-b', command: 'sleep 1.2; echo t', timeout: 60 }),
   ],
-  APPROVE: [call('apr-read', 'read', { filePath: 'note.txt' }), call('apr-edit', 'edit', { filePath: 'approve.txt', oldText: 'OLD', newText: 'NEW' }), call('apr-after', 'read', { filePath: 'two.txt' })],
+  APPROVE: [call('apr-read', 'read', { filePath: 'approve.txt' }), call('apr-edit', 'edit', { filePath: 'approve.txt', oldText: 'OLD', newText: 'NEW' }), call('apr-after', 'read', { filePath: 'two.txt' })],
   CRASH: [call('crash-read', 'read', { filePath: 'note.txt' }), exec('crash-long', 'sleep 20'), call('crash-after', 'read', { filePath: 'two.txt' })],
 }
 const failures = []
@@ -213,7 +213,11 @@ try {
     const value = await history()
     return !value.session?.busy && JSON.stringify(value.messages).includes(text)
   }, text, 60000)
-  const bottom = () => page.evaluate(() => { const box = document.querySelector('[data-chat-timeline="committed"]').closest('.overflow-y-auto'); box.scrollTop = box.scrollHeight })
+  // After the detached batch, explicitly resume follow before recording the next one.
+  const bottom = async () => {
+    const button = await page.$('[data-chat-scroll-button="bottom"]')
+    if (button) await button.click()
+  }
   await send('Fill the screen.'); await settled('FILLER line 40'); await sleep(500)
 
   const report = { label }

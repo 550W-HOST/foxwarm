@@ -33,6 +33,7 @@ internal sealed record PlanContext(string CurrentNode)
     // The Node a new Session of an Agent starts on without an explicit or inherited Node (its
     // default, the installation default, then master); null when unknown.
     internal Func<string, string?>? AgentDefaultNode { get; init; }
+    internal Func<JsonObject, string>? NewChildAgentName { get; init; }
 
     // The channel target a send reaches (ChannelRegistry.CanonicalTarget; the flag: a file
     // delivery); null when it can't be established before delivery.
@@ -402,7 +403,8 @@ internal sealed partial record OperationPlan(
                 : SourceAgent();
 
         private string? ChildAgent() =>
-            facts?.Agent is string parentAgent
+            args.ContainsKey("newAgent") ? context.NewChildAgentName?.Invoke(args)
+            : facts?.Agent is string parentAgent
                 ? SessionCreationDefaults.ChildAgent(SessionWait.Text(args["agentName"]), parentAgent)
                 : null;
 
@@ -563,7 +565,9 @@ internal sealed partial record OperationPlan(
                         return false;
                     if (context.SessionExists?.Invoke(SessionGoal.Trim(source)) is not bool exists)
                         return null;
-                    return when == "source-exists" ? exists : !exists;
+                    if (when == "source-exists")
+                        return exists;
+                    return exists ? false : Holds("default-true:createMainSession");
                 default:
                     gaps.Add("unknown condition " + when);
                     return null;
@@ -698,11 +702,14 @@ internal sealed partial record OperationPlan(
                 value = path is null ? null : path.Resolved ?? path.Raw;
                 if (value is null && expression == "path?:cwd" && Text("cwd") is null)
                 {
-                    // An exec without cwd runs in the Session's working directory on master. On
-                    // another Node it runs in that Node's directory, which no path selector
-                    // matches (they hold only for resolved master paths); an inbound caller's
-                    // paths are never resolved either.
-                    if (resolved.ExecutionNode != "master" || facts is { Principal: not "internal" })
+                    // An exec without cwd runs in the Session's working directory on master, and on
+                    // another Node in the directory that Node reported, when it was asked. An
+                    // inbound caller's default directory is never resolved.
+                    if (
+                        facts is { Principal: not "internal" }
+                        || resolved.ExecutionNode != "master"
+                            && context.DefaultExecCwd?.Invoke() is not { Resolved: not null }
+                    )
                     {
                         value = ".";
                         return true;
@@ -853,6 +860,9 @@ internal sealed partial record OperationPlan(
                             parentAgent,
                             context.CurrentNode
                         ) ?? context.AgentDefaultNode?.Invoke(childTarget);
+                    if (value is null && args["newAgent"] is JsonObject settings)
+                        value = SessionCreationDefaults.PlacedNode(null, SessionCreationDefaults.EffectiveDefaultNode(
+                            SessionWait.Text(settings["defaultNode"]), context.InstallDefaultNode));
                     return value is not null;
                 }
                 case "session-node":
@@ -1085,7 +1095,10 @@ internal sealed partial record OperationPlan(
                 operation = operation with
                 {
                     Path =
-                        facts?.Paths.FirstOrDefault(path => (path.Resolved ?? path.Raw) == text)
+                        facts?.Paths.FirstOrDefault(path =>
+                            (path.Resolved ?? path.Raw) == text
+                            && (SessionWait.Text(resources["node"]) is not { } on || on == path.Node)
+                        )
                         ?? (
                             template.Resources["path"] == "path?:cwd"
                                 ? context.DefaultExecCwd?.Invoke()
@@ -1299,6 +1312,10 @@ internal sealed partial record OperationPlan(
                                 new JsonObject { ["sessionId"] = probe }
                             )
                         );
+                    break;
+                case (_, "skill-load"):
+                    foreach (var skill in (args["copySkills"] as JsonArray ?? []).Select(SessionWait.Text).OfType<string>())
+                        yield return Planned("skill-load:" + skill, SessionManager.LoadForCopy(skill));
                     break;
                 case (_, "skill-read"):
                     if (args.ContainsKey("content"))

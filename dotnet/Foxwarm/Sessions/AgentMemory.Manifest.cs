@@ -21,7 +21,9 @@ internal sealed record AgentListEntry(
     string? DefaultNode,
     string? DefaultCwd,
     string? DisplayName,
-    string? Description
+    string? Description,
+    bool Temporary,
+    bool Archived
 );
 
 internal sealed record AgentMemoryManifest(string MemoryRoot, IReadOnlyList<AgentMemoryFile> Files);
@@ -119,6 +121,8 @@ internal sealed partial class SessionManager
             if (row.CreatedBy is not null)
                 agent["createdBy"] = row.CreatedBy;
             agent["ruleCount"] = row.RuleCount;
+            agent["temporary"] = row.Temporary;
+            agent["archived"] = row.Archived;
             if (row.DefaultNode is not null)
                 agent["defaultNode"] = row.DefaultNode;
             if (row.DefaultCwd is not null)
@@ -136,6 +140,7 @@ internal sealed partial class SessionManager
             .Select(name =>
             {
                 var owned = counts.GetValueOrDefault(name);
+                var temporary = agents.Temporary(name);
                 return new AgentListEntry(
                     name,
                     AgentInherit(name),
@@ -147,14 +152,16 @@ internal sealed partial class SessionManager
                     agents.DefaultNode(name),
                     agents.DefaultCwd(name),
                     agents.DisplayName(name),
-                    agents.Description(name)
+                    agents.Description(name),
+                    temporary,
+                    temporary && ArchivedTemporaryAgent(name)
                 );
             })
             .ToArray();
     }
 
     private void OverlayLiveAgentSessions(
-        Dictionary<string, (int Total, int Active, int Queued)> counts,
+        Dictionary<string, (int Total, int Active, int Queued, int Waiting)> counts,
         Dictionary<string, double>? lastActivity = null
     )
     {
@@ -179,10 +186,14 @@ internal sealed partial class SessionManager
             var count = counts.GetValueOrDefault(current.Agent);
             counts[current.Agent] = (
                 count.Total + (previous is null ? 1 : 0),
-                count.Active + (current.Busy ? 1 : 0) - (previous?.Busy == true ? 1 : 0),
+                count.Active + (SessionRuntimeState.Running(row) ? 1 : 0) - (previous?.Busy == true ? 1 : 0),
                 count.Queued
                     + (current.QueueLength > 0 ? 1 : 0)
-                    - (previous?.QueueLength > 0 ? 1 : 0)
+                    - (previous?.QueueLength > 0 ? 1 : 0),
+                count.Waiting
+                    + (SessionCatalog.Flag(row["_runtimeState"]?["awaitingApproval"])
+                        || !current.Busy && (current.Wait is not null || SessionCatalog.Number(current.Questions?["open"]) > 0) ? 1 : 0)
+                    - (previous is { Busy: false } && (previous.Wait is not null || SessionCatalog.Number(previous.Questions?["open"]) > 0) ? 1 : 0)
             );
         }
     }
@@ -262,6 +273,7 @@ internal sealed partial class SessionManager
             {
                 var manifest = AgentManifest(name);
                 var owned = counts.GetValueOrDefault(name);
+                var temporary = agents.Temporary(name);
                 var rawRules = agents.MetadataSnapshot()[name]?["rules"];
                 var (expandedRules, rulesError) = ExpandedLayer(name, rawRules);
                 var row = new JsonObject
@@ -283,12 +295,15 @@ internal sealed partial class SessionManager
                     ["inheritable"] = agents.Inheritable(name),
                     ["restricted"] = RestrictedLayer(name, rawRules),
                     ["isolationMigration"] = IsolationMigrationSummary(name),
+                    ["temporary"] = temporary,
+                    ["archived"] = temporary && ArchivedTemporaryAgent(name),
                     ["sessionCount"] = owned.Total,
                     ["lastActivity"] =
                         lastActivity.GetValueOrDefault(name) is > 0 and var last
                             ? last
                             : (double?)null,
                     ["activeSessionCount"] = owned.Active,
+                    ["waitingSessionCount"] = owned.Waiting,
                     ["queuedSessionCount"] = owned.Queued,
                     ["memoryRoot"] = manifest.MemoryRoot,
                     ["memoryFileCount"] = manifest.Files.Count,

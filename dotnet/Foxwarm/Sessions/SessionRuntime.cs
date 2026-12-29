@@ -26,8 +26,7 @@ internal sealed record SessionRuntimeEvent(
 internal sealed record SessionMetadata(
     string Id,
     string Agent,
-    string? ParentSessionId,
-    string? DisplayName,
+    JsonObject Display,
     bool Busy,
     bool Stopping,
     long? BusyStartedAt,
@@ -35,19 +34,11 @@ internal sealed record SessionMetadata(
     int MessageCount,
     long NextMessageSeq,
     long HistoryVersion,
-    double LastMessageTime,
-    bool Archived,
-    bool Pinned,
     string? Model,
-    string? Effort,
     double CachedTokens,
     double InputTokens,
     double OutputTokens,
     JsonObject? Wait = null,
-    string? ChildModel = null,
-    string? ChildEffort = null,
-    double? CompactThreshold = null,
-    string? CompactPrewarm = null,
     double? Cost = null,
     bool LlmFailed = false,
     string Runtime = "foxwarm",
@@ -55,9 +46,20 @@ internal sealed record SessionMetadata(
     JsonObject? Questions = null,
     string? LastReplyExcerpt = null,
     bool PreserveCatalogReplyExcerpt = false,
-    JsonObject? Brief = null,
-    double? LastResultAt = null
-);
+    JsonObject? Brief = null
+)
+{
+    public string? ParentSessionId => SessionCatalog.Text(Display["parentSessionId"]);
+    public string? DisplayName => SessionCatalog.Text(Display["displayName"]);
+    public bool Archived => SessionCatalog.Flag(Display["archived"]);
+    public bool Pinned => SessionCatalog.Flag(Display["pinned"]);
+    public double? LastResultAt => SessionWait.Number(Display[SessionTurnResult.Field]);
+    public double LastMessageTime => Display["lastMessageTime"]!.GetValue<double>();
+    public string? Effort => SessionCatalog.Text(Display["effort"]);
+    public string? ChildModel => SessionCatalog.Text(Display["childModelDefault"]);
+    public string? ChildEffort => SessionCatalog.Text(Display["childEffortDefault"]);
+    public string? CompactPrewarm => SessionCatalog.Text(Display["compactPrewarm"]);
+}
 
 /// <summary>Session-semantic in-process API. Channels receive cloned projections, never mutable owners.</summary>
 internal sealed class SessionRuntime(SessionManager manager)
@@ -415,8 +417,7 @@ internal sealed partial class SessionOwner
             return new SessionMetadata(
                 Id,
                 Agent,
-                Text(envelope["parentSessionId"]),
-                Text(envelope["displayName"]),
+                SessionDisplayFields.Capture(envelope, state.Meta, catalog: false),
                 state.Busy,
                 state.Stopping,
                 state.BusyStartedAt,
@@ -424,29 +425,20 @@ internal sealed partial class SessionOwner
                 state.History.Count,
                 state.NextMessageSeq,
                 state.HistoryVersion,
-                Number(state.Meta["lastMessageTime"]),
-                Flag(envelope["archived"]),
-                Flag(envelope["pinned"]),
                 ExternalRuntimeState.IsExternal(envelope)
                     ? Text(envelope["externalRuntime"]?["model"])
                     : Text(envelope["model"]),
-                Text(envelope["effort"]),
                 Number(envelope["stats"]?["totalCachedTokens"]),
                 Number(envelope["stats"]?["totalInputTokens"]),
                 Number(envelope["stats"]?["totalOutputTokens"]),
                 SessionRuntimeState.WaitProjection(state.Meta),
-                Text(envelope["childModelDefault"]),
-                Text(envelope["childEffortDefault"]),
-                SessionWait.Number(envelope["compactThresholdTokens"]),
-                Text(envelope["compactPrewarm"]),
                 Cost: SessionWait.Number(envelope["stats"]?["totalCost"]),
                 LlmFailed: Flag(state.Meta["llmFailed"]),
                 Runtime: Text(envelope["runtime"]) ?? "foxwarm",
                 ExternalRuntime: external,
                 Questions: SessionQuestions.Projection(state.Meta),
                 LastReplyExcerpt: excerpt,
-                PreserveCatalogReplyExcerpt: hasContextBlock,
-                LastResultAt: SessionWait.Number(state.Meta[SessionTurnResult.Field])
+                PreserveCatalogReplyExcerpt: hasContextBlock
             );
         });
 

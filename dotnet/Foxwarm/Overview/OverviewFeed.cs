@@ -6,7 +6,7 @@ namespace Foxwarm.Overview;
 
 /// <summary>What the feed reads from Main. Every source is Main-owned presentation data.</summary>
 /// <param name="Topology">Installation topology: counts, models, policy, Nodes, MCP, channels.</param>
-/// <param name="ActiveRows">The visible overlay rows of Main-local owners, without loading any.</param>
+/// <param name="ActiveRows">Local overlays and catalog rows needing attention, without loading owners.</param>
 /// <param name="Row">One overlay row, or null when the Session has none.</param>
 /// <param name="Cooldowns">Failover targets cooling now.</param>
 internal sealed record OverviewSources(
@@ -30,7 +30,7 @@ internal sealed class OverviewFeed : IAsyncDisposable
     internal const int QueueCapacity = 8192;
     internal const int MaxEventsPerDelta = 400;
     internal const int MaxRows = 1000;
-    internal const int RecentLimit = 20;
+    internal const int RecentLimit = 40;
     private static readonly TimeSpan TopologyInterval = TimeSpan.FromSeconds(10);
     private static readonly TimeSpan TopologyMinimumInterval = TimeSpan.FromSeconds(2);
 
@@ -628,6 +628,7 @@ internal sealed class OverviewFeed : IAsyncDisposable
             topology = state.Topology ?? new JsonObject();
         }
         state.SetTopology(topology);
+        state.ExpireFailures();
         state.SetCooldowns(sources.Cooldowns());
         // Counts also leave the window while nothing happens.
         state.SetCounters(Counters.Snapshot());

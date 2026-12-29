@@ -81,10 +81,37 @@ try {
   await page.waitForSelector('[data-nodes-popover] [data-nodes-row="master"]', { visible: true })
   assert.equal(await page.$(`[data-nodes-row="${node}"]`), null)
   await page.keyboard.press('Escape')
+  // An installation without the ACP endpoint still has its normal Nodes page.
+  await page.setRequestInterception(true)
+  const unavailable = request => request.url().endsWith('/api/acp/editors')
+    ? request.respond({ status: 404 }) : request.continue()
+  page.on('request', unavailable)
+  const hidden = page.waitForResponse(response => response.url().endsWith('/api/acp/editors'))
   await page.evaluate(() => { location.hash = '#nodes' })
+  assert.equal((await hidden).status(), 404)
   await page.waitForSelector('[data-management-section-content="nodes"]', { visible: true })
   await page.waitForNetworkIdle({ idleTime: 1000 })
   assert.equal(await page.$('[data-system-node-missing]'), null)
+  assert.equal(await page.$('[data-acp-editors], [data-acp-editors-load-failed]'), null)
+  await page.evaluate(id => window.foxwarmTest.switchToSession(id), session.id)
+  await page.waitForSelector(chip, { visible: true })
+  // The page is already open and empty when a CLI starts pairing. Use the Nodes
+  // directory's normal visibility refresh without navigating away or reloading.
+  let pending = []
+  const pairing = request => request.url().endsWith('/api/acp/editors')
+    ? request.respond({ contentType: 'application/json', body: JSON.stringify({ pending, editors: [], agents: ['main'] }) }) : request.continue()
+  page.off('request', unavailable)
+  page.on('request', pairing)
+  const empty = page.waitForResponse(response => response.url().endsWith('/api/acp/editors'))
+  await page.evaluate(() => { location.hash = '#nodes' })
+  await empty
+  await page.waitForNetworkIdle({ idleTime: 500 })
+  assert.equal(await page.$('[data-acp-editors], [data-acp-editors-load-failed]'), null)
+  pending = [{ id: 'new', device: 'Editor', code: '004321' }]
+  await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')))
+  await page.waitForSelector('[data-acp-pending-code="new"]', { visible: true })
+  page.off('request', pairing)
+  await page.setRequestInterception(false)
   await page.evaluate(id => window.foxwarmTest.switchToSession(id), session.id)
   await page.waitForSelector(chip, { visible: true })
 

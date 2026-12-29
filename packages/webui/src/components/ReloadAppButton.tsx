@@ -1,6 +1,7 @@
 import { useState } from 'react'
 import { RefreshCw } from 'lucide-react'
 import { useI18n } from '../i18n/react'
+import { tooltip } from '../tooltip'
 
 async function hardReloadApp() {
   if ('serviceWorker' in navigator) {
@@ -29,7 +30,7 @@ export default function ReloadAppButton({ className, children }: { className?: s
         void hardReloadApp()
       }}
       className={className || 'inline-flex h-9 w-9 items-center justify-center rounded-lg border border-fw-border text-fw-text transition hover:bg-fw-hover hover:text-fw-text-strong disabled:cursor-wait disabled:opacity-70 dark:border-fw-border dark:text-fw-text dark:hover:bg-fw-hover dark:hover:text-fw-text-inverse'}
-      title={t('sidebar.settings.reloadTitle')}
+      {...tooltip({ name: t('sidebar.settings.reloadTitle'), describe: true })}
       aria-label={t('sidebar.settings.reloadLabel')}
       disabled={reloading}
     >

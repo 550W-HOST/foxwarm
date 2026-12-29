@@ -22,13 +22,15 @@ const shots = screenshotDirFor(import.meta.url)
 let browser, server, origin
 
 // Three Agents sharing the period: 60%, 30% and 10% of the tokens, spread over every bucket.
-const agents = [['writer', 6], ['research', 3], ['main', 1]]
+const defaultAgents = [['writer', 6], ['research', 3], ['main', 1]]
+let agents = defaultAgents
 const usageOf = (weight, count) => ({ requests: weight * count, cachedTokens: 0, inputTokens: weight * count * 900, outputTokens: weight * count * 100, unpricedRequests: 0 })
 function report(boundaries, groupBy) {
   const count = boundaries.length - 1
+  const totalWeight = agents.reduce((sum, [, weight]) => sum + weight, 0)
   const groups = agents.map(([key, weight]) => ({ key, kind: 'agent', usage: usageOf(weight, count), buckets: Array.from({ length: count }, () => usageOf(weight, 1)) }))
   return {
-    version: 1, boundaries, groupBy, agent: null, total: usageOf(10, count), buckets: Array.from({ length: count }, () => usageOf(10, 1)),
+    version: 1, boundaries, groupBy, agent: null, total: usageOf(totalWeight, count), buckets: Array.from({ length: count }, () => usageOf(totalWeight, 1)),
     groups, groupCount: groups.length, coverage: { earliest: null, complete: true },
   }
 }
@@ -48,7 +50,7 @@ before(async () => {
         import { initializeThemeRuntime } from ${JSON.stringify(themeEntry)}
         initializeThemeRuntime()
         void initializeLocale().then(() => createRoot(document.getElementById('root')).render(
-          React.createElement('div', { style: { padding: 16 } }, React.createElement(View, { onOpenSession() {} }))))
+          React.createElement('div', { id: 'usage-fixture-root', style: { padding: 16 } }, React.createElement(View, { onOpenSession() {} }))))
       `,
       loader: 'tsx', resolveDir: packageRoot, sourcefile: 'usage-chart-fixture.tsx',
     },
@@ -75,14 +77,15 @@ after(async () => {
   await new Promise(resolve => server?.close(resolve))
 })
 
-async function open(locale, width, height, period = 'month') {
+async function open(locale, width, height, period = 'month', storage = {}) {
   const page = await (await browser.createBrowserContext()).newPage()
   await page.emulateTimezone('Asia/Shanghai')
   await page.setViewport(width < 500 ? { width, height, isMobile: true, hasTouch: true } : { width, height })
-  await page.evaluateOnNewDocument((locale, period) => {
+  await page.evaluateOnNewDocument((locale, period, storage) => {
     localStorage.setItem('foxwarm_locale_v1', locale)
     localStorage.setItem('foxwarm.systemUsage.period', period)
-  }, locale, period)
+    for (const [key, value] of Object.entries(storage)) localStorage.setItem(key, value)
+  }, locale, period, storage)
   await page.goto(origin)
   await page.waitForSelector('[data-system-usage] [data-usage-axis-label]')
   return page
@@ -139,3 +142,43 @@ for (const [locale, width, height] of [['en', 1100, 900], ['zh-CN', 1100, 900], 
     await page.close()
   })
 }
+
+test('chart series colors are distinct and readable in light and dark modes', async () => {
+  agents = [['tidepool', 8], ['data-lab', 7], ['tidepool-ops', 6], ['tidepool-docs', 5], ['writer', 4], ['research', 3], ['reviewer', 2], ['main', 1]]
+  const selection = mode => JSON.stringify({ version: 3, themeId: 'foxwarm.foxwarm', lightThemeId: 'foxwarm.foxwarm', darkThemeId: 'foxwarm.foxwarm', separateThemes: false, colorMode: mode })
+  for (const mode of ['light', 'dark']) {
+    const page = await open('en', 1100, 900, 'month', { foxwarm_theme_selection_v3: selection(mode) })
+    await page.waitForSelector('[data-usage-legend-swatch]')
+    const result = await page.evaluate(() => {
+      const canvas = document.createElement('canvas'); canvas.width = canvas.height = 1
+      const context = canvas.getContext('2d', { willReadFrequently: true })
+      const toRgb = color => {
+        context.clearRect(0, 0, 1, 1); context.fillStyle = color; context.fillRect(0, 0, 1, 1)
+        return Array.from(context.getImageData(0, 0, 1, 1).data).slice(0, 3)
+      }
+      const swatches = [...document.querySelectorAll('[data-usage-legend-swatch]')].map(element => getComputedStyle(element).backgroundColor)
+      const card = document.querySelector('[data-usage-chart]').parentElement
+      return { swatches, colors: swatches.map(toRgb), surface: toRgb(getComputedStyle(card).backgroundColor) }
+    })
+    if (shots) await page.screenshot({ path: `${shots}/usage-agents-${mode}.png`, captureBeyondViewport: false })
+    assert.equal(result.swatches.length, 8)
+    assert.equal(new Set(result.colors.map(String)).size, 8, `${mode}: chart series colors repeat`)
+    const linear = value => { const channel = value / 255; return channel <= 0.04045 ? channel / 12.92 : ((channel + 0.055) / 1.055) ** 2.4 }
+    const luminance = rgb => 0.2126 * linear(rgb[0]) + 0.7152 * linear(rgb[1]) + 0.0722 * linear(rgb[2])
+    const contrast = (left, right) => { const a = luminance(left), b = luminance(right); return (Math.max(a, b) + 0.05) / (Math.min(a, b) + 0.05) }
+    for (const color of result.colors) assert.ok(contrast(color, result.surface) >= 3, `${mode}: ${color} contrast ${contrast(color, result.surface).toFixed(2)}`)
+    await page.close()
+  }
+})
+
+test('a narrow usage pane gives the name column room for same-prefix names', async () => {
+  agents = [['tidepool', 6], ['tidepool-ops', 3], ['tidepool-docs', 1]]
+  const page = await open('en', 1440, 900)
+  await page.$eval('#usage-fixture-root', element => { element.style.width = '580px' })
+  await page.waitForFunction(() => getComputedStyle(document.querySelector('[data-usage-groups] table')).tableLayout === 'auto')
+  const names = await page.$$eval('[data-usage-row] td:first-child .truncate', elements => elements.map(element => ({ text: element.textContent, scrollWidth: element.scrollWidth, clientWidth: element.clientWidth })))
+  if (shots) await page.screenshot({ path: `${shots}/usage-narrow.png`, captureBeyondViewport: false })
+  assert.deepEqual(names.map(item => item.text), ['tidepool', 'tidepool-ops', 'tidepool-docs'])
+  assert.deepEqual(names.filter(item => item.scrollWidth > item.clientWidth + 1), [])
+  await page.close()
+})

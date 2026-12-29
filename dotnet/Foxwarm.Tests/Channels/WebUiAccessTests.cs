@@ -13,7 +13,8 @@ public sealed class WebUiAccessTests
         ConfigurationYaml.Parse("access:\n  identities: " + identities + "\n", "app config");
 
     private const string Alice =
-        "{alice: {token: synthetic-alice, surfaces: {webui: {sessions: [chat]}, mcp: {}}}}";
+        "{alice: {token: synthetic-alice, surfaces: {webui: {sessions: [chat]}, mcp: {}}}, "
+        + "bob: {token: synthetic-bob, surfaces: {webui: {role: member, agents: [main]}}}}";
 
     [Fact]
     public async Task Scoped_http_command_guard_matches_Source_whitespace_without_management_effects()
@@ -82,6 +83,21 @@ public sealed class WebUiAccessTests
             Assert.Equal(HttpStatusCode.Forbidden, history.StatusCode);
             using var findOutside = await http.GetAsync("/api/sessions/outside/history/find?query=ordinary");
             Assert.Equal(HttpStatusCode.Forbidden, findOutside.StatusCode);
+            foreach (var path in new[] { "conversation", "conversation/details?row=1:0:activity:0" })
+            {
+                using var deniedPage = await http.GetAsync("/api/sessions/outside/history/" + path);
+                Assert.Equal(HttpStatusCode.Forbidden, deniedPage.StatusCode);
+            }
+            const string conversation = "/api/sessions/chat/history/conversation";
+            var page = await http.GetFromJsonAsync<JsonObject>(conversation);
+            Assert.NotNull(page!["rows"]);
+            using var stale = await http.GetAsync(conversation + "?version=" + (chat.Entry.Snapshot().HistoryVersion + 1));
+            Assert.Equal(HttpStatusCode.Conflict, stale.StatusCode);
+            foreach (var invalid in new[] { "?limit=0", "?limit=101", "?usage=2", "?before=1", "?after=1:0:user:0&aroundSeq=1", "/details", "?row=1:0:activity:0" })
+            {
+                using var refused = await http.GetAsync(conversation + invalid);
+                Assert.Equal(HttpStatusCode.BadRequest, refused.StatusCode);
+            }
             var found = await http.GetFromJsonAsync<JsonObject>("/api/sessions/chat/history/find?query=ordinary&view=detailed");
             Assert.Equal(["examined", "matches", "nextBeforeSeq"], found!.Select(pair => pair.Key).Order());
             foreach (var invalid in new[] { "query=", "query=x&view=other", "query=x&beforeSeq=0", "query=" + new string('x', 501) })
@@ -116,7 +132,53 @@ public sealed class WebUiAccessTests
             for (var index = 0; index < queue.Count; index++)
                 Assert.Contains(ordinary[index], SessionWait.Text(queue[index].Parts![0]["system"]));
 
+            // A member's subtree read returns the open requests of the Sessions they see.
+            var question = SessionQuestions.NewId();
+            await chat.Entry.SaveLane.MutateQuestionsAsync(meta =>
+            {
+                SessionQuestions.Add(
+                    meta,
+                    question,
+                    SessionQuestions.ParseQuestions(new JsonArray(new JsonObject { ["question"] = "Which?" })),
+                    null,
+                    false
+                );
+                return question;
+            });
+            http.DefaultRequestHeaders.Authorization = new("Bearer", "synthetic-bob");
+            var subtree = (await http.GetFromJsonAsync<JsonObject>("/api/sessions/chat/subtree"))!;
+            var group = Assert.Single(subtree["requests"]!.AsArray())!;
+            Assert.Equal("chat", SessionWait.Text(group["sessionId"]));
+            Assert.Equal(question, SessionWait.Text(Assert.Single(group["questions"]!.AsArray())!["id"]));
+
+            var driver = new DesktopToolsTests.FakeDriver();
+            var window = new DesktopControl.DesktopWindow(1, 2, "Editor", "Notes", false, 0, 0, 300, 200, 1, "app.editor");
+            driver.OpenWindows.Add(window);
+            var desktop = new DesktopControl.DesktopTools(driver, new(DesktopControl.DesktopMode.Selected));
+            manager.AddHostTools(desktop);
+            var access = await manager.RequestDesktopAccessAsync(chat,
+                new JsonObject { ["node"] = "master", ["reason"] = "Open the editor" }, "call", 1, default);
+            const string sharing = "/api/nodes/master/desktop-sharing";
+            var answer = $"/api/sessions/chat/questions/{access.WaitQuestionId}/answer";
+            var grant = new { action = "share", scope = "app", window = window.Id };
+            var done = new { answers = new[] { new { shared = true } } };
+            Assert.Equal(HttpStatusCode.Forbidden, (await http.GetAsync(sharing + "/windows")).StatusCode);
+            Assert.Equal(HttpStatusCode.Forbidden, (await http.PostAsJsonAsync(sharing, grant)).StatusCode);
+            Assert.Equal(HttpStatusCode.Forbidden, (await http.PostAsJsonAsync(answer, done)).StatusCode);
+            Assert.Empty(desktop.Access.Apps);
+            var member = (await http.GetFromJsonAsync<JsonObject>("/api/sessions/chat/subtree"))!;
+            var request = member["requests"]![0]!["questions"]!.AsArray().Single(q => q!["id"]!.ToString() == access.WaitQuestionId);
+            Assert.False((bool)request!["canDecide"]!);
+
             http.DefaultRequestHeaders.Authorization = new("Bearer", "synthetic-admin");
+            var nodes = await http.GetFromJsonAsync<JsonObject>("/api/nodes");
+            Assert.Equal(1, (int)nodes!["nodes"]![0]!["services"]!["desktop-sharing"]!);
+            var choices = await http.GetFromJsonAsync<JsonObject>(sharing + "/windows");
+            Assert.Equal(window.AppId, choices!["windows"]![0]!["appId"]!.ToString());
+            Assert.Equal(HttpStatusCode.OK, (await http.PostAsJsonAsync(sharing, grant)).StatusCode);
+            Assert.True(desktop.Access.Allows(window));
+            Assert.Equal(HttpStatusCode.Accepted, (await http.PostAsJsonAsync(answer, done)).StatusCode);
+            Assert.Equal(HttpStatusCode.Conflict, (await http.PostAsJsonAsync(answer, done)).StatusCode);
             using var deleted = await http.PostAsJsonAsync(
                 "/api/sessions/chat/message", new { text = "/session delete outside" }
             );

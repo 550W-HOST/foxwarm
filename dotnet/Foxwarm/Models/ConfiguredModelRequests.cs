@@ -111,7 +111,13 @@ internal static class ConfiguredModelRequests
             Effort = effort,
             Instructions = instructions,
             ProviderPromptCacheKey = responses ? cacheKey : null,
-            ExtraHeaders = Expand(model.Configuration["extraHeaders"]) as JsonObject,
+            ChatGptPlan = model.UsesChatGptPlan,
+            ExtraHeaders = model.UsesChatGptPlan
+                ? new JsonObject
+                {
+                    ["user-agent"] = Foxwarm.ChatGpt.ChatGptAccount.UserAgent,
+                }
+                : Expand(model.Configuration["extraHeaders"]) as JsonObject,
             ExtraFields = Expand(model.Configuration["extraFields"]) as JsonObject,
             RequestCompression = compression,
             StreamInactivityTimeoutMs = HostModels.Positive(

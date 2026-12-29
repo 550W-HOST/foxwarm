@@ -357,14 +357,6 @@ internal sealed partial class PgVectorOwner(TenantDb database, IArchiveStore arc
         finally { writer.Release(); }
     }
 
-    // Facts live in the immutable block. Its ordinary checkpoint covers facts and summary
-    // together, so a lost post-commit callback and an explicit fact hint recover identically.
-    public async Task<int> IndexFactsAsync(ArchiveBlockRecord block)
-    {
-        await ForceAsync(block.SessionId, 0, block.Id);
-        return VectorRows.Facts(block).Count;
-    }
-
     public async ValueTask DisposeAsync()
     {
         stopping.Cancel();

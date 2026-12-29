@@ -1757,6 +1757,29 @@
           ]
         },
         {
+          "name": "temporary",
+          "type": "boolean",
+          "kind": "flag",
+          "help": "Mark the Agent as temporary. Once its Sessions' Tasks have all ended and its Sessions are idle, its Sessions are archived; the user can then remove it.",
+          "ingress": ["model"]
+        },
+        {
+          "name": "copySkill",
+          "arg": "copySkills",
+          "type": "array",
+          "items": "string",
+          "kind": "flag",
+          "help": "Skills to copy once into the new Agent: names you can load from your own Agent or the Agents you inherit from. Built-in and shared skills are available to it without copying.",
+          "ingress": ["model"]
+        },
+        {
+          "name": "rulesFrom",
+          "type": "string",
+          "kind": "flag",
+          "help": "Existing Agent whose own local rules are copied as the new Agent's initial rules, instead of rules. The copy is independent: later changes to either Agent's rules don't affect the other. Rules of that Agent's creators, and global rules that name it, are not copied; the result lists them.",
+          "ingress": ["model"]
+        },
+        {
           "name": "rules",
           "type": "array|object",
           "kind": "flag",
@@ -2316,6 +2339,33 @@
           "type": "string",
           "kind": "flag",
           "help": "Exactly `destroy node <node-id>`."
+        }
+      ]
+    },
+    {
+      "path": "node request-windows",
+      "summary": "Ask the person to share windows on a Node.",
+      "ingress": [
+        "model"
+      ],
+      "target": {
+        "source": "builtin",
+        "name": "desktop_request_access"
+      },
+      "params": [
+        {
+          "name": "node",
+          "type": "string",
+          "kind": "positional",
+          "required": true,
+          "help": "Node whose windows you need."
+        },
+        {
+          "name": "reason",
+          "type": "string",
+          "kind": "positional",
+          "required": true,
+          "help": "What you need to see or do and in which app, shown to the person."
         }
       ]
     },
@@ -4342,11 +4392,13 @@
     },
     {
       "path": "connection list",
-      "summary": "List Cloudflare connections and accounts this Agent can use for Workers publishing.",
-      "help": "Use a returned connection ID with exec.connection. Each command needs administrator approval. An empty list includes the reason.",
+      "summary": "List connected services this Agent can use: Cloudflare accounts for Workers publishing, or GitHub repositories with --provider github.",
+      "help": "Use a returned connection ID with exec.connection. Each command needs administrator approval unless a rule already allows it. An empty list includes the reason.",
       "ingress": ["model"],
       "target": { "source": "builtin", "name": "list_connections" },
-      "params": []
+      "params": [
+        { "name": "provider", "kind": "flag", "type": "enum", "values": ["cloudflare", "github"], "help": "Service to list: cloudflare (default) or github." }
+      ]
     },
     {
       "path": "secret list",

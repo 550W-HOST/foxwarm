@@ -64,7 +64,6 @@ const zh: Translation<typeof en> = {
   'sessionList.children.unknown': '子会话数量未知',
   'sessionList.children.active': '{count} 个正在运行',
   'sessionList.children.loading': '正在加载子会话…',
-  'sessionList.children.loadingMore': '正在加载更多子会话…',
   'sessionList.children.loadFailed': '无法加载子会话',
   'sessionList.children.retry': '无法加载子会话，点击重试',
   'sessionList.children.retryMore': '无法加载更多子会话，点击重试',

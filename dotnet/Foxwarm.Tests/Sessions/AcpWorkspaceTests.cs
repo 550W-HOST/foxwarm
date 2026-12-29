@@ -20,6 +20,32 @@ public sealed partial class AcpAgentTests
     }
 
     [Fact]
+    public async Task Losing_a_project_while_waiting_for_a_tenant_slot_does_not_dispatch()
+    {
+        await using var f = await ExternalChannelFixture.CreateAsync();
+        var slots = new Foxwarm.Limits.AdmissionSlots(1);
+        f.Manager.Nodes.AdmitCall = slots.EnterAsync;
+        var access = new AccessConfiguration(new JsonObject { ["access"] = Access() });
+        using var socket = new ClientWebSocket();
+        using var stop = new CancellationTokenSource();
+        var connection = new AcpEditorConnection(f.Manager, access, "editor", access.Snapshot["editor"], socket, stop);
+        using var first = new CancellationTokenSource();
+        using var second = new CancellationTokenSource();
+        var active = connection.RequestAsync(new("one", () => true), new(), first.Token);
+        Assert.Equal(1, slots.InUse);
+        var waiting = connection.RequestAsync(new("two", () => true), new(), second.Token);
+        second.Cancel();
+        Assert.Contains("not started", (string)(await waiting.WaitAsync(TimeSpan.FromSeconds(5)))["error"]!);
+        Assert.Equal(1, slots.InUse);
+        var timeout = await Assert.ThrowsAsync<Foxwarm.Limits.TenantLimitException>(() =>
+            connection.RequestAsync(new("prepare", () => true), new() { ["kind"] = "prepare" }, second.Token));
+        Assert.Equal("nodeExecs", timeout.Limit);
+        first.Cancel();
+        await active;
+        Assert.Equal(0, slots.InUse);
+    }
+
+    [Fact]
     public async Task Attachment_uses_real_ancestry_and_the_exact_generation_for_every_target()
     {
         await using var f = await ExternalChannelFixture.CreateAsync();

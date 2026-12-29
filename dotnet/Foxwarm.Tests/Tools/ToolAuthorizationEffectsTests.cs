@@ -136,6 +136,30 @@ public sealed partial class ToolAuthorizationEffectsTests
         response.FailureIdentity();
 
     [Fact]
+    public async Task Required_session_targets_are_checked_before_policy_without_dispatching()
+    {
+        using var temp = new TempDirectory();
+        await Seed(temp.Path);
+        await using var manager = Manager(temp.Path);
+        await manager.LoadAsync();
+        var owner = await manager.RequiredAsync("opaque");
+        var execution = Executor(manager, owner, temp.Path);
+        await using var mcp = execution.Mcp;
+        await Policy(manager, "version: 1\nrules:\n- {id: deny-all, action: deny}\n");
+        foreach (var args in new[] { "{}", "{\"sessionId\":42}", "{\"sessionId\":\" \"}" })
+        {
+            var call = Obj(args);
+            call["message"] = "hello";
+            var invalid = await Call(execution.Tools, "send_to_session", call);
+            Assert.Contains("sessionId", invalid.FailureMessage());
+            Assert.NotEqual("tool_authorization_denied", Error(invalid));
+        }
+        var denied = await Call(execution.Tools, "send_to_session", Obj("""{"sessionId":"direct","message":"hello"}"""));
+        Assert.Equal("tool_authorization_denied", Error(denied));
+        Assert.Equal("tool_authorization_denied", Error(await Call(execution.Tools, "session", Obj("""{"action":"status"}"""))));
+    }
+
+    [Fact]
     public async Task Physical_paths_from_real_resolvers_cover_contentRef_every_new_destination_patch_all_headers_and_default_schema_projection()
     {
         using var temp = new TempDirectory();

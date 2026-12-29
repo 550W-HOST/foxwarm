@@ -65,7 +65,8 @@ Agent 还可以创建其他 Agent。被创建的 Agent 会记录创建者，它�
 
 | 路径 | 内容 |
 | --- | --- |
-| `state/models.yaml` | 模型服务商、API Key 和默认模型 |
+| `state/models.yaml` | 模型服务商和默认模型，以及 API Key 的引用（或直接写在这里的 API Key） |
+| `state/secrets.json`、`keys/secrets.key` | 加密保存的[密钥](/zh/docs/secrets/)，以及解密用的密钥文件；恢复时两个都需要 |
 | `state/config.yaml` | 应用设置、渠道和节点 Provider |
 | `state/mcp.json` | MCP 服务器连接 |
 | `state/tool-authorization.yaml` | 实例级工具规则（如果使用） |

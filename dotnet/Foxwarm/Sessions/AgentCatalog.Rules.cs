@@ -5,6 +5,10 @@ using Foxwarm.Tools;
 
 namespace Foxwarm.Sessions;
 
+/// <summary>The stored rules are no longer the ones a replacement was based on.</summary>
+internal sealed class AgentRulesChangedException(string name)
+    : InvalidOperationException($"The rules of Agent \"{name}\" have changed.");
+
 internal sealed partial class AgentCatalog
 {
     internal string? CreatedBy(string name) => Creator(MetadataSnapshot(), name);
@@ -316,10 +320,12 @@ internal sealed partial class AgentCatalog
         }
     }
 
+    /// <param name="expected">The stored layer this replaces; a different one is refused. Null replaces any.</param>
     internal async Task SetRulesAsync(
         string name,
         JsonNode rules,
-        Func<ToolAuthorizationPolicy, Task>? authorize = null
+        Func<ToolAuthorizationPolicy, Task>? authorize = null,
+        JsonNode? expected = null
     )
     {
         var parsed = await AgentRulePolicy.ParseAsync(rules);
@@ -334,6 +340,8 @@ internal sealed partial class AgentCatalog
                 await authorize(parsed);
             var row = next[name] as JsonObject ?? new JsonObject();
             next[name] = row;
+            if (expected is not null && !JsonNode.DeepEquals(row["rules"] ?? new JsonArray(), expected))
+                throw new AgentRulesChangedException(name);
             row["rules"] = rules.DeepClone();
             // Startup reconciliation keeps explicitly accepted replacements.
             if (row["legacyIsolation"] is JsonObject marker)

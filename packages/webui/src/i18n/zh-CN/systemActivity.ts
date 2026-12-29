@@ -3,6 +3,7 @@ import type { Translation } from '../types'
 
 const zh: Translation<typeof en> = {
   'systemActivity.periodLabel': '活动时间段',
+  'systemActivity.period.recent': '15 分钟',
   'systemActivity.period.day': '24 小时',
   'systemActivity.period.week': '7 天',
   'systemActivity.period.month': '30 天',

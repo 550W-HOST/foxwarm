@@ -149,7 +149,7 @@ export default function SimpleAccountCard({ variant = 'panel', instanceName, onO
     <div ref={rootRef} className={`relative ${variant === 'rail' ? '' : 'w-full'}`}>
       {variant === 'rail' ? (
         <button ref={triggerRef} type="button" data-simple-account-card="rail" onClick={() => setOpen(value => !value)} aria-haspopup="dialog" aria-expanded={open} aria-controls={open ? menuId : undefined}
-          aria-label={t('simple.account.menu')} title={name} className="inline-flex h-9 w-9 items-center justify-center rounded-lg hover:bg-fw-hover">{avatar}</button>
+          aria-label={t('simple.account.menu')} data-tooltip={name} className="inline-flex h-9 w-9 items-center justify-center rounded-lg hover:bg-fw-hover">{avatar}</button>
       ) : (
         <button ref={triggerRef} type="button" data-simple-account-card onClick={() => setOpen(value => !value)} aria-haspopup="dialog" aria-expanded={open} aria-controls={open ? menuId : undefined}
           aria-label={t('simple.account.menu')} className={`flex w-full items-center gap-2.5 rounded-lg px-2 py-2 text-left hover:bg-fw-hover ${open ? 'bg-fw-hover' : ''}`}>

@@ -17,13 +17,15 @@ import { codeFileLinkRenderer, type OpenCodeFileHandler } from './CodeFileLink'
 import { useCodeLinkMenu } from './CodeLinkMenu'
 import { formatFileSize } from './FileViewerDialog'
 import { renderBrief } from './briefMarkdown'
+import { REFERENCE_ATTRIBUTE } from './referenceLinks'
 import './SessionBrief.css'
 
 export interface BriefActions {
   currentNode?: string | null
   cwd?: string | null
   onOpenTask?: (id: string) => void
-  onOpenMessage?: (id: string, seq: number, reference: string) => void
+  /** `seq` is null for a `B#N` reference, whose first message the opener looks up. */
+  onOpenMessage?: (id: string, seq: number | null, reference: string) => void
   onOpenCodeFile?: OpenCodeFileHandler
   onOpenCodeCommit?: OpenCodeCommitHandler
 }
@@ -96,13 +98,13 @@ export function BriefBody({ id, brief, compact, currentNode, cwd, onOpenTask, on
     return () => { observer.disconnect(); window.removeEventListener('resize', measure) }
   }, [compact, parts])
   const jump = (event: MouseEvent) => {
-    const raw = (event.target as Element).closest<HTMLElement>('a[data-brief-ref]')?.dataset.briefRef
+    const raw = (event.target as Element).closest(`a[${REFERENCE_ATTRIBUTE}]`)?.getAttribute(REFERENCE_ATTRIBUTE)
     if (!raw) return
     event.preventDefault()
     event.stopPropagation()
     const ref = parseSearchReference(raw)
     if (ref?.kind === 'task') onOpenTask?.(ref.taskId)
-    if (ref?.kind === 'message') onOpenMessage?.(ref.sessionId ?? id, ref.start, formatReference(ref))
+    else if (ref) onOpenMessage?.(ref.sessionId ?? id, ref.kind === 'message' ? ref.start : null, formatReference(ref))
   }
   if (brief.state !== 'ok') return <div className={`space-y-2 text-fw-control text-fw-text-muted ${compact ? 'px-4 pb-2' : ''}`}>
     <p>{brief.state === 'not-text' ? t('sessionPanel.brief.notText') : brief.state === 'too-large' ? t('sessionPanel.brief.tooLarge', { size: formatFileSize(brief.bytes) }) : t('sessionPanel.brief.unavailable')}</p>
@@ -154,7 +156,7 @@ export function BriefReader({ id, title, stamp, onClose, side, ...actions }: Rea
         <div className="text-fw-ui font-semibold text-fw-text-strong">{t('sessionPanel.brief')}</div>
         <div className="flex items-center gap-1.5 text-fw-small text-fw-text-muted"><span className="truncate">{title}</span>{brief?.updatedAt && <>· <BriefAge time={brief.updatedAt} /></>}</div>
       </div>
-      <button type="button" autoFocus={side} aria-label={t('common.close')} className="fw-button fw-button-ghost" onClick={onClose}><X size={18} /></button>
+      <button type="button" autoFocus={side} aria-label={t('common.close')} data-tooltip className="fw-button fw-button-ghost" onClick={onClose}><X size={18} /></button>
     </div>
     const content = <div className="min-h-0 overflow-y-auto px-4 pb-6 pt-3">
       {body}

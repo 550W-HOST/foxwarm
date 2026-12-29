@@ -123,6 +123,7 @@ public sealed partial class SessionSaveLane
             meta.Remove("lastRuntimeCwd");
             // Its opening tag names the cwd; the native baseline adopts it as an unknown one.
             (meta["lastEffectiveRequest"] as JsonObject)?.Remove("cwd");
+            (meta["lastEffectiveRequest"] as JsonObject)?.Remove("editorDirectories");
             var staged = snapshot with
             {
                 History = SessionHistory.Empty,
@@ -163,6 +164,7 @@ public sealed partial class SessionSaveLane
                 state.Meta.Remove("lastRuntimeNode");
                 state.Meta.Remove("lastRuntimeCwd");
                 (state.Meta["lastEffectiveRequest"] as JsonObject)?.Remove("cwd");
+                (state.Meta["lastEffectiveRequest"] as JsonObject)?.Remove("editorDirectories");
             }
             try
             {

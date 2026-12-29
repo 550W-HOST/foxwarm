@@ -11,11 +11,11 @@ No. The site only hosts documentation and installers. Foxwarm runs on your own m
 
 ### What does it cost?
 
-Foxwarm is free and open source under the MIT license. You pay your model provider for the tokens you use, or nothing if you run a local model. Add [pricing](/docs/model-options/#per-model-settings) to a model to see an estimated cost for each reply.
+Foxwarm is free and open source under the MIT license. With an API key, you pay your model provider for the tokens you use. If you sign in with ChatGPT, models use your plan's included usage or credits, including for timers and background tasks. A local model costs nothing. Add [pricing](/docs/model-options/#per-model-settings) to a model to see an estimated cost for each reply.
 
 ### Which models can I use?
 
-Any endpoint that speaks the OpenAI Chat Completions, OpenAI Responses or Anthropic Messages format, including local servers and gateways. You can configure several providers and switch per Session. See [Set up your first model](/docs/model-setup/) and [Model options and routing](/docs/model-options/).
+Any endpoint that speaks the OpenAI Chat Completions, OpenAI Responses or Anthropic Messages format, including local servers and gateways. You can also sign in to ChatGPT and [use your plan](/docs/model-setup/#use-your-chatgpt-plan). You can configure several providers and switch per Session. See [Set up your first model](/docs/model-setup/) and [Model options and routing](/docs/model-options/).
 
 ### How is this different from a coding agent in my terminal or editor?
 
@@ -29,7 +29,7 @@ Yes, on Apple Silicon Macs with macOS 15 or later: install the server with the s
 
 ### Where do I sign in?
 
-At your own installation, using the link printed when it starts, such as `http://127.0.0.1:3001/#token=...`. If you lost it, run `foxwarmctl link` in the program directory; see [Open the WebUI](/docs/installing/#open-the-webui).
+At your own installation, using the link printed when it starts, such as `http://127.0.0.1:3001/#token=...`. If you lost it, run `./foxwarmctl link` (`.\foxwarmctl.cmd link` on Windows) in the program directory; see [Open the WebUI](/docs/installing/#open-the-webui).
 
 The WebUI token, Node pairing tokens and external MCP identity tokens are different credentials. Use the one for the interface you are connecting to.
 
@@ -107,13 +107,13 @@ QQ Bot groups need an @mention by default; set `requireMention: false` to handle
 
 ### I saved the config file. Do I need to restart?
 
-Saving in **Management › Config file** applies Channel changes, access identities and `sessionAutoTitle` immediately. Startup settings, such as the HTTP port, Node providers, semantic search and the inbound MCP listener, need a restart. Model changes in **Management › Models** never need one.
+Saving in **Management › Config file** applies Channel changes, access identities and `sessionAutoTitle` immediately. Startup settings, such as the HTTP port, Node providers and semantic search, need a restart. Model changes in **Management › Models** never need one.
 
 With Docker, changing the port also means updating the port mapping (and, with Compose, the healthcheck). See [Docker](/docs/installing/#docker).
 
 ### How do I update?
 
-Back up the data directory, then run `foxwarmctl update` in the program directory, or pull the new container image. See [Update a release installation](/docs/data-upgrades-backups/#update-a-release-installation).
+Back up the data directory, then run `./foxwarmctl update` (`.\foxwarmctl.cmd update` on Windows) in the program directory, or pull the new container image. See [Update a release installation](/docs/data-upgrades-backups/#update-a-release-installation).
 
 ### What should I back up?
 

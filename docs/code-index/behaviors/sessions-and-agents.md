@@ -91,6 +91,14 @@ Delete is coordinated, not an unconditional immediate UI removal. Non-WebUI Chan
 
 Neither archive nor closing a tab establishes that work completed. Returning to Chat reads the retained lifetime; it does not recreate its last browser component or replay an uncertain command. Restart recovery reassesses recorded busy/queued/waiting work rather than resuming the last machine instruction or regenerating a completed answer. Keep those consequences at [Workbench lifetimes](./workbench-and-chat.md#mounted-visible-and-running-are-independent) and [persistence and recovery](./persistence-and-recovery.md#restart-resumes-recorded-work-not-the-last-machine-instruction).
 
+## Temporary Agents
+
+[2026-12-18, user decision] `ctl agent create --temporary` or `create_child_session` with `newAgent` gives delegated work its own memory and permission boundary. Completing or cancelling an owned Task triggers an archive check. Once the Agent owns no open or active Tasks and every Session is idle (no processing, busy state, stop, wait or waking queue item), all its Sessions are archived together. Passive notices such as a cancellation do not block it. A deferred check runs again when processing ends; consumed checks do not re-arm for a new chat or a manual unarchive. The deferred flag is process-local. Work without Tasks can be archived manually. Archiving only changes presentation; running background work, timers, messages and retained history keep their normal lifetimes.
+
+`ctl agent list` and the administrator list report `archived` only for a temporary Agent with at least one Session, every Session archived and idle, and no open or active owned Task. Unarchiving one or starting another makes it active again. It still counts toward the creator's child limit until removed. Only the user can clean it up, through the existing Agent deletion checks and effects.
+
+In Management › Agents, the user cleans up finished temporary Agents together, without typing their IDs ([WebUI cleanup](../units/webui-agent-creation.md#temporary-agents)).
+
 ## Change and test entry points
 
 - `packages/webui/src/components/AgentCreationMenu.tsx` and `packages/webui/src/App.tsx` connect UI creation, opening, label, tree, and lifecycle actions; [WebUI Agent and setup routes](../units/dotnet-webui-agents-setup.md) and [WebUI deletion routes](../units/dotnet-webui-lifecycle-terminal.md) own the server routes.

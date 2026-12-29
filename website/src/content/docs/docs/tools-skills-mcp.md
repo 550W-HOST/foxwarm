@@ -24,11 +24,11 @@ You can inspect Skills with:
 
 Or ask the agent to load the relevant Skill. In the WebUI (Full mode), **Management › Agents** › an Agent › **Skills** shows every skill the Agent can use.
 
-The bundled `about-foxwarm` Skill introduces the system; `mcp-management` covers outbound/inbound connections and explicit instance replies; `access-control` covers entry identities, scoped WebUI access, and concrete tool policy; `agent-management` covers Agent lifecycle, memory, inheritance, and Node isolation binding; `node-setup` covers Node pairing. Loading a Skill does not grant tools or change operating-system permissions.
+The bundled `about-foxwarm` Skill introduces the system; `mcp-management` covers outbound/inbound connections and explicit instance replies; `access-control` covers entry identities, scoped WebUI access, and concrete tool policy; `agent-management` covers Agent lifecycle, memory, inheritance, rules, and default Nodes; `node-setup` covers Node pairing. Loading a Skill does not grant tools or change operating-system permissions.
 
 ### Publish a website
 
-Ask an agent to publish a site it built, and the bundled `website-deploy` Skill puts it on your own Cloudflare account and returns the address. The site's Node needs Node.js 22.19 or newer. The agent asks before the first publish, and asks for a Cloudflare API token through a [secret](/docs/secrets/) question, so the token stays out of the chat. The published site is public.
+Ask an agent to publish a site it built, and the bundled `website-deploy` Skill puts it on your own Cloudflare account and returns the address. The site's Node needs Node.js 22.19 or newer. The agent asks before the first publish. If your instance can connect a Cloudflare account, use the card in the chat to connect it. Otherwise the agent uses a saved Cloudflare API token or, if there is none, asks for one through a [secret](/docs/secrets/) question, so the token stays out of the chat. The published site is public.
 
 ## Where skills come from
 
@@ -72,5 +72,9 @@ To make Foxwarm itself an MCP server, use the separate [external MCP client guid
 ## Combine calls with ToolScript
 
 ToolScript lets the agent coordinate several tool calls in one script and work with their structured results. It is useful when a task needs repeated reads, transformations, or a sequence of dependent actions.
+
+A script the agent runs in the background can also create child Sessions and collect their replies: it calls `listen()` first, creates the children, then takes messages and Task notices one at a time with `receive()`. Scripts run by timers and webhooks can't do this.
+
+A script's run record is deleted 30 days after it ends; Session history is not affected. Have the script write any output you want to keep to a file.
 
 Load the `toolscript-automation` Skill for the calling conventions, or see the repository's [ToolScript examples](https://github.com/550W-HOST/foxwarm/tree/main/skills/toolscript-automation/examples).

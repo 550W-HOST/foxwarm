@@ -10,11 +10,9 @@ namespace Foxwarm.Hosted.Accounts;
 
 // Only the tenant runtime opens the secret file. The account site needs the
 // public registration to redirect a browser, never a token or tenant key.
-internal sealed record CloudflareRegistration(Uri Origin, string ClientId, string[] Scopes, string? SecretFile, bool ReuseRefresh)
+internal sealed record CloudflareRegistration(Uri Origin, string ClientId, string[] Scopes, string? SecretFile, bool ReuseRefresh) : ConnectionRegistration(Origin, ClientId, "cloudflare")
 {
-    internal const string PathPrefix = "/connections/cloudflare";
-    internal string Callback => new Uri(Origin, PathPrefix + "/callback").AbsoluteUri;
-    internal string Identity => AccountSecrets.Challenge(Callback + "\n" + ClientId + "\n" + string.Join(' ', Scopes));
+    internal override string Identity => AccountSecrets.Challenge(Callback + "\n" + ClientId + "\n" + string.Join(' ', Scopes));
 
     internal static CloudflareRegistration? Read(JsonObject settings, Uri origin)
     {
@@ -33,7 +31,7 @@ internal sealed record CloudflareRegistration(Uri Origin, string ClientId, strin
         return new(origin, id, scopes, SessionWait.Text(config["clientSecretFile"]), (bool?)config["reuseRefreshToken"] == true);
     }
 
-    internal string Authorize(string state, string challenge) => QueryHelpers.AddQueryString(
+    internal override string Authorize(string state, string challenge) => QueryHelpers.AddQueryString(
         "https://dash.cloudflare.com/oauth2/auth", new Dictionary<string, string?>
         {
             ["response_type"] = "code", ["client_id"] = ClientId, ["redirect_uri"] = Callback,

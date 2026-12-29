@@ -9,6 +9,7 @@ import { useMobileChatViewport } from '../chatPreferences'
 import { useLiveCall, type CallState } from '../useLiveCall'
 import { ConfirmDialog } from './ConfirmDialog'
 import BottomSheet from './BottomSheet'
+import { tooltip } from '../tooltip'
 
 type Status = { enabled: boolean; service: string; model: string }
 type Entry = {
@@ -122,13 +123,13 @@ export function LiveCallPanel({ focused, open, title }: { focused?: string | nul
   const canShare = typeof navigator.mediaDevices?.getDisplayMedia === 'function'
   const buttons = ongoing && controls && <>
     {call.canVideo && <>
-      <button type="button" data-live-camera disabled={call.switching} title={camera} aria-label={camera} className={source === 'camera' ? selected : icon}
+      <button type="button" data-live-camera disabled={call.switching} data-tooltip aria-label={camera} className={source === 'camera' ? selected : icon}
         onClick={() => void controls.setVideo(source === 'camera' ? undefined : 'camera')}>
         {source === 'camera' ? <CameraOff size={17} /> : <Camera size={17} />}
       </button>
-      {mobile && source === 'camera' && <button type="button" className={icon} disabled={call.switching} aria-label={t('composer.live.flip')}
+      {mobile && source === 'camera' && <button type="button" className={icon} disabled={call.switching} aria-label={t('composer.live.flip')} data-tooltip
         onClick={() => void controls.setVideo('camera', call.facing === 'environment' ? 'user' : 'environment')}><RefreshCw size={17} /></button>}
-      {canShare && <button type="button" data-live-screen disabled={call.switching} title={screen} aria-label={screen} className={source === 'screen' ? selected : icon}
+      {canShare && <button type="button" data-live-screen disabled={call.switching} data-tooltip aria-label={screen} className={source === 'screen' ? selected : icon}
         onClick={() => void controls.setVideo(source === 'screen' ? undefined : 'screen')}>
         {source === 'screen' ? <ScreenShareOff size={17} /> : <MonitorUp size={17} />}
       </button>}
@@ -137,7 +138,7 @@ export function LiveCallPanel({ focused, open, title }: { focused?: string | nul
   </>
   const row = <div data-live-state={phase} data-live-source={source} className="space-y-1.5 p-2">
     <div className="flex items-center gap-1.5">
-      <button type="button" className="min-w-0 flex-1 truncate px-1 text-left font-medium text-fw-text-strong hover:underline" title={t('composer.live.return', { session: name })}
+      <button type="button" className="min-w-0 flex-1 truncate px-1 text-left font-medium text-fw-text-strong hover:underline" {...tooltip({ detail: t('composer.live.return', { session: name }) })}
         onClick={() => { expand(false); open(session) }}>{name}</button>
       {ongoing && <span className="inline-flex items-center gap-1.5 text-fw-small text-fw-accent">
         <span className="size-2 rounded-full bg-fw-accent" />{t('composer.live.connected')}
@@ -145,19 +146,19 @@ export function LiveCallPanel({ focused, open, title }: { focused?: string | nul
       </span>}
       {entry.active && controls ? <>
         {ongoing && <>
-          <button type="button" className={icon} data-live-expand aria-expanded={showDetails} aria-label={t('composer.live.details')} title={t('composer.live.details')} onClick={() => expand(!showDetails)}>
+          <button type="button" className={icon} data-live-expand aria-expanded={showDetails} aria-label={t('composer.live.details')} data-tooltip onClick={() => expand(!showDetails)}>
             {showDetails ? <ChevronDown size={17} /> : <Captions size={17} />}
           </button>
-          <button type="button" data-live-mic className={call.muted ? `${icon} fw-button-danger` : icon} title={mic} aria-label={mic} onClick={controls.toggleMic}>
+          <button type="button" data-live-mic className={call.muted ? `${icon} fw-button-danger` : icon} data-tooltip aria-label={mic} onClick={controls.toggleMic}>
             {call.muted ? <MicOff size={17} /> : <Mic size={17} />}
           </button>
         </>}
         {!mobile && buttons}
-        <button type="button" data-live-hangup className={`${icon} fw-button-danger`} title={t('composer.live.hangup')} aria-label={t('composer.live.hangup')}
+        <button type="button" data-live-hangup className={`${icon} fw-button-danger`} data-tooltip aria-label={t('composer.live.hangup')}
           disabled={phase === 'closing'} onClick={controls.hangup}><PhoneOff size={17} /></button>
       </> : <>
         {entry.status?.enabled && <button type="button" className="fw-button" disabled={entry.recording} onClick={() => entry.request(session)}>{t('composer.live.redial')}</button>}
-        <button type="button" className={icon} aria-label={t('composer.live.dismiss')} onClick={dismiss}><X size={16} /></button>
+        <button type="button" className={icon} aria-label={t('composer.live.dismiss')} data-tooltip onClick={dismiss}><X size={16} /></button>
       </>}
     </div>
     {mobile && ongoing && (call.canVideo || busy) && <div className="flex flex-wrap items-center justify-end gap-1.5">{buttons}</div>}

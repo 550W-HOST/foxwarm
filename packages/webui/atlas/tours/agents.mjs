@@ -33,7 +33,7 @@ export default async function agents(t) {
     })
     await step('settings', async () => {
       await openTab(page, 'settings')
-      await shot(page, { journey: 'J08', step: 'agent-detail', caption: 'Agent settings: name, memory inheritance, default Node and working directory' })
+      await shot(page, { journey: 'J08', step: 'agent-detail', caption: 'Agent settings: name, memory, skills, permissions, default Node and working directory' })
     })
     await step('edit-memory', async () => {
       await openTab(page, 'prompt')

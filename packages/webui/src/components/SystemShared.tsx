@@ -8,6 +8,7 @@ import { listenForFocusIntoFrame, useAnchorBox } from './menuPositioning'
 import { formatCompactCount, formatDuration } from '../i18n'
 import { useI18n } from '../i18n/react'
 import { webUiRealtime } from '../realtime'
+import { tooltip } from '../tooltip'
 
 /**
  * First column of the Usage tables. Below md the table keeps its natural layout inside a
@@ -15,6 +16,20 @@ import { webUiRealtime } from '../realtime'
  * keeps a readable minimum and stays in view while the figures scroll.
  */
 export const USAGE_TABLE_FIRST_COLUMN = 'max-md:sticky max-md:left-0 max-md:z-[1] max-md:w-full max-md:min-w-[7rem] max-md:max-w-0 max-md:bg-fw-surface'
+
+/** How long something has run, counted here each second so nothing around it renders again. */
+export function RunningDuration({ since, format = duration => duration }: { since?: number | null; format?: (duration: string) => string }) {
+  const [now, setNow] = useState(Date.now)
+  const ref = useRef<HTMLSpanElement>(null)
+  useEffect(() => {
+    if (!since) return
+    setNow(Date.now())
+    // A retained section that isn't shown keeps its last text.
+    const timer = window.setInterval(() => { if (ref.current?.getClientRects().length) setNow(Date.now()) }, 1000)
+    return () => window.clearInterval(timer)
+  }, [since])
+  return <span ref={ref}>{format(formatBusyDuration(since, now))}</span>
+}
 
 export const formatBusyDuration = (startedAt?: number | null, now: number = Date.now()) => startedAt ? formatDuration(now - startedAt) : '—'
 
@@ -59,7 +74,7 @@ export function UsagePie({ usage, loaded = false, global = false }: { usage?: To
   }, [open])
   return <>
     <button ref={trigger} type="button" aria-label={global ? t('system.usagePie.global') : loaded ? t('system.usagePie.loaded') : t('system.usagePie.label')} aria-haspopup="dialog" aria-expanded={open}
-      title={usage ? t(global ? 'system.usagePie.globalTitle' : loaded ? 'system.usagePie.loadedTitle' : 'system.usagePie.title', { tokens: formatCompactCount(total) }) : t('system.usagePie.unavailable')}
+      {...tooltip({ name: usage ? t(global ? 'system.usagePie.globalTitle' : loaded ? 'system.usagePie.loadedTitle' : 'system.usagePie.title', { tokens: formatCompactCount(total) }) : t('system.usagePie.unavailable'), describe: true })}
       onKeyDown={event => event.stopPropagation()}
       onClick={event => { event.stopPropagation(); setOpen(!open) }}
       className={`flex shrink-0 items-center rounded-lg transition-colors hover:bg-fw-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-fw-focus-ring ${global ? 'gap-3 px-3 py-1.5 text-left' : 'h-8 w-8 justify-center'}`}>

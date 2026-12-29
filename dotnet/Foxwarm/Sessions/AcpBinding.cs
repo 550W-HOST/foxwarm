@@ -28,9 +28,8 @@ internal sealed record AcpBinding(string GrantId, string Cwd, string NodeId)
 
 internal sealed partial class SessionCatalog
 {
-    // Only file-backed installations expose this transport. Use the binding itself as the
-    // continuation key so an editor never sees internal Session IDs, even inside a cursor.
-    internal JsonObject[] AcpRows(string agent, string grant, string? cwd, string? exact, string? after)
+    // Use the binding as the continuation key so cursors never expose internal Session IDs.
+    public JsonObject[] AcpRows(string agent, string grant, string? cwd, string? exact, string? after)
     {
         lock (gate)
             return Rows(

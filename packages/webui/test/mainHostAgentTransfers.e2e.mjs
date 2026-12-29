@@ -605,6 +605,8 @@ test('a chat popup, the embedded chat and the embedded sidebar show the freeze a
     await until(async () => !(await frozenOnServer('evals')), 'unfrozen')
     await sidebarPage.waitForFunction(() => !document.querySelector('[data-session-group-create="evals"]').disabled)
     // The embedded chat is another document: it reads again when it gets focus.
+    // In front first: a background tab draws no frames, so the wait below would look only once.
+    await chat.bringToFront()
     await chat.evaluate(() => window.dispatchEvent(new Event('focus')))
     await chat.waitForFunction(() => !document.querySelector('[data-composer-frozen]') && document.querySelector('[data-chat-session-id] [contenteditable]')?.getAttribute('contenteditable') === 'true')
 
@@ -632,7 +634,7 @@ test('Management › Agents offers no new Session in a frozen Agent, and a creat
   await page.waitForSelector('[data-architecture-agent-id="evals"] [data-agent-frozen]')
   await page.click('[data-architecture-agent-id="evals"]')
   await page.waitForFunction(() => document.querySelector('[data-agent-new-session]')?.disabled === true)
-  assert.equal(await page.$eval('[data-agent-new-session]', button => button.title), agentCreation.en.text('agentCreation.frozen'))
+  assert.equal(await page.$eval('[data-agent-new-session]', button => button.dataset.tooltipDetail), agentCreation.en.text('agentCreation.frozen'))
   assert.equal(await page.$eval('[data-agent-row-new-session="evals"]', button => button.disabled), true)
   assert.equal(await page.$eval('[data-agent-row-new-session="main"]', button => button.disabled), false)
 

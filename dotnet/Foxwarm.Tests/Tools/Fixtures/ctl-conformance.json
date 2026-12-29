@@ -30,6 +30,7 @@
     { "command": "tool call mcp:github/search_repos --args @a", "values": { "a": { "query": "foxwarm" } }, "descriptor": { "toolId": "mcp:github/search_repos", "args": { "query": "foxwarm" } } },
     { "command": "node list --query 'build pool' --availability unavailable", "descriptor": { "toolId": "builtin:node", "args": { "action": "list", "query": "build pool", "availability": "unavailable" } } },
     { "command": "node select box", "descriptor": { "toolId": "builtin:node", "args": { "action": "select", "nodeId": "box" } } },
+    { "command": "node request-windows box 'Check the revised text in the editor'", "descriptor": { "toolId": "builtin:desktop_request_access", "args": { "node": "box", "reason": "Check the revised text in the editor" } } },
     { "command": "node pending", "descriptor": { "toolId": "builtin:node_pair_list", "args": {} } },
     { "command": "node approve pair_1 --node-id box", "descriptor": { "toolId": "builtin:node_pair_approve", "args": { "pendingId": "pair_1", "nodeId": "box" } } },
     { "command": "node copy master a.txt win C:\\work\\b.txt", "descriptor": { "toolId": "builtin:copy_between_nodes", "args": { "sourceNode": "master", "sourcePath": "a.txt", "targetNode": "win", "targetPath": "C:\\work\\b.txt" } } },

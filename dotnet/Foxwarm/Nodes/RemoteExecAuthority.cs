@@ -24,6 +24,9 @@ internal sealed class RemoteExecAuthority
         // record. Remote claims are transient, so these do not survive a Main restart.
         internal string? Command;
         internal string? Summary;
+
+        // The stated summary as written; admission masks secrets, then shortens it.
+        internal string? Purpose;
         internal long DispatchedAt = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
         internal string? Cwd;
         internal string? LogPath;

@@ -40,6 +40,7 @@ internal static class AppConfigurationRules
         AccessConfiguration.Normalize(app["access"], app.ContainsKey("access"));
         _ = Foxwarm.Telemetry.OtlpConfiguration.Capture(app);
         _ = SessionAutoTitle(app);
+        Boolean(app["toolCallConfirmation"], "app config `toolCallConfirmation`", app.ContainsKey("toolCallConfirmation"));
         _ = AgentDefaultNode(app);
     }
 

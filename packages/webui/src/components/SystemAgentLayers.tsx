@@ -10,6 +10,7 @@ import type { NodeFileRef } from '../nodeFiles'
 import { API_BASE_PATH } from '../config'
 import { agentRulesYamlModelUri } from '../yamlDocumentUris'
 import type { AgentMemoryFile, AgentRegistryEntry } from './SystemAgents'
+import { expandedAgentRules, isAllowlistLayer, joinNames, RULE_META, type AgentRuleLayer } from '../agentPermissions'
 import { t as translate } from '../i18n/core'
 import { useI18n } from '../i18n/react'
 import { AGENT_FILES_WORKSPACE, type CodeFolderTarget } from '../../../shared/src/codeFileTarget'
@@ -23,9 +24,6 @@ export function installationLocation(path: string, agentFiles: boolean): { works
   return agentFiles ? { workspace: { agentFiles: true, path: '/' }, path: '/00_SYSTEM.local.md' }
     : { workspace: { nodeId: 'master', path: path.replace(/[\\/][^\\/]*$/, '') }, path }
 }
-
-/** Names in running text: "a", "a and b", "a, b and c" (in English). */
-export const joinNames = (names: string[]) => names.length > 1 ? translate('systemAgents.names.last', { names: names.slice(0, -1).join(translate('systemAgents.names.separator')), last: names.at(-1)! }) : names[0] || ''
 
 /** An inspector sub-section title; the same as `SYSTEM_INSPECTOR_HEADING_CLASS`. */
 export const systemHeading = 'text-fw-control font-semibold text-fw-text-strong'
@@ -205,7 +203,6 @@ export function PromptLayers({ agent, installation, agentFiles, onOpen, onCreate
 // Rule layers
 
 type Rule = Record<string, unknown>
-const RULE_META = ['id', 'action', 'reason', 'approval', 'enabled']
 
 const flow = (value: unknown): string => {
   if (Array.isArray(value)) return value.map(flow).join(', ')
@@ -246,19 +243,6 @@ export function RuleList({ rules, emptyText, selfOnlyRules }: { rules: unknown[]
 /** Whether a stored Agent rule layer uses the `{ script, data? }` object form. */
 export const isScriptRuleLayer = (rules: unknown): rules is { script: string; data?: unknown } =>
   !!rules && typeof rules === 'object' && !Array.isArray(rules)
-
-const expandedRulesOf = (agent?: AgentRegistryEntry): unknown[] => {
-  if (!agent) return []
-  if (Array.isArray(agent.expandedRules)) return agent.expandedRules
-  return Array.isArray(agent.rules) ? agent.rules : []
-}
-
-/** A layer whose last rule is a selector-free deny admits only what its earlier rules allow. */
-export const isAllowlistLayer = (rules: unknown[]) => {
-  if (!Array.isArray(rules)) return false
-  const last = rules.at(-1) as Rule | undefined
-  return !!last && last.action === 'deny' && last.enabled !== false && Object.keys(last).every(key => RULE_META.includes(key))
-}
 
 const layerPill = (rules: unknown[], allowlist = isAllowlistLayer(rules)) =>
   allowlist ? pill(translate('systemAgents.pill.allowlist'), 'warning') : rules.length ? pill(translate('systemAgents.pill.rules', { count: rules.length }), 'neutral') : pill(translate('systemAgents.pill.noRules'), 'muted')
@@ -315,11 +299,11 @@ function ReadOnlyLayer({ name, title, kind, who, action, children }: { name: str
   )
 }
 
-function parseLayerYaml(text: string): unknown[] | { script: string; data?: unknown } {
+function parseLayerYaml(text: string): AgentRuleLayer {
   let parsed: unknown
   try { parsed = text.trim() ? YAML.parse(text) : [] } catch (cause) { throw new Error(`YAML: ${cause instanceof Error ? cause.message : String(cause)}`) }
   if (Array.isArray(parsed) || (parsed && typeof parsed === 'object')) {
-    return parsed as unknown[] | { script: string; data?: unknown }
+    return parsed as AgentRuleLayer
   }
   throw new Error(translate('systemAgents.error.rulesShape', { shape: '{ script, data? }' }))
 }
@@ -333,10 +317,10 @@ function looksScriptedAgentYaml(text: string): boolean {
   }
 }
 
-function OwnLayerEditor({ agent, onSave }: { agent: AgentRegistryEntry; onSave: (rules: unknown[] | { script: string; data?: unknown }) => Promise<void> }) {
+function OwnLayerEditor({ agent, onSave }: { agent: AgentRegistryEntry; onSave: (rules: AgentRuleLayer) => Promise<void> }) {
   const { t } = useI18n()
   const scripted = isScriptRuleLayer(agent.rules)
-  const expanded = useMemo(() => expandedRulesOf(agent), [agent])
+  const expanded = useMemo(() => expandedAgentRules(agent), [agent])
   const original = useMemo(() => {
     if (isScriptRuleLayer(agent.rules)) return YAML.stringify(agent.rules)
     return Array.isArray(agent.rules) && agent.rules.length ? YAML.stringify(agent.rules) : ''
@@ -435,7 +419,7 @@ function OwnLayerEditor({ agent, onSave }: { agent: AgentRegistryEntry; onSave: 
 export function RuleLayers({ agent, agents, onSave, onShowAgent, onOpenSetupAuthorization }: {
   agent: AgentRegistryEntry
   agents: AgentRegistryEntry[]
-  onSave: (rules: unknown[] | { script: string; data?: unknown }) => Promise<void>
+  onSave: (rules: AgentRuleLayer) => Promise<void>
   onShowAgent: (agentId: string) => void
   onOpenSetupAuthorization?: () => void
 }) {
@@ -444,7 +428,7 @@ export function RuleLayers({ agent, agents, onSave, onShowAgent, onOpenSetupAuth
   const installation = useInstallationPolicy()
   const chain = agent.creatorChain || [agent.id]
   const openAgent = (id: string) => <button type="button" className={linkButton} onClick={() => onShowAgent(id)}>{t('systemAgents.rules.openAgent')}<ChevronRight className="h-3 w-3" /></button>
-  const ownExpanded = expandedRulesOf(agent)
+  const ownExpanded = expandedAgentRules(agent)
   return (
     <div data-rule-layers>
       <p className="text-fw-small text-fw-text-muted">{t('systemAgents.rules.intro')}</p>
@@ -464,7 +448,7 @@ export function RuleLayers({ agent, agents, onSave, onShowAgent, onOpenSetupAuth
         </ReadOnlyLayer>
         {chain.slice(0, -1).map(id => {
           const entry = byId.get(id)
-          const rules = expandedRulesOf(entry)
+          const rules = expandedAgentRules(entry)
           const scripted = isScriptRuleLayer(entry?.rules)
           return (
             <ReadOnlyLayer key={id} name={id} title={<>{t('systemAgents.rules.from', { agent: id })}</>} kind={<>{scripted ? pill(t('systemAgents.pill.script'), 'neutral') : null}{entry?.rulesError ? pill(t('systemAgents.pill.invalid'), 'danger') : layerPill(rules)}</>} who={whoMayChange(byId, id)} action={openAgent(id)}>

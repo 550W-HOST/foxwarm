@@ -280,6 +280,8 @@ models:
     await page.click('[data-provider-settings="relay"]')
     const protocol = '[data-provider-settings-dialog] [role="combobox"][value="openai-ws"]'
     await page.waitForSelector(protocol)
+    assert.match(await page.$eval('[data-provider-advanced]', (el) => el.textContent), /Context window: 300K/, 'closed Advanced shows a set value')
+    await page.click('[data-provider-advanced]')
     const fields = await page.$$eval('[data-provider-settings-dialog] :is(input[type="number"], [role="combobox"])', (els) =>
       els.map((el) => ({ value: el.value, height: el.getBoundingClientRect().height })))
     const windowHeight = fields.find((f) => f.value === '300000').height
@@ -560,6 +562,9 @@ test('Typing a key keeps the built-in picks; Add models ticks only the user’s 
       back: setup.text('setup.models.add.back'), other: setup.text('setup.models.otherService'), group: setup.text('setup.models.add.groupLocal'),
     }))
     await page.click('[data-add-provider-dialog] [aria-label="' + setup.text('setup.models.sheet.cancel') + '"]')
+    // A key was typed, so closing asks first.
+    await page.waitForSelector('[data-confirm-dialog]')
+    await page.click('[data-confirm-dialog-confirm]')
     await page.waitForSelector('[data-add-provider-dialog]', { hidden: true })
 
     // Add models lists the service but ticks nothing the user left out of the provider.
@@ -628,7 +633,17 @@ test('Add models keeps one candidate set across a slow or failed listing, and de
     await page.keyboard.press('Enter')
     await page.waitForSelector('[data-add-model-row="manual"]')
     assert.deepEqual(await ticked(), ['manual'])
+    // The listing arriving leaves the filter and the Add ID button where they are.
+    await page.type('[data-add-model-filter]', 'another')
+    await page.waitForSelector('[data-add-list-status="loading"]')
+    const places = () => Promise.all(['[data-add-model-filter]', '[data-add-custom-model]']
+      .map((selector) => page.$eval(selector, (node) => JSON.stringify(node.getBoundingClientRect()))))
+    const whileListing = await places()
     release()
+    await page.waitForSelector('[data-add-list-status="listed"]')
+    assert.deepEqual(await places(), whileListing)
+    await page.$eval('[data-add-model-filter]', (input) => input.select())
+    await page.keyboard.press('Backspace')
     await page.waitForSelector('[data-add-model-row="gpt-6.3-astra"]')
     assert.deepEqual(await ticked(), ['manual'])
 
@@ -876,6 +891,13 @@ providers:
     await cancel()
 
     // Applying an unrelated change writes no service and keeps the explicit connection.
+    // Observe every DOM update through debounce and refresh, including the interval before Save.
+    await page.evaluate(() => {
+      const count = () => document.querySelectorAll('[data-provider-row="direct"] [data-model-row]').length
+      window.rowCounts = new Set([count()])
+      window.rowObserver = new MutationObserver(() => window.rowCounts.add(count()))
+      window.rowObserver.observe(document.body, { childList: true, subtree: true })
+    })
     await page.click('[data-provider-settings="direct"]')
     await page.waitForSelector(`${dialog} [data-service-mark="openai"]`, { visible: true })
     await page.$eval(`${dialog} input[type="number"]`, (input) => {
@@ -896,6 +918,32 @@ providers:
     const saved = await readFile(fixture.modelPath, 'utf8')
     assert(saved.includes('contextLimit: 250000'), 'the edited field is saved')
     assert.equal(saved.replace(/^ *contextLimit: 250000\n/m, ''), directYaml, 'nothing else changes, and no service is declared')
+
+    // The same provider key now points at a relay. A failed preview cannot identify it as OpenAI.
+    await page.waitForSelector('[data-provider-row="direct"] [data-service-mark="openai"]')
+    assert.deepEqual(await page.evaluate(() => {
+      window.rowObserver.disconnect()
+      return [...window.rowCounts]
+    }), [1])
+    await page.click('[data-models-view="yaml"]')
+    const editor = '[aria-label="Models YAML editor"] [role="textbox"]'
+    await page.waitForSelector(editor, { visible: true })
+    await page.focus(editor)
+    await page.keyboard.down('Control'); await page.keyboard.press('A'); await page.keyboard.up('Control')
+    await page.keyboard.press('Backspace')
+    await page.keyboard.sendCharacter(saved.replace(openai.baseUrl, 'https://relay.example.net/v1'))
+    await page.waitForFunction(() => document.querySelector('[aria-label="Models YAML editor"]').textContent.includes('relay.example.net'))
+    await page.setRequestInterception(true)
+    page.on('request', req => req.url().endsWith('/api/setup/models/effective')
+      ? req.respond({ status: 500, contentType: 'application/json', body: '{"error":"Preview failed"}' })
+      : req.continue())
+    await page.click('[data-models-view="overview"]')
+    await page.waitForSelector('[data-effective-error]', { visible: true })
+    assert.ok(await page.$('[data-provider-row="direct"] [data-service-mark="generic"]'))
+    assert.equal((await page.$$('[data-provider-row="direct"] [data-model-row]')).length, 1)
+    await page.click('[data-provider-settings="direct"]')
+    await page.waitForSelector(dialog, { visible: true })
+    assert.ok(await page.$(`${dialog} [data-service-mark="generic"]`))
   } catch (error) {
     await fixture.retainDiagnostics()
     throw error
@@ -1078,6 +1126,111 @@ providers:
     const saved = await readFile(fixture.modelPath, 'utf8')
     assert.match(saved, /compactPrewarm: busy/)
     assert.match(saved, /models:\n      - id: m\n        compactPrewarm: always/)
+  } catch (error) {
+    await fixture.retainDiagnostics()
+    throw error
+  } finally {
+    await fixture.cleanup()
+  }
+})
+
+test('the Provider web search switch follows the protocol, keeps options and leaves model settings alone', async () => {
+  const fixture = await createHostFixture('setup-models-web-search')
+  try {
+    await fixture.start()
+    const yaml = `default: tuned/b
+providers:
+  tuned:
+    providerType: openai-responses
+    baseUrl: http://127.0.0.1:9/v1
+    apiKey: synthetic-key
+    webSearch: # tuned by hand
+      enabled: false
+      allowedDomains: [example.com]
+    models:
+      - b
+      - id: own
+        webSearch: false
+  chat:
+    providerType: openai-completions
+    baseUrl: http://127.0.0.1:9/v1
+    apiKey: synthetic-key
+    models: [c]
+`
+    await fixture.save(yaml)
+    await fixture.api('POST', '/api/webui/settings', { mode: 'full' })
+    const page = await fixture.openApp()
+    await page.setViewport({ width: 1360, height: 860 })
+    await page.evaluate(() => { location.hash = 'setup' })
+    await chooseManagementSection(page, 'models')
+    const badge = (key) => page.$(`[data-model-row="${key}"] [data-model-web-search]`)
+    const open = async (key) => {
+      const row = `[data-provider-row="${key}"] > button`
+      await page.waitForSelector(row, { visible: true })
+      if ((await page.$eval(row, (b) => b.getAttribute('aria-expanded'))) !== 'true') await page.click(row)
+      await page.waitForSelector(`[data-provider-settings="${key}"]:not(:disabled)`, { visible: true })
+      await page.click(`[data-provider-settings="${key}"]`)
+      await page.waitForSelector(`[data-provider-settings-dialog="${key}"]`, { visible: true })
+    }
+    const control = '[data-provider-web-search] [role="switch"]'
+    const apply = async () => {
+      await page.$eval('[data-provider-settings-dialog] button[type="submit"]', (b) => b.click())
+      await until(async () => !(await page.$('[data-provider-settings-dialog]')), 'provider dialog applied')
+    }
+
+    await open('chat')
+    assert.equal(await page.$('[data-provider-web-search]'), null)
+    // Closed Advanced lists what the draft sets, and opens on a value the browser refuses.
+    const advanced = '[data-provider-advanced]', values = '[data-provider-advanced-values]'
+    const contextWindow = '#provider-advanced-fields input[type="number"]'
+    assert.equal(await page.$eval(values, (el) => el.dataset.providerAdvancedValues), '0')
+    await page.click(advanced)
+    await page.type(contextWindow, '-5')
+    await page.click(advanced)
+    await page.waitForSelector(contextWindow, { hidden: true })
+    await page.click('[data-provider-settings-dialog] button[type="submit"]')
+    await page.waitForSelector(contextWindow, { visible: true })
+    assert.equal(await page.$eval(contextWindow, (input) => input === document.activeElement), true)
+    await page.click(contextWindow, { clickCount: 3 })
+    await page.keyboard.type('250000')
+    await chooseSelectOption(page, '#provider-advanced-fields [role="combobox"][value="unset"]', 'retry')
+    await page.click(advanced)
+    assert.equal(await page.$eval(values, (el) => el.textContent), 'Context window: 250K · Empty responses: Retry')
+    await chooseSelectOption(page, '[data-provider-settings-dialog] [role="combobox"][value="openai-completions"]', 'anthropic')
+    await page.waitForSelector(control)
+    await chooseSelectOption(page, '[data-provider-settings-dialog] [role="combobox"][value="anthropic"]', 'openai-completions')
+    await until(async () => !(await page.$(control)), 'switch hidden again')
+    await page.$eval('[data-provider-settings-dialog] button[aria-label="Cancel"]', (b) => b.click())
+
+    await open('tuned')
+    assert.equal(await page.$eval(control, (b) => b.getAttribute('aria-checked')), 'false')
+    assert.equal(await badge('tuned/b'), null)
+    await page.click(control)
+    await apply()
+    await until(async () => await badge('tuned/b'), 'badge follows the draft')
+    assert.equal(await badge('tuned/own'), null)
+    assert.equal(await readFile(fixture.modelPath, 'utf8'), yaml, 'applying only changes the draft')
+    await page.click('[data-save-bar-save]')
+    const on = yaml.replace('enabled: false', 'enabled: true')
+    await until(async () => (await readFile(fixture.modelPath, 'utf8')) === on, 'switch saved')
+
+    // The file keeps search on under Chat Completions, whose requests carry no search tool.
+    const protocol = async (from, to) => {
+      await open('tuned')
+      await chooseSelectOption(page, `[data-provider-settings-dialog] [role="combobox"][value="${from}"]`, to)
+      await apply()
+    }
+    await protocol('openai-responses', 'openai-completions')
+    await until(async () => !(await badge('tuned/b')), 'badge goes with the protocol')
+    await protocol('openai-completions', 'openai-responses')
+    await until(async () => await badge('tuned/b'), 'badge returns with the protocol')
+
+    await open('tuned')
+    await page.click(control)
+    await apply()
+    await until(async () => !(await badge('tuned/b')), 'badge goes with the draft')
+    await page.click('[data-save-bar-save]')
+    await until(async () => (await readFile(fixture.modelPath, 'utf8')) === yaml, 'options and comment survive')
   } catch (error) {
     await fixture.retainDiagnostics()
     throw error

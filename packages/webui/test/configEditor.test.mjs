@@ -107,6 +107,22 @@ test('platform models allow an empty tenant catalog with positive context sizes'
   assert.equal(new Ajv({ strict: false }).compile(schemas.MODELS_CONFIG_SCHEMA)(document(180000)), false)
 })
 
+test('leaf settings validate at each declared YAML scope and stay off virtual routes', async () => {
+  const table = JSON.parse(await readFile(path.resolve(webuiRoot, '../shared/src/modelFields.json'), 'utf8'))
+  const validate = new Ajv({ strict: false }).compile(sharedSchemas.MODELS_CONFIG_SCHEMA)
+  for (const [key, field] of Object.entries({ ...table.inputs, ...table.behavior })) {
+    const settings = { [key]: field.standard }
+    const providers = { p: { ...settings, models: [{ id: 'm', ...settings }] } }
+    assert.equal(validate({ providers }), true, key)
+    assert.equal(validate({ providers, defaults: settings }), field.scope !== 'provider', key)
+    // Unknown keys are tolerated, so a valid sample alone cannot detect missing suggestions.
+    assert.equal(validate({ providers: { p: { [key]: null } } }), false, key)
+    assert.equal(validate({ providers: { p: { models: [{ id: 'm', [key]: null }] } } }), false, key)
+    const route = { providerType: 'session-hash', targets: ['p/m'], ...settings }
+    assert.equal(validate({ providers: { ...providers, route } }), false, key)
+  }
+})
+
 test('models config schema validates service shorthand, knownAs, listPrices and longContext pricing', () => {
   assert.deepEqual(schemas.MODELS_CONFIG_SCHEMA, sharedSchemas.MODELS_CONFIG_SCHEMA)
   const validate = new Ajv({ allErrors: true, strict: false }).compile(schemas.MODELS_CONFIG_SCHEMA)

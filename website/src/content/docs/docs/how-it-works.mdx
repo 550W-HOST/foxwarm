@@ -65,7 +65,8 @@ Everything that belongs to an instance is in its data directory (`foxwarm-data` 
 
 | Path | Contents |
 | --- | --- |
-| `state/models.yaml` | Model providers, API keys and the default model |
+| `state/models.yaml` | Model providers, the default model, and references to API keys (or keys written there directly) |
+| `state/secrets.json`, `keys/secrets.key` | Encrypted [secrets](/docs/secrets/) and the key file that decrypts them; restoring needs both |
 | `state/config.yaml` | Application settings, Channels and Node providers |
 | `state/mcp.json` | MCP server connections |
 | `state/tool-authorization.yaml` | Instance-wide tool rules, if you use them |

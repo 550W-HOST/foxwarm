@@ -171,6 +171,8 @@ public sealed record ChatResult(
     // The pre-restoration assistant for Live answers and authorized tool captions.
     // Never fall back to restored text on a redacting route.
     internal JsonObject? WireAssistant { get; init; }
+    // Only the originating provider attempt can authorize a retry's substitutions.
+    internal IReadOnlyDictionary<string, string>? WireArgumentValues { get; init; }
 
     // The provider-form result for explicitly traced content on a redacting leaf. Never persisted.
     internal ChatResult? TraceWireResult { get; init; }

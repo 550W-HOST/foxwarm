@@ -27,6 +27,7 @@ internal sealed record DeploymentConfiguration(
 {
     internal const string Variable = "FOXWARM_DEPLOYMENT_CONFIG";
     internal Uri? AccountsOrigin { get; init; }
+    internal Accounts.GitHubRegistration? GitHubApp { get; init; }
     internal Accounts.CloudflareRegistration? Cloudflare { get; init; }
     internal PlatformModels? Platform { get; init; }
     internal PlatformVectorSettings? PlatformVector { get; init; }
@@ -115,6 +116,7 @@ internal sealed record DeploymentConfiguration(
             AppConfigurationSplit.RequireDeploymentDocument(root);
             var accountsOrigin = root.ContainsKey("accounts") ? Accounts.AccountSite.Read(root).Origin : null;
             var cloudflare = accountsOrigin is null ? null : Accounts.CloudflareRegistration.Read(root["accounts"]!.AsObject(), accountsOrigin);
+            var github = accountsOrigin is null ? null : Accounts.GitHubRegistration.Read(root["accounts"]!.AsObject(), accountsOrigin);
             root.Remove("accounts");
             var transferAdmissions = ReadTransferAdmissions(root);
             var operatorPrompt = ReadOperatorPrompt(root);
@@ -143,6 +145,7 @@ internal sealed record DeploymentConfiguration(
                 PlatformVector = platformVector,
                 AccountsOrigin = accountsOrigin,
                 Cloudflare = cloudflare,
+                GitHubApp = github,
                 AgentTransferAdmissions = transferAdmissions,
                 OperatorPrompt = operatorPrompt,
             };

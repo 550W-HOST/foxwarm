@@ -55,4 +55,4 @@ curl -fsSL https://foxwarm.net/install-foxwarm.sh | bash -s -- --data-dir "$PWD/
 
 之后像[新安装](/zh/docs/model-setup/)一样配置模型和凭据。第一次启动时还可能会添加内置的 `main` Agent。
 
-正在运行的安装不能导入 `.fwagent` 文件；要恢复导出的 Agent，请把它转换成新的安装。
+自己部署的 Foxwarm 不能在运行中导入 `.fwagent` 文件；要恢复导出的 Agent，请把它转换成新的安装。hosted 模式的空间如果在**管理 › Agent 迁移**里显示**导入 Agent**，可以直接在那里上传文件，先查看内容再确认导入。

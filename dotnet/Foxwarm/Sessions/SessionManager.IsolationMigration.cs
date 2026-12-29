@@ -268,11 +268,23 @@ internal sealed partial class SessionManager
     {
         foreach (var rule in policy.Value["rules"]!.AsArray().OfType<JsonObject>())
         {
-            var selector = rule["match"]?["agent"];
-            var names = selector is JsonArray list
-                ? list.Select(SessionWait.Text)
-                : new[] { SessionWait.Text(selector) };
-            if (names.Contains(agent, StringComparer.Ordinal))
+            if (!rule["enabled"]!.GetValue<bool>() || rule["match"] is not JsonObject match)
+                continue;
+            if (match["agent"] is { } agents
+                && !ToolAuthorizationEvaluation.Scalar(agents, AuthorizationFact.Of(agent)))
+                continue;
+            var named = ToolAuthorizationPolicy.MatcherNames(match["agent"]).Contains(agent);
+            if (match["session"] is { } sessions)
+                named = ToolAuthorizationPolicy.MatcherNames(sessions).Any(id =>
+                    SessionIdentity.IsValid(id) && SessionIdentity.Agent(id) == agent
+                    && ToolAuthorizationEvaluation.Scalar(sessions, AuthorizationFact.Of(id)));
+            if (match["sessionPattern"] is { } patterns)
+                named = ToolAuthorizationPolicy.MatcherNames(patterns).Any(pattern =>
+                    pattern.StartsWith(agent + "/", StringComparison.Ordinal)
+                    || agent == "main" && !pattern.Contains('/') && !pattern.Contains('*')
+                    || !pattern.StartsWith('*') && ToolAuthorizationEvaluation.Pattern(
+                        pattern, SessionIdentity.Build(agent, "main")));
+            if (named)
                 yield return SessionWait.Text(rule["id"]) ?? "";
         }
     }

@@ -27,6 +27,13 @@ internal sealed partial class MainTimers
     internal JsonArray List(string owner) =>
         ListWhere(candidate => candidate == owner, recentRuns: false);
 
+    internal bool HasScheduledWork(string owner)
+    {
+        lock (gate)
+            return records.Values.Any(record => !record.Internal && record.Ordinary && !record.Paused
+                && record.Reason is null && Text(record.Row["sessionId"]) == owner);
+    }
+
     /// <summary>Lists ordinary timers whose owner matches, with their recent run results.</summary>
     internal JsonArray ListAll(Func<string, bool> owner) => ListWhere(owner, recentRuns: true);
 

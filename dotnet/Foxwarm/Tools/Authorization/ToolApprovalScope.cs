@@ -35,6 +35,7 @@ internal sealed class ToolApprovalScope(SessionOwner owner)
     internal static ToolApprovalScope? Current => current.Value;
 
     internal SessionOwner Owner => owner;
+    internal ParallelScriptPlacement? ScriptPlacement { get; init; }
 
     // The grants of this invocation, in the order they were given.
     internal IReadOnlyList<ToolApprovalGrant> Grants
@@ -61,11 +62,71 @@ internal sealed class ToolApprovalScope(SessionOwner owner)
 
     // The call the gate authorizes, for attribution of the checks made on its behalf.
     internal ResolvedTool? Primary { get; set; }
+    // Bound only after the nested create_agent succeeds. Keep the caller's actual arguments
+    // on every child check, including the check immediately before the effect.
+    internal string? CreatedChildAgent { get; set; }
     internal JsonObject? Connection { get; set; }
 
     // Input bytes admitted before the plan was derived, which the effect consumes instead of
     // reading again. Keyed by input kind and path.
     internal Dictionary<string, byte[]> Inputs { get; } = new(StringComparer.Ordinal);
+
+    // The Node and working directory the invocation captured, which its relative remote paths use.
+    internal (string Node, string? Cwd)? Placement { get; init; }
+
+    // Remote paths a check of this invocation resolved on their Node, by Node, effect and path
+    // text. The effect sends the location along, so the Node refuses if it has changed.
+    private readonly Dictionary<(string Node, string Effect, string Raw), string?> admitted = [];
+
+    internal void Admit(ToolAuthorizationRequest request, AuthorizationPath? defaultCwd)
+    {
+        if (request.NodePaths is null)
+            return;
+        lock (grants)
+            foreach (var path in request.Paths.Concat(defaultCwd is null ? [] : [defaultCwd]))
+                if (RemotePaths.IsRemote(path.Node))
+                    admitted[(path.Node, Effect(request.Name, path.Arg), path.Raw)] = path.Resolved;
+    }
+
+    // The same file under the name its Node gave it.
+    internal void AdmitAlias(string node, string effect, string raw, string alias)
+    {
+        lock (grants)
+            if (admitted.TryGetValue((node, effect, raw), out var resolved))
+                admitted[(node, effect, alias)] = resolved;
+    }
+
+    // Null when no directory rule needed the path. An effect of a kind this invocation resolved
+    // paths for must name one of them.
+    internal string? AdmittedPath(string node, string effect, string raw)
+    {
+        lock (grants)
+            return admitted.TryGetValue((node, effect, raw), out var resolved) ? resolved
+                : admitted.Keys.Any(key => key.Node == node && key.Effect == effect)
+                    ? throw new InvalidOperationException("The path of this Node effect was not the one authorized: " + raw)
+                : null;
+    }
+
+    private static string Effect(string name, string arg) =>
+        name switch
+        {
+            "copy_between_nodes" => arg == "sourcePath" ? "read" : "write",
+            "write" or "image_write_to_file" => "write",
+            "edit" => "edit",
+            "exec" => "exec",
+            _ => "read",
+        };
+
+    // For Main work outside a tool call, or with another working directory than the call's: its
+    // checks and effects share one scope. Grants of the current invocation still apply.
+    internal static IDisposable EnterFiles(SessionOwner owner, string node, string? cwd)
+    {
+        var outer = current.Value is { } scope && ReferenceEquals(scope.Owner, owner) ? scope : null;
+        var files = new ToolApprovalScope(owner) { Primary = outer?.Primary, Placement = (node, cwd) };
+        foreach (var grant in outer?.Grants ?? [])
+            files.Add(grant);
+        return Enter(files);
+    }
 
     internal bool Covers(SessionOwner caller, string fingerprint) =>
         ReferenceEquals(owner, caller)
@@ -79,7 +140,7 @@ internal sealed class ToolApprovalScope(SessionOwner owner)
     {
         if (current.Value is not { } scope || !ReferenceEquals(scope.Owner, owner))
             return null;
-        var detached = new ToolApprovalScope(owner) { Primary = scope.Primary };
+        var detached = new ToolApprovalScope(owner) { Primary = scope.Primary, Placement = scope.Placement };
         foreach (var grant in scope.Grants)
             detached.Add(grant);
         return detached;
@@ -143,6 +204,7 @@ internal sealed class ToolApprovalScope(SessionOwner owner)
             ["operations"] = Facts(request.Operations, OperationFact),
             ["connection"] = request.Connection?.DeepClone(),
             ["replacedRules"] = request.ReplacedRules?.DeepClone(),
+            ["copiedRules"] = request.CopiedRules?.DeepClone(),
         };
 
     // An operation with every fact operation rules read: its resources and attributes (the
@@ -271,13 +333,15 @@ internal sealed class ToolApprovalWaiters
     internal sealed record Waiter(
         TaskCompletionSource<JsonObject> Decision,
         JsonObject Args,
-        Func<CancellationToken, Task<IReadOnlyList<string>>>? Approvers = null
+        Func<CancellationToken, Task<IReadOnlyList<string>>>? Approvers = null,
+        ApprovalRuleOffer? Offer = null
     );
 
     internal Waiter Register(
         string id,
         JsonObject args,
-        Func<CancellationToken, Task<IReadOnlyList<string>>>? approvers = null
+        Func<CancellationToken, Task<IReadOnlyList<string>>>? approvers = null,
+        ApprovalRuleOffer? offer = null
     )
     {
         var waiter = new Waiter(
@@ -285,12 +349,16 @@ internal sealed class ToolApprovalWaiters
                 TaskCreationOptions.RunContinuationsAsynchronously
             ),
             args,
-            approvers
+            approvers,
+            offer
         );
         if (!waiters.TryAdd(id, waiter))
             throw new InvalidOperationException("Duplicate approval waiter.");
         return waiter;
     }
+
+    internal ApprovalRuleOffer? Offer(string id) =>
+        waiters.TryGetValue(id, out var waiter) ? waiter.Offer : null;
 
     internal JsonObject? Args(string id) =>
         waiters.TryGetValue(id, out var waiter) ? waiter.Args : null;

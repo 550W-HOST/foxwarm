@@ -156,16 +156,52 @@ internal sealed class VectorService : IAsyncDisposable
         return start;
     }
 
+    private static NamedPipeServerStream CreatePipe(string name) =>
+        new(name, PipeDirection.InOut, 1, PipeTransmissionMode.Byte,
+            PipeOptions.Asynchronous | PipeOptions.CurrentUserOnly);
+
     private async Task StartChildAsync()
     {
-        var name = Guid.NewGuid().ToString("N");
-        var transport = new NamedPipeServerStream(
-            name,
-            PipeDirection.InOut,
-            1,
-            PipeTransmissionMode.Byte,
-            PipeOptions.Asynchronous | PipeOptions.CurrentUserOnly
+        var id = Guid.NewGuid().ToString("N");
+        // Resolve once for both ends: the runtime can cache different temp roots in each process.
+        var name = OperatingSystem.IsWindows()
+            ? id
+            : Path.GetFullPath(Path.Combine(Path.GetTempPath(), "foxwarm-" + id));
+        NamedPipeServerStream transport;
+        try
+        {
+            transport = CreatePipe(name);
+        }
+        catch (ArgumentOutOfRangeException error) when (!OperatingSystem.IsWindows() && error.ParamName == "path")
+        {
+            // Let the runtime enforce the platform's socket path limit.
+            await StartWithShortPathAsync(id);
+            return;
+        }
+        await ConnectChildAsync(name, transport);
+    }
+
+    private async Task StartWithShortPathAsync(string name)
+    {
+        var directory = Directory.CreateDirectory(
+            "/tmp/foxwarm-" + name,
+            UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute
         );
+        var socket = Path.Combine(directory.FullName, "vector");
+        try
+        {
+            await ConnectChildAsync(socket, CreatePipe(socket));
+        }
+        finally
+        {
+            // Only the initial rendezvous needs a name. The connected streams own the session.
+            File.Delete(socket);
+            directory.Delete();
+        }
+    }
+
+    private async Task ConnectChildAsync(string name, NamedPipeServerStream transport)
+    {
         Process process;
         lock (lifecycle)
         {
@@ -548,19 +584,6 @@ internal sealed class VectorService : IAsyncDisposable
             )
         );
 
-    internal async Task FactsAsync(ArchiveBlockRecord block)
-    {
-        if (!Configuration.Enabled)
-            return;
-        await MutateAsync(
-            "facts",
-            new()
-            {
-                ["record"] = JsonSerializer.SerializeToNode(block, VectorWire.Json.ArchiveBlockRecord),
-            }
-        );
-    }
-
     internal async Task RenameAsync(string oldId, string newId)
     {
         if (!Configuration.Enabled)
@@ -582,7 +605,8 @@ internal sealed class VectorService : IAsyncDisposable
                         old.RawLastIndexedSeq > target.RawLastIndexedSeq
                             ? old.RawTailStartSeq
                             : target.RawTailStartSeq,
-                        Math.Max(old.LastIndexedBlockId, target.LastIndexedBlockId)
+                        Math.Max(old.LastIndexedBlockId, target.LastIndexedBlockId),
+                        Math.Max(old.LastFactBlockId, target.LastFactBlockId)
                     );
             return;
         }
@@ -606,6 +630,7 @@ internal sealed class VectorService : IAsyncDisposable
                     .SetVectorCheckpoint(
                         branch.MessageCap,
                         branch.MessageCap > 0 ? branch.MessageCap + 1 : 0,
+                        branch.BlockCap,
                         branch.BlockCap
                     );
             return;
@@ -625,7 +650,7 @@ internal sealed class VectorService : IAsyncDisposable
                 return;
             }
             await preinitLexical.ResetAsync(id);
-            Archive(id).SetVectorCheckpoint(0, 0, 0);
+            Archive(id).SetVectorCheckpoint(0, 0, 0, 0);
             return;
         }
         await MutateAsync("reset", new() { ["sessionId"] = id });

@@ -23,6 +23,8 @@ export default {
   'waterfall.modelCall': 'Model call',
   'waterfall.modelCalls': 'model calls',
   'waterfall.approval': 'Waiting for approval',
+  'waterfall.calls': { one: '{count} call', other: '{count} calls' },
+  'waterfall.failures': '{count} failed',
   'waterfall.shortCalls': { one: '{count} short call', other: '{count} short calls' },
   'waterfall.models': { one: '{count} model', other: '{count} models' },
   'waterfall.costOwn': '{cost} own',

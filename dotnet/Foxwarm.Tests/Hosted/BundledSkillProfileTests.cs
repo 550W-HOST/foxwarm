@@ -133,6 +133,11 @@ public sealed class BundledSkillProfileTests
             Assert.Null(await hosted.GlobalManifestAsync(hidden));
         }
         Assert.Equal(expected, hostedCatalog);
+        Assert.DoesNotContain("<name>github-repository</name>", hostedCatalog);
+        await Assert.ThrowsAsync<InvalidDataException>(() => hosted.LoadAsync("github-repository", "main"));
+        var github = new Skills(agents, Bundled, masterNode: false, githubConnections: true);
+        Assert.Contains(await github.ListAsync("main"), s => s.Name == "github-repository");
+        await github.LoadAsync("github-repository", "main");
         Assert.Contains("<name>webui-markers</name>", hostedCatalog);
         Assert.Contains("<name>web-search</name>", hostedCatalog);
         await hosted.ReadEntryAsync("web-search", "main");

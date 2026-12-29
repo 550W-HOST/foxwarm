@@ -68,7 +68,28 @@ try {
   assert.match(wide.free, /^left before compaction119K \(70%\)$/)
   await page.focus(button)
   await page.waitForSelector(`${chat} .foxwarm-context-scrollbar-tooltip`, { visible: true })
+  // The legend sits right above its label.
+  assert.equal(await page.evaluate((chat, button) => Math.round(document.querySelector(button).getBoundingClientRect().top - document.querySelector(`${chat} .foxwarm-context-scrollbar-tooltip`).getBoundingClientRect().bottom), chat, button), 6)
   await legendShot('Context usage measured against the automatic compaction threshold')
+
+  // A low pane still shows all of it, whatever the draft's height.
+  const paneHeight = () => page.$eval(`${chat} .foxwarm-chat-messages`, el => el.clientHeight)
+  const around = 820 - await paneHeight(), editor = `${chat} .cm-content`
+  for (const [height, lines] of [[300, 0], [420, 18]]) {
+    await page.setViewport({ width: 1250, height: height + around })
+    if (lines) { await page.click(editor); await page.keyboard.sendCharacter(Array.from({ length: lines }, (_, i) => `Line ${i + 1}`).join('\n')) }
+    await page.focus(button)
+    await page.waitForSelector(`${chat} .foxwarm-context-scrollbar-tooltip`, { visible: true })
+    await page.waitForFunction((chat, height) => Math.abs(document.querySelector(`${chat} .foxwarm-chat-messages`).clientHeight - height) <= 1, {}, chat, height)
+    const legendBox = await page.evaluate(chat => {
+      const legend = document.querySelector(`${chat} .foxwarm-context-scrollbar-tooltip`), box = legend.getBoundingClientRect(), pane = document.querySelector(`${chat} .foxwarm-chat-messages`).getBoundingClientRect()
+      return { inside: box.top >= pane.top && box.bottom <= pane.bottom, whole: legend.scrollHeight <= legend.clientHeight, memory: !!legend.querySelector('.foxwarm-memory-size'), summary: !!legend.querySelector('.foxwarm-context-scrollbar-usage-summary') }
+    }, chat)
+    assert.deepEqual(legendBox, { inside: true, whole: true, memory: true, summary: true }, `${height}px with ${lines} lines`)
+    await legendShot(`Context usage in a ${height}px pane`, `-${height}`)
+  }
+  await page.click(editor); await page.keyboard.down('Control'); await page.keyboard.press('a'); await page.keyboard.up('Control'); await page.keyboard.press('Backspace')
+  await page.setViewport({ width: 1250, height: 820 })
 
   // Switching the model moves the derived threshold; Session state carries it to the open Chat.
   assert.equal((await host.api('POST', route + '/model', { model: 'local/narrow' })).status, 200)
@@ -118,6 +139,14 @@ try {
   const scoped = await fetch(host.origin + route + '/history', { headers: { authorization: 'Bearer ' + viewer } })
   assert.equal(scoped.status, 200)
   assert.equal((await scoped.json()).session.effectiveCompactThresholdTokens, 102000)
+  const display = await fetch(host.origin + route + '/history/conversation?tail=1', { headers: { authorization: 'Bearer ' + viewer } })
+  assert.equal(display.status, 200)
+  const { tail } = await display.json()
+  assert.equal(tail.session.effectiveCompactThresholdTokens, 102000)
+  assert.equal(tail.memorySize, undefined)
+  assert.equal(tail.persistentMemorySnapshot, undefined)
+  assert.equal(tail.context.legendStats.find(item => item.category === 'snapshot').estimatedTokens, 0)
+  assert.ok(tail.context.usedTokens >= 51000 && tail.context.usedTokens < 52000)
 
   if (process.env.FOXWARM_SCREENSHOT_DIR) {
     await page.evaluate(() => localStorage.setItem('foxwarm_locale_v1', 'zh-CN'))
@@ -134,11 +163,11 @@ try {
   await host.stop()
   console.log(JSON.stringify({ qualified: 'Context usage follows the effective compaction threshold', requests: requests.length }))
 
-  async function legendShot(caption) {
+  async function legendShot(caption, suffix = '') {
     const box = async selector => (await page.$(selector)).boundingBox()
     const tip = await box(`${chat} .foxwarm-context-scrollbar-tooltip`), info = await box(button)
     const x = Math.max(0, Math.min(tip.x, info.x) - 16), y = Math.max(0, tip.y - 16)
-    await shot(page, { journey: 'J07', step: 'compaction-recall', caption, name: 'context-threshold-legend-' + await page.evaluate(() => document.documentElement.lang || 'en'), clip: { x, y, width: Math.max(tip.x + tip.width, info.x + info.width) + 16 - x, height: info.y + info.height + 16 - y } })
+    await shot(page, { journey: 'J07', step: 'compaction-recall', caption, name: 'context-threshold-legend-' + await page.evaluate(() => document.documentElement.lang || 'en') + suffix, clip: { x, y, width: Math.max(tip.x + tip.width, info.x + info.width) + 16 - x, height: info.y + info.height + 16 - y } })
   }
 } catch (error) { console.error(host.output); await host.retainDiagnostics(); throw error }
 finally { await host.cleanup(); peer.closeAllConnections(); await new Promise(done => peer.close(done)) }

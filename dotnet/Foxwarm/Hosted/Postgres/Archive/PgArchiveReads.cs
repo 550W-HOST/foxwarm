@@ -15,7 +15,20 @@ internal static class PgArchiveReads
         "agent, id, level, source_kind, source_start, source_end, source_block_ids_json, raw_start_seq, raw_end_seq,"
         + " raw_start_timestamp, raw_end_timestamp, summary, memory_facts_json, created_at, friction_score";
 
-    internal static NpgsqlParameter Number(double? value) => new NpgsqlParameter<double?> { TypedValue = value };
+    // Comparing a bigint key to float8 casts the indexed column. Round inclusive bounds
+    // inward instead. PostgreSQL orders NaN above all numbers, including infinity.
+    internal static long LowerBound(double? value) => value switch
+    {
+        null => long.MinValue,
+        double.NaN => long.MaxValue,
+        double first => long.CreateSaturating(Math.Ceiling(first)),
+    };
+
+    internal static long UpperBound(double? value) => value switch
+    {
+        null or double.NaN => long.MaxValue,
+        double last => long.CreateSaturating(Math.Floor(last)),
+    };
 
     internal static NpgsqlParameter Number(long? value) => new NpgsqlParameter<long?> { TypedValue = value };
 
@@ -63,12 +76,12 @@ internal static class PgArchiveReads
         Messages(
             tx,
             canonical,
-            " AND ($2::float8 IS NULL OR seq >= $2) AND ($3::float8 IS NULL OR seq <= $3)"
+            " AND seq BETWEEN $2 AND $3"
                 + (substantiveWindow ? " AND role IN ('user', 'model') AND coalesce(model_visible, true)" : "")
                 + " AND ($4::bigint IS NULL OR timestamp >= $4) AND ($5::bigint IS NULL OR timestamp < $5)",
             "seq " + (descending ? "DESC" : "ASC") + (limit is int bound ? " LIMIT " + bound.ToString(System.Globalization.CultureInfo.InvariantCulture) : ""),
-            Number(first),
-            Number(last),
+            LowerBound(first),
+            UpperBound(last),
             Number(startTime),
             Number(endTime)
         );

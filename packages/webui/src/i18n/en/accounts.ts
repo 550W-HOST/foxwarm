@@ -41,6 +41,7 @@ export default {
   'accounts.pending.submitted': 'Submitted',
   'accounts.rejected': 'Your application for {url} wasn’t approved. You can apply again.',
   'accounts.notMember': 'This account isn’t a member of that space.',
+  'accounts.githubConnectionSignIn': 'Sign in again, then return to your space to connect GitHub.',
   'accounts.connectionSignIn': 'Sign in again, then return to your space to connect Cloudflare.',
   'accounts.connectionFailed': 'The service wasn’t connected. Open your space and connect again.',
   'accounts.loadFailed': 'Couldn’t load your account.',

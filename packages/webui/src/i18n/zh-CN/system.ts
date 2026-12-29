@@ -14,15 +14,12 @@ const zh: Translation<typeof en> = {
   'system.header.nodeStatusUnavailable': '节点状态不可用',
 
   'system.agents.count': '{count} 个 Agent',
-  'system.agents.error.create': '创建 Agent 失败',
   'system.agents.error.createSession': '创建会话失败',
   'system.agents.error.update': '更新 Agent 失败',
   'system.agents.error.delete': '删除 Agent 失败',
   'system.agents.error.createFile': '无法创建文件（{status}）',
 
-  'system.sessions.view': '会话视图',
-  'system.sessions.view.list': '列表',
-  'system.sessions.view.timeline': '时间线',
+  'system.section.timeline': '时间线',
   'system.sessions.loadingTimeline': '正在加载时间线…',
   'system.sessions.summary.active': '运行中 {value}',
   'system.sessions.summary.waiting': '等待中 {value}',

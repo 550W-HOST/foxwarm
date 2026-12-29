@@ -41,7 +41,7 @@ public sealed class ToolScriptRequestModelTests
             new JsonObject()
         );
 
-    private static async Task<(StreamingModelPeer Peer, ScriptFixture Fixture)> StartAsync(
+    internal static async Task<(StreamingModelPeer Peer, ScriptFixture Fixture)> StartAsync(
         Func<StreamingModelPeer.Context, int, Task> respond
     )
     {
@@ -53,7 +53,7 @@ public sealed class ToolScriptRequestModelTests
         );
     }
 
-    private static JsonObject Completed(int cached, params JsonObject[] output) =>
+    internal static JsonObject Completed(int cached, params JsonObject[] output) =>
         new()
         {
             ["type"] = "response.completed",
@@ -71,7 +71,7 @@ public sealed class ToolScriptRequestModelTests
             },
         };
 
-    private static JsonObject Text(string text) =>
+    internal static JsonObject Text(string text) =>
         new()
         {
             ["type"] = "message",
@@ -93,7 +93,7 @@ public sealed class ToolScriptRequestModelTests
             ),
         };
 
-    private static JsonObject FunctionCall(string id, string name, string arguments) =>
+    internal static JsonObject FunctionCall(string id, string name, string arguments) =>
         new()
         {
             ["type"] = "function_call",

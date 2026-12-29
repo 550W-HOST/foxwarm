@@ -175,22 +175,24 @@ internal sealed partial class ModelConfiguration
                     && !string.IsNullOrWhiteSpace(SessionWait.Text(config["token"]))
                     && !string.IsNullOrWhiteSpace(SessionWait.Text(config["encodingAESKey"]))
                 )
-                || (
-                    config["aibot"] is JsonObject aibot
-                    && aibot["websocket"] is JsonObject websocket
-                    && websocket["enabled"] is JsonValue enabled
-                    && enabled.TryGetValue<bool>(out var active)
-                    && active
-                    && !string.IsNullOrWhiteSpace(SessionWait.Text(websocket["botId"]))
-                    && !string.IsNullOrWhiteSpace(SessionWait.Text(websocket["secret"]))
-                ),
+                || WeWorkWebSocketConfigured(config),
             _ => false,
         };
+
+    internal static bool WeWorkWebSocketConfigured(JsonObject config) =>
+        config["aibot"] is JsonObject aibot
+        && aibot["websocket"] is JsonObject websocket
+        && websocket["enabled"] is JsonValue enabled
+        && enabled.TryGetValue<bool>(out var active)
+        && active
+        && !string.IsNullOrWhiteSpace(SessionWait.Text(websocket["botId"]))
+        && !string.IsNullOrWhiteSpace(SessionWait.Text(websocket["secret"]));
 
     public HostModels Models { get; }
     internal JsonObject AppConfiguration => (JsonObject)app.DeepClone();
     internal Previews.PreviewDomain? PreviewDomain { get; }
     private volatile bool sessionAutoTitle;
+    private long cachedAccountVersion;
     private volatile string? agentDefaultNode;
 
     // Applied live by Setup Config saves; hand edits apply at startup.
@@ -204,10 +206,15 @@ internal sealed partial class ModelConfiguration
     internal ModelConfiguration(string dataRoot)
         : this(HostPaths.ForDataRoot(dataRoot)) { }
 
-    internal ModelConfiguration(HostPaths paths)
-        : this(paths, null) { }
+    // Tests pass the addresses of their ChatGPT stand-in.
+    internal ModelConfiguration(HostPaths paths, Foxwarm.ChatGpt.ChatGptEndpoints? chatGpt = null)
+        : this(paths, null, chatGpt) { }
 
-    internal ModelConfiguration(HostPaths paths, ConfigurationSources? sources)
+    internal ModelConfiguration(
+        HostPaths paths,
+        ConfigurationSources? sources,
+        Foxwarm.ChatGpt.ChatGptEndpoints? chatGpt = null
+    )
     {
         deployment = sources?.Deployment;
         Platform = sources?.Platform;
@@ -233,6 +240,8 @@ internal sealed partial class ModelConfiguration
         Access = new(app);
         Secrets = sources?.Secrets(Paths) ?? new Foxwarm.Secrets.InstanceSecrets(Paths.DataRoot);
         RegisterSecretSources();
+        if (sources is null)
+            ChatGpt = new(new Foxwarm.Storage.FileStateDocuments(Paths.DataRoot), Secrets, chatGpt);
         sessionAutoTitle = AppConfigurationRules.SessionAutoTitle(app);
         agentDefaultNode = AppConfigurationRules.AgentDefaultNode(app);
         var llm = app["llm"] as JsonObject;
@@ -290,10 +299,12 @@ internal sealed partial class ModelConfiguration
         if (raw is null)
             throw new InvalidDataException("Models configuration is missing.");
         var generation = Secrets.Store.Generation;
+        var accountVersion = ChatGpt?.CatalogVersion ?? 0;
         if (
             catalog is not null
             && raw == cachedRaw
             && generation == cachedSecretGeneration
+            && accountVersion == cachedAccountVersion
             && !(cachedWhileLocked && !Secrets.Locked)
         )
             return catalog;
@@ -303,6 +314,7 @@ internal sealed partial class ModelConfiguration
         catalog = next;
         cachedRaw = raw;
         cachedSecretGeneration = generation;
+        cachedAccountVersion = accountVersion;
         cachedWhileLocked = resolvedWhileLocked;
         return next;
     }
@@ -311,7 +323,9 @@ internal sealed partial class ModelConfiguration
     {
         var document = ConfigurationYaml.Parse(raw, "models config", out var source);
         Platform?.RemoveCollisions(document, install);
-        var next = HostModels.Parse(document, app, platform: Platform, lookupSecret: LookupModelSecret, install: install);
+        var next = HostModels.Parse(document, app, platform: Platform, lookupSecret: LookupModelSecret, install: install, chatGpt: ChatGpt);
+        if (ChatGpt is null && next.All.Any(model => model.UsesChatGptPlan))
+            throw new InvalidDataException("ChatGPT plans aren't available in this installation.");
         // Only a Setup save edits the user's selection. Imports and key migrations may carry
         // an existing file whose default has since retired.
         if (requireKnownDefault && next.IgnoredDefaultModel is { } missing)
@@ -379,7 +393,7 @@ internal sealed partial class ModelConfiguration
             var savedLocked = resolvedWhileLocked;
             try
             {
-                return (rawRoot, HostModels.Parse(rawRoot, app, platform: Platform, lookupSecret: LookupModelSecret, install: true));
+                return (rawRoot, HostModels.Parse(rawRoot, app, platform: Platform, lookupSecret: LookupModelSecret, install: true, chatGpt: ChatGpt));
             }
             finally
             {

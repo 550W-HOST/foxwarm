@@ -154,25 +154,8 @@ internal sealed partial class SessionCompactor
             original, live.History, candidates, plan, nextBlockId, now, zone
         );
         nextBlockId += operations.Count;
-        var memorySnapshot =
-            SessionWait.Text(live.AuthorityEnvelope["persistentMemorySnapshot"]) ?? "";
         var liveRows = live.History.Select(row => row.ToJson()).ToArray();
-        // The ratio scales the Session model's reported usage, so audio counts at its rate.
-        var catalog = models.Capture();
-        var audioRate = ProviderAudioParts.TokensPerSecondForModel(
-            catalog,
-            catalog.All.Count == 0
-                ? null
-                : catalog.Resolve(SessionWait.Text(live.AuthorityEnvelope["model"]))
-        );
-        var estimatedBefore =
-            PendingEstimateBefore(liveRows)
-            ?? EstimateContext(liveRows, memorySnapshot, audioRate);
-        var estimatedAfter = EstimateContext(
-            history.Select(row => row.ToJson()),
-            memorySnapshot,
-            audioRate
-        );
+        var estimate = RewriteEstimate(liveRows, history.Select(row => row.ToJson()), live.AuthorityEnvelope);
         var consumed = original.History.Take(candidates.Split);
         if (candidates.InContext)
             consumed = consumed.Where(
@@ -211,17 +194,14 @@ internal sealed partial class SessionCompactor
                 ["level"] = item.Level,
             }).ToArray()),
         };
-        compaction["estimatedTokens"] = new JsonObject
-        {
-            ["before"] = estimatedBefore,
-            ["after"] = estimatedAfter,
-        };
+        compaction["estimatedTokens"] = estimate;
         if (plan.Planner is not null)
             compaction["planner"] = plan.Planner.ToJson();
         completion["compaction"] = compaction;
         history.Add(HistoryMessage.FromJson(completion));
         var frozenHistory = SessionHistory.FromMessages(history);
         var envelope = (JsonObject)live.AuthorityEnvelope.DeepClone();
+        envelope.Remove("pruningEstimate");
         envelope["nextBlockId"] = nextBlockId;
         var meta = (JsonObject)live.Meta.DeepClone();
         meta["messageCount"] = history.Count;
@@ -237,6 +217,7 @@ internal sealed partial class SessionCompactor
         var previousVersion = live.HistoryVersion;
         void Publish(SessionState state)
         {
+            state.AuthorityEnvelope.Remove("pruningEstimate");
             state.PublishCommittedHistoryRewrite(
                 frozenHistory,
                 previousVersion,
@@ -359,6 +340,26 @@ internal sealed partial class SessionCompactor
         return names;
     }
 
+    private JsonObject RewriteEstimate(
+        IReadOnlyList<JsonObject> before,
+        IEnumerable<JsonObject> after,
+        JsonObject envelope
+    )
+    {
+        var memory = SessionWait.Text(envelope["persistentMemorySnapshot"]) ?? "";
+        // The ratio scales the Session model's reported usage, so audio counts at its rate.
+        var catalog = models.Capture();
+        var rate = ProviderAudioParts.TokensPerSecondForModel(
+            catalog,
+            catalog.All.Count == 0 ? null : catalog.Resolve(SessionWait.Text(envelope["model"]))
+        );
+        return new JsonObject
+        {
+            ["before"] = PendingEstimateBefore(before, envelope) ?? EstimateContext(before, memory, rate),
+            ["after"] = EstimateContext(after, memory, rate),
+        };
+    }
+
     /// <summary>
     /// Estimated model-visible history plus the persistent memory snapshot. The WebUI context
     /// overview scales the last provider-reported usage by after/before, treating the estimated
@@ -377,9 +378,11 @@ internal sealed partial class SessionCompactor
     /// still describes the context that the last reported usage measured, so the ratio spans both
     /// compactions.
     /// </summary>
-    internal static long? PendingEstimateBefore(IEnumerable<JsonObject> rows)
+    private static long? PendingEstimateBefore(IEnumerable<JsonObject> rows, JsonObject envelope)
     {
         long? before = null;
+        var pruning = envelope["pruningEstimate"] as JsonObject;
+        var boundary = SessionWait.Number(pruning?["seq"]);
         foreach (var row in rows)
         {
             if (
@@ -393,6 +396,9 @@ internal sealed partial class SessionCompactor
                 && row["__meta"]?["usage"] is JsonObject
             )
                 before = null;
+            if (boundary.HasValue && SessionWait.Number(row["__meta"]?["seq"]) == boundary
+                && SessionWait.Number(pruning?["before"]) is double original)
+                before = (long)original;
         }
         return before;
     }

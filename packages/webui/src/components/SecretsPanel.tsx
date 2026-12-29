@@ -216,7 +216,7 @@ export default function SecretsPanel({ refreshRequest = 0, headerActions }: {
   const closeAdd = () => { setAddOpen(false); setAddError(null); setName(''); setValue(''); setDescription('') }
   const nameFilled = !!name.trim()
   const hasRows = !!data && (data.missing.length > 0 || data.secrets.length > 0)
-  const addButton = (className: string) => <button type="button" data-secret-add className={className} aria-label={t('secrets.add.title')} title={t('secrets.add.title')} disabled={!data || data.locked} onClick={() => openAdd()}>
+  const addButton = (className: string) => <button type="button" data-secret-add className={className} aria-label={t('secrets.add.title')} data-tooltip disabled={!data || data.locked} onClick={() => openAdd()}>
     <Plus className="h-4 w-4" aria-hidden="true" /><span className="management-action-label">{t('secrets.add.title')}</span>
   </button>
   return <div className="flex flex-col gap-6" data-setup-secrets>

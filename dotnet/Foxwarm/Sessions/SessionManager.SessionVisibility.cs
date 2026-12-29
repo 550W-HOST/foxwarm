@@ -38,7 +38,7 @@ internal sealed partial class SessionManager
     private static readonly TargetProbe[] AgentProbes =
     [
         new("create_session", null, "agentName", KnownArgs("agentName")),
-        new("create_child_session", null, "agentName", KnownArgs("agentName")),
+        new("create_child_session", null, "agentName", KnownArgs("agentName", "newAgent")),
         new("move_session", null, "newAgentName", KnownArgs("newAgentName")),
         new("skill", "list", "agentName", KnownArgs("action", "agentName")),
         new("skill", "load", "agentName", KnownArgs("action", "agentName")),

@@ -48,18 +48,17 @@ public sealed class LlmRequestJournalQualificationTests
             journal: journal
         );
         await owner.RequestAsync(
-            "session",
-            Catalog("anthropic"),
-            "model",
-            null,
-            "cache",
-            "turn",
-            History(),
-            (_, _) => Task.FromResult("prompt"),
-            null,
-            null,
-            null,
-            null,
+            new(
+                "session",
+                owner.Capture(Catalog("anthropic"), "model", null),
+                "cache",
+                "turn",
+                RequestHistory.FromMutable(History()),
+                (_, _) => Task.FromResult("prompt"),
+                ModelRequestScope.LowLevel,
+                "low-level"
+            ),
+            new(),
             CancellationToken.None
         );
         Assert.Equal(1, sends);
@@ -93,18 +92,17 @@ public sealed class LlmRequestJournalQualificationTests
                 journal: journal
             );
             var result = await owner.RequestAsync(
-                "session",
-                Catalog("anthropic"),
-                "model",
-                null,
-                "cache",
-                "turn",
-                History(),
-                (_, _) => Task.FromResult("prompt"),
-                null,
-                null,
-                null,
-                null,
+                new(
+                    "session",
+                    owner.Capture(Catalog("anthropic"), "model", null),
+                    "cache",
+                    "turn",
+                    RequestHistory.FromMutable(History()),
+                    (_, _) => Task.FromResult("prompt"),
+                    ModelRequestScope.LowLevel,
+                    "low-level"
+                ),
+                new(),
                 CancellationToken.None
             );
             Assert.Equal(1, calls);

@@ -22,19 +22,22 @@ public sealed partial class LlmFailureStateTests
         CancellationToken cancellationToken = default
     ) =>
         fixture.Requests.RequestAsync(
-            "s",
-            fixture.Requests.Capture(fixture.Models, fixture.Models.DefaultKey, null),
-            "cache",
-            "turn",
-            RequestHistory.FromMutable([]),
-            (_, _) => Task.FromResult("instructions"),
-            retry,
-            null,
-            null,
-            null,
-            cancellationToken,
-            ModelRequestScope.Canonical,
-            retryWake: wake
+            new(
+                "s",
+                fixture.Requests.Capture(fixture.Models, fixture.Models.DefaultKey, null),
+                "cache",
+                "turn",
+                RequestHistory.FromMutable([]),
+                (_, _) => Task.FromResult("instructions"),
+                ModelRequestScope.Canonical,
+                "low-level"
+            ),
+            new()
+            {
+                Retry = retry,
+                RetryWake = wake,
+            },
+            cancellationToken
         );
 
     [Fact]

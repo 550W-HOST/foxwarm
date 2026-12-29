@@ -99,6 +99,8 @@ internal sealed class WebUiRealtime(SessionRuntime runtime, WebUiLogs? logs = nu
         long eventId = 0;
         var sessionIds = new HashSet<string>(StringComparer.Ordinal);
         var listIds = new HashSet<string>(StringComparer.Ordinal);
+        var full = new HashSet<string>(StringComparer.Ordinal);
+        var feeds = new Dictionary<string, ConversationFeed[]>(StringComparer.Ordinal);
         var listActive = false;
         var initializing = false;
         var closing = false;
@@ -127,9 +129,22 @@ internal sealed class WebUiRealtime(SessionRuntime runtime, WebUiLogs? logs = nu
             return false;
         }
         static int Size(JsonObject data) => 96 + Encoding.UTF8.GetByteCount(data.ToJsonText());
+        // A notice that something happened or changed. No later initialization sends a snapshot in
+        // its place, so a newer subscription revision must not drop one that is still queued.
+        static bool Notice(JsonObject data) =>
+            SessionCatalog.Text(data["type"])
+                is "session-seen"
+                    or "session-list-invalidated"
+                    or "timers-changed"
+                    or "webhooks-changed"
+                    or "usage-changed"
+                    or "activity-changed"
+                    or "proposals-changed"
+                    or "nodes-changed";
         void Queue(long? expected, JsonObject data, string? topic = null, string? projection = null, string? overviewTopic = null)
         {
             if (lifetime.IsCancellationRequested) return;
+            if (Notice(data)) expected = null;
             var bytes = Size(data);
             if (!Fits(Interlocked.Add(ref queuedBytes, bytes) + Interlocked.Read(ref pendingBytes)))
             {
@@ -144,7 +159,12 @@ internal sealed class WebUiRealtime(SessionRuntime runtime, WebUiLogs? logs = nu
             if (projection is not null)
                 return listActive && listIds.Contains(projection);
             if (SessionCatalog.Text(data["sessionId"]) is { } id)
-                return sessionIds.Contains(id);
+            {
+                if (!sessionIds.Contains(id)) return false;
+                if (SessionCatalog.Text(data["projection"]) is { } query)
+                    return feeds.TryGetValue(id, out var views) && views.Any(feed => feed.Query == query);
+                return !Technical(data) || full.Contains(id);
+            }
             if (!listActive)
                 return false;
             if (SessionCatalog.Text(data["type"]) != "session-list-delta")
@@ -156,11 +176,18 @@ internal sealed class WebUiRealtime(SessionRuntime runtime, WebUiLogs? logs = nu
                     SessionCatalog.Text(row) is { } deleted && listIds.Contains(deleted)
                 ) == true;
         }
-        void Deliver(JsonObject data, string? projection = null)
+        static bool Technical(JsonObject frame) => SessionCatalog.Text(frame["type"]) switch
+        {
+            "session-state" or "history-append" or "model-stream-snapshot" => true,
+            "message" => frame["message"]?["__meta"]?["temporary"]?.GetValue<bool>() != true,
+            "session-event" => SessionCatalog.Text(frame["event"]?["type"]) is "model-stream-update" or "model-stream-reset" or "toolscript-progress",
+            _ => false,
+        };
+        void Deliver(JsonObject data, string? projection = null, long? generation = null)
         {
             lock (gate)
             {
-                if (!Subscribed(data, projection))
+                if (generation is not null && generation != revision || !Subscribed(data, projection))
                     return;
                 if (initializing)
                 {
@@ -182,11 +209,17 @@ internal sealed class WebUiRealtime(SessionRuntime runtime, WebUiLogs? logs = nu
         void Changed(SessionRuntimeEvent entry)
         {
             bool watchSession;
+            bool watchFull;
+            long generation;
+            ConversationFeed[] views;
             bool watchList;
             bool invalidate;
             lock (gate)
             {
+                generation = revision;
                 watchSession = sessionIds.Contains(entry.SessionId);
+                watchFull = full.Contains(entry.SessionId);
+                views = feeds.GetValueOrDefault(entry.SessionId) ?? [];
                 watchList = listActive && listIds.Contains(entry.SessionId);
                 invalidate =
                     listActive
@@ -195,8 +228,32 @@ internal sealed class WebUiRealtime(SessionRuntime runtime, WebUiLogs? logs = nu
                             or SessionEventKind.MessageCommitted
                             or SessionEventKind.Deleted;
             }
+            if (entry.Kind == SessionEventKind.Deleted) scoped?.UnbindDeleted(entry.SessionId);
             if (watchSession && entry.Kind != SessionEventKind.RequestProgress)
-                Deliver(WebUiContract.Event(entry, runtime));
+            {
+                var eventType = SessionCatalog.Text(entry.Data is JsonObject obj ? obj["type"] : null);
+                var shared = entry.Kind is SessionEventKind.Deleted or SessionEventKind.CommandReply or SessionEventKind.ProcessingError
+                    || entry.Kind == SessionEventKind.ModelStream && eventType is "session-control-feedback" or "tool-call-state" or "tool-call-snapshot";
+                if (watchFull || shared) Deliver(WebUiContract.Event(entry, runtime), generation: generation);
+                if (!shared) foreach (var feed in views)
+                {
+                    JsonObject? frame = null;
+                    if (entry.Kind is SessionEventKind.StateChanged or SessionEventKind.MessageCommitted or SessionEventKind.QueueHistoryAppended)
+                    {
+                        frame = new JsonObject { ["type"] = "conversation-update", ["sessionId"] = entry.SessionId };
+                        if (entry.Kind == SessionEventKind.MessageCommitted && entry.Data?["__meta"]?["updateExisting"]?.GetValue<bool>() == true)
+                            frame["replace"] = true;
+                    }
+                    else if (entry.Kind == SessionEventKind.DraftChanged && runtime.Owner(entry.SessionId) is { } owner)
+                        frame = feed.Expanded ? WebUiContract.Draft(owner) : feed.Stream.Draft(owner);
+                    else if (entry.Kind == SessionEventKind.ModelStream && entry.Data is JsonObject update)
+                    {
+                        var visible = feed.Expanded ? update.DeepClone() : eventType is "model-stream-update" or "model-stream-reset" ? feed.Stream.Delta(update) : null;
+                        if (visible is not null) frame = new JsonObject { ["type"] = "session-event", ["sessionId"] = entry.SessionId, ["event"] = visible };
+                    }
+                    if (frame is not null) Deliver(feed.Frame(frame), generation: generation);
+                }
+            }
             if (watchList && entry.Kind == SessionEventKind.Deleted)
                 Deliver(
                     new JsonObject
@@ -218,6 +275,19 @@ internal sealed class WebUiRealtime(SessionRuntime runtime, WebUiLogs? logs = nu
             if (invalidate)
                 Invalidated();
         }
+        // A move changes the canonical key used by every pending frame. A new
+        // registration resolves aliases again, including for administrator sockets.
+        void IdentityMoved(string previous)
+        {
+            lock (gate)
+                if (!sessionIds.Contains(previous)) return;
+            try { _ = lifetime.CancelAsync(); }
+            catch (ObjectDisposedException) { } // The socket already finished closing.
+        }
+        // A committed delete publishes session-deleted after retiring the owner.
+        // Drop stale projections while that notification is still in the queue.
+        bool Gone(string id) => runtime.Manager.IsRetiring(id) || runtime.Catalog.Get(id) is null;
+
         void Invalidated()
         {
             lock (gate)
@@ -256,6 +326,7 @@ internal sealed class WebUiRealtime(SessionRuntime runtime, WebUiLogs? logs = nu
         runtime.Changed += Changed;
         runtime.Manager.Seen.Changed += Seen;
         runtime.TopologyChanged += Invalidated;
+        runtime.Manager.IdentityMoved += IdentityMoved;
         runtime.Manager.Timers.Changed += TimersChanged;
         runtime.Manager.Webhooks.Changed += WebhooksChanged;
         runtime.Manager.Usage.Changed += UsageChanged;
@@ -299,14 +370,55 @@ internal sealed class WebUiRealtime(SessionRuntime runtime, WebUiLogs? logs = nu
                             return;
                         }
                     }
+                    var frame = item.Data;
+                    SessionOwner? expectedOwner = null;
+                    ConversationFeed? projected = null;
+                    if (SessionCatalog.Text(frame["projection"]) is { } projection && SessionCatalog.Text(frame["sessionId"]) is { } session)
+                    {
+                        ConversationFeed? feed;
+                        lock (gate) feed = item.Revision == revision ? feeds.GetValueOrDefault(session)?.FirstOrDefault(view => view.Query == projection) : null;
+                        if (feed is null) continue; // Superseded revision.
+                        // An idle release can replace the resident owner under the same
+                        // canonical ID. Bind only for this read and its actual send.
+                        var owner = runtime.Manager.FindCanonical(session);
+                        if (owner is null)
+                        {
+                            if (Gone(session)) continue;
+                            lifetime.Cancel(); // Re-register to reconcile the changed identity.
+                            return;
+                        }
+                        scoped?.Require(session);
+                        expectedOwner = owner;
+                        if (SessionCatalog.Text(frame["type"]) == "conversation-update")
+                        {
+                            try
+                            {
+                                var patch = await feed.Update(runtime.Manager, owner, scoped, frame.ContainsKey("replace"), lifetime.Token);
+                                if (patch is null) continue;
+                                frame = patch;
+                                projected = feed;
+                            }
+                            catch (Exception error) when (!lifetime.IsCancellationRequested)
+                            {
+                                if (Gone(session)) continue;
+                                LogUnavailable(error, session);
+                                lifetime.Cancel();
+                                return;
+                            }
+                            accountedBytes = Size(frame);
+                            if (!Fits(Interlocked.Add(ref queuedBytes, accountedBytes - item.Bytes) + Interlocked.Read(ref pendingBytes))) return;
+                        }
+                    }
                     if (BeforeQueuedSend is { } pause)
-                        await pause(item.Data, lifetime.Token);
+                        await pause(frame, lifetime.Token);
                     await Send(
-                        item.Data,
+                        frame,
                         item.Revision,
                         item.LogsId,
                         queued: true,
-                        expectedOverviewId: item.OverviewId
+                        expectedOverviewId: item.OverviewId,
+                        expectedOwner: expectedOwner,
+                        projected: projected
                     );
                     // Logs starts behind the existing applied barrier, never in pending
                     // Session initialization. An unchanged logical ID survives revisions.
@@ -372,6 +484,19 @@ internal sealed class WebUiRealtime(SessionRuntime runtime, WebUiLogs? logs = nu
                         }
                     }
                 }
+                catch (WebUiAccessException)
+                {
+                    // Revoking a bound Session also invalidates the socket. Stop
+                    // the receive loop instead of leaving it without an output pump.
+                    lifetime.Cancel();
+                    return;
+                }
+                catch (Exception error) when (!lifetime.IsCancellationRequested)
+                {
+                    LogUnavailable(error);
+                    lifetime.Cancel();
+                    return;
+                }
                 finally
                 {
                     Interlocked.Add(ref queuedBytes, -accountedBytes);
@@ -436,13 +561,14 @@ internal sealed class WebUiRealtime(SessionRuntime runtime, WebUiLogs? logs = nu
                 if (requested <= revision)
                     continue;
                 string[] requestedSessions;
+                string[] requestedFull;
+                ConversationWatch[] watches;
                 string[] requestedList;
                 try
                 {
-                    requestedSessions = SessionListQueries
-                        .Ids(input["sessionIds"], MaxSubscriptions)
-                        .Distinct(StringComparer.Ordinal)
-                        .ToArray();
+                    requestedFull = SessionListQueries.Ids(input["sessionIds"], MaxSubscriptions);
+                    watches = ConversationWatch.Read(input["conversations"], MaxSubscriptions - requestedFull.Length);
+                    requestedSessions = requestedFull.Concat(watches.Select(watch => watch.Id)).Distinct(StringComparer.Ordinal).ToArray();
                     requestedList = SessionListQueries
                         .Ids(input["sessionListIds"], MaxSubscriptions)
                         .Distinct(StringComparer.Ordinal)
@@ -469,6 +595,16 @@ internal sealed class WebUiRealtime(SessionRuntime runtime, WebUiLogs? logs = nu
                 {
                     await ProtocolError("Logs are unavailable.");
                     break;
+                }
+                // A moved Session can leave one member grant while the other
+                // panes remain readable. Never resolve or admit the denied IDs.
+                var denied = scoped?.Principal.Role == "member"
+                    ? requestedSessions.Where(id => !scoped.Allows(id)).ToHashSet(StringComparer.Ordinal) : [];
+                if (denied.Count > 0)
+                {
+                    requestedSessions = requestedSessions.Where(id => !denied.Contains(id)).ToArray();
+                    requestedFull = requestedFull.Where(id => !denied.Contains(id)).ToArray();
+                    watches = watches.Where(watch => !denied.Contains(watch.Id)).ToArray();
                 }
                 if (
                     scoped is not null
@@ -500,6 +636,11 @@ internal sealed class WebUiRealtime(SessionRuntime runtime, WebUiLogs? logs = nu
                     .OfType<string>()
                     .Distinct(StringComparer.Ordinal)
                     .ToArray();
+                string Resolve(string id) => SessionCatalog.Text(resolvedSemantic.GetValueOrDefault(id)?["sessionId"]) ?? id;
+                var nextFull = requestedFull.Select(Resolve).ToHashSet(StringComparer.Ordinal);
+                var nextFeeds = watches.GroupBy(watch => Resolve(watch.Id)).ToDictionary(group => group.Key,
+                    group => group.GroupBy(watch => watch.Query).Select(same => new ConversationFeed(same.First() with
+                    { Expanded = same.Any(watch => watch.Expanded) })).ToArray());
                 lock (gate)
                 {
                     if (closing)
@@ -521,17 +662,18 @@ internal sealed class WebUiRealtime(SessionRuntime runtime, WebUiLogs? logs = nu
                     revision = requested;
                     if (!initializing) { pending.Clear(); pendingBytes = 0; }
                     initializing = true;
-                    sessionIds = requestedSessions
-                        .Select(id =>
-                            SessionCatalog.Text(
-                                resolvedSemantic.GetValueOrDefault(id)?["sessionId"]
-                            ) ?? id
-                        )
-                        .ToHashSet(StringComparer.Ordinal);
+                    full = nextFull;
+                    foreach (var (id, views) in nextFeeds)
+                        if (feeds.TryGetValue(id, out var prior))
+                            foreach (var view in views)
+                                if (prior.FirstOrDefault(old => old.Query == view.Query) is { } previousView)
+                                    view.ContinueFrom(previousView);
+                    feeds = nextFeeds;
+                    sessionIds = requestedSessions.Select(Resolve).ToHashSet(StringComparer.Ordinal);
                     listIds = listCanonical.ToHashSet(StringComparer.Ordinal);
                     listActive = active;
                     // A superseding initialization carries only still-subscribed events.
-                    pending.RemoveAll(item => !Subscribed(item.Data, item.Projection));
+                    pending.RemoveAll(item => item.Data.ContainsKey("projection") || !Subscribed(item.Data, item.Projection));
                     pendingBytes = pending.Sum(item => (long)item.Bytes);
                 }
                 CancellationTokenSource? previous;
@@ -551,6 +693,9 @@ internal sealed class WebUiRealtime(SessionRuntime runtime, WebUiLogs? logs = nu
                 var work = InitializeSubscriptions(
                     requested,
                     requestedSessions,
+                    denied,
+                    nextFull,
+                    nextFeeds,
                     requestedList,
                     resolvedSemantic,
                     resolvedList,
@@ -581,6 +726,7 @@ internal sealed class WebUiRealtime(SessionRuntime runtime, WebUiLogs? logs = nu
             runtime.Changed -= Changed;
             runtime.Manager.Seen.Changed -= Seen;
             runtime.TopologyChanged -= Invalidated;
+            runtime.Manager.IdentityMoved -= IdentityMoved;
             runtime.Manager.Timers.Changed -= TimersChanged;
             runtime.Manager.Webhooks.Changed -= WebhooksChanged;
             runtime.Manager.Usage.Changed -= UsageChanged;
@@ -628,6 +774,9 @@ internal sealed class WebUiRealtime(SessionRuntime runtime, WebUiLogs? logs = nu
         async Task InitializeSubscriptions(
             long requested,
             string[] requestedSessions,
+            HashSet<string> denied,
+            HashSet<string> requestedFull,
+            Dictionary<string, ConversationFeed[]> requestedFeeds,
             string[] requestedList,
             Dictionary<string, JsonObject> resolvedSemantic,
             Dictionary<string, JsonObject> resolvedList,
@@ -735,6 +884,13 @@ internal sealed class WebUiRealtime(SessionRuntime runtime, WebUiLogs? logs = nu
                 {
                     if (revision != requested || attempt.IsCancellationRequested)
                         return;
+                    // A move can also commit between catalog resolution and cold
+                    // admission, before this revision installed its canonical set.
+                    if (existing.Any(id => !sessionIds.Contains(id)))
+                    {
+                        _ = lifetime.CancelAsync();
+                        return;
+                    }
                     sessionIds = existing.ToHashSet(StringComparer.Ordinal);
                 }
                 var sessionMap = new JsonObject();
@@ -773,7 +929,7 @@ internal sealed class WebUiRealtime(SessionRuntime runtime, WebUiLogs? logs = nu
                         requested
                     );
                 }
-                foreach (var id in requestedSessions.Where(id => semantic[id] is null))
+                foreach (var id in denied.Concat(requestedSessions.Where(id => semantic[id] is null)))
                     await Send(
                         new JsonObject { ["type"] = "session-deleted", ["sessionId"] = id },
                         requested
@@ -789,8 +945,9 @@ internal sealed class WebUiRealtime(SessionRuntime runtime, WebUiLogs? logs = nu
                         );
                         continue;
                     }
-                    var state = owner.BuildDto();
-                    var draft = WebUiContract.Draft(owner);
+                    var technical = requestedFull.Contains(id);
+                    var state = technical ? owner.BuildDto() : null;
+                    var draft = technical ? WebUiContract.Draft(owner) : null;
                     if (CurrentId(owner) is null)
                     {
                         await Send(
@@ -799,17 +956,17 @@ internal sealed class WebUiRealtime(SessionRuntime runtime, WebUiLogs? logs = nu
                         );
                         continue;
                     }
-                    await Send(
-                        new JsonObject
-                        {
-                            ["type"] = "session-state",
-                            ["sessionId"] = id,
-                            ["session"] = state,
-                        },
-                        requested
-                    );
+                    if (technical)
+                        await Send(new JsonObject { ["type"] = "session-state", ["sessionId"] = id, ["session"] = state }, requested);
                     await Send(WebUiContract.ToolCalls(owner), requested);
-                    await Send(draft, requested);
+                    if (technical) await Send(draft!, requested);
+                    foreach (var feed in requestedFeeds.GetValueOrDefault(id) ?? [])
+                    {
+                        var start = await feed.Start(runtime.Manager, owner, scoped, attempt.Token);
+                        await Send(start, requested, expectedOwner: owner, projected: feed);
+                        var visible = feed.Expanded ? WebUiContract.Draft(owner) : feed.Stream.Draft(owner);
+                        await Send(feed.Frame(visible), requested, expectedOwner: owner);
+                    }
                 }
                 // Queue buffered events and applied together under the initialization gate.
                 // No live pump can overtake the snapshots or the registration barrier.
@@ -817,12 +974,21 @@ internal sealed class WebUiRealtime(SessionRuntime runtime, WebUiLogs? logs = nu
                 {
                     if (revision != requested || attempt.IsCancellationRequested)
                         return;
+                    // A cold replacement after the last snapshot and before the
+                    // barrier would otherwise lose its buffered commits.
+                    if (admittedOwners.Values.Any(owner => owner is not null && requestedFeeds.ContainsKey(owner.Id)
+                        && !ReferenceEquals(runtime.Manager.FindCanonical(owner.Id), owner) && !Gone(owner.Id)))
+                    {
+                        _ = lifetime.CancelAsync();
+                        return;
+                    }
                     pendingBytes = 0; // Transfer the retained events to the sender under the same gate.
                     foreach (var item in pending)
                         if (
                             Subscribed(item.Data, item.Projection)
                             && (
-                                SessionCatalog.Text(item.Data["sessionId"]) is not { } id
+                                SessionCatalog.Text(item.Data["type"]) == "session-deleted"
+                                || SessionCatalog.Text(item.Data["sessionId"]) is not { } id
                                 || (
                                     runtime.Owner(id) is { } current
                                     && ReferenceEquals(
@@ -879,13 +1045,21 @@ internal sealed class WebUiRealtime(SessionRuntime runtime, WebUiLogs? logs = nu
             long? expectedRevision = null,
             string? expectedLogsId = null,
             bool queued = false,
-            string? expectedOverviewId = null
+            string? expectedOverviewId = null,
+            SessionOwner? expectedOwner = null,
+            ConversationFeed? projected = null
         )
         {
+            var boundId = SessionCatalog.Text(data["sessionId"]);
+            var tombstone = SessionCatalog.Text(data["type"]) == "session-deleted";
+            if (!tombstone && boundId is not null && (expectedOwner is not null || scoped is not null)
+                && runtime.Manager.FindCanonical(boundId) is null && Gone(boundId)) return;
             scoped?.Require();
-            if (scoped is not null && SessionCatalog.Text(data["sessionId"]) is { } scopedId)
+            if (scoped is not null && boundId is not null)
             {
-                scoped.Require(scopedId);
+                // A tombstone only echoes the requested ID; it has no payload
+                // and remains valid even when that ID is no longer readable.
+                if (!tombstone) scoped.Require(boundId);
                 if (data["session"] is JsonObject session)
                     data["session"] = scoped.Session(session);
             }
@@ -903,10 +1077,8 @@ internal sealed class WebUiRealtime(SessionRuntime runtime, WebUiLogs? logs = nu
                     }
                 data = scoped.ForViewer(data);
             }
-            var bytes = JsonData.SerializeToUtf8Bytes(
-                Foxwarm.Images.ImageTransport.Project(data),
-                SendJson
-            );
+            byte[] Encode() => JsonData.SerializeToUtf8Bytes(Foxwarm.Images.ImageTransport.Project(data), SendJson);
+            var bytes = Encode();
             if (!queued && !Fits(Interlocked.Add(ref queuedBytes, bytes.Length) + Interlocked.Read(ref pendingBytes)))
             {
                 Interlocked.Add(ref queuedBytes, -bytes.Length);
@@ -924,16 +1096,48 @@ internal sealed class WebUiRealtime(SessionRuntime runtime, WebUiLogs? logs = nu
                             || (expectedRevision is long expected && expected != revision)
                             || (expectedLogsId is not null && expectedLogsId != logsId)
                             || (expectedOverviewId is not null && expectedOverviewId != overviewId)
+                            // A queued notice outlives subscription revisions, not the list subscription.
+                            || (queued && Notice(data) && !listActive)
                         )
                             return;
+                    if (expectedOwner is not null && SessionCatalog.Text(data["sessionId"]) is { } bound)
+                    {
+                        if (!ReferenceEquals(runtime.Manager.FindCanonical(bound), expectedOwner))
+                        {
+                            if (Gone(bound)) return;
+                            // A suffix may already have advanced. Never silently skip it.
+                            lifetime.Cancel();
+                            return;
+                        }
+                        scoped?.Require(bound);
+                    }
                     scoped?.Require();
+                    // Nor its Sessions' visibility: one may have left this viewer's scope since.
+                    if (scoped is not null && data["seen"] is JsonObject seen)
+                    {
+                        var hidden = seen.Select(entry => entry.Key).Where(id => !scoped.Allows(id)).ToList();
+                        if (hidden.Count > 0)
+                        {
+                            if (hidden.Count == seen.Count)
+                                return;
+                            foreach (var id in hidden)
+                                seen.Remove(id);
+                            bytes = Encode();
+                        }
+                    }
                     if (socket.State == WebSocketState.Open)
-                        await socket.SendAsync(
-                            bytes,
-                            WebSocketMessageType.Text,
-                            true,
-                            lifetime.Token
-                        );
+                    {
+                        await socket.SendAsync(bytes, WebSocketMessageType.Text, true, lifetime.Token);
+                        projected?.Written();
+                        if (tombstone && boundId is not null)
+                            lock (gate)
+                                if (expectedRevision == revision)
+                                {
+                                    sessionIds.Remove(boundId);
+                                    feeds.Remove(boundId);
+                                    full.Remove(boundId);
+                                }
+                    }
                 }
                 finally
                 {

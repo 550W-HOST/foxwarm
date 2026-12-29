@@ -243,6 +243,7 @@ internal sealed class TextRedactionChatService(
             AssistantMessage = restoredAssistant,
             UsedTextRedaction = true,
             WireAssistant = wireAssistant,
+            WireArgumentValues = scope.Registered,
             TraceWireResult = options.TraceWireResult ? result : null,
             CommittedSegments = committed,
             HistoryAppend = finalizer is null

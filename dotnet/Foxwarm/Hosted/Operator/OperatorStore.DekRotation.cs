@@ -15,7 +15,7 @@ internal sealed partial class OperatorStore
                         409,
                         "Only an active tenant can rotate its data key."
                     );
-                var level = await Scalar(tx, "SELECT foxwarm_has_connections($1)", ct, tenant.Id) is true ? 1307 : 1205;
+                var level = await Scalar(tx, "SELECT foxwarm_has_connections($1)", ct, tenant.Id) is true ? 1310 : 1205;
                 if (await HasOlderReplicaAsync(tx, ct, level))
                     throw new OperatorProblem(
                         409,

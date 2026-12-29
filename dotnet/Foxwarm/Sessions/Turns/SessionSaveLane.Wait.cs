@@ -214,6 +214,12 @@ public sealed partial class SessionSaveLane
                     }
                     item = shaped with { Trigger = item.Trigger };
                 }
+                if (item.Candidate is { } candidate)
+                {
+                    if (ReserveForScript(meta, item with { Candidate = null }, candidate) is not { } routed)
+                        return (Snapshot: (SessionSnapshot?)null, Items: (IReadOnlyList<QueueItem>)[]);
+                    item = routed;
+                }
                 item = ShapeDelivery(state, meta, item, deliveredNow);
                 // Question answers resolve in the same staged meta as the wait they release.
                 item = SessionQuestions.ApplyAdmission(meta, item);
@@ -325,6 +331,19 @@ public sealed partial class SessionSaveLane
     // Known secrets are masked before queued input reaches hot state or the Session file.
     private QueueItem RedactQueueItem(QueueItem item)
     {
+        // Masked as written, then shortened: a secret cut in two would no longer be recognized.
+        if (item.Purpose is { } purpose)
+            item = item with
+            {
+                Purpose = Foxwarm.Tools.ToolActivity.SingleLine(
+                    SessionWait.Text(
+                        entry.State.RedactForHistory(
+                            new JsonObject { ["parts"] = new JsonArray(new JsonObject { ["text"] = purpose }) },
+                            "input"
+                        )["parts"]![0]!["text"]
+                    )!
+                ),
+            };
         if (entry.State.HistoryRedaction is null)
             return item;
         var message = item.Message is null
@@ -362,7 +381,8 @@ public sealed partial class SessionSaveLane
         string execId,
         string message,
         string eventId,
-        JsonArray? sessionMessages = null
+        JsonArray? sessionMessages = null,
+        string? purpose = null
     )
     {
         var fields = new JsonObject { ["execId"] = execId, ["externalEventId"] = eventId };
@@ -373,7 +393,10 @@ public sealed partial class SessionSaveLane
                 QueueItemType.Background,
                 [new JsonObject { ["system"] = message }],
                 OpenFields: fields
-            ),
+            )
+            {
+                Purpose = purpose,
+            },
             eventId
         );
     }
@@ -449,7 +472,7 @@ public sealed partial class SessionSaveLane
                     .Select(item => SessionWait.Text(item.OpenFields?["execId"]))
                     .OfType<string>()
                     .ToHashSet(StringComparer.Ordinal);
-                var retained = ids.Where(id => !LostAfterRestart(id) || queued.Contains(id))
+                var retained = ids.Where(id => !LostAfterRestart(id) || queued.Contains(id) || meta[Listeners]?[id] is not null)
                     .ToArray();
                 if (wait is null || retained.Length == ids.Length)
                     return null;
@@ -673,7 +696,7 @@ public sealed partial class SessionSaveLane
     private static void PublishMeta(JsonObject target, JsonObject source)
     {
         foreach (
-            var key in new[] { "wait", ExternalEventReceipts.Key, WebhookReceipts.Key, ChannelReceipts.Key, "questions" }
+            var key in new[] { "wait", ExternalEventReceipts.Key, WebhookReceipts.Key, ChannelReceipts.Key, "questions", Listeners }
         )
         {
             if (source.TryGetPropertyValue(key, out var value))

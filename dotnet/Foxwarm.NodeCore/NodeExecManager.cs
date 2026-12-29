@@ -338,6 +338,7 @@ internal sealed partial class NodeExecManager(
                 agent,
                 node
             );
+            NodePathPolicy.Require(cwd, Text(frame, "expectedCwd"), raw ?? cwd);
             var date = DateTime.Now;
             var directory = Path.Combine(
                 agent is null

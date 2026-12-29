@@ -1,6 +1,6 @@
 import { useLayoutEffect, useRef, type ReactNode } from 'react'
 
-/** In-flow content scrolls behind this transparent, progressively blurred header. */
+/** In-flow content scrolls behind this tinted, progressively blurred header. */
 export default function MobilePageHeader({ title, leading, actions, children }: { title: ReactNode; leading?: ReactNode; actions?: ReactNode; children?: ReactNode }) {
   const ref = useRef<HTMLElement>(null)
   useLayoutEffect(() => {

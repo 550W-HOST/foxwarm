@@ -222,7 +222,7 @@ export default function MultiSelect({
         <span className="min-w-0 truncate">{label}</span>
         {detail ? <span className="min-w-0 max-w-[10rem] shrink truncate text-fw-small text-fw-text-muted">{detail}</span> : null}
         {locked ? <span className="shrink-0 text-fw-small text-fw-text-muted">{locked}</span> : (
-          <button type="button" data-multi-select-remove={item} aria-label={t('common.removeItem', { name: label })} title={t('common.removeItem', { name: label })} disabled={disabled || busy}
+          <button type="button" data-multi-select-remove={item} aria-label={t('common.removeItem', { name: label })} data-tooltip disabled={disabled || busy}
             // With the list open the search keeps the focus, so Escape still closes only the list.
             onMouseDown={event => { if (open) event.preventDefault() }}
             onClick={event => {

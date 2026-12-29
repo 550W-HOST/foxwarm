@@ -419,11 +419,15 @@ public sealed class VectorHistorySearchViewTests
         );
     }
 
-    [Fact]
-    public async Task Topic_and_Agent_scopes_follow_a_renamed_or_moved_Session()
+    [Theory]
+    [InlineData(true, false)]
+    [InlineData(false, false)]
+    [InlineData(true, true)]
+    [InlineData(false, true)]
+    public async Task Topic_and_Agent_scopes_follow_a_renamed_or_moved_Session(bool indexFirst, bool hybrid)
     {
         await using var f = await VectorFixture.CreateAsync();
-        await using (var seed = await f.ManagerAsync())
+        await using (var seed = await f.ManagerAsync(lexical: hybrid))
         {
             await seed.CreateAgentAsync("other", false);
             var topic = await seed.CreateNamedAsync("main", "alpha", "Alpha topic", null);
@@ -445,9 +449,9 @@ public sealed class VectorHistorySearchViewTests
             )
             {
                 await ForkClearLifecycleTests.AppendAsync(owner, [VectorFixture.Message(text)]);
-                await seed.ForceVectorIndexAsync(owner);
+                if (owner != solo || indexFirst)
+                    await seed.ForceVectorIndexAsync(owner);
             }
-            // Indexed first, so the rows keep the earlier IDs and Agent.
             await seed.MoveIdentityAsync(
                 topic,
                 new JsonObject { ["sessionId"] = "alpha", ["newSessionId"] = "renamed" }
@@ -461,6 +465,8 @@ public sealed class VectorHistorySearchViewTests
                     ["newSessionId"] = "moved",
                 }
             );
+            if (!indexFirst)
+                await seed.ForceVectorIndexAsync(solo);
         }
         var (host, admin) = await HostAsync(f);
         await using var _ = host;

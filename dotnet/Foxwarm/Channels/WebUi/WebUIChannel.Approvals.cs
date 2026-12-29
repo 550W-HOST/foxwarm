@@ -21,12 +21,26 @@ internal sealed partial class WebUIChannel
             ? InputSender.Identity(id)
             : InputSender.Administrator();
 
-    // Adds what the requester may do to each approval record of a questions view.
-    private static void MarkDecidableApprovals(HttpRequest request, JsonObject view)
+    // Both the current Session and a subtree project permissions for the requesting browser.
+    private void MarkDecidableRequests(HttpRequest request, JsonObject view)
     {
+        foreach (var record in (view["questions"] as JsonArray ?? []).OfType<JsonObject>())
+            if (SessionQuestions.DesktopAccess(record) is not null)
+                record["canDecide"] = request.HttpContext.Features.Get<BrowserPrincipal>() is { Administrator: true };
         foreach (var record in (view["approvals"] as JsonArray ?? []).OfType<JsonObject>())
+        {
             record["canDecide"] =
                 SessionApprovals.Status(record) == "pending" && MayDecide(request, record);
+            if (request.HttpContext.Features.Get<BrowserPrincipal>() is { Administrator: true }
+                && SessionApprovals.Status(record) == "pending"
+                && SessionWait.Text(view["sessionId"]) is { } id)
+            {
+                if (sessions.FindCanonical(id)?.ApprovalWaiters.Offer((string)record["id"]!) is { } offer)
+                    record["ruleOffer"] = offer.Preview(sessions.Clock.Zone);
+                else if (record["rules"] is JsonArray rules && rules.Count + (record["facts"]?["connection"] is null ? 0 : 1) > 1)
+                    record["ruleUnavailable"] = "multipleAsks";
+            }
+        }
     }
 
     private static IResult NotApprover() =>
@@ -41,6 +55,25 @@ internal sealed partial class WebUIChannel
 
     private void RegisterApprovalRoutes(WebApplication app)
     {
+        // Setup routes require an administrator. These rules are never writable via set_config.
+        app.MapGet("/api/setup/authorization/approval-rules", async (CancellationToken token) =>
+            Results.Ok(await sessions.ApprovalRuleListAsync(token)));
+        app.MapDelete("/api/setup/authorization/approval-rules/{ruleId}", async (string ruleId) =>
+            await sessions.Authorization.ApprovalRules.UpdateAsync(null, rule => (string?)rule["id"] == ruleId)
+                ? Results.NoContent() : Results.NotFound());
+
+        // Start optional remote path inspection only when an administrator opens the rule form.
+        app.MapGet("/api/sessions/{id}/approvals/{approvalId}/rule-offer", async (string id, string approvalId, HttpRequest request) =>
+        {
+            if (request.HttpContext.Features.Get<BrowserPrincipal>() is not { Administrator: true })
+                return NotApprover();
+            var owner = await FindRouteAsync(request, id);
+            if (owner?.ApprovalWaiters.Offer(approvalId) is not { } offer)
+                return Results.NotFound();
+            var resolved = await offer.PreviewPathsAsync();
+            return Results.Ok(resolved.Preview(sessions.Clock.Zone));
+        });
+
         // Full arguments of one approval request, including any beyond the stored preview.
         app.MapGet(
             "/api/sessions/{id}/approvals/{approvalId}",
@@ -84,8 +117,15 @@ internal sealed partial class WebUIChannel
                     body =
                         await JsonNode.ParseAsync(request.Body) as JsonObject
                         ?? throw new InvalidDataException("Decision must be an object.");
-                    if (body.Any(pair => pair.Key is not ("decision" or "note")))
-                        throw new InvalidDataException("Decision accepts only decision and note.");
+                    if (body.Any(pair => pair.Key is not ("decision" or "note" or "rule")))
+                        throw new InvalidDataException("Decision accepts only decision, note and rule.");
+                    if (body.ContainsKey("rule"))
+                    {
+                        if (request.HttpContext.Features.Get<BrowserPrincipal>() is not { Administrator: true })
+                            return NotApprover();
+                        if (body["rule"] is not JsonObject || SessionWait.Text(body["decision"]) != "approve")
+                            throw new InvalidDataException("Only an approval may include a rule object.");
+                    }
                     if (SessionWait.Text(body["decision"]) is not ("approve" or "reject"))
                         throw new InvalidDataException("decision must be approve or reject.");
                     if (body.ContainsKey("note") && SessionWait.Text(body["note"]) is null)
@@ -118,7 +158,10 @@ internal sealed partial class WebUIChannel
                         approvalId,
                         SessionWait.Text(body["decision"]) == "approve",
                         SessionWait.Text(body["note"]),
-                        Decider(request)
+                        Decider(request),
+                        ruleChoice: body["rule"] as JsonObject,
+                        accountId: request.HttpContext.Features.Get<BrowserPrincipal>()?.Id,
+                        displayName: request.HttpContext.Features.Get<BrowserPrincipal>()?.DisplayName
                     );
                 }
                 catch (KeyNotFoundException error)
@@ -150,6 +193,7 @@ internal sealed partial class WebUIChannel
                         ["accepted"] = true,
                         ["approvalId"] = approvalId,
                         ["status"] = decided["status"]?.DeepClone(),
+                        ["ruleSaved"] = decided["ruleSaved"]?.DeepClone(),
                     }
                 );
             }

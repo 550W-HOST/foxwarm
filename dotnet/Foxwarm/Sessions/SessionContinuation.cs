@@ -48,10 +48,14 @@ public static class SessionContinuation
     private static bool Retry(JsonElement message) =>
         Text(Property(Property(message, "__meta"), "noticeType")) == "llm-retry";
 
-    private static bool CompactText(JsonElement value)
+    internal static bool CompactText(JsonElement value) =>
+        Text(value) is { } text && CompactText(text);
+
+    internal static bool CompactText(JsonNode? value) =>
+        SessionWait.Text(value) is { } text && CompactText(text);
+
+    private static bool CompactText(string text)
     {
-        if (Text(value) is not string text)
-            return false;
         text = SessionGoal.Trim(text);
         return Regex.IsMatch(text, "^<foxwarm-system\\b[^>]*\\/>$", RegexOptions.ECMAScript)
             && Regex.IsMatch(

@@ -154,6 +154,23 @@ internal sealed class McpExternalAuthorization(
         );
     }
 
+    // The request with its Node paths resolved for the directory rules that can match it.
+    internal async Task<ToolAuthorizationRequest> ResolvePathsAsync(
+        Foxwarm.Nodes.NodeConnectionHub hub,
+        ToolAuthorizationRequest request,
+        string? cwd,
+        CancellationToken token
+    ) =>
+        (
+            await RemotePaths.ResolveAsync(
+                hub,
+                authority.GlobalLayers(await authority.LoadAsync(token)),
+                request,
+                _ => cwd,
+                token
+            )
+        ).Request;
+
     internal async Task RequireAsync(
         McpExternalContext context,
         ToolAuthorizationRequest request,

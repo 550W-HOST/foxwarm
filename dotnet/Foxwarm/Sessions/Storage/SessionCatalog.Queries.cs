@@ -509,12 +509,12 @@ SELECT focus_id,session_id,depth FROM paths ORDER BY focus_id,depth DESC
         }
     }
 
-    public Dictionary<string, (int Total, int Active, int Queued)> AgentActivityCounts()
+    public Dictionary<string, (int Total, int Active, int Queued, int Waiting)> AgentActivityCounts()
     {
         using (ReadGate())
         {
             EnsureInitialized();
-            var result = new Dictionary<string, (int Total, int Active, int Queued)>(
+            var result = new Dictionary<string, (int Total, int Active, int Queued, int Waiting)>(
                 StringComparer.Ordinal
             );
             using (
@@ -522,7 +522,7 @@ SELECT focus_id,session_id,depth FROM paths ORDER BY focus_id,depth DESC
             )
             using (var reader = command.ExecuteReader())
                 while (reader.Read())
-                    result[reader.GetString(0)] = (reader.GetInt32(1), 0, 0);
+                    result[reader.GetString(0)] = (reader.GetInt32(1), 0, 0, 0);
             using (
                 var command = Command(
                     db!,
@@ -534,7 +534,7 @@ SELECT focus_id,session_id,depth FROM paths ORDER BY focus_id,depth DESC
                 {
                     var agent = reader.GetString(0);
                     var value = result[agent];
-                    result[agent] = (value.Total, reader.GetInt32(1), value.Queued);
+                    result[agent] = (value.Total, reader.GetInt32(1), value.Queued, 0);
                 }
             using (
                 var command = Command(
@@ -547,7 +547,15 @@ SELECT focus_id,session_id,depth FROM paths ORDER BY focus_id,depth DESC
                 {
                     var agent = reader.GetString(0);
                     var value = result[agent];
-                    result[agent] = (value.Total, value.Active, reader.GetInt32(1));
+                    result[agent] = (value.Total, value.Active, reader.GetInt32(1), 0);
+                }
+            using (var command = Command(db!, "SELECT agent,COUNT(*) FROM session_catalog WHERE (json_extract(metadata_json,'$.meta.questions.open')>0 OR json_type(metadata_json,'$.meta.wait.id')='text') AND busy=0 GROUP BY agent"))
+            using (var reader = command.ExecuteReader())
+                while (reader.Read())
+                {
+                    var agent = reader.GetString(0);
+                    var value = result[agent];
+                    result[agent] = (value.Total, value.Active, value.Queued, reader.GetInt32(1));
                 }
             return result;
         }

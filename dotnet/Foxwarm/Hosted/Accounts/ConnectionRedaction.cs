@@ -38,7 +38,8 @@ internal sealed class ConnectionRedaction(TenantDb db, InstanceKeys keys)
             var now = DateTimeOffset.UtcNow;
             foreach (var pair in active)
                 if (pair.Value <= now) active.Remove(pair.Key);
-            return active.Keys.Select(access => new KnownSecret("cloudflare-access-token", access)).ToArray();
+            return active.Keys.Select(access => new KnownSecret(
+                access.StartsWith("ghs_", StringComparison.Ordinal) ? "github-access-token" : "cloudflare-access-token", access)).ToArray();
         }
     }
 
@@ -63,6 +64,6 @@ internal sealed class ConnectionRedaction(TenantDb db, InstanceKeys keys)
         }
         // History and log writers use the last built matcher without refreshing it.
         if (!secrets.Redactor.IsKnownValue(access))
-            throw new InvalidOperationException("Could not mask the Cloudflare credential. The command was not started.");
+            throw new InvalidOperationException("Could not mask the connection credential. The command was not started.");
     }
 }

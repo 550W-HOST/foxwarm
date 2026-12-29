@@ -136,6 +136,10 @@ public sealed class SessionBriefTests
         }
         try
         {
+            http.DefaultRequestHeaders.Authorization = new("Bearer", "synthetic-admin");
+            const string history = "/api/sessions/profile/history";
+            var unbound = await http.GetFromJsonAsync<JsonObject>(history);
+            Assert.False(unbound!["session"]!.AsObject().ContainsKey("brief"));
             Assert.Null((await f.Ctl("session brief public.md")).FailureMessage());
             Assert.Equal("missing", (await Read("admin"))["state"]!.GetValue<string>());
             await m.FolderFiles.WriteAsync("main", "other.md", "private"u8.ToArray(), null, default);
@@ -149,6 +153,8 @@ public sealed class SessionBriefTests
             foreach (var role in new[] { "admin", "member", "guest" })
             {
                 var result = await Read(role);
+                var page = await http.GetFromJsonAsync<JsonObject>(history);
+                Assert.True(JsonNode.DeepEquals(f.Owner.BuildDto()["brief"], page!["session"]!["brief"]));
                 Assert.Equal("public", result["text"]!.GetValue<string>());
                 Assert.Equal(role == "admin", result.ContainsKey("path"));
                 Assert.Equal(role == "admin", result.ContainsKey("codeTarget"));

@@ -6,6 +6,7 @@ import { selectLauncherDraftNode } from '../launcherDraft'
 import TerminalList, { type TerminalListOptions } from './TerminalList'
 import { listenForFocusIntoFrame } from './menuPositioning'
 import { useI18n } from '../i18n/react'
+import { tooltip } from '../tooltip'
 
 interface CreateTabButtonProps {
   /** Null when no listed Node can host a terminal and the runtime offers no master. */
@@ -100,7 +101,7 @@ export default function CreateTabButton({ defaultNodeId, defaultPath, onCreate, 
           onClick={handleDefaultCreate}
           disabled={!defaultCreateAvailable}
           className={`inline-flex flex-1 items-center justify-center gap-2 rounded-lg border border-fw-border-strong px-3 py-2 text-sm font-medium transition-colors ${baseClass}`}
-          title={defaultCreateAvailable ? t('workbench.create.terminalTab') : defaultAvailability.reason}
+          {...tooltip({ detail: defaultCreateAvailable ? undefined : defaultAvailability.reason })}
         >
           <SquareTerminal className="h-4 w-4" />
           <span>{label}</span>
@@ -108,7 +109,9 @@ export default function CreateTabButton({ defaultNodeId, defaultPath, onCreate, 
         <button
           onClick={toggleOptions}
           className={`inline-flex items-center justify-center rounded-lg border border-fw-border-strong px-2 transition-colors ${baseClass}`}
-          title={terminalList ? t('workbench.create.terminals') : t('workbench.create.customTerminalTab')}
+          aria-label={terminalList ? t('workbench.create.terminals') : t('workbench.create.customTerminalTab')} data-tooltip
+          aria-haspopup="dialog"
+          aria-expanded={open}
         >
           <ChevronDown className={`h-4 w-4 transition-transform ${open ? 'rotate-180' : ''}`} />
         </button>

@@ -424,6 +424,21 @@ internal sealed partial class SessionSequenceProjection
                     ArgsPreview(name, args)
                 );
         }
+        if (Str(row.Data["notice"]) == "llm-retry")
+        {
+            // Only the first failure is archived. Subsequent attempts update the active notice in place.
+            lane.Events.Add(new JsonObject
+            {
+                ["sessionId"] = lane.Id,
+                ["seq"] = row.Seq,
+                ["kind"] = "llm",
+                ["status"] = "error",
+                ["modelId"] = Str(row.Data["retryModel"]),
+                ["start"] = row.Timestamp,
+                ["end"] = row.Timestamp,
+            });
+            return;
+        }
         var text = Preview(Str(row.Data["text"]));
         // Rows without request timing (for example external runtime output) still show for their
         // text or recorded usage.

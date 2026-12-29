@@ -45,6 +45,51 @@ public sealed class HostedActivityTests
     }
 
     [Fact]
+    public async Task File_effects_read_newest_first_across_Sessions_from_the_group_index()
+    {
+        var (database, db) = await PgArchiveRowsTests.OpenAsync();
+        await using var _ = database;
+        var archive = new PgArchiveStore(db);
+        const string other = "main/other";
+        archive.ForSession(Fixture.SessionId).WriteMessages([Tool(2)]);
+        archive.ForSession(other).WriteMessages([ArchiveMessageRecord.Create(other, "c1", 2, 1000, Tool(2).Message)]);
+        // Two Sessions with 10,000 calls each at tied times, one in ten an edit.
+        db.Write(tx => tx.Execute("""
+            INSERT INTO archive_tool_effects (session_id,seq,part,sub,started_at,origin,tool,outcome,refs)
+            SELECT id,2,s,n,n/3,'model',CASE WHEN n%10=0 THEN 'edit' ELSE 'exec' END,'ok','{"paths":["/f"]}'
+            FROM unnest($1::text[]) id, generate_series(1,20) s, generate_series(1,500) n
+            """, (object)new[] { Fixture.SessionId, other }));
+        await database.ScalarAsync("ANALYZE archive_tool_effects");
+        var group = ArchiveToolEffects.FileGroups[0];
+        var rows = new List<(long At, string Session, int Part, int Sub)>();
+        archive.ReadFileEffects([Fixture.SessionId, other, "none"], group.Tools, reader =>
+        {
+            rows.Add((reader.GetInt64(2), reader.GetString(0), reader.GetInt32(7), reader.GetInt32(8)));
+            return true;
+        });
+        // Every batch continues where the last one ended: all rows once, in order.
+        Assert.Equal(2000, rows.Count);
+        Assert.Equal(rows.Distinct().OrderByDescending(row => row.At).ThenByDescending(row => row.Session, StringComparer.Ordinal).ThenByDescending(row => row.Part).ThenByDescending(row => row.Sub), rows);
+        foreach (var later in new[] { false, true })
+        {
+            var plan = db.Read(tx =>
+            {
+                object?[] values = [new[] { Fixture.SessionId, other, "none" }, 8];
+                using var command = tx.Command("EXPLAIN (ANALYZE, COSTS OFF, TIMING OFF) " + PgArchiveStore.FileEffectsSql(group, later),
+                    later ? [.. values, 100L, 2L, Fixture.SessionId, 5, 300] : values);
+                using var reader = command.ExecuteReader();
+                var lines = new List<string>();
+                while (reader.Read())
+                    lines.Add(reader.GetString(0));
+                return string.Join('\n', lines);
+            });
+            Assert.Contains("archive_tool_effects_files_changed", plan);
+            Assert.DoesNotContain("Seq Scan on archive_tool_effects", plan);
+            Assert.DoesNotContain("archive_tool_effects_time", plan);
+        }
+    }
+
+    [Fact]
     public async Task Backfill_replaces_older_projection_checkpoints_and_keeps_one_row_per_effect()
     {
         var (database, db) = await PgArchiveRowsTests.OpenAsync();

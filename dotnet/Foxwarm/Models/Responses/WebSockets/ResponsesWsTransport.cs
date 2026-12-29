@@ -239,7 +239,8 @@ internal sealed class ResponsesWsTransport(
         ResponsesWsSettings? capturedSettings = null,
         bool backgroundPlanner = false,
         ResponsesWsSteering? steering = null,
-        RequestSizeDiagnostics.WireSize? wireSize = null
+        RequestSizeDiagnostics.WireSize? wireSize = null,
+        bool chatGptPlan = false
     )
     {
         caller.ThrowIfCancellationRequested();
@@ -313,7 +314,8 @@ internal sealed class ResponsesWsTransport(
                 socket.Options.CollectHttpResponseDetails = true;
                 foreach (var (name, value) in headers)
                     socket.Options.SetRequestHeader(name, value);
-                var invoker = new HttpMessageInvoker(WsHandshakeHeaders.Create(headers, egress));
+                var handshake = WsHandshakeHeaders.Create(headers, egress, chatGptPlan);
+                var invoker = new HttpMessageInvoker(handshake);
                 resource = new ResponsesWsResource(
                     this,
                     socket,
@@ -360,6 +362,8 @@ internal sealed class ResponsesWsTransport(
                 catch (Exception error)
                     when (!caller.IsCancellationRequested && !deadline.IsCancellationRequested)
                 {
+                    if (handshake.Rejection is { } rejected)
+                        throw rejected;
                     throw new ModelAttemptFailure(
                         "OpenAI Responses WebSocket handshake failed"
                             + (
@@ -585,12 +589,16 @@ internal sealed record WsPendingCompletion(
 
 internal sealed class WsHandshakeHeaders(
     IReadOnlyDictionary<string, string> headers,
-    HttpMessageHandler inner
+    HttpMessageHandler inner,
+    bool chatGptPlan
 ) : DelegatingHandler(inner)
 {
+    internal ResponsesHttpException? Rejection { get; private set; }
+
     internal static WsHandshakeHeaders Create(
         IReadOnlyDictionary<string, string> headers,
-        Foxwarm.Net.EgressPolicy egress
+        Foxwarm.Net.EgressPolicy egress,
+        bool chatGptPlan = false
     ) =>
         new(
             headers,
@@ -598,10 +606,11 @@ internal sealed class WsHandshakeHeaders(
                 egress,
                 Foxwarm.Net.EgressPurpose.Model,
                 new Foxwarm.Net.EgressHandlerOptions { UseCookies = false }
-            )
+            ),
+            chatGptPlan
         );
 
-    protected override Task<HttpResponseMessage> SendAsync(
+    protected override async Task<HttpResponseMessage> SendAsync(
         HttpRequestMessage request,
         CancellationToken token
     )
@@ -618,6 +627,24 @@ internal sealed class WsHandshakeHeaders(
             request.Content.Headers.Remove(name);
             request.Content.Headers.TryAddWithoutValidation(name, value);
         }
-        return base.SendAsync(request, token);
+        var response = await base.SendAsync(request, token).ConfigureAwait(false);
+        // ClientWebSocket exposes the status, but discards the body that distinguishes
+        // an exhausted plan from a transient 429. Capture it before returning the response.
+        if (chatGptPlan && (int)response.StatusCode is >= 400 and < 500)
+        {
+            try
+            {
+                var body = await Foxwarm.Net.BoundedResponse.ReadTextAsync(
+                    response.Content, Foxwarm.Net.BoundedResponse.ErrorBytes, "model", token
+                ).ConfigureAwait(false);
+                Rejection = new ResponsesHttpException(response.StatusCode, body, false);
+            }
+            catch
+            {
+                response.Dispose();
+                throw;
+            }
+        }
+        return response;
     }
 }

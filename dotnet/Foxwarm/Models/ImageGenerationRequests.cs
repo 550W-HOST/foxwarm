@@ -133,26 +133,28 @@ internal static class ImageGenerationRequests
                 "Separate image generation is not enabled for the selected model."
             );
         return requests.RequestAsync(
-            sessionId,
-            requests.Capture(catalog, model.Key, null),
-            "image-" + Guid.NewGuid().ToString("N"),
-            turnId,
-            [new JsonObject { ["role"] = "user", ["parts"] = inputParts }],
-            (_, _) =>
+            new(
+                sessionId,
+                requests.Capture(catalog, model.Key, null),
+                "image-" + Guid.NewGuid().ToString("N"),
+                turnId,
+                RequestHistory.FromMutable([new JsonObject { ["role"] = "user", ["parts"] = inputParts }]),
+                (_, _) =>
                 Task.FromResult(
                     "Generate or edit the requested image. Use the image generation tool and return the image. Follow the user's visual requirements."
                 ),
-            null,
-            null,
-            null,
-            warning,
-            token,
-            ModelRequestScope.LowLevel,
-            _ => new JsonArray(),
-            null,
-            Purpose,
-            0,
-            maxAttempts: 1
+                ModelRequestScope.LowLevel,
+                Purpose
+            )
+            {
+                Definitions = _ => new JsonArray(),
+                MaxAttempts = 1,
+            },
+            new()
+            {
+                Warning = warning,
+            },
+            token
         );
     }
 }

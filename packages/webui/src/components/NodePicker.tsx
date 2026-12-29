@@ -113,7 +113,7 @@ export default function NodePicker({ sessionId, currentNode = 'master', disabled
     window.addEventListener('resize', positionPopup)
     window.addEventListener('scroll', positionPopup, true)
     const observer = new ResizeObserver(positionPopup)
-    const anchor = buttonRef.current?.closest('.foxwarm-chat-root') || buttonRef.current
+    const anchor = buttonRef.current?.closest('.foxwarm-chat-conversation') || buttonRef.current
     if (anchor) observer.observe(anchor)
     return () => {
       observer.disconnect()
@@ -160,7 +160,7 @@ export default function NodePicker({ sessionId, currentNode = 'master', disabled
         className={`foxwarm-node-picker-trigger foxwarm-touch-target inline-flex h-8 min-w-0 items-center rounded-lg text-[13px] text-fw-text-muted transition hover:bg-fw-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-fw-focus-ring disabled:opacity-50 dark:hover:bg-fw-hover ${named ? 'gap-1.5 px-2.5' : 'foxwarm-touch-target-32 w-8 justify-center'}`}
         disabled={disabled || saving}
         aria-label={triggerLabel}
-        title={triggerLabel}
+        data-tooltip
         data-node-status={problem ? 'problem' : undefined}
         aria-haspopup="dialog"
         aria-expanded={open}

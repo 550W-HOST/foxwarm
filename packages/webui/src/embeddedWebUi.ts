@@ -13,10 +13,14 @@ export type FoxwarmActiveTarget =
   | { kind: 'agents' }
   | { kind: 'setup' }
 
+export type FoxwarmAgentPage = { agent: string; tab: 'overview' | 'rules' }
+
 export type FoxwarmEmbedHostPayload =
   | { type: 'sidebar-ready' }
   | { type: 'open-session'; sessionId: string; title?: string }
-  | { type: 'open-agents' }
+  /** Management on Overview, or on one Agent's page. */
+  | ({ type: 'open-agents' } & Partial<FoxwarmAgentPage>)
+  | { type: 'agents-ready' }
   | { type: 'open-setup'; focus?: 'models' }
   | { type: 'setup-ready' }
   | { type: 'open-terminal' }
@@ -90,6 +94,14 @@ export function readFoxwarmFocusModelsMessage(value: unknown, nonce: string): bo
     && message.version === FOXWARM_EMBED_VERSION
     && message.nonce === nonce
     && message.type === 'focus-models'
+}
+
+export function readFoxwarmShowAgentMessage(value: unknown, nonce: string): FoxwarmAgentPage | null {
+  if (!value || typeof value !== 'object') return null
+  const message = value as { channel?: unknown; version?: unknown; nonce?: unknown; type?: unknown; agent?: unknown; tab?: unknown }
+  if (message.channel !== FOXWARM_EMBED_HOST_CHANNEL || message.version !== FOXWARM_EMBED_VERSION || message.nonce !== nonce || message.type !== 'show-agent') return null
+  if (typeof message.agent !== 'string' || !/^[A-Za-z0-9_-]{1,200}$/.test(message.agent)) return null
+  return { agent: message.agent, tab: message.tab === 'rules' ? 'rules' : 'overview' }
 }
 
 export function postFoxwarmEmbedHostMessage(nonce: string, payload: FoxwarmEmbedHostPayload): void {

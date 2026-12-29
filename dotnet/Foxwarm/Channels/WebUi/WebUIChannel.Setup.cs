@@ -138,7 +138,14 @@ internal sealed partial class WebUIChannel
                         raw = input["yaml"] is JsonValue yaml && yaml.TryGetValue<string>(out var text)
                             ? text
                             : throw new InvalidDataException("Setup config yaml must be a string.");
-                        installation = await configuration.SaveAppAsync(raw);
+                        try
+                        {
+                            installation = await configuration.SaveAppAsync(raw, SessionWait.Text(input["baseYaml"]));
+                        }
+                        catch (Foxwarm.Models.ConfigChangedException)
+                        {
+                            return Results.Conflict(new JsonObject { ["code"] = "CONFIG_CHANGED" });
+                        }
                     }
                     installation["success"] = true;
                     installation["configPath"] = configuration.AppPath;
@@ -225,7 +232,7 @@ internal sealed partial class WebUIChannel
         );
         app.MapGet(
             "/api/setup/models/services",
-            () => Results.Ok(JsonData.WebNode(KnownModels.Default.ServicesPayload()))
+            () => Results.Ok(JsonData.WebNode(KnownModels.Default.ServicesPayload(configuration.ChatGpt is not null)))
         );
         app.MapPost(
             "/api/setup/models/effective",
@@ -325,7 +332,7 @@ internal sealed partial class WebUIChannel
                 catch (SetupProviderRequestException error)
                 {
                     return Results.Json(
-                        new JsonObject { ["error"] = error.Message },
+                        new JsonObject { ["error"] = error.Message, ["code"] = error.Code },
                         statusCode: error.StatusCode
                     );
                 }

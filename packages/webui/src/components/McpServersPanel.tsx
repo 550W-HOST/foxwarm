@@ -434,7 +434,7 @@ export default function McpServersPanel({ refreshRequest = 0, onFailures, header
   return <div className="flex flex-col gap-4" data-setup-mcp>
     <ManagementSectionActions>
       {headerActions}
-      <button type="button" data-mcp-add className="fw-button fw-button-primary fw-button-compact" aria-label={t('mcp.add')} title={t('mcp.add')} disabled={editing === ''} onClick={() => openForm('')}>
+      <button type="button" data-mcp-add className="fw-button fw-button-primary fw-button-compact" aria-label={t('mcp.add')} data-tooltip disabled={editing === ''} onClick={() => openForm('')}>
         <Plus className="h-4 w-4" aria-hidden="true" /><span className="management-action-label">{t('mcp.add')}</span>
       </button>
     </ManagementSectionActions>
@@ -475,7 +475,7 @@ export default function McpServersPanel({ refreshRequest = 0, onFailures, header
               {entry.oauth && entry.oauth.state !== 'authorized' && entry.oauth.state !== 'authorizing' && enabled && <button type="button" data-mcp-action="sign-in" className={secondaryButtonClass} disabled={busy} onClick={() => void signIn(entry)}>{t('mcp.signIn')}</button>}
               {enabled && <button type="button" data-mcp-action="check" className={secondaryButtonClass} disabled={busy || checking.has(entry.name)} onClick={() => void check(entry.name)}>{t('mcp.check')}</button>}
               <button type="button" data-mcp-action="edit" className={secondaryButtonClass} disabled={busy} onClick={() => openForm(entry.name)}>{t('mcp.edit')}</button>
-              <button type="button" data-mcp-action="more" aria-label={t('mcp.moreActions', { name: entry.name })} aria-haspopup="menu" aria-expanded={rowMenu?.name === entry.name} className={`${secondaryButtonClass} px-2`} disabled={busy}
+              <button type="button" data-mcp-action="more" aria-label={t('mcp.moreActions', { name: entry.name })} data-tooltip aria-haspopup="menu" aria-expanded={rowMenu?.name === entry.name} className={`${secondaryButtonClass} px-2`} disabled={busy}
                 onClick={event => setRowMenu({ name: entry.name, trigger: event.currentTarget })}>
                 <MoreHorizontal className="h-4 w-4" aria-hidden="true" />
               </button>

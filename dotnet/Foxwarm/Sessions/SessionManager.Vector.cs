@@ -20,8 +20,7 @@ internal sealed partial class SessionManager
 
     private void OnArchiveCommitted(
         SessionSnapshot snapshot,
-        IReadOnlyList<ArchiveMessageRecord> messages,
-        IReadOnlyList<ArchiveBlockRecord> blocks
+        IReadOnlyList<ArchiveMessageRecord> messages
     )
     {
         if (!Vector.Configuration.Enabled)
@@ -42,8 +41,6 @@ internal sealed partial class SessionManager
             },
             id
         );
-        foreach (var record in blocks.Where(record => record.MemoryFacts is { Count: > 0 }))
-            TrackVectorHook(() => Vector.FactsAsync(record), id);
     }
 
     private void TrackVectorHook(Func<Task> run, string session)

@@ -198,7 +198,7 @@ export default function ThemeManager() {
                     {panel === 'both' ? <ThemeSplitPreview variants={option.variants} /> : <ThemePreview variant={option.variants[panel]} />}
                     <span className="theme-option-caption flex min-w-0 items-center gap-1 pl-1 pr-8"><span title={option.name} className="min-w-0 flex-1 truncate text-fw-control font-medium text-fw-text-strong">{option.name}</span>{selected && <Check className="h-3 w-3 shrink-0 text-fw-accent" aria-hidden="true" />}</span>
                   </button>
-                  <button type="button" data-theme-preview={option.id} data-theme-preview-mode={panel} title={t('appearance.previewTheme')}
+                  <button type="button" data-theme-preview={option.id} data-theme-preview-mode={panel} data-tooltip={t('appearance.previewTheme')}
                     aria-label={panel === 'both' ? t('appearance.previewNamed', { name: option.name }) : t('appearance.previewVariant', { name: option.name, mode: modeText(panel) })}
                     onClick={event => { openerRef.current = event.currentTarget; setPreview({ id: option.id, mode }); setMessage(null) }} className="theme-preview-open"><Expand className="h-3.5 w-3.5" aria-hidden="true" /></button>
                 </div>
@@ -212,7 +212,7 @@ export default function ThemeManager() {
           <div ref={modalRef} role="dialog" aria-modal="true" aria-labelledby={titleId} tabIndex={-1} data-theme-preview-dialog className="theme-preview-dialog">
             <header className="flex shrink-0 items-center gap-3 border-b border-fw-border px-5 py-4">
               <div className="min-w-0 flex-1"><h2 id={titleId} className="truncate text-base font-semibold text-fw-text-strong">{previewTheme.name}</h2><span className="text-xs text-fw-text-muted">{t(previewTheme.id.startsWith('foxwarm.') ? 'appearance.builtIn' : 'appearance.custom')}</span></div>
-              <button type="button" data-theme-preview-close aria-label={t('appearance.closePreview')} onClick={closePreview} className="rounded p-2 text-fw-text-muted hover:bg-fw-hover hover:text-fw-text-strong"><X className="h-4 w-4" /></button>
+              <button type="button" data-theme-preview-close aria-label={t('appearance.closePreview')} data-tooltip onClick={closePreview} className="rounded p-2 text-fw-text-muted hover:bg-fw-hover hover:text-fw-text-strong"><X className="h-4 w-4" /></button>
             </header>
             <div className="min-h-0 overflow-y-auto px-5 py-4">
               <div className="mb-3 flex justify-center gap-1" aria-label={t('appearance.previewMode')}>

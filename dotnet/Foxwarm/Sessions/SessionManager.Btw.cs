@@ -101,24 +101,28 @@ internal sealed partial class SessionManager
                     : clientOptions.Instructions + "\n\n" + persistent;
             }
             result = await request.RequestAsync(
-                snapshot.Id,
-                request.Capture(
-                    catalog,
-                    selected.RawModel ?? catalog.DefaultKey,
-                    selected.RequestedEffort
-                ),
-                cacheKey,
-                requestId,
-                history,
-                Prompt,
-                null,
-                null,
-                null,
-                source.Entry.RecordBestEffortFailure,
-                admissionStop.Token,
-                ModelRequestScope.Btw,
-                leaf => ModelDefinitions(visibleTools, leaf),
-                journalPurpose: "btw"
+                new(
+                    snapshot.Id,
+                    request.Capture(
+                        catalog,
+                        selected.RawModel ?? catalog.DefaultKey,
+                        selected.RequestedEffort
+                    ),
+                    cacheKey,
+                    requestId,
+                    history,
+                    Prompt,
+                    ModelRequestScope.Btw,
+                    "btw"
+                )
+                {
+                    Definitions = leaf => ModelDefinitions(visibleTools, leaf),
+                },
+                new()
+                {
+                    Warning = source.Entry.RecordBestEffortFailure,
+                },
+                admissionStop.Token
             );
             var message = result.AssistantMessage;
             modelId = SessionWait.Text(message?["__meta"]?["modelId"]);

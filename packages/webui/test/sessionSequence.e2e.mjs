@@ -1,4 +1,4 @@
-// Management › Sessions › Timeline against a mock API: columns come and go with the visible rows.
+// Management › Timeline against a mock API: columns come and go with the visible rows.
 // A column joins a little before its items scroll into view and leaves soon after they are gone,
 // without moving the row being read. All data is fictional.
 import test, { after, before } from 'node:test'
@@ -44,7 +44,7 @@ before(async () => {
         import { initializeThemeRuntime } from ${source('theme/index.ts')}
         initializeThemeRuntime()
         void initializeLocale().then(() => createRoot(document.getElementById('root')).render(
-          React.createElement('div', { 'data-system-section': 'sessions', style: { height: '100vh', overflow: 'auto', padding: 16 } }, React.createElement(View, { onSelectSession() {} }))))
+          React.createElement('div', { 'data-system-section': 'timeline', style: { height: '100vh', overflow: 'auto', padding: 16 } }, React.createElement(View, { pinned: null, connectedOnly: false, onSelectSession() {} }))))
       `,
       loader: 'tsx', resolveDir: packageRoot, sourcefile: 'timeline-fixture.tsx',
     },

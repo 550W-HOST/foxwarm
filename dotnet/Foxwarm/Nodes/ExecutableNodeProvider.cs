@@ -395,6 +395,11 @@ internal sealed partial class ExecutableNodeProvider(string id, JsonObject confi
             }
             return ParseResponse(operation, envelope, response);
         }
+        catch (NodeProviderException error) when (SuggestsNodeChange(operation, error.Code))
+        {
+            InvalidateInventory();
+            throw;
+        }
         finally
         {
             Interlocked.Decrement(ref active);

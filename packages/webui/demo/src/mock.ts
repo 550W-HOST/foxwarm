@@ -7,6 +7,7 @@ import { inspectModelsYaml } from '../../src/setupModels'
 type Json = any
 type Recorded = { status: number; body: Json }
 type Binary = { type: string; base64: string }
+type DemoConversation = Record<string, { page: Json; details: Record<string, Json> }>
 
 export type DemoSnapshot = {
   recordedAt: number
@@ -17,6 +18,7 @@ export type DemoSnapshot = {
   activity: Record<string, Json>
   children: Record<string, Json[]>
   revision: string
+  conversation: Record<string, DemoConversation>
   get: Record<string, Recorded>
   post: Record<string, Recorded>
   binary: Record<string, Binary>
@@ -112,18 +114,6 @@ export function createDemoServer(snapshot: DemoSnapshot) {
     return url.origin === window.location.origin && (url.pathname.startsWith(`${apiBase}/`) || url.pathname === downloadPath)
   }
 
-  function sliceContinuous(id: string, params: URLSearchParams): Json | null {
-    const page = getIndex.get(`/sessions/${encodeURIComponent(id)}/history/continuous`)?.get('')?.body
-    if (!page || !Array.isArray(page.messages)) return null
-    const before = Number(params.get('beforeSeq'))
-    const after = Number(params.get('afterSeq'))
-    const seqOf = (message: Json) => message?.__meta?.seq ?? message?.__meta?.contextBlock?.rawEndSeq ?? 0
-    let messages: Json[] = page.messages
-    if (params.has('beforeSeq')) messages = messages.filter(message => seqOf(message) < before)
-    if (params.has('afterSeq')) messages = messages.filter(message => seqOf(message) > after)
-    return { ...page, messages, firstSeq: messages.length ? seqOf(messages[0]) : undefined, lastSeq: messages.length ? seqOf(messages[messages.length - 1]) : undefined, hasMore: false }
-  }
-
   // The recording holds the Time (tree) Sidebar; the Flat mode is computed from its rows the
   // way the server orders them. Phones open the Flat mode by default.
   const compareIds = (a: string, b: string) => a < b ? -1 : a > b ? 1 : 0
@@ -216,19 +206,29 @@ export function createDemoServer(snapshot: DemoSnapshot) {
     const timerOwner = path === '/timers' && url.searchParams.get('sessionId')
     const allTimers = timerOwner && snapshot.get['/timers']?.body
     if (allTimers) return json({ ...allTimers, timers: (allTimers.timers || []).filter((timer: Json) => timer.sessionId === timerOwner) })
+    const conversation = /^\/sessions\/([^/]+)\/history\/conversation(\/details)?$/.exec(path)
+    if (conversation) {
+      const params = url.searchParams
+      const key = `commentary=${params.get('commentary') ?? 1}&communications=${params.get('communications') ?? 'all'}&usage=${params.get('usage') ?? 1}`
+      const capture = snapshot.conversation[decodeURIComponent(conversation[1])]?.[key]
+      if (!capture) return json({}, 404)
+      const { page, details } = capture
+      if (conversation[2]) return json(details[params.get('row')!] ?? {}, details[params.get('row')!] ? 200 : 404)
+      const seq = Number(params.get('aroundSeq'))
+      const target = seq && (page.rows.find((row: Json) => !row.activity && row.seq === seq)?.key
+        ?? Object.values(details).find(detail => detail.messages.some((message: Json) => message.__meta?.seq === seq))?.row)
+      return json(target ? { ...page, target } : page)
+    }
     const recorded = getIndex.get(path)?.get(sortedQuery(url.searchParams))
     if (recorded) return json(recorded.body, recorded.status)
 
-    const continuous = /^\/sessions\/([^/]+)\/history\/continuous$/.exec(path)
-    if (continuous) {
-      const page = sliceContinuous(decodeURIComponent(continuous[1]), url.searchParams)
-      if (page) return json(page)
-    }
     const find = /^\/sessions\/([^/]+)\/history\/find$/.exec(path)
     if (find) {
       const query = (url.searchParams.get('query') || '').toLowerCase()
-      const messages: Json[] = sliceContinuous(decodeURIComponent(find[1]), new URLSearchParams())?.messages || []
-      const matches = messages.filter(message => message.__meta?.seq && JSON.stringify(message.parts).toLowerCase().includes(query)).map(message => message.__meta.seq).reverse()
+      const capture = snapshot.conversation[decodeURIComponent(find[1])]?.['commentary=1&communications=all&usage=1']
+      const messages: Json[] = capture?.page.rows.flatMap((row: Json) => row.message ? [row.message] : capture.details[row.key]?.messages ?? []) ?? []
+      const hits = messages.filter(message => message.__meta?.seq && JSON.stringify(message.parts).toLowerCase().includes(query))
+      const matches = [...new Set(hits.map(message => message.__meta.seq))].reverse()
       return json({ matches, examined: messages.length, nextBeforeSeq: null })
     }
     const history = /^\/sessions\/([^/]+)\/history$/.exec(path)

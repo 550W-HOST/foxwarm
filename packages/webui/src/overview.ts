@@ -17,6 +17,7 @@ export type OverviewRow = {
   state?: string
   /** The turn is held for a tool approval; a background script's approval doesn't hold it. */
   awaitingApproval?: boolean
+  hasOpenQuestion?: boolean
   since?: number
   queue?: number
   compacting?: boolean
@@ -41,6 +42,8 @@ export type OverviewModelFlight = {
   firstAt?: number
 }
 export type OverviewToolFlight = { id: number; sessionId: string; tool: OverviewTool; startedAt: number; approved?: boolean; script?: boolean }
+/** The fields of an Activity item (activity.ts) that the latest list shows. */
+export type OverviewPastCall = { sessionId: string | null; currentSessionId?: string | null; deleted?: boolean; tool: string; source: string | null; server: string | null; node: string | null; startedAt: number; durationMs: number | null; outcome: string; rules: Array<{ layer: string; id: string; effect: string }> | null }
 export type OverviewAsk = { approvalId: string; sessionId: string; tool: OverviewTool; rule?: OverviewRule; startedAt: number }
 export type OverviewRecent =
   | (OverviewModelFlight & { kind: 'model'; outcome: string; status?: string; errorKind?: string; retry?: boolean; cooldown?: boolean; endedAt: number })
@@ -94,7 +97,8 @@ export type WireTone = 'model' | 'tool' | 'ask' | 'err' | 'input' | 'msg'
 export type WireState = 'lit' | 'flow' | 'linger'
 export type WireSpec = { id: string; from: AnchorRef; to: AnchorRef; tone?: WireTone; state: WireState; arc?: number }
 
-const RECENT_LIMIT = 20
+/** The most finished flows kept; enough to fill the latest list on a 1440 px high screen. The feed's snapshot carries as many. */
+export const RECENT_LIMIT = 40
 /** A wire whose flow just finished stays faintly lit this long. */
 export const LINGER_MS = 2400
 /** A Session that just went idle keeps its row this long, and a target whose work ended its card. */
@@ -180,6 +184,7 @@ function readRow(value: any): OverviewRow | null {
     node: text(value.node),
     state: text(value.state),
     awaitingApproval: value.awaitingApproval === true || undefined,
+    hasOpenQuestion: value.hasOpenQuestion === true || undefined,
     since: number(value.since),
     queue: number(value.queue),
     compacting: value.compacting === true || undefined,
@@ -216,6 +221,29 @@ function readRecent(value: any): OverviewRecent | null {
     return sessionId ? { kind, sessionId, tool: readTool(value.tool), rule: readRule(value.rule), at: number(value.at) ?? 0 } : null
   }
   return null
+}
+
+/**
+ * Whether the feed and the Activity index recorded the same call. They share no ID. Both note the
+ * end of a call right after it, while Activity's start includes the call's preparation.
+ */
+function sameCall(a: OverviewRecent, b: OverviewRecent): boolean {
+  return a.kind !== 'model' && b.kind !== 'model' && a.kind === b.kind && a.sessionId === b.sessionId && a.tool.source === b.tool.source && a.tool.name === b.tool.name
+    && a.tool.server === b.tool.server && Math.abs(recentAt(a) - recentAt(b)) < 250
+}
+
+function readPastCall(call: OverviewPastCall): OverviewRecent | null {
+  const sessionId = call.currentSessionId || call.sessionId
+  if (!sessionId || call.deleted) return null
+  const tool = readTool({ source: call.source, name: call.tool, node: call.node, server: call.server })
+  const startedAt = call.startedAt, endedAt = startedAt + (call.durationMs || 0)
+  const rule = call.rules?.find(item => item.effect === (call.outcome === 'denied' ? 'deny' : 'ask'))
+  switch (call.outcome) {
+    case 'ok': case 'error': return { kind: 'tool', id: 0, sessionId, tool, startedAt, endedAt, ok: call.outcome === 'ok' }
+    case 'denied': return { kind: 'deny', sessionId, tool, rule, at: endedAt }
+    case 'approval-rejected': case 'approval-expired': return { kind: 'ask', approvalId: '', sessionId, tool, rule, startedAt, endedAt, status: call.outcome.slice('approval-'.length) }
+    default: return null
+  }
 }
 
 export function recentAt(item: OverviewRecent): number {
@@ -291,6 +319,8 @@ export class OverviewStore {
   tools = new Map<number, OverviewToolFlight>()
   asks = new Map<string, OverviewAsk>()
   recent: OverviewRecent[] = []
+  /** Tool calls that finished before the feed's own list begins, from the Activity index. */
+  past: OverviewRecent[] = []
   cooldowns: OverviewCooldown[] = []
   counters: OverviewCounters = {}
   /** Client time minus feed time at the last frame. */
@@ -310,7 +340,7 @@ export class OverviewStore {
 
   reset(): void {
     this.topology = {}; this.rows.clear(); this.models.clear(); this.tools.clear(); this.asks.clear()
-    this.recent = []; this.cooldowns = []; this.counters = {}; this.ready = false
+    this.recent = []; this.past = []; this.cooldowns = []; this.counters = {}; this.ready = false
     this.lingerRows.clear(); this.flashes.clear(); this.lingers.clear(); this.seenRoutes.clear(); this.providerErrors.clear()
     this.targetLingers.clear(); this.promoted.clear()
   }
@@ -334,10 +364,10 @@ export class OverviewStore {
     // ended across the gap lingers like work that ended in a delta.
     // (reset clears these maps in place, so they are set aside first.)
     const before = this.ready ? this.workTargets() : new Set<string>()
-    const keepSeen = this.seenRoutes, keepPromoted = this.promoted, keepLingers = this.targetLingers
+    const keepPast = this.past, keepSeen = this.seenRoutes, keepPromoted = this.promoted, keepLingers = this.targetLingers
     this.seenRoutes = new Map(); this.promoted = new Map(); this.targetLingers = new Map()
     this.reset()
-    this.seenRoutes = keepSeen; this.promoted = keepPromoted; this.targetLingers = keepLingers
+    this.past = keepPast; this.seenRoutes = keepSeen; this.promoted = keepPromoted; this.targetLingers = keepLingers
     this.topology = frame.topology && typeof frame.topology === 'object' ? frame.topology : {}
     for (const value of array(frame.sessions)) { const row = readRow(value); if (row?.active) this.rows.set(row.id, row) }
     for (const value of array(frame.inFlight?.models)) { const flight = readModel(value); if (flight) { this.models.set(flight.id, flight); this.seenRoutes.set(flight.route, now) } }
@@ -483,6 +513,28 @@ export class OverviewStore {
     return events
   }
 
+  /** What finished last, newest first: the feed's own list, then what came before it. */
+  latest(): OverviewRecent[] {
+    // A call that ended while the first snapshot was prepared is in both lists. Each of the feed's
+    // calls hides at most one earlier one, so calls alike and close together all stay.
+    const past = [...this.past]
+    for (const item of this.recent) {
+      const twin = past.findIndex(other => sameCall(item, other))
+      if (twin >= 0) past.splice(twin, 1)
+    }
+    return [...this.recent, ...past].slice(0, RECENT_LIMIT)
+  }
+
+  /**
+   * Continues the first snapshot's list with earlier calls (newest first). The feed only knows
+   * what finished while someone watched, and has everything since its list's first entry.
+   */
+  setPast(calls: OverviewPastCall[], snapshot: any): void {
+    const known = array(snapshot.recent).map(readRecent).filter((item): item is OverviewRecent => !!item)
+    const before = known.length ? Math.min(...known.map(recentAt)) : number(snapshot.at) ?? 0
+    this.past = calls.map(readPastCall).filter((item): item is OverviewRecent => !!item && recentAt(item) < before).sort((a, b) => recentAt(b) - recentAt(a))
+  }
+
   private remember(item: OverviewRecent): void {
     this.recent.unshift(item)
     if (this.recent.length > RECENT_LIMIT) this.recent.length = RECENT_LIMIT
@@ -613,7 +665,12 @@ export function activityTone(activity: RowActivity): RowTone {
   }
 }
 
-const PRIORITY: Record<RowTone, number> = { ask: 0, err: 1, model: 2, tool: 2, input: 3, wait: 4, idle: 5 }
+const PRIORITY: Record<RowTone, number> = { ask: 0, model: 2, tool: 2, input: 2, wait: 3, err: 4, idle: 5 }
+function rowPriority({ row, tone }: RowView) {
+  if (tone === 'ask' || (row.active && row.awaitingApproval)) return 0
+  if (row.active && row.hasOpenQuestion) return 1
+  return PRIORITY[tone]
+}
 
 export function rowActivity(store: OverviewStore, row: OverviewRow, now: number): { activity: RowActivity; since?: number } {
   const id = row.id
@@ -665,15 +722,17 @@ export function sessionGroups(store: OverviewStore, now: number, expanded: Reado
     byAgent.set(row.agent, list)
   }
   const agents: AgentView[] = []
-  let shown = 0
+  // Allocate the global budget before grouping for display: failures in an earlier Agent
+  // must not hide running or waiting Sessions in a later one.
+  const prioritized = [...byAgent.values()].flatMap(views =>
+    views.sort((a, b) => rowPriority(a) - rowPriority(b) || a.row.id.localeCompare(b.row.id)).slice(0, AGENT_ROW_LIMIT))
+  const selected = new Set(prioritized.sort((a, b) => rowPriority(a) - rowPriority(b)).slice(0, TOTAL_ROW_LIMIT))
   for (const agent of [...byAgent.keys()].sort((a, b) => a.localeCompare(b))) {
-    const views = byAgent.get(agent)!.sort((a, b) => PRIORITY[a.tone] - PRIORITY[b.tone] || a.row.id.localeCompare(b.row.id))
-    const active = views.filter(view => view.row.active && !isWaiting(view)).length
+    const views = byAgent.get(agent)!
+    const active = views.filter(view => view.row.active && view.row.state !== 'llm-failed' && !isWaiting(view)).length
     const waiting = views.filter(isWaiting).length
     const open = expanded.has(agent)
-    const room = open ? views.length : Math.max(0, Math.min(AGENT_ROW_LIMIT, TOTAL_ROW_LIMIT - shown))
-    const rows = views.slice(0, room)
-    shown += rows.length
+    const rows = open ? views : views.filter(view => selected.has(view))
     agents.push({ agent, sessions: counts.get(agent) ?? views.length, active, waiting, rows, more: views.length - rows.length, folded: rows.length === 0, expanded: open })
   }
   const quiet = [...counts].filter(([agent]) => !byAgent.has(agent)).map(([agent, sessions]) => ({ agent, sessions }))
@@ -736,7 +795,8 @@ export function nodeViews(store: OverviewStore, now: number): { nodes: NodeView[
   const add = (map: Map<string, number>, node: string, count = 1) => map.set(node, (map.get(node) || 0) + count)
   for (const flight of store.tools.values()) if (flight.tool.source === 'node') add(running, flight.tool.node || 'master')
   for (const row of store.rows.values()) {
-    add(active, row.node || 'master')
+    if (row.active && row.state !== 'llm-failed' && row.state !== 'waiting' && !row.awaitingApproval && row.tool?.approval !== 'pending')
+      add(active, row.node || 'master')
     for (const [node, count] of Object.entries(row.execNodes || {})) add(running, node, count)
   }
   const live = store.liveTargets(now)

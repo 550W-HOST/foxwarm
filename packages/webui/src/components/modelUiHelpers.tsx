@@ -1,15 +1,17 @@
-import { useContext, useEffect, type ReactNode } from 'react'
+import { useContext, useEffect, useLayoutEffect, useRef, type ReactNode } from 'react'
 import { AlertTriangle, Globe, KeyRound } from 'lucide-react'
 import { OverlayOwnerVisible } from './menuPositioning'
 import { createPortal } from 'react-dom'
 import { useI18n } from '../i18n/react'
 import { maskApiKey, type FieldSource } from '../setupModels'
+import { isImeComposing } from '../sendKey'
 
 const fieldBase = 'min-w-0 rounded-lg border border-fw-border-strong bg-fw-input text-fw-text-strong outline-none focus:border-fw-accent-border focus:ring-2 focus:ring-fw-focus-ring/20 disabled:opacity-60'
 export const modelFieldClass = `${fieldBase} h-[38px] px-3 text-sm`
 export const modelInlineFieldClass = `${fieldBase} h-[30px] px-2.5 text-xs`
 
 // Full-page dialogs must escape the workbench pane's clipping and stacking context.
+// Opening moves focus into the dialog, unless a field there took it, and closing returns it.
 export function ModelDialog({ children, onClose, ...attributes }: {
   children: ReactNode
   onClose?: () => void
@@ -17,10 +19,40 @@ export function ModelDialog({ children, onClose, ...attributes }: {
   [key: `data-${string}`]: string | boolean
 }) {
   const visible = useContext(OverlayOwnerVisible)
+  const dialog = useRef<HTMLDivElement>(null)
+  const opener = useRef<Element | null>(null)
+  const providerRow = useRef<Element | null>(null)
+  // Read while rendering: a field's autoFocus moves focus before any effect runs.
+  if (visible && !opener.current) {
+    opener.current = document.activeElement
+    providerRow.current = document.activeElement?.closest('[data-provider-row]') ?? null
+  }
+  useLayoutEffect(() => {
+    const element = dialog.current
+    if (visible && element && !element.contains(document.activeElement)) element.focus({ preventScroll: true })
+  }, [visible])
+  useLayoutEffect(() => () => {
+    const target = opener.current
+    if (!(target instanceof HTMLElement)) return
+    // After the whole commit: a discard question that leaves with this dialog closes its native
+    // `<dialog>` later, which would move focus again. Focus that something else took stays there.
+    queueMicrotask(() => {
+      if (document.activeElement && document.activeElement !== document.body) return
+      // Applying can disable or remove the opener (Add models waits for the new preview); the same
+      // provider's settings button is always usable.
+      const usable = target.isConnected && !target.matches(':disabled')
+      const next = usable ? target : providerRow.current?.querySelector<HTMLElement>('[data-provider-settings]')
+      next?.focus({ preventScroll: true })
+    })
+  }, [])
   useEffect(() => {
     if (!visible || !onClose) return
     const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') onClose()
+      // An input method's Escape cancels its candidates; a popup or native dialog on top takes its own.
+      if (event.key !== 'Escape' || event.defaultPrevented || isImeComposing(event) || (event.target as Element | null)?.closest?.('dialog')) return
+      // Otherwise the same key press would also dismiss a confirmation that closing opens.
+      event.preventDefault()
+      onClose()
     }
     window.addEventListener('keydown', onKeyDown)
     return () => window.removeEventListener('keydown', onKeyDown)
@@ -30,11 +62,16 @@ export function ModelDialog({ children, onClose, ...attributes }: {
   return createPortal(
     <div
       {...attributes}
+      ref={dialog}
       role="dialog"
       aria-modal="true"
-      className="fixed inset-0 z-[100] flex items-center justify-center bg-black/45 p-4 backdrop-blur-[1px]"
+      tabIndex={-1}
+      className="fixed inset-0 z-[100] flex items-center justify-center bg-black/45 p-4 backdrop-blur-[1px] outline-none"
       onMouseDown={(event) => {
-        if (event.target === event.currentTarget) onClose?.()
+        if (event.target !== event.currentTarget) return
+        // The press would otherwise move focus off the opener that closing just returned it to.
+        event.preventDefault()
+        onClose?.()
       }}
     >
       {children}
@@ -118,6 +155,8 @@ export function useModelFormatters() {
         return field === 'pricing' ? t('setup.models.sheet.src.listPrice') : t('setup.models.sheet.src.builtin')
       case 'family':
         return t('setup.models.sheet.src.family')
+      case 'account':
+        return 'ChatGPT'
       case 'standard':
         return t('setup.models.sheet.src.standard')
       default:

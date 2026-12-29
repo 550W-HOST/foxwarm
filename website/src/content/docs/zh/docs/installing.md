@@ -130,7 +130,7 @@ curl -fsSL https://foxwarm.net/install-foxwarm.sh | bash
 curl -fsSL https://foxwarm.net/install-foxwarm.sh | bash -s -- \
   --dir "$PWD/foxwarm" \
   --data-dir "$PWD/foxwarm-data" \
-  --version 0.9.0
+  --version 0.13.0
 ```
 
 `--package FILE` 安装已下载的安装包，`--no-start` 只安装不启动。运行前可以先阅读[安装脚本](https://github.com/550W-HOST/foxwarm/blob/main/install-foxwarm.sh)。
@@ -272,7 +272,7 @@ WebUI 不能嵌入其他网站的框架（iframe）中，只允许来自它自�
 
 在 Linux 和 macOS 上，安装了 tmux 时会在 tmux 会话 `foxwarm` 中启动（可用 `FOXWARM_TMUX_SESSION` 改名）；按 <kbd>Ctrl</kbd>+<kbd>b</kbd> 再按 <kbd>d</kbd> 可以退出而不停止。没有 tmux 时会自动在后台启动，关闭终端或 SSH 连接后继续运行。此时 `attach` 会显示数据目录下 `state/logs/foxwarm.stdout.log` 和 `foxwarm.stderr.log` 的路径。`status` 会报告 PID 和启动方式。两种方式都会在程序目录写入 `foxwarm.pid`，过期的 PID 文件会被忽略。停止时最多等待 60 秒让正在进行的工作结束，之后结束进程。
 
-`update` 会在旧版本继续运行时下载并检查新版本，然后停止 Foxwarm、切换到新版本、如果之前在运行就重新启动，并删除旧版本。`update 0.9.1` 安装指定版本。`update` 不改变已安装的安装包类型。对已有安装重新运行安装脚本效果相同，还可以切换安装包类型（见 [Linux](#linux-x64-或-x64-wsl)）。升级重要数据前请阅读[数据、更新与备份](/zh/docs/data-upgrades-backups/)。
+`update` 会在旧版本继续运行时下载并检查新版本，然后停止 Foxwarm、切换到新版本、如果之前在运行就重新启动，并删除旧版本。加上版本号可以安装指定版本，例如 `update 0.13.0`；那个版本必须提供你正在使用的安装包类型，因为 `update` 不改变安装包类型。对已有安装重新运行安装脚本也会更新，还可以切换安装包类型（见 [Linux](#linux-x64-或-x64-wsl)），但结束时会启动 Foxwarm，即使它原本是停止的；要保持停止，加上 `--no-start`（Windows 上是 `-NoStart`）。升级重要数据前请阅读[数据、更新与备份](/zh/docs/data-upgrades-backups/)。
 
 日志在数据目录的 `state/logs/` 下。
 

@@ -52,6 +52,20 @@ export function apiClient(base, token) {
   }
 }
 
+// Capture the port while connected: a reset can clear it before the error handler runs.
+function connectionDetails(request) {
+  const details = {}
+  request.once('socket', socket => {
+    const connected = () => {
+      details.localPort = socket.localPort
+      details.reusedSocket = request.reusedSocket
+    }
+    if (socket.connecting) socket.once('connect', connected)
+    else connected()
+  })
+  return details
+}
+
 /**
  * One GET on a new connection (no keep-alive), as a probe sees the entry: a pooled connection to
  * a replica that has since stopped would measure the client's connection reuse instead.
@@ -65,7 +79,7 @@ export function probe(url, token, timeout = 3000) {
       if (settled) return
       settled = true
       clearTimeout(deadline)
-      resolve(result)
+      resolve(result.ok ? result : { ...result, ...connection })
     }
     const request = httpGet(url, { agent: false, headers: { authorization: 'Bearer ' + token } }, response => {
       response.on('error', error => settle({ ok: false, status: response.statusCode, error: error.code || error.message }))
@@ -76,6 +90,7 @@ export function probe(url, token, timeout = 3000) {
       response.on('end', () => settle({ ok: response.statusCode === 200, status: response.statusCode }))
       response.resume()
     })
+    const connection = connectionDetails(request)
     const deadline = setTimeout(() => {
       settle({ ok: false, error: 'timeout' })
       request.destroy(new Error('timeout'))
@@ -98,13 +113,15 @@ export function tenantRequest(base, token, authority) {
     if (token) headers.authorization = 'Bearer ' + token
     if (body) headers['content-type'] = 'application/json'
     const req = request(new URL(path, base), { method, headers, signal: AbortSignal.timeout(45000) }, res => {
-      res.once('error', reject)
+      res.once('error', transportError)
       res.setEncoding('utf8')
       let text = ''
       res.on('data', data => { text += data })
       res.on('end', () => resolve({ status: res.statusCode, text }))
     })
-    req.once('error', reject)
+    const connection = connectionDetails(req)
+    const transportError = error => reject(Object.assign(error, connection))
+    req.once('error', transportError)
     req.end(body && JSON.stringify(body))
   })
 }

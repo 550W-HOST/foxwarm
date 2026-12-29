@@ -21,6 +21,7 @@ before(async () => {
     import { createRoot } from 'react-dom/client'
     import Chat from './src/components/Chat'
     import { initializeThemeRuntime, setThemeSelection } from './src/theme'
+    import { activityRow, appendConversationRows, conversationKey, conversationLatestPage, conversationResponse, conversationSuffix, conversationTail, createConversationStore, detailMessage, imageRow, previewMessage, questionRow, textRow, userRow } from './test/conversationFixture.mjs'
     initializeThemeRuntime()
     setThemeSelection({ themeId: 'foxwarm.default', colorMode: 'light' })
     const merged = new URLSearchParams(location.search).has('merged')
@@ -59,12 +60,81 @@ before(async () => {
     if (commas) all[299].parts = [{ text: 'x,'.repeat(commas) }]
     const card = (blockId, level, sourceKind, start, end, sources) => ({ role: 'model', parts: [{ text: '[CTX-BLOCK B#' + blockId + '] Summary' }],
       __meta: { timestamp: 1765000000000, contextBlock: { id: blockId, level, sourceKind, sourceStart: sources?.[0] ?? start, sourceEnd: sources?.[1] ?? end, rawStartSeq: start, rawEndSeq: end } } })
-    const leaves = [card(1, 1, 'message', 1, 200), card(2, 1, 'message', 201, KEPT - 1)]
-    const active = [...(merged ? [card(3, 2, 'block', 1, KEPT - 1, [1, 2])] : leaves), ...all.slice(KEPT - 1)]
-    const session = { id, busy: false, runtimeState: { state: 'idle', busy: false, queueLength: 0 }, queueLength: 0, messageCount: active.length, latestMessageSeq: LAST, historyVersion: 1 }
+    // Messages 1 to 20 and 81 on stay in the context around a merged block, whose message 42 asks
+    // a question still open.
+    const gap = new URLSearchParams(location.search).has('gap')
+    const question = { question: 'Which way?', options: [{ label: 'Left' }, { label: 'Right' }] }
+    if (gap) all[41].parts = [{ functionCall: { id: 'call-ask', name: 'ask_user', args: { context: 'What to weigh.', afterAsk: 'continue', questions: [question] } } }]
+    const leaves = gap ? [card(1, 1, 'message', 21, 48), card(2, 1, 'message', 49, 80)] : [card(1, 1, 'message', 1, 200), card(2, 1, 'message', 201, KEPT - 1)]
+    const active = gap ? [...all.slice(0, 20), card(3, 2, 'block', 21, 80, [1, 2]), ...all.slice(80)] : [...(merged ? [card(3, 2, 'block', 1, KEPT - 1, [1, 2])] : leaves), ...all.slice(KEPT - 1)]
+    const timestamp = seq => 1765000000000 + seq * 7000
+    // Explicit display rows for every effective message. Special turns (compacted question,
+    // folded thought/commentary/image work) are spelled out; ordinary turns are question,
+    // one call+receipt Activity and the reply text.
+    const displayRows = [], displayDetails = {}
+    const pushActivity = (seq, lastSeq, role, activity, detail) => {
+      const key = conversationKey(seq, 0, 'activity')
+      displayDetails[key] = detail
+      displayRows.push(activityRow({ seq, lastSeq, timestamp: timestamp(seq), role,
+        activity: { called: 0, created: 0, sent: 0, received: 0, detailCount: detail.length, pendingRequests: 0, missingRequests: 0, usage: null, ...activity } }))
+      return key
+    }
+    const skipUsers = new Set()
+    if (gap) skipUsers.add(41)
+    if (work) for (const seq of [561, 569, 577, 581, 585]) skipUsers.add(seq)
+    for (let userSeq = 1; userSeq <= LAST - 3; userSeq += 4) {
+      if (skipUsers.has(userSeq)) {
+        if (userSeq === 41) {
+          displayRows.push(userRow(41, timestamp(41), all[40].parts[0].text))
+          displayRows.push(questionRow(42, timestamp(42), 0, all[41].parts[0]))
+          pushActivity(43, 44, 'tool', { called: 1 }, [detailMessage(43, timestamp(43), 'tool', all[42].parts)])
+          displayRows.push(textRow(44, timestamp(44), 0, all[43].parts[0]))
+        } else if (userSeq === 561) {
+          displayRows.push(userRow(561, timestamp(561), all[560].parts[0].text))
+          pushActivity(562, 562, 'model', { called: 0 }, [detailMessage(562, timestamp(562), 'model', [all[561].parts[0]])])
+          displayRows.push(textRow(562, timestamp(562), 1, all[561].parts[1]))
+          // The replaced call leaves its tool receipt as its own Activity.
+          pushActivity(563, 564, 'tool', { called: 1 }, [detailMessage(563, timestamp(563), 'tool', all[562].parts)])
+          displayRows.push(textRow(564, timestamp(564), 0, all[563].parts[0]))
+        } else if (userSeq === 569) {
+          displayRows.push(userRow(569, timestamp(569), all[568].parts[0].text))
+          pushActivity(570, 571, 'model', { called: 1, detailCount: 2,
+            preview: previewMessage(570, timestamp(570), 1, all[569].parts[1]) },
+            [detailMessage(570, timestamp(570), 'model', all[569].parts), detailMessage(571, timestamp(571), 'tool', all[570].parts)])
+          displayRows.push(userRow(572, timestamp(572), all[571].parts[0].text))
+        } else if (userSeq === 577) {
+          displayRows.push(userRow(577, timestamp(577), all[576].parts[0].text))
+          pushActivity(578, 580, 'model', { called: 1, detailCount: 2 },
+            [detailMessage(578, timestamp(578), 'model', all[577].parts), detailMessage(579, timestamp(579), 'tool', all[578].parts)])
+          displayRows.push(textRow(580, timestamp(580), 0, all[579].parts[0]))
+        } else if (userSeq === 581) {
+          displayRows.push(userRow(581, timestamp(581), all[580].parts[0].text))
+          pushActivity(582, 582, 'model', { called: 0 }, [detailMessage(582, timestamp(582), 'model', [all[581].parts[0]])])
+          displayRows.push(imageRow(582, timestamp(582), 1, all[581].parts[1]))
+          displayRows.push(textRow(582, timestamp(582), 2, all[581].parts[2]))
+          displayRows.push(userRow(583, timestamp(583), all[582].parts[0].text))
+          displayRows.push(textRow(584, timestamp(584), 0, all[583].parts[0]))
+        } else if (userSeq === 585) {
+          displayRows.push(userRow(585, timestamp(585), all[584].parts[0].text))
+          pushActivity(586, 586, 'model', { called: 0 }, [detailMessage(586, timestamp(586), 'model', [all[585].parts[0]])])
+          displayRows.push(imageRow(586, timestamp(586), 1, all[585].parts[1]))
+          displayRows.push(userRow(587, timestamp(587), all[586].parts[0].text))
+          displayRows.push(textRow(588, timestamp(588), 0, all[587].parts[0]))
+        }
+        continue
+      }
+      displayRows.push(userRow(userSeq, timestamp(userSeq), all[userSeq - 1].parts[0].text))
+      const callSeq = userSeq + 1, toolSeq = userSeq + 2, replySeq = userSeq + 3
+      pushActivity(callSeq, replySeq, 'model', { called: 1, detailCount: 2 },
+        [detailMessage(callSeq, timestamp(callSeq), 'model', all[callSeq - 1].parts), detailMessage(toolSeq, timestamp(toolSeq), 'tool', all[toolSeq - 1].parts)])
+      displayRows.push(textRow(replySeq, timestamp(replySeq), 0, all[replySeq - 1].parts[0]))
+    }
+    window.conversation = createConversationStore(displayRows, { details: displayDetails, version: 1, latestSeq: LAST })
+    const session = { id, busy: false, runtimeState: { state: 'idle', busy: false, queueLength: 0 }, queueLength: 0, messageCount: active.length, latestMessageSeq: LAST, historyVersion: 1, ...(gap ? { questions: { open: 1, revision: 1 } } : {}) }
+    const tail = () => conversationTail({ ...session }, { isEmpty: all.length === 0, latestUserInputAt: all.findLast(message => message.role === 'user')?.__meta.timestamp ?? null })
     const turns = all.filter(message => message.role === 'user').map(message => ({ seq: message.__meta.seq, timestamp: message.__meta.timestamp, kind: 'user', preview: 'Question' }))
     // A held read waits here until the test releases it.
-    window.held = {}; window.hold = {}; window.fallbacks = []
+    window.held = {}; window.hold = {}; window.fallbacks = []; window.rawReads = 0; window.tailReads = 0; window.conversationQueries = []
     const gate = name => window.hold[name] ? new Promise(resolve => { (window.held[name] ??= []).push(resolve) }) : null
     window.release = name => { window.hold[name] = false; for (const resolve of window.held[name] ?? []) resolve(); window.held[name] = [] }
     window.finds = []
@@ -83,32 +153,45 @@ before(async () => {
         return Response.json({ matches, examined: before - from, nextBeforeSeq: from > 1 ? from : null })
       }
       if (url.pathname.endsWith('/history/turns')) return Response.json({ turns, latestSeq: LAST, hasEarlier: false })
-      if (url.pathname.endsWith('/history/continuous')) {
-        const before = Number(url.searchParams.get('beforeSeq')), after = Number(url.searchParams.get('afterSeq'))
-        if (before && after === 0) {
-          await gate('page')
-          if (window.failPages) return new Response('{}', { status: 500 })
-        }
-        const messages = before ? all.slice(Math.max(0, before - 101), before - 1) : after ? all.slice(after, after + 100) : all.slice(-100)
-        const firstSeq = messages[0]?.__meta.seq, lastSeq = messages.at(-1)?.__meta.seq
-        return Response.json({ messages, firstSeq, lastSeq, latestSeq: all.length, historyVersion: 1, hasMore: after ? lastSeq < all.length : firstSeq > 1 })
+      if (url.pathname.endsWith('/history/conversation/details')) return conversationResponse(url, window.conversation)
+      if (url.pathname.endsWith('/history/conversation')) {
+        window.conversationQueries.push(url.search)
+        if (url.searchParams.get('tail') === '1') window.tailReads += 1
+        const response = conversationResponse(url, window.conversation, tail)
+        await gate('page')
+        if (window.failPages && url.searchParams.has('aroundSeq')) return new Response('{}', { status: 500 })
+        return response
       }
+      if (url.pathname.endsWith('/questions')) return Response.json({ questions: gap ? [{ id: 'q-1', status: 'open', toolCallId: 'call-ask', callSeq: 42, context: 'What to weigh.', questions: [question] }] : [] })
       if (url.pathname.includes('/context-blocks/')) {
         await gate('block')
         return window.failBlocks ? new Response('{}', { status: 500 }) : Response.json({ messages: leaves })
       }
-      if (url.pathname.endsWith('/history')) return Response.json({ session, messages: active, queuedMessages: [], queueLength: 0, historyVersion: 1, latestSeq: all.length, nextMessageSeq: all.length + 1, prefixLength: 0, historyComplete: true })
+      if (url.pathname.endsWith('/history')) {
+        window.rawReads += 1
+        return Response.json({ session, messages: active, queuedMessages: [], queueLength: 0, historyVersion: 1, latestSeq: all.length, nextMessageSeq: all.length + 1, historyComplete: true })
+      }
       if (url.pathname.endsWith('/models')) return Response.json({ models: [] })
       if (url.pathname.endsWith('/asr/status')) return Response.json({ configured: false, available: false })
       return Response.json({})
     }
     class Socket {
       static CLOSED = 3
-      constructor() { window.socket = this; this.readyState = 0; queueMicrotask(() => { this.readyState = 1; this.onopen?.({}); this.emit({ type: 'connected' }) }) }
+      constructor() { window.socket = this; this.readyState = 0; this.conversation = null; this.technical = false; this.feed = null; queueMicrotask(() => { this.readyState = 1; this.onopen?.({}); this.emit({ type: 'connected' }) }) }
       close() { this.readyState = Socket.CLOSED }
       emit(payload) { this.onmessage?.({ data: JSON.stringify(payload) }) }
       send(raw) { const payload = JSON.parse(raw); if (payload.type === 'set-subscriptions') queueMicrotask(() => {
         this.emit({ type: 'subscriptions-accepted', revision: payload.revision, sessionListResolutions: {}, sessionResolutions: { [id]: id } })
+        this.conversation = (payload.conversations || []).find(watch => watch.sessionId === id) || null
+        this.technical = !!payload.sessionIds?.includes(id)
+        this.feed = null
+        if (this.technical) this.emit({ type: 'session-state', sessionId: id, session: { ...session } })
+        if (this.conversation) {
+          this.feed = { projection: this.conversation.projection, latest: all.length, version: window.conversation.version,
+            rows: conversationLatestPage(window.conversation).rows }
+          this.emit({ type: 'conversation-start', sessionId: id, projection: this.feed.projection, state: { ...session },
+            latestSeq: all.length, historyVersion: window.conversation.version })
+        }
         this.emit({ type: 'subscriptions-applied', revision: payload.revision })
       }) }
     }
@@ -117,9 +200,24 @@ before(async () => {
     window.commit = text => {
       const row = { role: 'user', parts: [{ text }], __meta: { seq: all.length + 1, timestamp: 1765000000000 + (all.length + 1) * 7000 } }
       all.push(row); active.push(row)
+      appendConversationRows(window.conversation, [userRow(row.__meta.seq, row.__meta.timestamp, text)])
+      window.conversation.latestSeq = row.__meta.seq
       session.messageCount = active.length; session.latestMessageSeq = all.length
-      window.socket.emit({ type: 'session-state', sessionId: id, session: { ...session } })
-      window.socket.emit({ type: 'history-append', sessionId: id, messages: [row], historyVersion: 1, messageCount: active.length, queueLength: 0, queuedMessages: [] })
+      const socket = window.socket
+      if (socket.conversation && socket.feed) {
+        const page = conversationLatestPage(window.conversation)
+        const suffix = conversationSuffix(socket.feed.rows, page.rows)
+        socket.emit({ type: 'conversation-patch', sessionId: id, projection: socket.feed.projection, state: { ...session },
+          baseSeq: socket.feed.latest, latestSeq: all.length, historyVersion: window.conversation.version,
+          tail: tail(), ...suffix, hasEarlier: page.hasEarlier,
+          turns: [{ seq: row.__meta.seq, timestamp: row.__meta.timestamp, kind: 'user', preview: text }] })
+        socket.feed.latest = all.length
+        socket.feed.version = window.conversation.version
+        socket.feed.rows = page.rows
+      } else if (socket.technical) {
+        socket.emit({ type: 'session-state', sessionId: id, session: { ...session } })
+        socket.emit({ type: 'message', sessionId: id, message: row })
+      }
     }
     createRoot(document.getElementById('root')).render(<Chat historyMode={view === 'conversation' ? 'continuous' : 'active'} sessionId={id} canonicalSessionId={id} sessionDisplayName="Message reveal fixture" timelineView={view} showCommentary={!work} onOpenHistoryReference={(sessionId, reference) => window.fallbacks.push(reference)} />)
   `
@@ -150,6 +248,13 @@ async function openAtLatest(search, viewport) {
   await page.waitForSelector('[data-message-quote-block="5"] [data-message-quote-open]')
   await page.waitForFunction(selector => { const e = document.querySelector(selector); return e.scrollHeight - e.scrollTop - e.clientHeight <= 1 }, {}, SCROLLER)
   await frames(page, 5)
+  const view = new URLSearchParams(search.replace(/^\?/, '')).get('view') || 'conversation'
+  if (view === 'conversation') {
+    assert.equal(await page.evaluate(() => window.rawReads), 0, 'Conversation does not read raw history')
+    assert.ok((await page.evaluate(() => window.conversationQueries))[0]?.includes('tail=1'), 'the first Conversation page asks for its tail')
+  } else {
+    assert.ok(await page.evaluate(() => window.rawReads) > 0, 'a technical view reads raw history')
+  }
   return page
 }
 const openQuote = (page, seq) => page.$eval(`[data-message-quote-block="${seq}"] [data-message-quote-open]`, button => button.click())
@@ -252,23 +357,46 @@ for (const [name, viewport] of [['desktop', { width: 1440, height: 900 }], ['pho
   })
 }
 
-test('a message under a merged CTX-BLOCK is shown once the block ranges are read', async () => {
+test('a message under a merged CTX-BLOCK is shown once its page is read', async () => {
   const page = await openAtLatest('?merged', { width: 1440, height: 900 })
-  await page.evaluate(() => { window.hold.block = true })
+  await page.evaluate(() => { window.hold.page = true })
   await openQuote(page, 5)
-  await heldRead(page, 'block')
+  await heldRead(page, 'page')
   await frames(page, 10)
-  assert.deepEqual(await page.evaluate(() => window.fallbacks), [], 'the jump waits for the ranges')
-  await page.evaluate(() => window.release('block'))
+  assert.deepEqual(await page.evaluate(() => window.fallbacks), [], 'the jump waits for the page')
+  await page.evaluate(() => window.release('page'))
   await page.waitForSelector('[data-chat-message-anchor-key="seq-local-5"].fw-exec-link-flash')
   await staysAt(page, 5, await rowTop(page, 5))
   assert.deepEqual(await page.evaluate(() => window.fallbacks), [])
   await page.close()
 })
 
-test('a jump whose CTX-BLOCK ranges cannot be read falls back once', async () => {
+// Rows on both sides of a merged block are loaded before its originals: they don't stand for one.
+for (const [name, selector, start] of [
+  ['the question dock', '[data-ask-user-card="q-1"]', page => page.click('[data-question-dock] > button[aria-expanded="false"]')],
+  ['the turn scrollbar', '[data-chat-message-anchor-key="seq-local-41"]', async page => {
+    await page.focus('.foxwarm-turn-rail-focus')
+    for (const key of ['Home', 'PageDown', 'Enter']) await page.keyboard.press(key)
+  }],
+]) test(`${name} waits for a message under a merged CTX-BLOCK between loaded messages`, async () => {
+  const page = await openAtLatest('?gap', { width: 1440, height: 900 })
+  await page.waitForSelector('[data-question-dock]')
+  await page.evaluate(() => { window.hold.page = true })
+  await start(page)
+  await heldRead(page, 'page')
+  await frames(page, 12)
+  assert.equal(await page.$(selector), null)
+  await page.evaluate(() => window.release('page'))
+  await page.waitForSelector(selector)
+  await frames(page, 25)
+  const top = await page.$eval(selector, (element, scroller) => element.getBoundingClientRect().top - document.querySelector(scroller).getBoundingClientRect().top, SCROLLER)
+  assert.ok(top >= 0 && top < 160, `the target is at the top of the timeline (${top})`)
+  await page.close()
+})
+
+test('a jump whose page cannot be read falls back once', async () => {
   const page = await openAtLatest('?merged', { width: 1440, height: 900 })
-  await page.evaluate(() => { window.failBlocks = true })
+  await page.evaluate(() => { window.failPages = true })
   await openQuote(page, 5)
   await page.waitForFunction(() => window.fallbacks.length > 0)
   await frames(page, 10)

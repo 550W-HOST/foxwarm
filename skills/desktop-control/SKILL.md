@@ -1,23 +1,37 @@
 ---
 name: desktop-control
-description: Observe and operate the desktop of a computer paired through the Foxwarm Node app, or of the computer running the Foxwarm Desktop app (desktop_status, desktop_screenshot, desktop_action, desktop_annotate) from run_script, looking and acting in one script per step. Use for desktop applications; for web pages prefer the browser_* tools.
+description: Observe and operate the desktop of a computer paired through the Foxwarm Node app, or of the computer running the Foxwarm Desktop app (desktop_status, desktop_windows, desktop_screenshot, desktop_action, desktop_annotate) from run_script, looking and acting in one script per step. Use for desktop applications; for web pages prefer the browser_* tools.
 ---
 
 # Desktop control
 
-The Foxwarm Node app on Windows and macOS offers four Node tools. They aren't in your tool list; call them through `call_tool` inside `run_script`, qualified with the Node ID. The Foxwarm Desktop app on both platforms offers the same tools on its local instance's `master` Node, for the computer it runs on: there `<node>` is `master`.
+The Foxwarm Node app on Windows and macOS offers five Node tools. They aren't in your tool list; call them through `call_tool` inside `run_script`, qualified with the Node ID. The Foxwarm Desktop app on both platforms offers the same tools on its local instance's `master` Node, for the computer it runs on: there `<node>` is `master`.
 
 ## Find and check
 
 1. Once per task: `ctl tool search desktop --source node --node-id <node> --schema`.
-2. In a script: `return call_tool("node:<node>/desktop_status", {})`. If `ready` is false, tell the person why. `off` means Allow desktop control is off in the Node or Desktop app menu. `locked`, `secure_desktop` and `disconnected` need the person at the computer. Never try to unlock the computer or answer an administrator prompt.
+2. In a script: `return call_tool("node:<node>/desktop_status", {})`. If `ready` is false, tell the person why. `off` means the person needs to turn on Desktop control in the Node or Desktop app menu. `locked`, `secure_desktop` and `disconnected` need the person at the computer. Never try to unlock the computer or answer an administrator prompt.
 3. On macOS, ask the person to grant the app the missing permissions in System Settings › Privacy & Security: Screen & System Audio Recording (`screen_recording_required`), Accessibility (`accessibility_required`), or both (`screen_recording_and_accessibility_required`). With only `accessibility_required`, use screenshots and marks to guide the person; don't send input. For all other not-ready reasons, stop.
 
 ## Look, then act and look again
 
-Start with a screenshot; returning it lets you see it:
+Check `mode`. In `selected` mode only shared windows are available. If the target is missing, use `desktop_request_access` in a separate call and wait for the answer:
 
-    return call_tool("node:<node>/desktop_screenshot", {})
+    ctl node request-windows <node> "I need the editor window to check the revised text."
+
+After the person shares, call `desktop_windows` again. The person can also share from Desktop control → Share… on that computer. When launching an app with `exec` in `selected` mode, ask the person to share it before taking screenshots. Display screenshots and marks require `all` mode.
+
+For a specific window, list the available windows and find its ID:
+
+    return call_tool("node:<node>/desktop_windows", {})
+
+Capture that window even if others cover it. If it is minimized, ask the person to restore it. Omit `window` for the primary display, or pass `display` instead to choose another display.
+
+    return call_tool("node:<node>/desktop_screenshot", {"window": "w123-4"})
+
+When only one window is shared, its separate dialogs and menus are not listed. On `window_blocked_by_dialog`, check `desktop_windows`. If there's no dialog, take a new screenshot; if still blocked, use `desktop_request_access` to ask the person to share the app. Dialogs can have their own window ID. List windows again, capture the dialog and act on its frame. On Windows some dialogs require bringing them to the front for capture (`foreground: true`); if blocked, ask the person to uncover the dialog. While a window or dialog is in the foreground, capture it again to see its native menus and dropdowns. Some popups, including Edge's context menus, may be missing. The image clips them to the window. If an item is missing, use keyboard navigation on the owner instead of repeating the click.
+
+Window actions bring the target to the front and leave it there. Tell the person if that will interrupt their work. Click the field, check focus, then use `type` to insert text. To replace existing text, select it first. `performed` counts actions sent. Take a new screenshot to check the result before continuing or retrying.
 
 Note its `frame`. Coordinates are pixels of that image (origin top left), whatever the display's real resolution. Then act and return the next screenshot in the same script:
 
@@ -26,17 +40,17 @@ Note its `frame`. Coordinates are pixels of that image (origin top left), whatev
         "actions": [{"type": "click", "x": 614, "y": 382}],
     })
     try:
-        view = call_tool("node:<node>/desktop_screenshot", {"delayMs": 300})
+        view = call_tool("node:<node>/desktop_screenshot", {"window": "w123-4", "delayMs": 300})
     except RuntimeError as error:
         return {"action": receipt, "observationError": str(error)}
     view["action"] = receipt
     return view
 
-Keep `view` at the top level of what you return, so the image reaches you. If the screenshot fails after an action, the receipt still says what was performed; look again before acting again.
+Keep `view` at the top level of what you return, so the image reaches you. `performed` counts actions sent. Check the new image for the actual result. If the screenshot fails after an action, look again before acting again.
 
 ## Point something out
 
-When the person wants guidance, take a screenshot and use its frame to mark where to click:
+When the person wants guidance, take a display screenshot without `window` and use its frame to mark where to click:
 
     return call_tool("node:<node>/desktop_annotate", {
         "frame": "f3a91c0",
@@ -48,7 +62,8 @@ Tell the person what you marked. They can click through the marks. You can also 
 
 ## Working well
 
-- Use the frame of the screenshot you just looked at. `frame_expired` or `display_changed`: take a new screenshot.
+- Use the frame of the screenshot you just looked at. `frame_expired`, `display_changed` or `window_changed`: take a new screenshot. A moved window keeps its local coordinates. If a window closes or is recreated, list windows again.
+- `window_activation_failed`: the target could not be activated. `window_not_foreground`: the window moved during input, lost focus or was covered at the action point. Check what happened before continuing. Ask the person to bring it to the front if needed. If the window is already in front, the point may be on a popup the app draws itself, such as a custom dropdown: use the keyboard instead. Do not repeat a possibly completed action.
 - Put several actions in one group only when you don't need to see the screen between them, such as click a field, select all, type. Otherwise act one step at a time.
 - Click a field and check in the screenshot that it has focus before typing. `type` sends literal text, including CJK and emoji; press Enter or Tab with `keypress`.
 - Keyboard shortcuts are often more reliable than small targets: `{"type": "keypress", "keys": ["ctrl", "s"]}`. On Windows the Windows key is `win`. On macOS use `cmd` for Command and `option` for Option.

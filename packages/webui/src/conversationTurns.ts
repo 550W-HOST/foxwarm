@@ -122,3 +122,16 @@ export function nextTurnWindowStart(previous: number, count: number, size: numbe
   const nearBottom = start < maxStart && anchor > start + size - 1 - margin
   return nearTop || nearBottom ? centred : start
 }
+
+export type TurnIndexPage = { turns: ConversationTurn[]; latestSeq: number; hasEarlier: boolean }
+
+/**
+ * A newly read tail page with the earlier turns already loaded. A page that doesn't reach back to
+ * them stands alone, so no gap is hidden, and earlier ones load on request again.
+ */
+export function mergeTurnPages(loaded: TurnIndexPage, page: TurnIndexPage): TurnIndexPage {
+  const first = page.turns[0]?.seq
+  if (first === undefined || page.hasEarlier && !loaded.turns.some(turn => turn.seq >= first)) return page
+  const earlier = loaded.turns.filter(turn => turn.seq < first)
+  return { ...page, turns: [...earlier, ...page.turns], hasEarlier: earlier.length ? loaded.hasEarlier : page.hasEarlier }
+}

@@ -224,8 +224,8 @@ public sealed class HostedWebUiFileDeliveryProcessTests
         var memory = Assert.Single(firstPage!["memory"]!["items"]!.AsArray());
         Assert.Equal("/main/memory/report.txt", (string?)memory!["fullPath"]);
         Assert.Equal("@agent", (string?)memory["nodeId"]);
-        var panel = await http.GetFromJsonAsync<JsonObject>("api/sessions/chat/files?offset=1");
-        Assert.Equal(4, (int)panel!["sent"]!["total"]!);
+        var panel = await http.GetFromJsonAsync<JsonObject>("api/sessions/chat/files?sent=3");
+        Assert.True((bool)panel!["sent"]!["more"]!);
         Assert.Equal(3, panel["sent"]!["items"]!.AsArray().Count);
         Assert.All(panel["sent"]!["items"]!.AsArray(), item => Assert.Equal("@agent", (string?)item!["nodeId"]));
         // Unsigned administrator downloads and previews: the physical route's rules.

@@ -30,8 +30,13 @@ import {
   type ModelsYamlOutline,
   type PricingNote,
   type RedundantSetting,
+  supportsWebSearch,
 } from '../setupModels'
+import { CHATGPT_SERVICE, useChatGptAccount } from '../chatGptAccount'
 import { ModelFamilyMark, ServiceMark } from './BrandMarks'
+import { ChatGptButton, ChatGptSignInPanel, ManageUsageLink } from './ChatGptConnect'
+import { useConfirm } from './ConfirmDialog'
+import { FoxPaneLoader } from './FoxLoaders'
 import { ApiKeyChip, ModelDialog, useModelFormatters, WebSearchBadge } from './modelUiHelpers'
 
 type ConnectionState =
@@ -56,6 +61,7 @@ type ConnectionCheck = {
 interface ModelsOverviewProps {
   outline: ModelsYamlOutline
   effective: EffectivePreview | null
+  effectiveMatchesYaml: boolean
   effectiveCurrent: boolean
   effectiveLoading: boolean
   effectiveError: string | null
@@ -83,6 +89,7 @@ const MODEL_TABLE_MIN_WIDTH = 620
 export default function ModelsOverview({
   outline,
   effective,
+  effectiveMatchesYaml,
   effectiveCurrent,
   effectiveLoading,
   effectiveError,
@@ -104,9 +111,21 @@ export default function ModelsOverview({
   const live = useLiveEntry()?.status
   const { protocolLabel, formatEffortRange, formatInputModalities, sourceLabel } = useModelFormatters()
 
+  const chatGpt = useChatGptAccount(outline.ok && Object.values(outline.providers).some((provider) => provider.service === CHATGPT_SERVICE))
+  const { confirm, dialog: confirmDialog } = useConfirm()
+  const signOutOfChatGpt = () =>
+    void confirm({
+      title: t('setup.chatgpt.signOutTitle'),
+      body: t('setup.chatgpt.signOutBody', { email: chatGpt.status?.email ?? 'ChatGPT' }),
+      confirmLabel: t('setup.chatgpt.signOutConfirm'),
+      onConfirm: chatGpt.signOut,
+    })
+
   const [expandedProviders, setExpandedProviders] = useState<Record<string, boolean>>({})
   const [connChecks, setConnChecks] = useState<Record<string, ConnectionCheck>>({})
   const checkRequest = useRef(0)
+  // Removing a model row unmounts the focused remove button; focus moves to the nearest model row.
+  const pendingModelFocusRef = useRef<string | null>(null)
   // Below this width the model table becomes a card list, so nothing scrolls sideways.
   const root = useRef<HTMLDivElement>(null)
   const [width, setWidth] = useState(0)
@@ -118,6 +137,15 @@ export default function ModelsOverview({
     observer.observe(element)
     return () => observer.disconnect()
   }, [outline.ok])
+  useLayoutEffect(() => {
+    const pending = pendingModelFocusRef.current
+    if (!pending) return
+    pendingModelFocusRef.current = null
+    if (document.activeElement && document.activeElement !== document.body) return
+    const row = Array.from(root.current?.querySelectorAll<HTMLElement>('[data-model-row]') ?? [])
+      .find((element) => element.getAttribute('data-model-row') === pending)
+    row?.querySelector<HTMLElement>('[data-model-open]')?.focus({ preventScroll: true })
+  })
   const narrow = width > 0 && width < MODEL_TABLE_MIN_WIDTH
   const [cleanupOpen, setCleanupOpen] = useState(false)
   const [selectedRedundant, setSelectedRedundant] = useState<Record<string, boolean>>({})
@@ -156,6 +184,8 @@ export default function ModelsOverview({
   }
 
   const providerKeys = outline.providerOrder
+  // The first preview fills tables above provider actions. Keep the other draft controls usable.
+  const awaitingRows = providerKeys.length > 0 && !effective && effectiveError === null
   const isExpanded = (pKey: string, index: number) => {
     if (pKey in expandedProviders) return expandedProviders[pKey]
     // Expand the first provider by default when there are 1–2 providers so models are immediately visible.
@@ -229,7 +259,10 @@ export default function ModelsOverview({
           body: JSON.stringify(body),
         })
         const data = await res.json().catch(() => ({}))
-        if (!res.ok) throw new Error(data.error || t('setup.error.connection', { status: res.status }))
+        if (!res.ok) {
+          if (svcId === CHATGPT_SERVICE && data.code === 'models') throw new Error(t('setup.chatgpt.modelsFailed'))
+          throw new Error(data.error || t('setup.error.connection', { status: res.status }))
+        }
         const listed: unknown[] = Array.isArray(data.models) ? data.models : []
         const ids = listed
           .map((m) => (m && typeof m === 'object' ? (m as { id?: unknown }).id : null))
@@ -347,6 +380,9 @@ export default function ModelsOverview({
       : isFileSet(aud?.source)
         ? aud?.source
         : img?.source ?? 'standard'
+    // The file can leave search on for a protocol whose requests carry no search tool.
+    const provider = effective?.providers[pKey]
+    const searches = leaf.webSearch && provider?.kind === 'concrete' && supportsWebSearch(provider.providerType)
     const conn = outline.modelConnections[leaf.key]
     const ownConnection = hasConnectionOverride(conn)
     const connectionProblem =
@@ -366,19 +402,23 @@ export default function ModelsOverview({
             modelId={leaf.upstreamModelId || leaf.modelId}
             className="absolute -left-6 top-0"
           />
-          {primaryLabel}
+          {/* Its click reaches the row, which opens the model: Tab, Enter and Space work like a pointer. */}
+          <button type="button" data-model-open aria-haspopup="dialog" aria-label={t('setup.models.openModel', { name: primaryLabel })}
+            className="-mx-1 rounded-fw-sm px-1 text-left font-medium outline-none focus-visible:ring-2 focus-visible:ring-fw-focus-ring">
+            {primaryLabel}
+          </button>
         </span>
         {isDefault && (
           <span className="whitespace-nowrap rounded-full border border-fw-accent-border bg-fw-accent-surface px-1.5 py-0.5 text-[10px] font-medium text-fw-accent">
             {t('setup.models.badge.default')}
           </span>
         )}
-        {leaf.match.step === 'none' && (
+        {leaf.match.step === 'none' && ctx?.source !== 'account' && (
           <span className="whitespace-nowrap rounded-full border border-fw-warning-border bg-fw-warning-surface px-1.5 py-0.5 text-[10px] font-medium text-fw-warning">
             {t('setup.models.badge.noInfo')}
           </span>
         )}
-        {leaf.webSearch && <WebSearchBadge />}
+        {searches && <WebSearchBadge />}
         {leaf.match.step === 'family' && leaf.match.name && (
           <span className="whitespace-nowrap rounded-full border border-fw-special-border bg-fw-special-surface px-1.5 py-0.5 text-[10px] font-medium text-fw-special">
             {t('setup.models.badge.family', { family: leaf.match.name })}
@@ -425,15 +465,22 @@ export default function ModelsOverview({
       { key: 'output', label: t('setup.models.col.output'), value: renderCellValue(formatTokenCount(out?.value as number), out?.source) },
       { key: 'effort', label: t('setup.models.col.effort'), value: renderCellValue(formatEffortRange(effortAllowedList), effortSource) },
       { key: 'input', label: t('setup.models.col.input'), value: renderCellValue(formatInputModalities(Boolean(img?.value), Boolean(aud?.value)), inputSource) },
-      { key: 'price', label: t('setup.models.col.price'), value: renderCellValue(formatPricingCompact(priceVal), price?.source) },
+      { key: 'price', label: t('setup.models.col.price'), value: leaf.service === CHATGPT_SERVICE && !priceVal
+        ? <span className="text-fw-text-muted">{t('setup.chatgpt.included')}</span>
+        : renderCellValue(formatPricingCompact(priceVal), price?.source) },
     ]
     const remove = count > 1 && effectiveCurrent && outline.modelRemovable[leaf.key] && (
       <button
         type="button"
         aria-label={t('setup.models.removeModel')}
-        title={t('setup.models.removeModel')}
+        data-tooltip
         onClick={(e) => {
           e.stopPropagation()
+          const row = e.currentTarget.closest<HTMLElement>('[data-model-row]')
+          const rows = Array.from(row?.parentElement?.querySelectorAll<HTMLElement>(':scope > [data-model-row]') ?? [])
+          const index = row ? rows.indexOf(row) : -1
+          const neighbor = index >= 0 ? rows[index + 1] ?? rows[index - 1] ?? null : null
+          pendingModelFocusRef.current = neighbor?.getAttribute('data-model-row') ?? null
           onRemoveModel(pKey, leaf.modelId)
         }}
         className="rounded p-1 text-fw-text-muted hover:bg-fw-danger-surface hover:text-fw-danger"
@@ -507,7 +554,7 @@ export default function ModelsOverview({
         <div className="flex items-center justify-between gap-3 border-b border-fw-border px-4 py-3">
           <div className="flex items-center gap-2">
             <h3 className="text-sm font-semibold text-fw-text-strong">{t('setup.models.providers')}</h3>
-            {effectiveLoading && (
+            {effectiveLoading && !awaitingRows && (
               <span className="inline-flex items-center gap-1 text-xs text-fw-text-muted">
                 <Loader2 className="h-3 w-3 animate-spin" />
                 {t('setup.models.loadingEffective')}
@@ -560,28 +607,42 @@ export default function ModelsOverview({
               </button>
             )}
           </div>
+        ) : awaitingRows ? (
+          <div className="flex min-h-48 items-center justify-center text-sm text-fw-text-muted">
+            <FoxPaneLoader label={t('setup.models.loadingEffective')} />
+          </div>
         ) : (
           <div className="divide-y divide-fw-border">
             {providerKeys.map((pKey, idx) => {
               const raw = outline.providers[pKey]
               const effProvider: EffectiveProvider | undefined = effective?.providers[pKey]
+              // A newly added provider also needs its first table before its actions can be used.
+              if (!effProvider && !effectiveMatchesYaml && effectiveError === null) return null
               const concrete = effProvider?.kind === 'concrete' ? effProvider : null
-              const svcId = concrete?.service || raw.service || null
+              const identity = effectiveMatchesYaml ? concrete : null
+              const svcId = identity?.service || raw.service || null
               const svc = svcId ? servicesById.get(svcId) : null
               const displayTitle =
                 svc && pKey.toLowerCase() === svc.id.toLowerCase() ? svc.name : pKey
-              const hostDisplay = extractHostDisplay(concrete?.baseUrl || raw.baseUrl || svc?.baseUrl)
-              const proto = protocolLabel(concrete?.providerType || raw.providerType || svc?.providerType)
+              const hostDisplay = extractHostDisplay(identity?.baseUrl || raw.baseUrl || svc?.baseUrl)
+              const proto = protocolLabel(identity?.providerType || raw.providerType || svc?.providerType)
               const leaves = leavesByProvider.get(pKey) ?? []
               const modelCount = leaves.length || raw.modelIds.length
               const expanded = isExpanded(pKey, idx)
               const status = connectionState(pKey)
               const missingSecrets = concrete?.missingSecrets ?? []
+              const plan = raw.service === CHATGPT_SERVICE
+              const planState = plan ? chatGpt.status?.state : undefined
+              const planEnded = planState !== undefined && planState !== 'connected'
+              const newModels = plan && !planEnded
+                ? (chatGpt.status?.models ?? []).filter((model) => chatGpt.status?.newModels.includes(model.id) && !raw.modelIds.includes(model.id))
+                : []
 
               const metaParts: string[] = []
               if (svc && svc.group === 'local') metaParts.push(t('setup.models.thisComputer'))
               else if (!svc) metaParts.push(t('setup.models.otherService'))
-              if (hostDisplay) metaParts.push(hostDisplay)
+              if (plan) metaParts.push(...(chatGpt.status?.email ? [chatGpt.status.email] : []))
+              else if (hostDisplay) metaParts.push(hostDisplay)
               if (proto) metaParts.push(proto)
               metaParts.push(t('setup.models.modelsCount', { count: modelCount }))
 
@@ -607,35 +668,41 @@ export default function ModelsOverview({
                       <div className="truncate text-xs text-fw-text-muted">{metaParts.join(' · ')}</div>
                     </div>
 
-                    <ApiKeyChip apiKey={raw.apiKey} missingSecrets={missingSecrets} />
+                    {!plan && <ApiKeyChip apiKey={raw.apiKey} missingSecrets={missingSecrets} />}
 
                     {/* Connection status */}
                     <span className="ml-auto inline-flex min-w-24 items-center justify-end gap-1.5 text-xs text-fw-text-muted">
-                      {status.kind === 'checking' && (
+                      {planEnded && (
+                        <>
+                          <span className="h-2 w-2 rounded-full bg-fw-warning" />
+                          <span data-chatgpt-ended className="text-fw-warning">{t('setup.chatgpt.disconnected')}</span>
+                        </>
+                      )}
+                      {!planEnded && status.kind === 'checking' && (
                         <>
                           <Loader2 className="h-3 w-3 animate-spin" />
                           <span>{t('setup.models.statusChecking')}</span>
                         </>
                       )}
-                      {status.kind === 'ok' && (
+                      {!planEnded && (status.kind === 'ok' || (status.kind === 'idle' && planState === 'connected')) && (
                         <>
                           <span className="h-2 w-2 rounded-full bg-fw-success" />
                           <span className="text-fw-success">{t('setup.models.statusConnected')}</span>
                         </>
                       )}
-                      {status.kind === 'notListed' && (
+                      {!planEnded && status.kind === 'notListed' && (
                         <>
                           <span className="h-2 w-2 rounded-full bg-fw-warning" />
                           <span className="text-fw-warning">{t('setup.models.statusNotListed')}</span>
                         </>
                       )}
-                      {status.kind === 'error' && (
+                      {!planEnded && status.kind === 'error' && (
                         <>
                           <span className="h-2 w-2 rounded-full bg-fw-danger" />
                           <span className="text-fw-danger">{t('setup.models.statusError')}</span>
                         </>
                       )}
-                      {status.kind === 'idle' && (
+                      {status.kind === 'idle' && !planState && (
                         <>
                           <span className="h-2 w-2 rounded-full bg-fw-border-strong" />
                           <span>{t('setup.models.statusNotChecked')}</span>
@@ -650,7 +717,28 @@ export default function ModelsOverview({
 
                   {expanded && (
                     <div className="border-t border-fw-border bg-fw-surface-sunken/35 px-4 pb-3 pt-2">
-                      {status.kind === 'error' && (
+                      {planEnded && (
+                        <div role="alert" data-chatgpt-reconnect className="mb-3 mt-1 flex flex-col gap-3 rounded-fw-md border border-fw-warning-border bg-fw-warning-surface px-3 py-3 text-fw-control text-fw-text sm:flex-row sm:items-center">
+                          <span className="min-w-0 flex-1">{t(planState === 'disconnected' ? 'setup.chatgpt.disconnectedBody' : 'setup.chatgpt.signedOutBody')}</span>
+                          <div className="flex shrink-0 flex-col items-stretch gap-1">
+                            <ChatGptButton onClick={() => void chatGpt.begin()} />
+                            <button type="button" className="fw-button fw-button-ghost" onClick={() => void chatGpt.begin(true)}>
+                              {t('setup.chatgpt.otherAccount')}
+                            </button>
+                          </div>
+                        </div>
+                      )}
+                      {newModels.length > 0 && (
+                        <div data-chatgpt-new-models className="mb-3 mt-1 flex flex-wrap items-center gap-2 rounded-fw-md border border-fw-accent-border bg-fw-accent-surface/60 px-3 py-2 text-fw-control text-fw-text-strong">
+                          <span className="min-w-0 flex-1">
+                            {t('setup.chatgpt.newModels', { count: newModels.length, models: newModels.map((model) => model.name).join(', ') })}
+                          </span>
+                          <button type="button" className="fw-button fw-button-compact" disabled={!effectiveCurrent || !concrete} onClick={() => onOpenAddModels(pKey)}>
+                            {t('setup.chatgpt.addThem')}
+                          </button>
+                        </div>
+                      )}
+                      {!planEnded && status.kind === 'error' && (
                         <div className="mb-2 rounded-lg border border-fw-danger-border bg-fw-danger-surface px-3 py-2 text-xs text-fw-danger">
                           {status.message}
                         </div>
@@ -744,7 +832,7 @@ export default function ModelsOverview({
                           <button
                             type="button"
                             data-provider-add-models={pKey}
-                            disabled={!effectiveCurrent || !concrete}
+                            disabled={!effectiveCurrent || !concrete || planEnded}
                             onClick={() => onOpenAddModels(pKey)}
                             className="inline-flex items-center gap-1 rounded-lg border border-fw-border bg-fw-surface px-2.5 py-1 text-xs font-medium text-fw-text hover:bg-fw-hover disabled:opacity-50"
                           >
@@ -759,7 +847,7 @@ export default function ModelsOverview({
                         <button
                           type="button"
                           data-provider-test={pKey}
-                          disabled={status.kind === 'checking' || !effectiveCurrent || !concrete}
+                          disabled={status.kind === 'checking' || !effectiveCurrent || !concrete || planEnded}
                           onClick={() => void runTestConnection(pKey)}
                           className="rounded-lg border border-fw-border bg-fw-surface px-2.5 py-1 text-xs font-medium text-fw-text hover:bg-fw-hover disabled:opacity-50"
                         >
@@ -776,6 +864,12 @@ export default function ModelsOverview({
                           <Settings2 className="h-3.5 w-3.5" />
                           {t('setup.models.providerSettings')}
                         </button>
+                        {plan && <ManageUsageLink className="inline-flex items-center gap-1 rounded-lg border border-fw-border bg-fw-surface px-2.5 py-1 text-xs font-medium text-fw-text hover:bg-fw-hover" />}
+                        {plan && !planEnded && planState && (
+                          <button type="button" data-chatgpt-sign-out className="rounded-lg px-2.5 py-1 text-xs font-medium text-fw-text-muted hover:bg-fw-hover hover:text-fw-text-strong" onClick={signOutOfChatGpt}>
+                            {t('setup.chatgpt.signOut')}
+                          </button>
+                        )}
                         <div className="flex-1" />
                         <button
                           type="button"
@@ -834,6 +928,23 @@ export default function ModelsOverview({
         </div>
       )}
 
+      {confirmDialog}
+      {chatGpt.signingIn && (
+        <ModelDialog aria-labelledby="chatgpt-sign-in-title" data-chatgpt-dialog onClose={chatGpt.cancel}>
+          <div className="flex max-h-[90vh] w-full max-w-2xl flex-col overflow-hidden rounded-fw-lg border border-fw-border bg-fw-surface shadow-fw-float">
+            <div className="flex items-center justify-between border-b border-fw-border px-5 py-3">
+              <h3 id="chatgpt-sign-in-title" className="text-fw-title font-semibold text-fw-text-strong">{t('setup.chatgpt.signInTitle')}</h3>
+              <button type="button" aria-label={t('setup.models.sheet.cancel')} data-tooltip className="fw-button fw-button-ghost fw-button-icon" onClick={chatGpt.cancel}>
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+            <div className="min-h-0 overflow-y-auto px-5 py-4">
+              <ChatGptSignInPanel account={chatGpt} onCancel={chatGpt.cancel} />
+            </div>
+          </div>
+        </ModelDialog>
+      )}
+
       {/* Cleanup Review modal */}
       {cleanupOpen && effective && effectiveCurrent && (
         <ModelDialog aria-labelledby="cleanup-dialog-title" data-cleanup-dialog onClose={() => setCleanupOpen(false)}>
@@ -845,7 +956,7 @@ export default function ModelsOverview({
               <button
                 type="button"
                 onClick={() => setCleanupOpen(false)}
-                aria-label={t('setup.models.sheet.cancel')}
+                aria-label={t('setup.models.sheet.cancel')} data-tooltip
                 className="rounded-lg p-1.5 text-fw-text-muted hover:bg-fw-hover hover:text-fw-text-strong"
               >
                 <X className="h-4 w-4" />

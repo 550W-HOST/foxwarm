@@ -198,6 +198,43 @@ public sealed class OutboundMcpResultsTests
         Assert.DoesNotContain("input_audio", outputs["drops-clip"].ToJsonString());
     }
 
+    [Fact]
+    public async Task A_result_with_an_integer_past_the_safe_range_completes_the_turn_with_its_digits()
+    {
+        using var temp = new TempDirectory();
+        await using var peer = await OutboundSdkPeer.StartAsync(temp.Path);
+        await using var f = await OutboundMcpFixture.CreateAsync();
+        await f.ConfigureAsync(peer.Url + "/mcp");
+        await TurnAsync(f, [("result", "large-integer"), ("result", "text")]);
+        var responses = ToolResponses(f.First);
+        Assert.Equal(2, responses.Length);
+        Assert.Contains("25984997032579563", responses[0].ToJsonString());
+        Assert.Contains(
+            f.First.Archive.ReadMessages(),
+            row => row.Role == "tool" && row.MessageJson.Contains("25984997032579563")
+        );
+    }
+
+    [Fact]
+    public async Task Only_lossy_numbers_become_text_in_a_mixed_tool_batch()
+    {
+        using var temp = new TempDirectory();
+        await using var peer = await OutboundSdkPeer.StartAsync(temp.Path);
+        await using var f = await OutboundMcpFixture.CreateAsync();
+        await f.ConfigureAsync(peer.Url + "/mcp");
+        await TurnAsync(f, [("result", "precise"), ("result", "text")]);
+        var responses = ToolResponses(f.First);
+        Assert.Equal(2, responses.Length);
+        var first = responses[0]["response"]!;
+        Assert.Equal(
+            ["25984997032579563.0", "1e400", "0.123456789012345678901"],
+            first["values"]!.AsArray().Select(n => n!.GetValue<string>())
+        );
+        Assert.Equal(3, first["count"]!.GetValue<int>());
+        Assert.Equal("hello", responses[1]["response"]!["output"]!.GetValue<string>());
+        Assert.Equal("done", f.First.History().Last()["parts"]![0]!["text"]!.GetValue<string>());
+    }
+
     private static JsonObject[] ToolResponses(SessionOwner owner) =>
         owner
             .History()

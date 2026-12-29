@@ -68,6 +68,9 @@ test('Appearance keeps local preferences separate from the shared identity draft
       assert.equal(measured.name, measured.icon)
     }
     await page.setViewport({ width: 1440, height: 900 })
+    // The browser tab names the Session or page shown, then this Foxwarm.
+    await page.evaluate(() => window.foxwarmTest.switchToSession('main'))
+    await page.waitForFunction(() => document.title === 'main · Studio')
     await click('[data-sidebar-nav="management"]')
     await visible('[data-management-nav-visible]')
     await searchFor('general', name)
@@ -81,7 +84,7 @@ test('Appearance keeps local preferences separate from the shared identity draft
     await replace(icon, '🌿')
     const draft = await state()
     assert.equal(await page.$eval(preview, el => el.textContent), 'Sample team · Foxwarm')
-    assert.match(await page.title(), /^Studio · Foxwarm$/)
+    assert.equal(await page.title(), 'Management Center · Studio')
     const draftIcon = await page.$eval(`${preview} img`, el => el.src)
     assert.notEqual(draftIcon, await page.$eval('#foxwarm-custom-favicon', el => el.href))
     await click('[data-theme-color-mode="dark"]')
@@ -102,7 +105,7 @@ test('Appearance keeps local preferences separate from the shared identity draft
     await searchFor('常规', name)
     assert.deepEqual(saved, [])
     await click(enabled)
-    await page.waitForFunction(url => document.title === 'Sample team · Foxwarm' && document.querySelector('#foxwarm-custom-favicon')?.href === url, {}, draftIcon)
+    await page.waitForFunction(url => document.title.endsWith(' · Sample team') && document.querySelector('#foxwarm-custom-favicon')?.href === url, {}, draftIcon)
     const canonical = { instanceName: 'Sample team', tabIcon: '🌿' }
     assert.deepEqual(saved, [draft])
     assert.deepEqual(await state(), canonical)

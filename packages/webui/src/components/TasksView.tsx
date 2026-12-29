@@ -154,7 +154,7 @@ function SessionReference({ sessionId, agent, compact = true, onOpenSession }: {
 
   return <span data-session-reference={sessionId} className="inline-flex min-w-0 max-w-full items-center gap-1 align-middle" title={sessionId}>
     {onOpenSession ? <button type="button" data-session-open={sessionId} className="min-w-0 truncate text-left text-fw-accent hover:underline" onClick={event => { event.stopPropagation(); onOpenSession(sessionId) }} aria-label={t('tasks.session.open', { session: sessionId })}>{label}</button> : <span className="min-w-0 truncate">{label}</span>}
-    <button type="button" data-session-copy={sessionId} data-session-copy-state={copyState} className="task-session-copy shrink-0 rounded p-0.5 text-fw-text-muted hover:bg-fw-hover hover:text-fw-text focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-fw-focus-ring" title={copyLabel} aria-label={copyLabel} onClick={copySessionId}>
+    <button type="button" data-session-copy={sessionId} data-session-copy-state={copyState} className="task-session-copy shrink-0 rounded p-0.5 text-fw-text-muted hover:bg-fw-hover hover:text-fw-text focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-fw-focus-ring" data-tooltip aria-label={copyLabel} onClick={copySessionId}>
       {copyState === 'copied' ? <Check className="h-3.5 w-3.5" aria-hidden="true" /> : <Copy className="h-3.5 w-3.5" aria-hidden="true" />}
     </button>
     {copyState === 'error' && <span data-session-copy-error role="alert" className="shrink-0 text-xs text-fw-danger">{t('tasks.session.copyFailed')}</span>}
@@ -424,13 +424,13 @@ export default function TasksView({ phone, active, onOpenSession: navigateToSess
     <button type="button" className="mobile-header-circle" aria-label={t('tasks.new')} onClick={openCreate}><Plus size={20} /></button>
   </>
   const desktopActions = <>
-    <button type="button" className="task-button task-icon-button" title={t('tasks.refresh')} aria-label={t('tasks.refresh')} disabled={loading || (detailsLoading && !!selectedId)} onClick={() => setRefresh(value => value + 1)}><RefreshCw size={15} className={loading ? 'animate-spin' : ''} /></button>
-    <button type="button" data-task-new aria-label={t('tasks.new')} className="task-button task-primary bg-fw-accent" onClick={openCreate}><Plus size={15} /><span className="management-action-label">{t('tasks.new')}</span></button>
+    <button type="button" className="task-button task-icon-button" data-tooltip aria-label={t('tasks.refresh')} disabled={loading || (detailsLoading && !!selectedId)} onClick={() => setRefresh(value => value + 1)}><RefreshCw size={15} className={loading ? 'animate-spin' : ''} /></button>
+    <button type="button" data-task-new aria-label={t('tasks.new')} data-tooltip className="task-button task-primary bg-fw-accent" onClick={openCreate}><Plus size={15} /><span className="management-action-label">{t('tasks.new')}</span></button>
   </>
 
   const detailPanel = selectedId && (
     <aside ref={detailRef} data-task-details data-task-narrow={isNarrow || undefined} data-frame-layer={isNarrow || undefined} {...(isNarrow ? { role: 'dialog', 'aria-modal': 'true' } : {})} aria-label={t('tasks.details.title')} aria-busy={detailsLoading} className="tasks-detail-panel text-fw-text">
-      <div className="tasks-detail-head mb-4 flex items-center justify-between gap-2" data-frame-row={isNarrow ? 'column' : undefined} data-frame-drag={isNarrow ? '' : undefined}><h3 className="text-sm font-semibold">{t('tasks.details.title')}</h3><button type="button" className={buttonClass} data-task-details-close aria-label={t('tasks.details.close')} onClick={() => setSelectedId(null)}><X className="h-4 w-4" /></button></div>
+      <div className="tasks-detail-head mb-4 flex items-center justify-between gap-2" data-frame-row={isNarrow ? 'column' : undefined} data-frame-drag={isNarrow ? '' : undefined}><h3 className="text-sm font-semibold">{t('tasks.details.title')}</h3><button type="button" className={buttonClass} data-task-details-close aria-label={t('tasks.details.close')} data-tooltip onClick={() => setSelectedId(null)}><X className="h-4 w-4" /></button></div>
       {taskWarning && <p role="alert" data-task-warning="detail" className="mb-4 rounded border border-fw-danger/40 bg-fw-danger/10 p-2 text-xs text-fw-danger lg:hidden">{taskWarning}</p>}
       {detailsLoading ? <p role="status" className="text-sm text-fw-text-muted">{t('tasks.details.loading')}</p>
         : detailsError ? <p role="alert" className="text-sm text-fw-danger">{detailsError}</p>
@@ -509,11 +509,11 @@ export default function TasksView({ phone, active, onOpenSession: navigateToSess
             <label className="tasks-search"><Search size={14} aria-hidden="true" /><input aria-label={t('tasks.search')} placeholder={t('tasks.search')} value={search} onChange={event => setSearch(event.target.value)} /></label>
             <Select variant="toolbar" aria-label={t('tasks.agent')} data-task-agent-filter value={agentFilter} onChange={setAgentFilter} className="tasks-agent-select" options={[{ value: '', label: t('tasks.allAgents') }, ...agentOptions.map(agent => ({ value: agent, label: agent }))]} />
             <div ref={filterRef} className="tasks-filter-control">
-              <button type="button" className="task-button task-icon-button" aria-label={t('tasks.relationFilter')} title={t('tasks.relationFilter')} aria-expanded={filtersOpen} onClick={() => setFiltersOpen(value => !value)}><SlidersHorizontal size={15} /></button>
+              <button type="button" className="task-button task-icon-button" aria-label={t('tasks.relationFilter')} data-tooltip aria-haspopup="dialog" aria-expanded={filtersOpen} onClick={() => setFiltersOpen(value => !value)}><SlidersHorizontal size={15} /></button>
               {filtersOpen && <div className="tasks-filter-popover"><label htmlFor="task-agent-relation">{t('tasks.relation')}</label><Select id="task-agent-relation" data-task-agent-relation value={agentRelation} onChange={value => setAgentRelation(value as typeof AGENT_RELATIONS[number])} className="w-full rounded border border-fw-border bg-fw-canvas px-2 py-1.5 text-xs text-fw-text-strong outline-none focus:border-fw-accent-border" options={AGENT_RELATIONS.map(relation => ({ value: relation, label: t(AGENT_RELATION_LABELS[relation]) }))} /></div>}
             </div>
             <div role="group" aria-label={t('tasks.view')} className="tasks-view-toggle">
-              {(['table', 'board'] as const).map(mode => <button key={mode} type="button" aria-label={mode === 'table' ? t('tasks.view.table') : t('tasks.view.board')} title={mode === 'table' ? t('tasks.view.table') : t('tasks.view.board')} aria-pressed={view === mode} onClick={() => setView(mode)}>{mode === 'table' ? <List size={16} /> : <Columns3 size={16} />}</button>)}
+              {(['table', 'board'] as const).map(mode => <button key={mode} type="button" aria-label={mode === 'table' ? t('tasks.view.table') : t('tasks.view.board')} data-tooltip aria-pressed={view === mode} onClick={() => setView(mode)}>{mode === 'table' ? <List size={16} /> : <Columns3 size={16} />}</button>)}
             </div>
           </div>
         </div>

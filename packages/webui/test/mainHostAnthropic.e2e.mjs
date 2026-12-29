@@ -198,7 +198,7 @@ try {
   }
   await assertSearchedBody()
   await page.evaluate(() => Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText: async text => { window.copiedSearchText = text } } }))
-  await page.evaluate(() => [...document.querySelectorAll('.foxwarm-assistant-message-card')].find(card => card.querySelector('h2')?.textContent === 'Findings').querySelector('[title="Copy Raw Text"]').click())
+  await page.evaluate(() => [...document.querySelectorAll('.foxwarm-assistant-message-card')].find(card => card.querySelector('h2')?.textContent === 'Findings').querySelector('[aria-label="Copy Raw Text"]').click())
   assert.equal(await page.evaluate(() => window.copiedSearchText), searchedText)
   await page.reload({ waitUntil: 'networkidle0' })
   await waitForWebUiReady(page)

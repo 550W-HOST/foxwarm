@@ -394,7 +394,8 @@ internal sealed partial class SessionManager
         string origin,
         string? originId,
         GrantedToolScript? grant = null,
-        CancellationToken shutdown = default
+        CancellationToken shutdown = default,
+        ScriptResume? resume = null
     ) =>
         new(
             AgentWorkspace(owner.Agent, pendingWrites, owner.Id),
@@ -405,7 +406,7 @@ internal sealed partial class SessionManager
             unattendedOrigin: origin,
             unattendedOriginId: originId,
             grantExecution: grant
-        ) { ScriptShutdown = shutdown };
+        ) { ScriptShutdown = shutdown, ScriptResume = resume };
 
     private async Task<SessionOwner> CreateTimerSessionAsync(JsonObject timer, CancellationToken token)
     {

@@ -428,14 +428,18 @@ public sealed class WebUiStartupTests
         Assert.Equal([taskId], await SessionTasks(ownerId));
 
         // The Session panel's files: groups and coverage for one Session or its subtree.
-        foreach (var query in new[] { "", "?tree=1", "?tree=1&offset=200" })
+        foreach (var query in new[] { "", "?tree=1", "?tree=1&changed=25&changedNeeded=6" })
         {
             var files = await h.Client.GetFromJsonAsync<JsonObject>(
                 $"/api/sessions/{Uri.EscapeDataString(ownerId)}/files{query}"
             );
             Assert.Equal(ownerId, files!["sessionId"]!.GetValue<string>());
             foreach (var group in new[] { "changed", "memory", "sent" })
-                Assert.Equal(0, files[group]!["total"]!.GetValue<int>());
+            {
+                Assert.Empty(files[group]!["items"]!.AsArray());
+                Assert.False(files[group]!["more"]!.GetValue<bool>());
+                Assert.Null(files[group]!["total"]);
+            }
             Assert.NotNull(files["coverage"]?["complete"]);
             Assert.Equal(h.Work, files["cwd"]!.GetValue<string>());
         }
@@ -443,7 +447,9 @@ public sealed class WebUiStartupTests
             var (route, status) in new[]
             {
                 ($"/api/sessions/{Uri.EscapeDataString(ownerId)}/files?tree=2", HttpStatusCode.BadRequest),
-                ($"/api/sessions/{Uri.EscapeDataString(ownerId)}/files?limit=5", HttpStatusCode.BadRequest),
+                ($"/api/sessions/{Uri.EscapeDataString(ownerId)}/files?changed=0", HttpStatusCode.BadRequest),
+                ($"/api/sessions/{Uri.EscapeDataString(ownerId)}/files?sent=1001", HttpStatusCode.BadRequest),
+                ($"/api/sessions/{Uri.EscapeDataString(ownerId)}/files?offset=2", HttpStatusCode.BadRequest),
                 ($"/api/sessions/{Uri.EscapeDataString(ownerId)}/files?offset=x", HttpStatusCode.BadRequest),
                 ("/api/sessions/no-such-session/files", HttpStatusCode.NotFound),
             }

@@ -1,14 +1,30 @@
 import { createContext, useCallback, useContext, useLayoutEffect, useRef, type RefObject } from 'react'
 
+type ReadingView = { top: number; bottom: number; scrolls: number }
+
 /** Chat owns viewport follow; cards only report the measured height change. */
 export const ThreadCardHeightContext = createContext<{
+  settleDetails: () => void
   before: () => () => void
   begin: (card: HTMLElement, startHeight: number, targetHeight: number) => void
+  /** The part of the page where the conversation can be read: below its top, above the composer.
+   * `scrolls` changes whenever the reader scrolls. */
+  view: () => ReadingView | null
+  /** Settle a pending resize and report the reading area only when detached. */
+  settleResize: () => ReadingView | null
+  /** Absorbs a change above the reading line in the virtual spacer before paint. */
+  moveView: (distance: number) => void
+  /** Text that Find may have marked was rendered anew. */
+  outputChanged: () => void
 } | null>(null)
+
+/** Cards rendered inside start open, for a view that was opened to read them. */
+export const ThreadCardsStartOpenContext = createContext(false)
 
 const DURATION_MS = 240
 
-export function useThreadCardHeightTransition(expanded: boolean): {
+/** `expanded` is any value that changes with the card's contents after `prepare`. */
+export function useThreadCardHeightTransition(expanded: boolean | string, clipMargin = 24): {
   ref: RefObject<HTMLDivElement>
   prepare: () => void
 } {
@@ -98,10 +114,10 @@ export function useThreadCardHeightTransition(expanded: boolean): {
     element.style.boxSizing = 'border-box'
     element.style.transition = 'none'
     element.style.height = `${start}px`
-    // Clip overflowing body paint during interpolation while leaving 24px for the
-    // disclosure gutter and nearby action controls outside the card bounds.
+    // Thread cards have a disclosure gutter. A Conversation activity has no
+    // gutter: even one extra line of paint can cover the following activity.
     element.style.overflow = 'clip'
-    element.style.overflowClipMargin = '24px'
+    element.style.overflowClipMargin = `${clipMargin}px`
     void element.offsetHeight
     releaseSlot?.()
     element.addEventListener('transitionend', onEnd)
@@ -112,7 +128,7 @@ export function useThreadCardHeightTransition(expanded: boolean): {
       started = true
     })
     fallback = window.setTimeout(finish, DURATION_MS + 120)
-  }, [expanded, notifyChat])
+  }, [clipMargin, expanded, notifyChat])
 
   useLayoutEffect(() => () => {
     cancelRef.current?.()

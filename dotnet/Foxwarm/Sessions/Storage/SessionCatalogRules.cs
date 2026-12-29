@@ -15,11 +15,8 @@ internal interface ICatalogRowView
 
     JsonObject[] IdentityChildren(string id);
 
-    /// <summary>
-    /// Every row in Session ID byte order, each with its parent reference resolved the way
-    /// <see cref="Resolve"/> does: the exact Session, else a unique alias owner, else null.
-    /// </summary>
-    IReadOnlyList<(JsonObject Row, string? Parent)> ResolvedRows();
+    /// <summary>Direct children in ID byte order per parent, including raw self-edges.</summary>
+    IEnumerable<(string Parent, string Id, bool Archived)> ResolvedChildren(string[] parents);
 }
 
 /// <summary>
@@ -45,6 +42,54 @@ internal static class SessionCatalogRules
         Text(row["parentSessionId"]) is { } raw && SessionCatalog.Trim(raw).Length > 0
             ? SessionCatalog.Trim(raw)
             : null;
+
+    internal static string TopologySql(string id) => $"""
+        SELECT c.parent_reference,a.alias FROM session_catalog c
+        LEFT JOIN session_alias a ON a.session_id=c.session_id
+        WHERE c.session_id={id} ORDER BY a.ordinal
+        """;
+
+    // Keep alias order as well as membership. Only a topology write can invalidate
+    // another row's parent resolution; include both its old and new names.
+    internal static bool PreserveTopology(
+        System.Data.Common.DbCommand command,
+        JsonObject row,
+        HashSet<string> references
+    )
+    {
+        using var reader = command.ExecuteReader();
+        var exists = reader.Read();
+        var parent = exists && !reader.IsDBNull(0) ? reader.GetString(0) : null;
+        var previous = new List<string>();
+        if (exists)
+            do
+            {
+                if (!reader.IsDBNull(1))
+                    previous.Add(reader.GetString(1));
+            } while (reader.Read());
+        var aliases = row["aliases"]!.AsArray().Select(alias => Text(alias)!);
+        if (exists && parent == Text(row["parentSessionId"]) && previous.SequenceEqual(aliases))
+            return true;
+        references.Add(Text(row["id"])!);
+        references.UnionWith(previous);
+        references.UnionWith(aliases);
+        return false;
+    }
+
+    // Invert exact-first resolution over only the requested parents. The maintained
+    // presentation forest suppresses self-edges, but deletion must detect those cycles.
+    internal static string ChildrenSql(string membership) => $"""
+        WITH refs(parent, reference) AS (
+            SELECT session_id,session_id FROM session_catalog WHERE session_id {membership}
+            UNION ALL
+            SELECT a.session_id,a.alias FROM session_alias a
+            WHERE a.session_id {membership}
+              AND NOT EXISTS (SELECT 1 FROM session_catalog e WHERE e.session_id=a.alias)
+              AND NOT EXISTS (SELECT 1 FROM session_alias b WHERE b.alias=a.alias AND b.session_id<>a.session_id)
+        )
+        SELECT r.parent,c.session_id,c.archived FROM refs r JOIN session_catalog c ON c.parent_reference=r.reference
+        WHERE r.reference<>'' ORDER BY c.session_id
+        """;
 
     internal static JsonObject RequiredMain(
         ICatalogRowView view,
@@ -122,6 +167,8 @@ internal static class SessionCatalogRules
     {
         var row = RequiredMain(view, id);
         var meta = row["meta"] as JsonObject ?? new JsonObject();
+        if (JsonNode.DeepEquals(meta["lastChannel"], channel))
+            return (new JsonObject { ["success"] = true }, []);
         meta["lastChannel"] = channel.DeepClone();
         row["meta"] = meta;
         return (new JsonObject { ["success"] = true }, new[] { row });
@@ -201,24 +248,35 @@ internal static class SessionCatalogRules
     /// Descendants of any level below <paramref name="roots"/> that aren't archived yet, each once
     /// and without the roots themselves.
     /// </summary>
-    internal static string[] UnarchivedDescendants(ICatalogRowView view, IReadOnlyList<string> roots)
+    internal static string[] UnarchivedDescendants(ICatalogRowView view, IReadOnlyList<string> roots) =>
+        DescendantEdges(view, roots)
+            .Where(edge => edge.FirstVisit && !edge.Archived)
+            .Select(edge => edge.Id)
+            .ToArray();
+
+    // Expand each parent once, keeping breadth-first order for bulk archive. Report
+    // back-edges too so recursive deletion can reject a cycle in its selected tree.
+    private static IEnumerable<(string Parent, string Id, bool Archived, bool FirstVisit)> DescendantEdges(
+        ICatalogRowView view,
+        IReadOnlyList<string> roots
+    )
     {
-        var rows = view.ResolvedRows();
-        var children = rows.ToLookup(pair => pair.Parent, pair => pair.Row, StringComparer.Ordinal);
-        var seen = new HashSet<string>(roots, StringComparer.Ordinal);
-        var pending = new Queue<string>(roots);
-        var found = new List<string>();
-        while (pending.TryDequeue(out var parent))
-            foreach (var row in children[parent])
-            {
-                var id = Text(row["id"])!;
-                if (!seen.Add(id))
-                    continue;
-                pending.Enqueue(id);
-                if (!Flag(row["archived"]))
-                    found.Add(id);
-            }
-        return found.ToArray();
+        var pending = roots.Distinct(StringComparer.Ordinal).ToArray();
+        var seen = new HashSet<string>(pending, StringComparer.Ordinal);
+        while (pending.Length > 0)
+        {
+            var children = view.ResolvedChildren(pending).ToLookup(child => child.Parent);
+            var next = new List<string>();
+            foreach (var parent in pending)
+                foreach (var child in children[parent])
+                {
+                    var first = seen.Add(child.Id);
+                    if (first)
+                        next.Add(child.Id);
+                    yield return (parent, child.Id, child.Archived, first);
+                }
+            pending = next.ToArray();
+        }
     }
 
     internal static (JsonObject Result, JsonObject[] Rows) Pin(
@@ -346,21 +404,9 @@ internal static class SessionCatalogRules
         string root
     )
     {
-        var children = new Dictionary<string, List<string>>(StringComparer.Ordinal);
-        foreach (var (row, parent) in view.ResolvedRows())
-        {
-            if (parent is null)
-                continue;
-            if (!children.TryGetValue(parent, out var group))
-                children[parent] = group = [];
-            group.Add(Text(row["id"])!);
-        }
-        foreach (var group in children.Values)
-        {
-            var sorted = group.OrderBy(id => id, IdCollation).ToArray();
-            group.Clear();
-            group.AddRange(sorted);
-        }
+        var children = DescendantEdges(view, [root])
+            .GroupBy(edge => edge.Parent, edge => edge.Id)
+            .ToDictionary(group => group.Key, group => group.OrderBy(id => id, IdCollation).ToArray());
         var visited = new HashSet<string>(StringComparer.Ordinal);
         var visiting = new HashSet<string>(StringComparer.Ordinal);
         var descendants = new List<string>();
@@ -389,7 +435,7 @@ internal static class SessionCatalogRules
         Visit(root, false);
         return (
             descendants.ToArray(),
-            (children.GetValueOrDefault(root) ?? []).ToArray(),
+            children.GetValueOrDefault(root) ?? [],
             post.ToArray()
         );
     }
@@ -406,9 +452,8 @@ internal static class SessionCatalogRules
             var tree = Descendants(view, root);
             return new(root, [root, .. tree.Descendants], tree.Direct, tree.PostOrder);
         }
-        var direct = view.ResolvedRows()
-            .Where(pair => pair.Parent == root)
-            .Select(pair => Text(pair.Row["id"])!)
+        var direct = view.ResolvedChildren([root])
+            .Select(child => child.Id)
             .OrderBy(id => id, IdCollation)
             .ToArray();
         return new(root, [root], direct, [root]);

@@ -36,7 +36,7 @@ A rich chat composer component for the web UI that handles ordered ordinary text
 | `defaultSlashSuggestionIndex` / `slashEnterRunsCommand` | chatShared.tsx | Highlight after a text change, and whether Enter runs the text |
 | `applySlashCommand(suggestion)` | ChatComposer | Replaces the draft and places the caret at its end synchronously, so a later selection or focus change survives the next frame |
 | `insertAttachments(files, point?)` | InlineComposerEditor.tsx | Inserts stable-ref attachment chips at the retained caret or explicit drop point |
-| Chat drop listener | ChatComposer.tsx | One listener on the Chat root takes every file drop on the Chat (composer at the drop point, elsewhere at the caret), once per drop, and shows the drag overlay |
+| Chat drop listener | ChatComposer.tsx | One listener on the Chat root takes every file drop on the Chat, header included and its [Session panel](./webui-session-panel.md) excepted (composer at the drop point, elsewhere at the caret), once per drop, and shows the drag overlay |
 | `handleRecordToggle()` | ChatComposer.tsx | Starts/stops microphone capture and coordinates the streamed transcript |
 | `beginTranscription()` / `updateTranscription(text)` / `endTranscription(focus?)` | InlineComposerEditor.tsx | Captures a caret position and updates one ordinary-text region with one undo step |
 
@@ -141,6 +141,7 @@ The administrator routes reuse generic topology and Node validation plus exact-o
 
 [2026-11-26, user decision] The composer editor is CodeMirror 6 (`@codemirror/state`, `@codemirror/view`, `@codemirror/commands`, pinned exactly). The custom contenteditable editor could not keep a visible, correctly placed caret next to inline chips across engines: WebKit lost the caret after DOM normalization on Enter and paste, browser paragraph and line-boundary commands stopped at chips or inside editor-only anchors, and iOS hid the caret in clipped anchors. CodeMirror keeps a canonical document with its own selection and renders chips as atomic replace widgets, so these caret positions need no editor-only DOM.
 - The document is the canonical serialized draft, and chips are atomic ranges carrying segment metadata. The caret anchors, sentinel text, trailing-newline scaffold and browser-scaffold empty detection of the former editor are removed, together with their contracts.
+- Chip removals store offsets within the removed text. Undo restores their ranges from its actual insertions, including after subsequent IME updates joined the same event or non-history edits (dictation) shifted its position.
 - CodeMirror's history replaces the former custom history and its bounds of 80 entries and two million stored bytes.
 - The editor uses the native caret and selection, without CodeMirror's drawn cursor or selection layers. Its base-theme colors don't apply to the composer: the caret follows the text color (the console treatment's accent caret stays), and the focus outline is removed.
 - Key bindings are CodeMirror's standard keymap plus the history keys; Enter belongs to the composer's send/newline handling, and the editor adds no language or search features.

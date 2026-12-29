@@ -32,6 +32,7 @@ public sealed partial class ProviderFileConsumerTests
         );
 
         // list, stat and read: the discovery is part of the call.
+        f.Manager.NodeProviders.ForgetInventories();
         var read = await f.Tools.ExecuteAttributedAsync(
             new JsonObject
             {
@@ -52,9 +53,10 @@ public sealed partial class ProviderFileConsumerTests
             ["args"] = new JsonObject { ["command"] = "true" },
         };
         TurnToolExecution exec;
-        using (f.Tools.CaptureDirectExecSegment())
+        f.Manager.NodeProviders.ForgetInventories();
+        using (f.Tools.UseBatchPlacement(f.Tools.CapturePlacement()))
         {
-            var prepared = await f.Tools.PrepareDirectExecAsync(call, default);
+            var prepared = await f.Tools.PrepareBatchCallAsync(call, default);
             Assert.True(prepared!.PreparationTime >= TimeSpan.FromMilliseconds(SlowRequestMs));
             exec = await f.Tools.ExecuteAttributedAsync(call, default, 0, 1, approved: prepared);
         }
@@ -62,6 +64,7 @@ public sealed partial class ProviderFileConsumerTests
         Assert.True(Duration(exec.Timing) >= 4 * SlowRequestMs);
 
         // A ToolScript subcall's record covers its resolution as well.
+        f.Manager.NodeProviders.ForgetInventories();
         var script = await f.Tools.ExecuteAttributedAsync(
             new JsonObject
             {

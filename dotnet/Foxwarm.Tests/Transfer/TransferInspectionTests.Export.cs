@@ -13,6 +13,19 @@ public sealed partial class TransferInspectionTests
         new(Encoding.UTF8.GetBytes(row.ToJsonText()));
 
     [Fact]
+    public async Task A_large_number_refusal_identifies_the_exporting_session()
+    {
+        var raw = Parse("""{"history":[{"id":25984997032579563}]}""");
+        var error = await Assert.ThrowsAsync<InvalidDataException>(async () =>
+            await TransferSelection.ReadAuthorityAsync(StreamOf(raw), "research", "main", new TransferReport())
+        );
+        var refusal = Assert.IsType<SessionRefusal>(error.InnerException);
+        Assert.Equal("research", refusal.Id);
+        Assert.False(refusal.Busy);
+        Assert.Contains("9007199254740991", refusal.Message);
+    }
+
+    [Fact]
     public async Task Export_projects_the_selected_Agent_and_omits_live_state()
     {
         var report = new TransferReport();

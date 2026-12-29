@@ -61,7 +61,14 @@ const hasStableMetaValue = (value: unknown): boolean => (
   (typeof value === 'number' && Number.isFinite(value))
 )
 
+/** The stream ID is the external runtime’s durable reply identity. */
+export function modelReplyId(message: Message): string | undefined {
+  const meta = message.__meta
+  return message.role === 'model' ? meta?.llmRequestId || meta?.runtimeStreamId || (meta?.streaming ? meta.streamId : undefined) : undefined
+}
+
 export function getMessageStableKey(message: Message, fallbackIndex: number): string {
+  if (message.conversation) return message.conversation.key
   const meta = message.__meta || {}
   const contextBlockId = meta.contextBlock?.id
   if (hasStableMetaValue(contextBlockId)) {
@@ -69,11 +76,12 @@ export function getMessageStableKey(message: Message, fallbackIndex: number): st
   }
   // A live model draft and its one canonical provider message share this ID,
   // so the final commit can reuse the mounted timeline row.
-  if (message.role === 'model' && hasStableMetaValue(meta.llmRequestId)) {
+  const replyId = modelReplyId(message)
+  if (hasStableMetaValue(replyId)) {
     const start = meta.llmSegment?.outputStart
     return typeof start === 'number' && Number.isSafeInteger(start) && start > 0
-      ? `llm-request-${String(meta.llmRequestId)}-output-${String(start)}`
-      : `llm-request-${String(meta.llmRequestId)}`
+      ? `llm-request-${String(replyId)}-output-${String(start)}`
+      : `llm-request-${String(replyId)}`
   }
   // A browser send keeps one row identity from its pending row through the queue preview into history.
   if (hasStableMetaValue(meta.synthetic) && !(meta.queuedPreview && hasStableMetaValue(meta.clientMessageId))) return `synthetic-${String(meta.synthetic)}`
@@ -87,6 +95,8 @@ export function getMessageStableKey(message: Message, fallbackIndex: number): st
 }
 
 export function getMessageViewportAnchorKey(message: Message): string | null {
+  const row = message.conversation
+  if (row?.secondary) return `seq-${row.key}-${row.seq}`
   const meta = message.__meta || {}
   const contextBlockId = meta.contextBlock?.id
   if (meta.temporary || hasStableMetaValue(meta.synthetic)) return null
@@ -160,6 +170,48 @@ export function getStoredChatViewportState(sessionId: string, historyMode: Histo
 
 export function storeChatViewportState(sessionId: string, state: ChatViewportState, historyMode: HistoryMode = 'active'): void {
   viewportStateBySession.set(`${sessionId}\0${historyMode}`, state)
+}
+
+/** The old DOM is still intact in HistoryCommit. Prefer a shared question or reply
+ * to a folded tool, but keep a visible detail inside an expanded Activity. */
+export function readViewSwitchAnchor(timeline: HTMLElement, view: { top: number; bottom: number }, toConversation: boolean, messages: Message[]) {
+  let first: ChatViewportState | undefined
+  for (const row of timeline.querySelectorAll<HTMLElement>(CHAT_MESSAGE_ANCHOR_SELECTOR)) {
+    const { top, bottom } = row.getBoundingClientRect()
+    if (bottom <= view.top || top >= view.bottom) continue
+    const messageKey = row.dataset.chatMessageAnchorKey!
+    const state = { kind: 'anchor' as const, messageKey, offsetPx: top - view.top }
+    if (messageKey.startsWith('ctx-block-')) {
+      if (!toConversation) return state
+      const block = messages.find(message => getMessageViewportAnchorKey(message) === messageKey)?.__meta?.contextBlock
+      if (block) return { ...state, messageKey: `seq-local-${block.rawStartSeq}`, offsetPx: 0 }
+    }
+    if (row.hasAttribute('data-timeline-activity')) {
+      for (const detail of row.querySelectorAll<HTMLElement>('[data-detail-seq]')) {
+        const rect = detail.getBoundingClientRect()
+        if (rect.bottom > view.top && rect.top < view.bottom) return { ...state, messageKey: `seq-local-${detail.dataset.detailSeq}`, offsetPx: rect.top - view.top }
+      }
+      first ??= state
+      continue
+    }
+    first ??= state
+    if (row.hasAttribute('data-conversation-body') || row.querySelector('.foxwarm-user-message-bubble, .foxwarm-assistant-message-card')) return state
+  }
+  return first
+}
+
+export function coveringBlockKey(messages: Message[], seq: number) {
+  let size = Infinity, key: string | null = null
+  for (const message of messages) {
+    const block = message.__meta?.contextBlock
+    if (!block || block.sourceSessionId || seq < block.rawStartSeq || seq > block.rawEndSeq) continue
+    const span = block.rawEndSeq - block.rawStartSeq
+    if (span < size) {
+      size = span
+      key = getMessageViewportAnchorKey(message)
+    }
+  }
+  return key
 }
 
 /** Opens a Session positioned at one of its messages. */

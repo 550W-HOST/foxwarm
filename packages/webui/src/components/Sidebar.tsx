@@ -11,9 +11,10 @@ import InstanceBrand, { type InstanceBranding } from './InstanceBrand'
 import GlobalUiSettingsMenu from './GlobalUiSettingsMenu'
 import { useState } from 'react'
 import AgentCreationMenu, { type SessionCreationRequest } from './AgentCreationMenu'
-import type { AgentSettingsChanges, AgentSummary, SessionRuntimeSelection } from '../agentCreation'
+import type { AgentCreationRequest, AgentSummary, SessionRuntimeSelection } from '../agentCreation'
 import { useI18n } from '../i18n/react'
 import { workbenchShortcutLabel } from '../workbenchShortcuts'
+import { tooltip } from '../tooltip'
 
 interface SidebarProps {
   sessions: Session[]
@@ -33,7 +34,8 @@ interface SidebarProps {
   openProposalCount?: number
   /** The Nodes menu: Code and terminals on each Node, approvals and running terminals. */
   nodesMenu: NodesMenuOptions
-  onCreateAgent: (agentId: string, settings: AgentSettingsChanges) => Promise<void>
+  onCreateAgent: (request: AgentCreationRequest) => Promise<void>
+  onShowAgent: (agent: string, tab?: 'overview' | 'rules') => void
   onCreateSession: (agentId: string, sessionId?: string, runtime?: SessionRuntimeSelection, parentSessionId?: string, cwd?: string) => Promise<void>
   onToggleCollapsed: () => void
   isPeek?: boolean
@@ -64,6 +66,7 @@ export default function Sidebar({
   openProposalCount = 0,
   nodesMenu,
   onCreateAgent,
+  onShowAgent,
   onCreateSession,
   onToggleCollapsed,
   isPeek = false,
@@ -76,12 +79,14 @@ export default function Sidebar({
   const { t } = useI18n()
   const [creationRequest, setCreationRequest] = useState<SessionCreationRequest | null>(null)
   const nodes = useNodesMenu(nodesMenu, 'below')
+  const runningTerminals = nodesMenu.terminalList?.terminals?.length
   const navEntries: SidebarNavEntry[] = [
-    { key: 'management', icon: LayoutDashboard, label: t('sidebar.nav.management'), title: t('sidebar.nav.managementTitle'), active: currentView === 'management', onClick: onSelectManagement },
-    ...(onSelectProposals ? [{ key: 'proposals', icon: Lightbulb, label: t('sidebar.nav.proposals'), title: t('sidebar.nav.proposals'), active: currentView === 'proposals', onClick: onSelectProposals, trailing: <ProposalCount count={openProposalCount} /> }] : []),
+    { key: 'management', icon: LayoutDashboard, label: t('sidebar.nav.management'), active: currentView === 'management', onClick: onSelectManagement },
+    ...(onSelectProposals ? [{ key: 'proposals', icon: Lightbulb, label: t('sidebar.nav.proposals'), active: currentView === 'proposals', onClick: onSelectProposals, trailing: <ProposalCount count={openProposalCount} /> }] : []),
     {
-      key: 'nodes', icon: Server, label: t('sidebar.nav.nodes'), title: t('sidebar.nav.nodes'), active: nodesMenu.active, onClick: nodes.toggle, buttonRef: nodes.triggerRef, popup: { open: nodes.open },
-      trailing: <RunningTerminalCount terminals={nodesMenu.terminalList?.terminals} />,
+      key: 'nodes', icon: Server, label: t('sidebar.nav.nodes'), active: nodesMenu.active, onClick: nodes.toggle, buttonRef: nodes.triggerRef, popup: { open: nodes.open },
+      trailing: <RunningTerminalCount terminals={nodesMenu.terminalList?.terminals} icon />,
+      detail: runningTerminals ? t('nodes.terminals.count', { count: runningTerminals }) : undefined,
       decoration: <PendingApprovalsDot total={nodes.pendingTotal} className="-right-1 -top-1" />,
     },
   ]
@@ -105,7 +110,7 @@ export default function Sidebar({
               onClick={onToggleCollapsed}
               data-sidebar-toggle
               className="inline-flex h-9 w-9 items-center justify-center rounded-lg border border-fw-border bg-fw-surface-sunken text-fw-text hover:bg-fw-hover hover:text-fw-text-strong dark:border-fw-border dark:bg-fw-surface dark:text-fw-text dark:hover:bg-fw-hover dark:hover:text-fw-text-inverse"
-              title={isPeek ? t('sidebar.pinOpen') : t('sidebar.collapseShortcut', { shortcut: workbenchShortcutLabel('toggle-sidebar') })}
+              {...tooltip({ keys: isPeek ? undefined : workbenchShortcutLabel('toggle-sidebar') })}
               aria-label={isPeek ? t('sidebar.pinOpen') : t('sidebar.collapse')}
             >
               {isPeek ? <PanelLeftOpen className="h-4 w-4" /> : <PanelLeftClose className="h-4 w-4" />}
@@ -138,7 +143,7 @@ export default function Sidebar({
               <AgentCreationMenu
                 agents={agents}
                 currentAgent={currentSessionRecord?.agent}
-                onCreateAgent={onCreateAgent}
+                onCreateAgent={onCreateAgent} onShowAgent={onShowAgent}
                 onCreateSession={onCreateSession}
                 creationRequest={creationRequest}
                 onCreationRequestHandled={() => setCreationRequest(null)}

@@ -291,14 +291,15 @@ jobs:
           key: hosted-fixtures-${{ hashFiles('scripts/test/acquire-hosted-fixtures.sh') }}
       - name: Prepare hosted fixtures
         run: scripts/test/acquire-hosted-fixtures.sh "$RUNNER_TEMP/hosted-fixtures" >> "$GITHUB_ENV"
-      # Backend=postgres and Backend=s3 classes run once; Backend=neutral classes run on the file
-      # stores and again on the hosted stores (the runner's dotnet-hosted-neutral step).
+      # Backend=postgres and Backend=s3 classes run once. Backend=neutral classes run here on the
+      # hosted stores only (the runner's dotnet-hosted-neutral step); the Managed .NET tests job
+      # runs them on the file stores.
       - name: Run hosted-backend managed tests
         env:
           FOXWARM_TEST_ARTIFACT_DIR: ${{ runner.temp }}/foxwarm-test-artifacts
         run: |
           filter=$(node scripts/test/hosted-shards.mjs ${{ matrix.shard }})
-          npm run test:managed -- "--filter=$filter"
+          npm run test:managed -- "--filter=$filter" --neutral=hosted
       - name: Verify disjoint and complete hosted test selection
         if: matrix.shard == 2
         run: node scripts/test/hosted-shards.mjs check ${{ strategy.job-total }}

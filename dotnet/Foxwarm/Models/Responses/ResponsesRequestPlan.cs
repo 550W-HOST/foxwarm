@@ -76,6 +76,8 @@ internal static class ResponsesRequestPlan
         }
         if (options.CompactPrewarm)
             body["max_output_tokens"] = 16;
+        if (options.ChatGptPlan)
+            body.Remove("max_output_tokens");
         // Inspect the final declarations, after extraFields and effort precedence.
         if (HasSearchTool(body))
         {

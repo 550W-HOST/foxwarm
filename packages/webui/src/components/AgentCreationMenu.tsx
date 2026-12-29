@@ -5,12 +5,16 @@ import { OverlayOwnerVisible } from './menuPositioning'
 import { ChevronDown, Plus, Snowflake, X } from 'lucide-react'
 import FrozenAgentLine from './FrozenAgentLine'
 import { makeApiUrl } from '../config'
-import { agentDisplayName, agentStartLocation, childStartLocation, runtimeChoices, validateAgentId, validateSessionId, type AgentSettingsChanges, type AgentSummary, type RuntimeChoice, type SessionRuntimeSelection } from '../agentCreation'
+import { AgentPartlyCreatedError } from '../createAgent'
+import { agentDisplayName, agentStartLocation, childStartLocation, runtimeChoices, validateAgentId, validateSessionId, type AgentCreationRequest, type AgentSummary, type RuntimeChoice, type SessionRuntimeSelection } from '../agentCreation'
 import { parseAgentDefaultNode, parseWebUiNodeTargets, type WebUiNodeTarget } from '../nodeTargets'
-import AgentSettingsFields, { EMPTY_AGENT_SETTINGS, agentSettingsChanges, nodeDisplayName, type AgentSettingsDraft } from './AgentSettingsFields'
+import AgentSettingsFields, { agentCreationRequest, DEFAULT_CREATION_CHOICES, EMPTY_AGENT_SETTINGS, nodeDisplayName, unfinishedCreationChoice, type AgentCreationChoices, type AgentSettingsDraft } from './AgentSettingsFields'
+import { WarningNote } from './AgentPermissionPicker'
+import { isFinishedTemporary } from '../temporaryAgents'
 import Select from './Select'
 import { useI18n } from '../i18n/react'
 import { recordDirectoryMasterNode, useMasterNodeOffered } from '../masterNode'
+import { tooltip } from '../tooltip'
 
 type CreationMode = 'agent' | 'session'
 /** Opens the New session dialog for a child of an existing Session. */
@@ -27,7 +31,9 @@ interface AgentCreationMenuProps {
   compact?: boolean
   triggerLabel?: string
   triggerClassName?: string
-  onCreateAgent: (agentId: string, settings: AgentSettingsChanges) => Promise<void>
+  onCreateAgent: (request: AgentCreationRequest) => Promise<void>
+  /** Shows an Agent in Management: its Rules after a Custom creation, or one whose creation stopped halfway. */
+  onShowAgent: (agentId: string, tab?: 'overview' | 'rules') => void
   onCreateSession: (agentId: string, sessionId?: string, runtime?: SessionRuntimeSelection, parentSessionId?: string, cwd?: string) => Promise<void>
   creationRequest?: SessionCreationRequest | null
   onCreationRequestHandled?: () => void
@@ -42,12 +48,13 @@ interface AgentCreationMenuProps {
 }
 
 export default function AgentCreationMenu({
-  agents,
+  agents: allAgents,
   currentAgent,
   compact = false,
   triggerLabel,
   triggerClassName,
   onCreateAgent,
+  onShowAgent,
   onCreateSession,
   creationRequest,
   onCreationRequestHandled,
@@ -62,11 +69,17 @@ export default function AgentCreationMenu({
   const [agentOnly, setAgentOnly] = useState(false)
   const [agentId, setAgentId] = useState('')
   const [agentSettings, setAgentSettings] = useState<AgentSettingsDraft>(EMPTY_AGENT_SETTINGS)
+  const [agentChoices, setAgentChoices] = useState<AgentCreationChoices>(DEFAULT_CREATION_CHOICES)
+  // Set when the Agent was created but a later step failed; the form can't be submitted again.
+  const [partlyCreated, setPartlyCreated] = useState<AgentPartlyCreatedError | null>(null)
   const [nodes, setNodes] = useState<WebUiNodeTarget[]>(() => parseWebUiNodeTargets({ nodes: [] }))
   // Undefined until the Node directory has answered.
   const [installDefaultNode, setInstallDefaultNode] = useState<string | null | undefined>(undefined)
   const masterOffered = useMasterNodeOffered()
   const [sessionAgent, setSessionAgent] = useState('')
+  // Finished temporary Agents aren't offered for new Sessions, unless one was asked for by name.
+  const [requestedAgent, setRequestedAgent] = useState('')
+  const agents = allAgents.filter(agent => !isFinishedTemporary(agent) || agent.id === requestedAgent)
   const [sessionId, setSessionId] = useState('')
   const [runtime, setRuntime] = useState<SessionRuntimeSelection>('foxwarm')
   // Null until edited: the field then follows the selected Agent's default directory.
@@ -106,7 +119,7 @@ export default function AgentCreationMenu({
     if (!mode || !visible) return
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.key !== 'Escape' || loading) return
-      if (mode === 'agent' && !agentOnly) {
+      if (mode === 'agent' && !agentOnly && !partlyCreated) {
         setMode('session')
         setError('')
       } else {
@@ -116,7 +129,7 @@ export default function AgentCreationMenu({
     }
     document.addEventListener('keydown', onKeyDown)
     return () => document.removeEventListener('keydown', onKeyDown)
-  }, [mode, loading, visible, agentOnly])
+  }, [mode, loading, visible, agentOnly, partlyCreated])
 
   // Node names for the start location and the agent settings; read once per opening.
   const open = mode !== null
@@ -188,7 +201,8 @@ export default function AgentCreationMenu({
   const openSessionModal = (request: SessionCreationRequest | null = null) => {
     setMode('session')
     setParent(request?.parent || null)
-    setSessionAgent(request?.agent && agents.some(agent => agent.id === request.agent) ? request.agent : defaultAgent)
+    setRequestedAgent(request?.agent || '')
+    setSessionAgent(request?.agent && allAgents.some(agent => agent.id === request.agent) ? request.agent : defaultAgent)
     setSessionId('')
     setRuntime('foxwarm')
     setCwdDraft(null)
@@ -209,13 +223,15 @@ export default function AgentCreationMenu({
     setExternalChoices(runtimeChoices(null))
     setAgentId('')
     setAgentSettings(EMPTY_AGENT_SETTINGS)
+    setAgentChoices(DEFAULT_CREATION_CHOICES)
+    setPartlyCreated(null)
     setError('')
   }
 
   const closeDialog = () => {
     if (loading) return
     setError('')
-    if (mode === 'agent' && !agentOnly) {
+    if (mode === 'agent' && !agentOnly && !partlyCreated) {
       setMode('session')
       return
     }
@@ -230,9 +246,8 @@ export default function AgentCreationMenu({
     if (mode === 'agent') {
       const validationError = validateAgentId(agentId)
       if (validationError) return setError(validationError)
-      if (agentSettings.inheritAgent && agentSettings.inheritAgent === agentId.trim()) {
-        return setError(t('agentCreation.error.selfInherit'))
-      }
+      const unfinished = unfinishedCreationChoice(agentSettings, agentChoices)
+      if (unfinished) return setError(unfinished === 'memory' ? t('agentCreation.error.memorySource') : t('agentCreation.error.permissionSource'))
     } else if (mode === 'session') {
       if (!sessionAgent) return setError(t('agentCreation.error.chooseAgent'))
       // The server refuses new Sessions in an Agent frozen for transfer; the line above Create says so.
@@ -249,7 +264,9 @@ export default function AgentCreationMenu({
     setLoading(true)
     try {
       if (mode === 'agent') {
-        await onCreateAgent(agentId.trim(), agentSettingsChanges(agentSettings))
+        const request = agentCreationRequest(agentId, agentSettings, agentChoices)
+        await onCreateAgent(request)
+        if (request.editRules) onShowAgent(request.agentId, 'rules')
       } else {
         // Only a directory other than the one the Session would start in is sent.
         const cwd = cwdDraft?.trim() || ''
@@ -258,7 +275,8 @@ export default function AgentCreationMenu({
       }
       setMode(null)
     } catch (cause) {
-      setError(cause instanceof Error ? cause.message : String(cause))
+      if (cause instanceof AgentPartlyCreatedError) setPartlyCreated(cause)
+      else setError(cause instanceof Error ? cause.message : String(cause))
     } finally {
       setLoading(false)
     }
@@ -284,7 +302,7 @@ export default function AgentCreationMenu({
         className={`${triggerClassName ?? (compact
           ? 'inline-flex items-center justify-center rounded-lg border border-fw-border-strong px-2 transition-colors bg-fw-neutral-surface text-fw-text hover:bg-fw-hover dark:bg-fw-surface-raised/60 dark:text-fw-text-strong dark:hover:bg-fw-hover'
           : 'inline-flex h-8 w-8 items-center justify-center rounded-lg text-fw-text-muted hover:bg-fw-hover hover:text-fw-text-strong dark:text-fw-text-muted dark:hover:bg-fw-hover dark:hover:text-fw-text-inverse transition')}${direct ? ' rounded-r-none' : ''}`}
-        title={kind === 'agent' ? t('agentCreation.title.agent') : directFrozen ? t('agentCreation.frozen') : t('sidebar.newSession')}
+        {...tooltip({ detail: kind !== 'agent' && directFrozen ? t('agentCreation.frozen') : undefined })}
         aria-label={kind === 'agent' ? t('agentCreation.title.agent') : t('sidebar.newSession')}
         aria-haspopup={direct ? undefined : 'dialog'}
         data-new-session-direct={direct || undefined}
@@ -297,7 +315,7 @@ export default function AgentCreationMenu({
           type="button"
           onClick={() => openSessionModal()}
           className={`${optionsTriggerClassName ?? 'inline-flex h-8 w-5 items-center justify-center rounded-lg text-fw-text-muted hover:bg-fw-hover hover:text-fw-text-strong transition'} rounded-l-none`}
-          title={t('sidebar.newSessionOptions')}
+          data-tooltip
           aria-label={t('sidebar.newSessionOptions')}
           aria-haspopup="dialog"
           aria-expanded={mode !== null}
@@ -310,22 +328,32 @@ export default function AgentCreationMenu({
         <div className="fixed inset-0 z-[100] flex items-center justify-center overflow-y-auto bg-fw-overlay/40 p-4" role="presentation" onMouseDown={(event) => {
           if (event.target === event.currentTarget) closeDialog()
         }}>
-          <form onSubmit={submit} role="dialog" aria-modal="true" aria-labelledby="creation-dialog-title" className="max-h-[calc(100dvh-2rem)] w-full min-w-0 max-w-md overflow-y-auto rounded-xl border border-fw-border bg-fw-surface p-5 shadow-xl dark:border-fw-border dark:bg-fw-surface">
+          {/* The scroll padding keeps a field that gets focus clear of the button bar, also when the bar shows an error. */}
+          <form onSubmit={submit} role="dialog" aria-modal="true" aria-labelledby="creation-dialog-title" className="scroll-pb-32 max-h-[calc(100dvh-2rem)] w-full min-w-0 max-w-md overflow-y-auto rounded-fw-lg border border-fw-border bg-fw-surface p-5 shadow-fw-float">
             <div className="mb-4 flex items-center justify-between gap-3">
               <h2 id="creation-dialog-title" className="text-lg font-semibold text-fw-text-strong">{mode === 'agent' ? t('agentCreation.title.agent') : parent ? t('agentCreation.title.childSession') : t('agentCreation.title.session')}</h2>
-              <button type="button" onClick={closeDialog} disabled={loading} className="foxwarm-touch-target foxwarm-touch-target-28 rounded-md p-1 text-fw-text-muted hover:bg-fw-hover disabled:opacity-50 dark:text-fw-text-muted dark:hover:bg-fw-hover" aria-label={mode === 'agent' && !agentOnly ? t('agentCreation.backToSession') : t('agentCreation.close')}>
+              <button type="button" onClick={closeDialog} disabled={loading} className="foxwarm-touch-target foxwarm-touch-target-28 rounded-md p-1 text-fw-text-muted hover:bg-fw-hover disabled:opacity-50 dark:text-fw-text-muted dark:hover:bg-fw-hover" aria-label={mode === 'agent' && !agentOnly && !partlyCreated ? t('agentCreation.backToSession') : t('agentCreation.close')} data-tooltip>
                 <X className="h-5 w-5" />
               </button>
             </div>
 
-            {mode === 'agent' ? (
+            {mode === 'agent' && partlyCreated ? (
+              <div role="alert" data-agent-partly-created={partlyCreated.agentId}>
+                <WarningNote>
+                  <p className="font-medium">{t('agentCreation.partly.title', { agent: partlyCreated.agentId })}</p>
+                  <p>{t('agentCreation.partly.body')}</p>
+                  <p>{partlyCreated.message}</p>
+                </WarningNote>
+              </div>
+            ) : mode === 'agent' ? (
               <div className="space-y-4">
-                <label className="block text-sm font-medium text-fw-text-strong">
-                  {t('agentCreation.agentId')}
-                  <input ref={agentIdInputRef} value={agentId} onChange={event => setAgentId(event.target.value)} autoComplete="off" placeholder="my-agent" className="mt-1 w-full rounded-lg border border-fw-border-strong bg-fw-surface px-3 py-2 text-fw-text-strong outline-none focus:border-fw-accent-border focus:ring-2 focus:ring-fw-focus-ring/20 dark:border-fw-border-strong dark:bg-fw-canvas dark:text-fw-text-strong" />
-                  <span className="mt-1 block text-xs font-normal text-fw-text-muted">{t('agentCreation.agentIdHint')}</span>
-                </label>
-                <AgentSettingsFields value={agentSettings} onChange={setAgentSettings} agentId={agentId} agents={agents} nodes={nodes} installDefaultNode={installDefaultNode} disabled={loading} />
+                <AgentSettingsFields value={agentSettings} onChange={next => { setAgentSettings(next); setError('') }} idField={(
+                  <label className="block text-fw-control font-medium text-fw-text-strong">
+                    {t('agentCreation.agentId')}
+                    <input ref={agentIdInputRef} value={agentId} onChange={event => setAgentId(event.target.value)} autoComplete="off" placeholder="my-agent" data-agent-id className="fw-field mt-1" />
+                    <span className="mt-1 block text-fw-small font-normal text-fw-text-muted">{t('agentCreation.agentIdHint')}</span>
+                  </label>
+                )} creation={{ value: agentChoices, onChange: next => { setAgentChoices(next); setError('') } }} agentId={agentId} agents={allAgents} nodes={nodes} installDefaultNode={installDefaultNode} disabled={loading} />
               </div>
             ) : (
               <div className="space-y-4">
@@ -364,7 +392,7 @@ export default function AgentCreationMenu({
                       type="button"
                       onClick={() => openAgentModal()}
                       aria-label={t('agentCreation.title.agent')}
-                      title={t('agentCreation.title.agent')}
+                      data-tooltip
                       className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-full border border-dashed border-fw-border-strong bg-fw-surface-sunken text-fw-text-muted transition-colors hover:border-fw-accent-border hover:bg-fw-hover hover:text-fw-accent focus:outline-none focus:ring-2 focus:ring-fw-focus-ring/30 dark:border-fw-border-strong dark:bg-fw-canvas dark:text-fw-text-muted dark:hover:border-fw-accent-border/70 dark:hover:bg-fw-hover dark:hover:text-fw-accent"
                     >
                       <Plus className="h-4 w-4" />
@@ -406,13 +434,21 @@ export default function AgentCreationMenu({
             )}
 
             {/* A refusal because the Agent is frozen is the line under the Agents, with Unfreeze. */}
-            {error && !selectedAgentFrozen && <div role="alert" className="mt-4 rounded-lg bg-fw-danger-surface px-3 py-2 text-sm text-fw-danger dark:bg-fw-danger-surface-strong/40 dark:text-fw-danger">{error}</div>}
+            {/* The buttons and a refusal stay in view while a long form scrolls. */}
+            <div className="sticky -bottom-5 -mx-5 -mb-5 mt-1 bg-fw-surface px-5 pb-5 pt-3">
+            {error && !selectedAgentFrozen && <div role="alert" className="mb-3 rounded-fw-md bg-fw-danger-surface px-3 py-2 text-fw-control text-fw-danger dark:bg-fw-danger-surface-strong/40">{error}</div>}
 
-            <div className="mt-5 flex justify-end gap-2">
-              <button type="button" onClick={closeDialog} disabled={loading} className="rounded-lg px-3 py-2 text-sm text-fw-text hover:bg-fw-hover disabled:opacity-50 dark:text-fw-text dark:hover:bg-fw-hover">{t('common.cancel')}</button>
-              <button ref={createButtonRef} type="submit" disabled={loading || (mode === 'session' && (agents.length === 0 || runtimeUnavailable || selectedAgentFrozen))} className="rounded-lg bg-fw-accent px-4 py-2 text-sm font-medium text-fw-accent-text hover:bg-fw-accent disabled:cursor-not-allowed disabled:opacity-50">
+            <div className="flex justify-end gap-2">
+              {mode === 'agent' && partlyCreated ? <>
+                <button type="button" onClick={closeDialog} className="fw-button">{t('common.close')}</button>
+                <button type="button" data-agent-view-created onClick={() => { setMode(null); onShowAgent(partlyCreated.agentId) }} className="fw-button fw-button-primary">{t('agentCreation.partly.view')}</button>
+              </> : <>
+              <button type="button" onClick={closeDialog} disabled={loading} className="fw-button">{t('common.cancel')}</button>
+              <button ref={createButtonRef} type="submit" disabled={loading || (mode === 'session' && (agents.length === 0 || runtimeUnavailable || selectedAgentFrozen))} className="fw-button fw-button-primary">
                 {loading ? t('agentCreation.creating') : t('agentCreation.create')}
               </button>
+              </>}
+            </div>
             </div>
           </form>
         </div>, document.body,

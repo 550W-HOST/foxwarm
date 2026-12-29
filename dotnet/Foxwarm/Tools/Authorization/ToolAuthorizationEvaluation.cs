@@ -49,8 +49,13 @@ internal sealed record ToolAuthorizationRequest(
     // from the request itself when a layer has operation rules.
     IReadOnlyList<AuthorizationOperation>? Operations = null,
     JsonObject? Connection = null,
-    JsonObject? ReplacedRules = null
-);
+    JsonObject? ReplacedRules = null,
+    JsonObject? CopiedRules = null
+)
+{
+    // Where rule directories are on the Nodes of this request's remote paths, once resolved.
+    internal IReadOnlyList<NodePathFacts>? NodePaths { get; init; }
+}
 
 internal enum ToolAuthorizationEffect
 {
@@ -128,9 +133,15 @@ internal sealed record AuthorizationAssessment(
     // configuration candidate, rejected MCP arguments). Diagnostic only; never a decision input.
     internal bool SecretsUnknown { get; init; }
 
+    // The directory a remote exec without `cwd` runs in, when operation rules needed it.
+    internal AuthorizationPath? RemoteCwd { get; init; }
+
     // Set for a Self call (its branch acts only on the caller's own turn, context, runs,
     // transfers or history images): it is not authorizable, so every valid layer passes it.
     internal string? Self { get; init; }
+
+    internal IEnumerable<string> DirectoryProblems =>
+        (Request.NodePaths ?? []).Select(node => node.Problem).OfType<string>();
 
     internal AuthorizationLayerDecision? Denied =>
         Layers.FirstOrDefault(layer => layer.Decision.Effect == ToolAuthorizationEffect.Deny);
@@ -145,9 +156,15 @@ internal sealed record AuthorizationAssessment(
     internal IReadOnlyList<AuthorizationLayerDecision> Asking =>
         Layers.Where(layer => layer.Decision.Effect == ToolAuthorizationEffect.Ask).ToArray();
 
-    // Deny in any layer wins; otherwise any asking layer requires approval.
+    // Connection use has its own built-in ask, independent of ordinary command allows.
+    // An exception covers just the one trigger identified by ApprovalRuleOffer.For.
+    internal string? ApprovalRuleId { get; init; }
+    internal Func<CancellationToken, Task<AuthorizationAssessment>>? ResolveRulePath { get; init; }
+
+    // Deny in any layer wins; otherwise any uncovered asking layer requires approval.
     internal ToolAuthorizationEffect Effect =>
         Denied is not null ? ToolAuthorizationEffect.Deny
+        : ApprovalRuleId is not null ? ToolAuthorizationEffect.Allow
         : Request.Connection is not null || Asking.Count > 0 ? ToolAuthorizationEffect.Ask
         : ToolAuthorizationEffect.Allow;
 
@@ -885,6 +902,15 @@ internal static class ToolAuthorizationEvaluation
     // Version-1 rules; operation rules are decided by OperationEvaluation.
     private static bool Version1(JsonObject rule) => !OperationRules.IsOperationRule(rule);
 
+    internal static bool SelectsNodePath(JsonObject rule, ToolAuthorizationRequest request, string node)
+    {
+        var match = rule["match"]!.AsObject();
+        return Identity(match, request, deny: Restrictive(rule))
+            && Arguments(match["args"] as JsonObject, request)
+            && (Ordinary(match) || SecretNames(match["secrets"]!, request, Restrictive(rule)))
+            && SelectedPaths(match["path"]!.AsObject(), request).Any(path => path.Node == node);
+    }
+
     // Whether a version-1 rule without `secrets` matches the whole call.
     internal static bool MatchesCall(JsonObject rule, ToolAuthorizationRequest request)
     {
@@ -1027,8 +1053,17 @@ internal static class ToolAuthorizationEvaluation
     // A path fact inside a rule root: a master path inside the physical root, or an Agent store
     // path inside the store root. A root has at most one kind; no path of the other kind is
     // inside it.
-    private static bool Inside(AuthorizationPath path, string? root, string? store) =>
-        path.Node == AgentStorePaths.Endpoint
+    // A path on another Node is compared there (RemotePaths); null means it could not be established.
+    private static bool? Inside(
+        AuthorizationPath path,
+        string text,
+        string? root,
+        string? store,
+        ToolAuthorizationRequest request,
+        bool restrictive
+    ) =>
+        RemotePaths.IsRemote(path.Node) ? RemotePaths.Inside(path, text, request, restrictive)
+        : path.Node == AgentStorePaths.Endpoint
             ? store is not null && path.Resolved is { } resolved && AgentStorePaths.Within(resolved, store)
             : path.Node == "master" && root is not null && Within(path.Resolved, root);
 
@@ -1084,23 +1119,31 @@ internal static class ToolAuthorizationEvaluation
         );
     }
 
+    private static IReadOnlyList<AuthorizationPath> SelectedPaths(JsonObject match, ToolAuthorizationRequest request)
+    {
+        var names =
+            match["arg"] is JsonArray list ? list.Select(SessionWait.Text).ToArray()
+            : SessionWait.Text(match["arg"]) is string name ? [name]
+            : null;
+        return names is null
+            ? request.Paths
+            : request
+                .Paths.Where(path => names.Contains(path.Arg, StringComparer.Ordinal))
+                .ToArray();
+    }
+
     // restrictive: the rule denies or asks, so a root the Agent store can't interpret makes
     // it apply rather than vanish.
     private static bool Paths(JsonObject? match, ToolAuthorizationRequest request, bool restrictive = false)
     {
         if (match is null)
             return true;
-        var names =
-            match["arg"] is JsonArray list ? list.Select(SessionWait.Text).ToArray()
-            : SessionWait.Text(match["arg"]) is string name ? [name]
-            : null;
-        var paths = names is null
-            ? request.Paths
-            : request
-                .Paths.Where(path => names.Contains(path.Arg, StringComparer.Ordinal))
-                .ToArray();
+        var paths = SelectedPaths(match, request);
         if (paths.Count == 0)
             return false;
+        // Literal roots on other Nodes need no filesystem inspection on master.
+        string? Root(string text) => RemotePaths.Literal(text) && paths.All(path => RemotePaths.IsRemote(path.Node))
+            ? text : Base(text, request);
         if (
             new[] { match["allWithin"], match["anyNotWithin"] }.Any(value =>
                 SessionWait.Text(value) is string text && StoreRootRefused(text, request)
@@ -1109,21 +1152,21 @@ internal static class ToolAuthorizationEvaluation
             return restrictive;
         if (SessionWait.Text(match["allWithin"]) is string all)
         {
-            var root = Base(all, request);
+            var root = Root(all);
             var store = StoreBase(all, request);
             if (
                 root is null && store is null
-                || !paths.All(path => Inside(path, root, store))
+                || !paths.All(path => Inside(path, all, root, store, request, restrictive) ?? restrictive)
             )
                 return false;
         }
         if (SessionWait.Text(match["anyNotWithin"]) is string any)
         {
-            var root = Base(any, request);
+            var root = Root(any);
             var store = StoreBase(any, request);
             if (
                 root is null && store is null
-                || !paths.Any(path => !Inside(path, root, store))
+                || !paths.Any(path => !Inside(path, any, root, store, request, restrictive) ?? restrictive)
             )
                 return false;
         }
@@ -1296,12 +1339,18 @@ internal static class ToolAuthorizationEvaluation
 internal sealed class PathNotEstablishedException(string path)
     : Exception($"its path facts are not established by the probe (`{path}`)");
 
-// Explain's record of master path inspection. While recording, each canonical result is kept;
+// Explain's record of path inspection, on master and on other Nodes. While recording, each canonical result is kept;
 // while replaying, a recorded path returns its recorded result and any other path raises
 // PathNotEstablishedException without being inspected. Outside explain there is no record.
 internal sealed class PathInspectionRecord
 {
     internal readonly System.Collections.Concurrent.ConcurrentDictionary<string, string> Inspected =
+        new(StringComparer.Ordinal);
+
+    // Remote answers by Node, Agent, working directory and path text; a directory by Node and text.
+    internal readonly System.Collections.Concurrent.ConcurrentDictionary<string, string?> Remote =
+        new(StringComparer.Ordinal);
+    internal readonly System.Collections.Concurrent.ConcurrentDictionary<string, NodePathFacts> Nodes =
         new(StringComparer.Ordinal);
 }
 
@@ -1323,67 +1372,66 @@ internal static class AuthorizationPaths
         public void Dispose() => restore();
     }
 
+    // The same rule for another Node's paths: the probe asks the Node, a replay only reuses.
+    internal static async Task<Foxwarm.Nodes.NodePathAnswer> RemoteAsync(
+        Foxwarm.Nodes.NodeConnectionHub hub,
+        string node,
+        string? agent,
+        string? cwd,
+        IReadOnlyList<(bool Cwd, string Raw)> items,
+        IReadOnlyList<string> roots,
+        CancellationToken token
+    )
+    {
+        if (inspection.Value is not { } current)
+            return await hub.ResolvePathsAsync(node, agent, cwd, items, roots, token);
+        string Key((bool Cwd, string Raw) item) => string.Join('\0', node, agent, cwd, item.Cwd, item.Raw);
+        if (current.Replay)
+        {
+            if (!current.Record.Nodes.TryGetValue(node, out var known))
+                throw new PathNotEstablishedException(items.Count > 0 ? items[0].Raw : roots[0]);
+            foreach (var root in roots)
+                if (!known.Roots.ContainsKey(root))
+                    throw new PathNotEstablishedException(root);
+            return new(
+                items
+                    .Select(item =>
+                        current.Record.Remote.TryGetValue(Key(item), out var path)
+                            ? path
+                            : throw new PathNotEstablishedException(item.Raw)
+                    )
+                    .ToArray(),
+                known
+            );
+        }
+        var answer = await hub.ResolvePathsAsync(node, agent, cwd, items, roots, token);
+        for (var index = 0; index < items.Count; index++)
+            current.Record.Remote[Key(items[index])] = answer.Paths[index];
+        current.Record.Nodes.AddOrUpdate(
+            node,
+            answer.Facts,
+            (_, earlier) =>
+            {
+                var merged = new Dictionary<string, NodeDirectory?>(earlier.Roots, StringComparer.Ordinal);
+                foreach (var (root, directory) in answer.Facts.Roots)
+                    merged[root] = directory;
+                return answer.Facts with { Roots = merged };
+            }
+        );
+        return answer;
+    }
+
     internal static string CanonicalPotential(string path)
     {
         if (inspection.Value is not { } current)
-            return Inspect(path);
+            return CanonicalPaths.Potential(path);
         if (current.Replay)
             return current.Record.Inspected.TryGetValue(path, out var known)
                 ? known
                 : throw new PathNotEstablishedException(path);
-        var result = Inspect(path);
+        var result = CanonicalPaths.Potential(path);
         current.Record.Inspected[path] = result;
         return result;
-    }
-
-    private static string Inspect(string path)
-    {
-        var seen = new HashSet<string>(StringComparer.Ordinal);
-        string Resolve(string candidate)
-        {
-            var full = Path.GetFullPath(candidate);
-            var current = Path.GetPathRoot(full)!;
-            var segments = full[current.Length..]
-                .Split(Path.DirectorySeparatorChar, StringSplitOptions.RemoveEmptyEntries);
-            for (var index = 0; index < segments.Length; index++)
-            {
-                current = Path.Combine(current, segments[index]);
-                var info = new FileInfo(current);
-                var link = info.LinkTarget;
-                if (link is not null)
-                {
-                    if (!seen.Add(current))
-                        throw new IOException("Symlink cycle in authorization path.");
-                    var target = Path.IsPathRooted(link)
-                        ? link
-                        : Path.Combine(Path.GetDirectoryName(current)!, link);
-                    try
-                    {
-                        current = Resolve(target);
-                    }
-                    finally
-                    {
-                        seen.Remove(info.FullName);
-                    }
-                }
-                else
-                {
-                    try
-                    {
-                        _ = File.GetAttributes(current);
-                    }
-                    catch (Exception error)
-                        when (error is FileNotFoundException or DirectoryNotFoundException)
-                    {
-                        return Path.Combine(
-                            new[] { current }.Concat(segments[(index + 1)..]).ToArray()
-                        );
-                    }
-                }
-            }
-            return Path.TrimEndingDirectorySeparator(current);
-        }
-        return Resolve(path);
     }
 }
 

@@ -132,7 +132,7 @@ To choose directories or a release:
 curl -fsSL https://foxwarm.net/install-foxwarm.sh | bash -s -- \
   --dir "$PWD/foxwarm" \
   --data-dir "$PWD/foxwarm-data" \
-  --version 0.9.0
+  --version 0.13.0
 ```
 
 `--package FILE` installs an already downloaded package, and `--no-start` installs without starting. You can read the [installer](https://github.com/550W-HOST/foxwarm/blob/main/install-foxwarm.sh) before running it.
@@ -274,7 +274,7 @@ The installer places `foxwarmctl` in the program directory:
 
 On Linux and macOS, start uses the tmux session `foxwarm` when tmux is available (`FOXWARM_TMUX_SESSION` changes the name); detach with <kbd>Ctrl</kbd>+<kbd>b</kbd>, then <kbd>d</kbd>. Without tmux, Foxwarm starts as a detached background process and keeps running when the terminal or SSH connection closes. `attach` then shows the paths of `state/logs/foxwarm.stdout.log` and `foxwarm.stderr.log` in the data directory. `status` reports the PID and launch mode. Both modes keep a `foxwarm.pid` file in the program directory; stale PID files are ignored. Stop waits up to 60 seconds for running work to finish, then ends the process.
 
-`update` downloads and checks the new release while the old one keeps running, then stops Foxwarm, switches to the new release, starts it again if it was running and removes the old release. `update 0.9.1` installs a specific version. `update` keeps the installed package type. Rerunning the installer on an existing installation does the same, and can also switch the package type (see [Linux](#linux-x64-or-x64-wsl)). See [data, updates, and backups](/docs/data-upgrades-backups/) before upgrading important data.
+`update` downloads and checks the new release while the old one keeps running, then stops Foxwarm, switches to the new release, starts it again if it was running and removes the old release. Add a version, such as `update 0.13.0`, to install a specific release; it must publish the package type you have installed, because `update` keeps that type. Rerunning the installer on an existing installation also updates it, and can switch the package type (see [Linux](#linux-x64-or-x64-wsl)), but it starts Foxwarm at the end even if it was stopped. Add `--no-start` (`-NoStart` on Windows) to keep it stopped. See [data, updates, and backups](/docs/data-upgrades-backups/) before upgrading important data.
 
 Logs are under `state/logs/` in the data directory.
 

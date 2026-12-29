@@ -1,12 +1,14 @@
 using System.Text.Json.Nodes;
 using Foxwarm.Tools;
+using Foxwarm.DesktopControl;
+using Foxwarm.Code;
 
 namespace Foxwarm.Sessions;
 
 internal sealed partial class SessionManager
 {
     internal (string Node, string? Cwd) ExecutionPlacement(SessionOwner owner) =>
-        owner.Entry.WithState(state =>
+        ParallelScriptPlacement.For(owner)?.Current ?? owner.Entry.WithState(state =>
             (
                 ResolveExecutionNode(state.AuthorityEnvelope),
                 SessionWait.Text(state.AuthorityEnvelope["cwd"])
@@ -58,13 +60,29 @@ internal sealed partial class SessionManager
         return slash > 0 && NodeProviders.HasProvider(placed[..slash]) ? placed : null;
     }
 
+    private DesktopTools? desktopTools;
+
+    internal Task<JsonObject> DesktopSharingAsync(string node, string operation, JsonObject args, CancellationToken token)
+    {
+        if (node != "master")
+            return Nodes.RequestServiceAsync(node, DesktopTools.SharingService, operation, args, token);
+        if (!Capabilities.MasterNode || desktopTools is null)
+            throw new CodeServiceException("UnsupportedService", "Desktop sharing is not supported on this Node.", 501);
+        return desktopTools.SharingServiceRequest(operation, args, token);
+    }
+
     internal JsonArray NodeSummaries(bool hasPty = false)
     {
         var nodes = Nodes.List();
         foreach (var value in nodes.OfType<JsonObject>())
             value["online"] = value["connected"]!.DeepClone();
         if (Capabilities.MasterNode)
-            nodes.Insert(0, Foxwarm.Nodes.NodeProviderRegistry.MasterSummary(hasPty));
+        {
+            var master = Foxwarm.Nodes.NodeProviderRegistry.MasterSummary(hasPty);
+            if (desktopTools is not null)
+                master["services"]![DesktopTools.SharingService] = 1;
+            nodes.Insert(0, master);
+        }
         foreach (var node in NodeProviders.Snapshot())
             nodes.Add(node?.DeepClone());
         return nodes;
@@ -73,10 +91,11 @@ internal sealed partial class SessionManager
     internal async Task<JsonArray> NodeSummariesAsync(
         bool hasPty = false,
         CancellationToken token = default,
-        string? session = null
+        string? session = null,
+        bool fresh = false
     )
     {
-        await NodeProviders.ListAsync(token);
+        await NodeProviders.ListAsync(token, fresh);
         var nodes = NodeSummaries(hasPty);
         if (session is not null)
             foreach (var project in AcpProjects.Values)
@@ -84,6 +103,7 @@ internal sealed partial class SessionManager
                     nodes.Add(new JsonObject
                     {
                         ["id"] = project.Binding.NodeId, ["type"] = AcpBinding.Provider,
+                        ["additionalDirectories"] = project.Directories.DeepClone(),
                         ["provider"] = AcpBinding.Provider, ["online"] = true, ["executable"] = true,
                     });
         return nodes;
@@ -112,7 +132,7 @@ internal sealed partial class SessionManager
         var project = AcpProjects.GetValueOrDefault(id);
         bool Online() => project?.Includes(owner) ?? NodeProviders.Online(id);
         if (project is null)
-            await NodeProviders.RefreshAsync(id, token);
+            await NodeProviders.RefreshAsync(id, token, fresh: true);
         if (!Online())
             throw new InvalidOperationException("Node is offline or incompatible: " + id);
         token.ThrowIfCancellationRequested();
@@ -169,10 +189,13 @@ internal sealed partial class SessionManager
             throw new InvalidOperationException("Session owner changed before Node selection.");
         if (keepCwdWhenUnchanged && CurrentNode(owner) == id)
             clearCwd = false;
-        var committed = await owner.Entry.SaveLane.CommitNodeAsync(id, clearCwd, own,
-            condition: project is null ? null : Online);
-        if (committed.Current != id)
-            throw new InvalidOperationException("Node disconnected before selection: " + id);
+        if (ParallelScriptPlacement.For(owner) is not { } script || !await script.SelectAsync(id))
+        {
+            var committed = await owner.Entry.SaveLane.CommitNodeAsync(id, clearCwd, own,
+                condition: project is null ? null : Online);
+            if (committed.Current != id)
+                throw new InvalidOperationException("Node disconnected before selection: " + id);
+        }
         return new JsonObject
         {
             ["nodeId"] = id,
@@ -190,7 +213,8 @@ internal sealed partial class SessionManager
         if (!IsCurrentOwner(owner))
             throw new InvalidOperationException("Session owner changed before Node selection.");
         token.ThrowIfCancellationRequested();
-        await owner.Entry.SaveLane.CommitNodeAsync(null, clearCwd: true);
+        if (ParallelScriptPlacement.For(owner) is not { } script || !await script.SelectAsync(null))
+            await owner.Entry.SaveLane.CommitNodeAsync(null, clearCwd: true);
         var result = new JsonObject
         {
             ["nodeId"] = Capabilities.MasterNode ? "master" : null,

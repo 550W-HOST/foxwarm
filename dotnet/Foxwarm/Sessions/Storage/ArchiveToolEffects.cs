@@ -92,6 +92,26 @@ internal static class ArchiveToolEffects
         CREATE INDEX idx_{Table}_tool ON {Table}(tool,started_at);
         """;
 
+    /// <summary>
+    /// The Session panel's file groups. Each has a partial index over its own tools' successful
+    /// rows, so a newest-first read of one Session skips everything else.
+    /// </summary>
+    internal sealed record FileGroup(string Name, string[] Tools)
+    {
+        internal string Index => $"idx_{Table}_files_{Name}";
+        internal string Predicate =>
+            $"outcome='ok' AND refs IS NOT NULL AND tool IN ({string.Join(',', Tools.Select(tool => "'" + tool + "'"))})";
+        internal string IndexSql =>
+            $"CREATE INDEX IF NOT EXISTS {Index} ON {Table}(session_id,started_at,seq,part,sub) WHERE {Predicate}";
+    }
+
+    internal static readonly FileGroup[] FileGroups =
+    [
+        new("changed", ["write", "edit", "image_write_to_file", "copy_between_nodes"]),
+        new("memory", ["write_memory", "edit_memory", "delete_memory", "apply_patch_memory"]),
+        new("sent", ["send_file"]),
+    ];
+
     private const string DirectSql = $"""
         CREATE TABLE {DirectTable}(
           id INTEGER PRIMARY KEY AUTOINCREMENT,session_id TEXT,
@@ -189,6 +209,10 @@ internal static class ArchiveToolEffects
         {
             ResetCheckpoints();
             execute(IndexSql);
+            // An empty table takes its file indexes at once; an existing one gets them after
+            // start (ActivityIndex), not inside the Archive's opening.
+            foreach (var group in FileGroups)
+                execute(group.IndexSql);
             WriteMetadata(connection, transaction, VersionKey, Version);
         }
         var direct = Shape(connection, transaction, DirectTable);

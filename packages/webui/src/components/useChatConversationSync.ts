@@ -4,13 +4,12 @@ import { isKnownCommand } from '../commandIngress'
 import { isHeldDelivery, type SendDelivery } from '../sendDelivery'
 import { applyToolCallActivity, type ToolCallActivity, type ToolCallActivityEvent } from '../toolCallActivity'
 import type { SessionQuestionsProjection } from '../sessionQuestions'
-import { CHAT_BOOTSTRAP_TAIL_LENGTH, peekPreparedChatHistory, peekPreparedChatArchive, discardPreparedChatHistory } from '../preparedChatHistory'
+import { CHAT_BOOTSTRAP_TAIL_LENGTH, peekPreparedChatHistory, discardPreparedChatHistory } from '../preparedChatHistory'
+import type { ConversationPage } from './conversationActivity'
 import { createLocalSessionNotice } from '../sessionNotices'
 import { getSessionControlAction, parseSessionControlFeedback, type SessionControlAction, type SessionControlFeedback } from '../../../shared/src/sessionControlFeedback'
 import {
-  CONTINUOUS_HISTORY_WINDOW_SIZE, appendContinuousCommits, extendChatHistory, getContinuousContextDemand,
-  getContinuousContextDemandKey, isRawHistoryMessage, mergeContinuousHistory, pageChatHistory, projectContinuousHistory,
-  resolveContinuousContextRanges, type ChatHistoryWindow, type ContinuousContextDemand, type ContinuousContextRange, type HistoryMode,
+  CONTINUOUS_HISTORY_WINDOW_SIZE, extendChatHistory, isRawHistoryMessage, pageChatHistory, type ChatHistoryWindow, type Following, type ReaderRange,
 } from '../continuousHistory'
 import { useCallback, useEffect, useMemo, useReducer, useRef, useState } from 'react'
 import { API_BASE_PATH } from '../config'
@@ -25,7 +24,7 @@ import { findOwnAuthor } from './ownMessage'
 import { classifySendError, type SendResult } from '../sendFailure'
 import { notifyAgentsChanged } from '../agentTransfers'
 import { createLatestRequestGate } from '../modelOptionsLoader'
-import { SESSION_STATE_UNAVAILABLE, webUiRealtime } from '../realtime'
+import { SESSION_STATE_UNAVAILABLE, webUiRealtime, type WebUiRealtimeMessage } from '../realtime'
 import {
   advanceHistorySeqFrontier,
   buildOptimisticUserMessage,
@@ -124,38 +123,28 @@ export type HistoryResponse = {
 type HistoryFetchMode = 'bootstrap' | 'full' | 'after' | 'reconcile'
 type PendingQueueAppend = { historyVersion: number; startSeq: number; endSeq: number }
 
-type TimelineState = { window?: ChatHistoryWindow; messages: Message[]; queuedMessages: Message[]; archiveMessages: Message[]; archivePendingMessages: Message[]; archiveStatus: 'idle' | 'loading' | 'loaded' }
+const NO_MESSAGES: Message[] = []
+
+/** Only a technical view of an external Session pages its transcript here. */
+type TimelineState = { window?: ChatHistoryWindow; messages: Message[]; queuedMessages: Message[] }
 type TimelineAction =
-  | { type: 'archive-start'; replace?: boolean }
-  | { type: 'archive'; messages: Message[]; reset?: boolean; replace?: boolean }
-  | { type: 'page'; page: ChatHistoryWindow; direction: 'earlier' | 'later' | 'replace'; following: boolean }
-  | { type: 'messages'; update: Message[] | ((messages: Message[]) => Message[]); archiveMessages?: Message[]; following?: boolean }
+  | { type: 'archive-reset' }
+  | { type: 'page'; page: ChatHistoryWindow; direction: 'earlier' | 'later' | 'replace'; following: Following; reader?: ReaderRange | null }
+  | { type: 'messages'; update: Message[] | ((messages: Message[]) => Message[]); archiveMessages?: Message[]; following?: Following }
   | { type: 'queue'; update: Message[] | ((messages: Message[]) => Message[]) }
-  | { type: 'atomic'; messages: Message[] | ((messages: Message[]) => Message[]); queuedMessages: Message[]; archiveMessages?: Message[]; following?: boolean; window?: ChatHistoryWindow }
+  | { type: 'atomic'; messages: Message[] | ((messages: Message[]) => Message[]); queuedMessages: Message[]; archiveMessages?: Message[]; following?: Following; window?: ChatHistoryWindow }
 
 function timelineReducer(state: TimelineState, action: TimelineAction): TimelineState {
   if (action.type === 'page') {
     if (!state.window) return state
-    const page = pageChatHistory(state.window, action.page, action.direction)
+    const page = pageChatHistory(state.window, action.page, action.direction, action.reader)
     // A live commit may have overtaken this HTTP page. The active tail is already bounded.
     const newer = state.messages.filter(row => (row.__meta?.seq ?? 0) > page.latestSeq)
     let window = extendChatHistory(page, newer, action.following)
     if (newer.length && !window.hasLater && getLatestCommittedMessageSeq(window.rows) < getLatestCommittedMessageSeq(newer)) window = { ...window, hasLater: true }
     return { ...state, window }
   }
-  if (action.type === 'archive-start') {
-    return { ...state, archiveStatus: 'loading', archivePendingMessages: action.replace ? [] : state.archivePendingMessages }
-  }
-  if (action.type === 'archive') {
-    const originals = mergeContinuousHistory(action.replace ? [] : state.archiveMessages, action.messages)
-    return {
-      ...state,
-      window: undefined,
-      archiveStatus: action.reset ? 'idle' : 'loaded',
-      archiveMessages: action.reset ? [] : appendContinuousCommits(originals, state.archivePendingMessages),
-      archivePendingMessages: [],
-    }
-  }
+  if (action.type === 'archive-reset') return { ...state, window: undefined }
   if (action.type === 'queue') {
     return { ...state, queuedMessages: typeof action.update === 'function' ? action.update(state.queuedMessages) : action.update }
   }
@@ -167,7 +156,7 @@ function timelineReducer(state: TimelineState, action: TimelineAction): Timeline
       : messages.filter((row, index) => row.__meta?.optimistic || index >= messages.length - CONTINUOUS_HISTORY_WINDOW_SIZE)
     let window = seed ? pageChatHistory(undefined, seed, 'replace') : state.window!
     if (seed || action.archiveMessages?.length) {
-      window = extendChatHistory(window, messages, !!action.following)
+      window = extendChatHistory(window, messages, action.following ?? false)
       // A detached reader's next page may be in the gap between two HTTP snapshots.
       if (action.type === 'atomic' && !seed && !window.hasLater && getLatestCommittedMessageSeq(messages) > window.latestSeq)
         window = { ...window, hasLater: true }
@@ -175,16 +164,12 @@ function timelineReducer(state: TimelineState, action: TimelineAction): Timeline
     return {
       messages: live,
       queuedMessages: action.type === 'atomic' ? action.queuedMessages : state.queuedMessages,
-      window, archiveStatus: 'idle', archiveMessages: [], archivePendingMessages: [],
+      window,
     }
   }
   return {
     ...state,
     messages,
-    archiveMessages: action.archiveMessages && state.archiveStatus !== 'idle'
-      ? appendContinuousCommits(state.archiveMessages, action.archiveMessages) : state.archiveMessages,
-    archivePendingMessages: action.archiveMessages && state.archiveStatus === 'loading'
-      ? mergeContinuousHistory(state.archivePendingMessages, action.archiveMessages) : state.archivePendingMessages,
     ...(action.type === 'atomic' ? { queuedMessages: action.queuedMessages } : {}),
   }
 }
@@ -200,14 +185,12 @@ type ConfirmedSessionSettings = Partial<Pick<ChatSessionRecord,
 >>
 
 /** One mounted Chat's history, queue, draft and send lifetime; viewport and physical transport stay separate. */
-export function useChatConversationSync(sessionId: string, webUiIdentityMode: boolean, historyMode: HistoryMode, initialArchiveSeq: number | undefined, following: { current: boolean }) {
-  const prepared = useMemo(() => peekPreparedChatHistory(sessionId), [sessionId])
-  const preparedArchive = useMemo(() => {
-    const archive = historyMode === 'continuous' ? peekPreparedChatArchive(sessionId) : undefined
-    return archive?.anchorSeq === initialArchiveSeq ? archive : undefined
-  }, [sessionId,historyMode,initialArchiveSeq])
+export function useChatConversationSync(sessionId: string, webUiIdentityMode: boolean, projection: string | null, expanded: boolean, initialArchiveSeq: number | undefined, following: { readonly current: Following }) {
+  const conversation = projection !== null
+  const conversationFrame = useRef<(frame: WebUiRealtimeMessage) => void>(() => {})
+  const prepared = useMemo(() => conversation ? null : peekPreparedChatHistory(sessionId), [sessionId, conversation])
   const preparedResponseRef = useRef(prepared)
-  const [timelineState, dispatchTimeline] = useReducer(timelineReducer, { messages: prepared?.messages || [], queuedMessages: prepared?.queuedMessages || [], archiveMessages: preparedArchive ? mergeContinuousHistory([],preparedArchive.messages) : [], archivePendingMessages: [], archiveStatus: preparedArchive ? 'loaded' : 'idle' })
+  const [timelineState, dispatchTimeline] = useReducer(timelineReducer, { messages: prepared?.messages || [], queuedMessages: prepared?.queuedMessages || [] })
   const windowedHistoryRef = useRef(!!prepared?.windowedHistory)
   const windowed = timelineState.window
   const messages = timelineState.messages
@@ -230,68 +213,13 @@ export function useChatConversationSync(sessionId: string, webUiIdentityMode: bo
   useEffect(() => () => { for (const url of previewUrlsRef.current) URL.revokeObjectURL(url) }, [])
   // Queue snapshot current when the server accepted each busy send; any newer snapshot is authoritative for it.
   const acceptedLocalQueueRef = useRef(new Map<string, Message[]>())
-  const blockExpansionCache = useMemo(() => new Map<number, Promise<Message[]>>(), [sessionId])
-  const [resolvedContext, setResolvedContext] = useState({ cache: blockExpansionCache, blocks: new Map<number, ContinuousContextRange[]>(), key: '' })
-  const rememberContextRanges = useCallback((context: typeof resolvedContext) => {
-    // Membership is immutable knowledge, not the active block list. Keep older
-    // entries when a queue-racing snapshot cannot yet replace active history.
-    setResolvedContext(previous => {
-      if (previous.cache !== context.cache) return context
-      const blocks = new Map(previous.blocks)
-      for (const [id, ranges] of context.blocks) {
-        blocks.set(id, [...new Map([...(blocks.get(id) || []), ...ranges].map(range => [`${range.start}:${range.end}`, range])).values()])
-      }
-      return { ...context, blocks }
-    })
-  }, [])
-  const [contextHistoryError, setContextHistoryError] = useState<string | null>(null)
-  const [contextHistoryRetry, setContextHistoryRetry] = useState(0)
-  const contextDemand = useMemo(() => getContinuousContextDemand(messages, timelineState.archiveMessages), [messages, timelineState.archiveMessages])
-  const contextDemandKey = `${sessionId}|${getContinuousContextDemandKey(contextDemand)}`
-  const archiveMessagesRef = useRef(timelineState.archiveMessages)
-  archiveMessagesRef.current = windowed?.rows ?? timelineState.archiveMessages
-  const historyModeRef = useRef(historyMode)
-  historyModeRef.current = historyMode
-  const loadContextRanges = useCallback(async (demand: ContinuousContextDemand[]) => {
-    const expandBlock = (id: number): Promise<Message[]> => {
-      let request = blockExpansionCache.get(id)
-      if (!request) {
-        request = fetch(`${API_BASE_PATH}/sessions/${encodeURIComponent(sessionId)}/context-blocks/${id}/expand`)
-          .then(async response => {
-            if (!response.ok) throw new Error(t('chat.history.failedShort'))
-            return (await response.json()).messages as Message[]
-          }).catch(error => { blockExpansionCache.delete(id); throw error })
-        blockExpansionCache.set(id, request)
-      }
-      return request
-    }
-    const entries = await Promise.all(demand.map(async ({ message, sequences }) => [message.__meta!.contextBlock!.id,
-      await resolveContinuousContextRanges([message], sequences, expandBlock)] as const))
-    return { cache: blockExpansionCache, blocks: new Map(entries), key: `${sessionId}|${getContinuousContextDemandKey(demand)}` }
-  }, [blockExpansionCache, sessionId])
-  useEffect(() => {
-    if (historyMode !== 'continuous') return
-    if (contextHistoryError === contextDemandKey) return
-    if (resolvedContext.cache === blockExpansionCache && resolvedContext.key === contextDemandKey) return
-    let cancelled = false
-    setContextHistoryError(null)
-    void loadContextRanges(contextDemand)
-      .then(context => { if (!cancelled) rememberContextRanges(context) })
-      .catch(() => { if (!cancelled) setContextHistoryError(contextDemandKey) })
-    return () => { cancelled = true }
-    // Snapshots preserve loaded anchors before publication; paging and mode switches
-    // resolve only the newly needed original rows. Ordinary active-only tails do not expand CTX.
-  }, [blockExpansionCache, contextDemandKey, contextHistoryRetry, historyMode, loadContextRanges, rememberContextRanges, resolvedContext.cache, resolvedContext.key])
-  const [archivePage, setArchivePage] = useState({ loaded: !!preparedArchive, loading: false, error: false, hasEarlier: !!preparedArchive?.hasEarlier, hasLater: !!preparedArchive?.hasLater, direction: 'initial' as ArchivePageDirection })
+  const archiveMessagesRef = useRef(NO_MESSAGES)
+  archiveMessagesRef.current = windowed?.rows ?? NO_MESSAGES
+  const [archivePage, setArchivePage] = useState({ loaded: false, loading: false, error: false, direction: 'initial' as ArchivePageDirection })
   const archiveRequestRef = useRef<AbortController | null>(null)
-  const archiveBoundaryRef = useRef<{ firstSeq?: number; lastSeq?: number; hasLater?: boolean }>({firstSeq:preparedArchive?.firstSeq,lastSeq:preparedArchive?.lastSeq,hasLater:!!preparedArchive?.hasLater})
-  const [historySnapshotRevision, setHistorySnapshotRevision] = useState(0)
-  // A prepared Archive window is only a seed: its read can precede the
-  // parallel active snapshot even when that snapshot already matches live state.
-  const archiveSnapshotRevisionRef = useRef(-1)
   // The last turn jump's seq, so Retry after a failed 'around' load repeats it.
   const lastAroundSeqRef = useRef<number | undefined>(undefined)
-  const loadArchivePage = useCallback(async (direction: ArchivePageDirection = 'initial', beforePublish?: (rows: Message[]) => boolean | void, aroundSeq?: number): Promise<Message[]> => {
+  const loadArchivePage = useCallback(async (direction: ArchivePageDirection = 'initial', beforePublish?: (rows: Message[]) => ReaderRange | null | false | void, aroundSeq?: number): Promise<Message[]> => {
     if (direction === 'around') {
       aroundSeq ??= lastAroundSeqRef.current
       if (aroundSeq === undefined) return []
@@ -305,24 +233,20 @@ export function useChatConversationSync(sessionId: string, webUiIdentityMode: bo
     archiveRequestRef.current = controller
     const anchorSeq = direction === 'around' ? aroundSeq : direction === 'initial' ? initialArchiveSeq : undefined
     const restoringAnchor = anchorSeq !== undefined
-    setArchivePage(previous => ({ ...previous, loading: true, error: false, direction, ...(restoringAnchor ? { hasLater: true } : {}) }))
-    const windowed = windowedHistoryRef.current
-    const boundary = windowed ? { firstSeq: archiveMessagesRef.current[0]?.__meta?.seq, lastSeq: archiveMessagesRef.current.at(-1)?.__meta?.seq } : archiveBoundaryRef.current
-    const replace = direction === 'initial' || direction === 'latest' || direction === 'around'
-    if (!windowed) dispatchTimeline({ type: 'archive-start', replace })
-    const seq = direction === 'earlier' ? boundary.firstSeq : direction === 'later' ? boundary.lastSeq : undefined
+    setArchivePage(previous => ({ ...previous, loading: true, error: false, direction }))
+
+    const seq = (direction === 'earlier' ? archiveMessagesRef.current[0] : direction === 'later' ? archiveMessagesRef.current.at(-1) : undefined)?.__meta?.seq
     const query = seq ? `?${direction === 'earlier' ? 'beforeSeq' : 'afterSeq'}=${seq}` : ''
     const fetchPage = async (pageQuery: string) => {
       const response = await fetch(`${API_BASE_PATH}/sessions/${encodeURIComponent(sessionId)}/history/continuous${pageQuery}`, { signal: controller.signal })
       if (!response.ok) throw new Error(t('chat.history.failedShort'))
       const page = await response.json()
-      if (windowed && page.historyVersion !== representedHistoryVersionRef.current) throw new Error(t('chat.history.failedShort'))
+      if (page.historyVersion !== representedHistoryVersionRef.current) throw new Error(t('chat.history.failedShort'))
       return page
     }
-    // Nobody waits for this page any more: keep the loaded rows, with commits held meanwhile.
-    const dropPage = () => {
-      if (!windowed) dispatchTimeline({ type: 'archive', messages: [] })
-      setArchivePage(previous => ({ ...previous, loading: false, hasLater: !!archiveBoundaryRef.current.hasLater }))
+    // The page failed or nobody waits for it any more: keep the loaded rows, with commits held meanwhile.
+    const dropPage = (error = false) => {
+      setArchivePage(previous => ({ ...previous, loading: false, error }))
     }
     try {
       // Two bounded pages surround the saved row, leaving room to restore its pixel offset.
@@ -339,36 +263,27 @@ export function useChatConversationSync(sessionId: string, webUiIdentityMode: bo
       } else data = await fetchPage(query)
       if (controller.signal.aborted) return []
       const rows = Array.isArray(data.messages) ? data.messages as Message[] : []
-      if (beforePublish?.(rows) === false) {
+      const reader = beforePublish?.(rows)
+      if (reader === false) {
         dropPage()
         return []
       }
-      archiveBoundaryRef.current = {
-        firstSeq: direction === 'later' ? boundary.firstSeq ?? data.firstSeq : data.firstSeq ?? boundary.firstSeq,
-        lastSeq: direction === 'earlier' ? boundary.lastSeq ?? data.lastSeq : data.lastSeq ?? boundary.lastSeq,
-        hasLater: restoringAnchor ? !!data.hasLater : direction === 'earlier' ? archiveBoundaryRef.current.hasLater : direction === 'later' && !!data.hasMore,
+      const pageDirection = (direction === 'earlier' || direction === 'later') ? direction : 'replace'
+      const loaded = {
+        page: {
+          rows, latestSeq: data.latestSeq,
+          hasEarlier: restoringAnchor ? !!data.hasEarlier : !!data.hasMore,
+          hasLater: restoringAnchor ? !!data.hasLater : pageDirection === 'later' && !!data.hasMore,
+        },
+        following: following.current, reader: reader || null,
       }
-      if (windowed) {
-        dispatchTimeline({
-          type: 'page',
-          direction: direction === 'earlier' || direction === 'later' ? direction : 'replace',
-          following: following.current,
-          page: {
-            rows, latestSeq: data.latestSeq,
-            hasEarlier: restoringAnchor ? !!data.hasEarlier : !!data.hasMore,
-            hasLater: restoringAnchor ? !!data.hasLater : direction === 'later' && !!data.hasMore,
-          },
-        })
-      } else dispatchTimeline({ type: 'archive', messages: rows, replace })
-      setArchivePage(previous => ({ loaded: true, loading: false, error: false, direction,
-        hasEarlier: restoringAnchor ? !!data.hasEarlier : direction === 'later' ? previous.hasEarlier : !!data.hasMore,
-        hasLater: restoringAnchor ? !!data.hasLater : direction === 'earlier' ? previous.hasLater : direction === 'later' && !!data.hasMore }))
+      dispatchTimeline({ type: 'page', direction: pageDirection, ...loaded })
+      setArchivePage({ loaded: true, loading: false, error: false, direction })
       return rows
     } catch (error) {
       if (!controller.signal.aborted) {
         // A failed page of a dropped jump is dropped the same way.
-        if (direction === 'around' && beforePublish?.([]) === false) dropPage()
-        else setArchivePage(previous => ({ ...previous, loading: false, error: true }))
+        dropPage(direction !== 'around' || beforePublish?.([]) !== false)
         controller.abort()
       }
       return []
@@ -411,10 +326,14 @@ export function useChatConversationSync(sessionId: string, webUiIdentityMode: bo
   const [persistentMemorySnapshot, setPersistentMemorySnapshot] = useState('')
   const [memorySize, setMemorySize] = useState<MemorySize | null>(null)
   const [historyLoaded, setHistoryLoaded] = useState(!!prepared)
-  const [isFullHistoryLoaded, setIsFullHistoryLoaded] = useState(false)
+  // A view switch renders before the old source's reset effect. A complete
+  // display page cannot establish that a raw anchor is missing, or vice versa.
+  const [loadedSource, setLoadedSource] = useState<'conversation' | 'technical' | null>(null)
+  const isFullHistoryLoaded = loadedSource === (conversation ? 'conversation' : 'technical')
   const [earlierHistoryError, setEarlierHistoryError] = useState(false)
   const lastKnownTimestampRef = useRef<number>(0)
   const pendingSentMessageIdsRef = useRef<Set<string>>(new Set())
+  const conversationAuthor = useRef<ReturnType<typeof findOwnAuthor>>()
   const sessionBusyRef = useRef(false)
   const sessionQueueLengthRef = useRef(0)
   const sessionMessageCountRef = useRef(0)
@@ -448,14 +367,12 @@ export function useChatConversationSync(sessionId: string, webUiIdentityMode: bo
     windowedHistoryRef.current = !!prepared?.windowedHistory
     sessionLatestSeqRef.current = prepared?.latestSeq ?? 0
     setMessages(prepared?.messages || [])
-    dispatchTimeline({ type: 'archive', messages: preparedArchive?.messages || [], reset: !preparedArchive, replace: true })
+    dispatchTimeline({ type: 'archive-reset' })
     archiveRequestRef.current?.abort()
     archiveRequestRef.current = null
-    archiveBoundaryRef.current = {firstSeq:preparedArchive?.firstSeq,lastSeq:preparedArchive?.lastSeq}
-    archiveSnapshotRevisionRef.current = -1
-    setArchivePage({ loaded: !!preparedArchive, loading: false, error: false, hasEarlier: !!preparedArchive?.hasEarlier, hasLater: !!preparedArchive?.hasLater, direction: 'initial' })
+    setArchivePage({ loaded: false, loading: false, error: false, direction: 'initial' })
     setHistoryLoaded(!!prepared)
-    setIsFullHistoryLoaded(prepared?.historyComplete === true)
+    setLoadedSource(prepared?.historyComplete ? 'technical' : null)
     setEarlierHistoryError(false)
     clearStreamingAssistantDraft()
     setToolScriptProgress({})
@@ -483,6 +400,7 @@ export function useChatConversationSync(sessionId: string, webUiIdentityMode: bo
     atomicRecoveryScheduledRef.current = false
     queuedMessagesRef.current = prepared?.queuedMessages || []
     pendingSentMessageIdsRef.current.clear()
+    conversationAuthor.current = undefined
     sessionStateInitializedRef.current = !!prepared?.session
     historyRequestGateRef.current.invalidate()
     historyAbortControllerRef.current?.abort()
@@ -496,6 +414,21 @@ export function useChatConversationSync(sessionId: string, webUiIdentityMode: bo
     setPersistentMemorySnapshot('')
     setMemorySize(null)
   }, [clearStreamingAssistantDraft, sessionId])
+
+  useEffect(() => {
+    if (conversation) {
+      setMessages(rows => rows.filter(row => row.__meta?.temporary))
+      setPersistentMemorySnapshot('')
+    }
+    dispatchTimeline({ type: 'archive-reset' })
+    archiveRequestRef.current?.abort()
+    windowedHistoryRef.current = !!prepared?.windowedHistory
+    fullHistoryLoadedRef.current = false
+    hasTrustedHistoryFrontierRef.current = false
+    setLoadedSource(null)
+    setHistoryLoaded(!!prepared)
+    setEarlierHistoryError(false)
+  }, [conversation, prepared, setMessages])
 
   useEffect(() => {
     sessionBusyRef.current = sessionBusy
@@ -556,7 +489,58 @@ export function useChatConversationSync(sessionId: string, webUiIdentityMode: bo
     setSessionQueueLength(nextQueueLength)
   }, [clearPendingControl])
 
+  // The Conversation page supplies the controls and the queue from the same snapshot.
+  // Keep local previews and temporary command replies; committed rows belong to the display window.
+  const acceptConversation = useCallback((data: ConversationPage | null, started: number) => {
+    if (!data) {
+      setSessionMissing(true)
+      setHistoryLoaded(true)
+      setQueuedMessages([])
+      setMessages([])
+      return
+    }
+    const tail = data.tail
+    if (!tail) return
+    setSessionMissing(false)
+    setHistoryLoaded(true)
+    setLoadedSource('conversation')
+    setMemorySize(tail.memorySize ?? null)
+    // The display window owns committed input, so local previews cannot look up
+    // the viewer's last name and avatar in the technical transcript.
+    const author = findOwnAuthor(data.rows.flatMap(row => row.message ? [row.message] : []))
+    if (author) conversationAuthor.current = author
+    const confirmed = new Set(tail.confirmedIds)
+    for (const row of data.rows) if (row.message) {
+      const id = getClientMessageId(row.message)
+      if (id) confirmed.add(id)
+    }
+    for (const message of tail.queuedMessages) {
+      const id = getClientMessageId(message)
+      if (id) confirmed.add(id)
+    }
+    if (confirmed.size) {
+      for (const id of confirmed) {
+        pendingSentMessageIdsRef.current.delete(id)
+        acceptedLocalQueueRef.current.delete(id)
+      }
+      setMessages(current => current.filter(message => !confirmed.has(getClientMessageId(message) ?? '')))
+      setLocalQueuedSends(current => current.filter(message => !confirmed.has(getClientMessageId(message) ?? '')))
+    }
+    const fresh = started === historyStateEventVersionRef.current || !sessionStateInitializedRef.current
+    if (fresh) applySessionState(tail.session)
+    if (fresh) setQueuedMessages(tail.queuedMessages)
+    if (streamingAssistantDraftRef.current) {
+      const next = data.rows.reduce<StreamingAssistantDraft | null>((draft, row) => row.message
+        ? reconcileCommittedModelDraft(draft, row.message) : draft, streamingAssistantDraftRef.current)
+      if (next !== streamingAssistantDraftRef.current) {
+        streamingAssistantDraftRef.current = next
+        setStreamingAssistantDraft(next)
+      }
+    }
+  }, [applySessionState, setMessages, setQueuedMessages])
+
   const fetchHistory = useCallback(async (requestedMode: HistoryFetchMode = 'full') => {
+    if (conversation) return true
     let mode = requestedMode
     if (mode === 'reconcile') {
       if (!historyBootstrapStartedRef.current) return true
@@ -614,7 +598,7 @@ export function useChatConversationSync(sessionId: string, webUiIdentityMode: bo
         if (historyStateEventVersionRef.current > stateEventVersionAtStart) return true
         setSessionMissing(true)
         archiveRequestRef.current?.abort()
-        dispatchTimeline({ type: 'archive', messages: [], reset: true })
+        dispatchTimeline({ type: 'archive-reset' })
         setMessages([])
         setQueuedMessages([])
         setSessionQueueLength(0)
@@ -627,26 +611,9 @@ export function useChatConversationSync(sessionId: string, webUiIdentityMode: bo
         pendingQueueAppendRef.current = null
         atomicRecoveryScheduledRef.current = false
         fullHistoryLoadedRef.current = true
-        setIsFullHistoryLoaded(true)
+        setLoadedSource('technical')
         setHistoryLoaded(true)
         return false
-      }
-      const prepareSnapshotContext = async (snapshot: Message[]) => {
-        if (historyModeRef.current !== 'continuous' || windowedHistoryRef.current) return
-        let demandKey = ''
-        try {
-          let loaded: Message[]
-          let context: typeof resolvedContext
-          do {
-            loaded = archiveMessagesRef.current
-            const demand = getContinuousContextDemand(snapshot, loaded)
-            demandKey = `${sessionId}|${getContinuousContextDemandKey(demand)}`
-            context = await loadContextRanges(demand)
-          } while (isCurrent() && loaded !== archiveMessagesRef.current)
-          if (isCurrent()) { rememberContextRanges(context); setContextHistoryError(null) }
-        } catch {
-          if (isCurrent()) setContextHistoryError(demandKey)
-        }
       }
       const concurrentMessages = () => historyEventsRef.current
         .filter(entry => entry.version > eventVersionAtStart)
@@ -673,7 +640,7 @@ export function useChatConversationSync(sessionId: string, webUiIdentityMode: bo
         hasTrustedHistoryFrontierRef.current = hasAuthoritativeFrontier
         if (complete) {
           fullHistoryLoadedRef.current = true
-          setIsFullHistoryLoaded(true)
+          setLoadedSource('technical')
           setEarlierHistoryError(false)
         }
       }
@@ -739,7 +706,7 @@ export function useChatConversationSync(sessionId: string, webUiIdentityMode: bo
         if (replace) {
           archiveRequestRef.current?.abort()
           archiveRequestRef.current = null
-          setArchivePage({ loaded: true, loading: false, error: false, direction: 'initial', hasEarlier: !!data.hasEarlier, hasLater: false })
+          setArchivePage({ loaded: true, loading: false, error: false, direction: 'initial' })
         }
         windowedHistoryRef.current = windowed
         dispatchTimeline({
@@ -798,12 +765,10 @@ export function useChatConversationSync(sessionId: string, webUiIdentityMode: bo
         if (missing !== null) return missing
         if (!response.ok) throw new Error(data.error || t('chat.history.fetchFailed', { status: response.status }))
         const snapshotMessages = Array.isArray(data.messages) ? data.messages : []
-        await prepareSnapshotContext(snapshotMessages)
         if (!isCurrent()) return true
         if (!applyFullSnapshot(data, snapshotMessages)) return true
         if (data.windowedHistory && !snapshotMessages.length && data.hasEarlier) void loadArchivePage('latest')
         maybeClearDraft(snapshotMessages)
-        setHistorySnapshotRevision(revision => revision + 1)
         historyGapDetectedRef.current = false
         reconnectAwaitingStateRef.current = false
         historyEventsRef.current = []
@@ -830,7 +795,6 @@ export function useChatConversationSync(sessionId: string, webUiIdentityMode: bo
             if (initialArchiveSeq !== undefined || !tailMessages.length && data.hasEarlier) void loadArchivePage('initial')
             return true
           }
-          await prepareSnapshotContext(tailMessages)
           if (!isCurrent()) return true
           applyMetadata(data)
           const concurrent = concurrentMessages()
@@ -860,7 +824,6 @@ export function useChatConversationSync(sessionId: string, webUiIdentityMode: bo
             }
             const prefixMessages = Array.isArray(prefixResult.data.messages) ? prefixResult.data.messages : []
             const assembledSnapshot = [...prefixMessages, ...tailMessages]
-            await prepareSnapshotContext(assembledSnapshot)
             if (!isCurrent()) return true
             if (!applyFullSnapshot(data, assembledSnapshot)
               && !applySnapshotBeforePendingQueueAppend(data, assembledSnapshot)) return true
@@ -921,7 +884,6 @@ export function useChatConversationSync(sessionId: string, webUiIdentityMode: bo
         updateFrontier(data, appendedMessages, true)
         updateLastTimestamp(appendedMessages)
         maybeClearDraft(appendedMessages)
-        setHistorySnapshotRevision(revision => revision + 1)
         historyGapDetectedRef.current = false
         reconnectAwaitingStateRef.current = false
         historyEventsRef.current = []
@@ -954,7 +916,7 @@ export function useChatConversationSync(sessionId: string, webUiIdentityMode: bo
       }, 0)
     })
     return requestPromise
-  }, [applySessionState, clearStreamingAssistantDraft, following, initialArchiveSeq, loadArchivePage, loadContextRanges, rememberContextRanges, sessionId])
+  }, [applySessionState, clearStreamingAssistantDraft, following, initialArchiveSeq, loadArchivePage, conversation, sessionId])
 
   const scheduleAtomicRecovery = useCallback(() => {
     if (atomicRecoveryScheduledRef.current) return
@@ -978,9 +940,12 @@ export function useChatConversationSync(sessionId: string, webUiIdentityMode: bo
     }, delay)
   }, [fetchHistory, scheduleAtomicRecovery])
 
+  const expandedRef = useRef(expanded)
+  expandedRef.current = expanded
+  const subscription = useRef<ReturnType<typeof webUiRealtime.subscribeSession>>()
   const subscribeRealtime = useCallback(() => {
-    let unsubscribe = () => {}
-    unsubscribe = webUiRealtime.subscribeSession(sessionId, {
+    let previousState: ChatSessionRecord | undefined
+    const unsubscribe = webUiRealtime.subscribeSession(sessionId, {
       onOpen: () => {
         setConnectionState('connected')
         setReconnectCountdown(0)
@@ -1018,6 +983,26 @@ export function useChatConversationSync(sessionId: string, webUiIdentityMode: bo
           } else clearPendingControl()
           return
         }
+        if (data.type === 'conversation-start' || data.type === 'conversation-patch') {
+          const previousRuntime = previousState?.runtimeState
+          const state = { ...(data.type === 'conversation-patch' ? previousState : undefined), ...data.state,
+            latestMessageSeq: data.latestSeq, historyVersion: data.historyVersion }
+          for (const key of data.removed ?? []) delete state[key]
+          if (data.keepReasoning) state.runtimeState.activity.reasoning = previousRuntime?.activity?.reasoning
+          if (data.keepTool) state.runtimeState.activity.tool = previousRuntime?.activity?.tool
+          if (data.keepPreview) state.runtimeState.tool.argsPreview = previousRuntime?.tool?.argsPreview
+          previousState = state
+          historyStateEventVersionRef.current += 1
+          setSessionMissing(false)
+          if (data.type === 'conversation-start' && Array.isArray(data.queuedMessages)
+            && (!sessionStateInitializedRef.current || sessionLatestSeqRef.current === data.latestSeq))
+            setQueuedMessages(data.queuedMessages)
+          applySessionState(state)
+          const reconnect = reconnectAwaitingStateRef.current
+          reconnectAwaitingStateRef.current = false
+          conversationFrame.current({ ...data, state, reconnect })
+          return
+        }
         if (data.type === 'session-state') {
           historyStateEventVersionRef.current += 1
           const hadSessionState = sessionStateInitializedRef.current
@@ -1051,7 +1036,7 @@ export function useChatConversationSync(sessionId: string, webUiIdentityMode: bo
 
         if (data.type === 'session-deleted') {
           archiveRequestRef.current?.abort()
-          dispatchTimeline({ type: 'archive', messages: [], reset: true })
+          dispatchTimeline({ type: 'archive-reset' })
           historyRequestGateRef.current.invalidate()
           historyAbortControllerRef.current?.abort()
           historyAbortControllerRef.current = null
@@ -1083,7 +1068,7 @@ export function useChatConversationSync(sessionId: string, webUiIdentityMode: bo
           latestCommittedSeqRef.current = 0
           hasTrustedHistoryFrontierRef.current = false
           fullHistoryLoadedRef.current = true
-          setIsFullHistoryLoaded(true)
+          setLoadedSource(conversation ? 'conversation' : 'technical')
           queuedMessagesRef.current = []
           pendingQueueAppendRef.current = null
           atomicRecoveryScheduledRef.current = false
@@ -1103,6 +1088,12 @@ export function useChatConversationSync(sessionId: string, webUiIdentityMode: bo
         if (data.type === 'session-event') {
           if (data.event?.type === 'tool-call-snapshot' || data.event?.type === 'tool-call-state') {
             setToolCallActivity(previous => applyToolCallActivity(previous, data.event as ToolCallActivityEvent))
+            if (conversation && data.event.status === 'finished') setToolScriptProgress(previous => {
+              if (!previous[data.event.callId]) return previous
+              const next = { ...previous }
+              delete next[data.event.callId]
+              return next
+            })
             return
           }
           const sessionEvent = data.event as SessionStreamEvent
@@ -1202,6 +1193,24 @@ export function useChatConversationSync(sessionId: string, webUiIdentityMode: bo
             }
           }
 
+          // Clean up toolscript progress when tool response message arrives
+          if (data.message.role === 'tool') {
+            const responseIds = (data.message.parts || [])
+              .filter((p: MessagePart) => p.functionResponse)
+              .map((p: MessagePart) => p.functionResponse!.tool_use_id)
+              .filter(Boolean) as string[]
+            if (responseIds.length > 0) {
+              setToolScriptProgress(prev => {
+                const hasMatch = responseIds.some(id => prev[id])
+                if (!hasMatch) return prev
+                const next = { ...prev }
+                for (const id of responseIds) {
+                  delete next[id]
+                }
+                return next
+              })
+            }
+          }
           if (sessionQueueLengthRef.current > 0 || queuedMessagesRef.current.length > 0) {
             queueRefreshNeededRef.current = true
             scheduleHistoryRefresh()
@@ -1241,39 +1250,22 @@ export function useChatConversationSync(sessionId: string, webUiIdentityMode: bo
           if (msgTimestamp && !isCommandResponse && !isUpdateExisting) {
             lastKnownTimestampRef.current = Math.max(lastKnownTimestampRef.current, msgTimestamp)
           }
-
-          // Clean up toolscript progress when tool response message arrives
-          if (data.message.role === 'tool') {
-            const responseIds = (data.message.parts || [])
-              .filter((p: MessagePart) => p.functionResponse)
-              .map((p: MessagePart) => p.functionResponse!.tool_use_id)
-              .filter(Boolean) as string[]
-            if (responseIds.length > 0) {
-              setToolScriptProgress(prev => {
-                const hasMatch = responseIds.some(id => prev[id])
-                if (!hasMatch) return prev
-                const next = { ...prev }
-                for (const id of responseIds) {
-                  delete next[id]
-                }
-                return next
-              })
-            }
-          }
         }
         } catch (e) {
           console.error('Failed to process realtime message:', e)
         }
       },
-    })
+    }, projection ? { projection, expanded: expandedRef.current } : undefined)
     return unsubscribe
-  }, [applySessionState, clearStreamingAssistantDraft, clearPendingControl, fetchHistory, following, scheduleAtomicRecovery, scheduleHistoryRefresh, sessionId])
+  }, [applySessionState, clearStreamingAssistantDraft, clearPendingControl, fetchHistory, following, scheduleAtomicRecovery, scheduleHistoryRefresh, sessionId, projection])
 
   useEffect(() => {
     setStateUnavailableReason(null)
-    const unsubscribe = subscribeRealtime()
+    historyBootstrapStartedRef.current = false
+    const unsubscribe = subscription.current = subscribeRealtime()
 
     return () => {
+      subscription.current = undefined
       unsubscribe()
       if (historyRefreshTimeoutRef.current !== null) {
         window.clearTimeout(historyRefreshTimeoutRef.current)
@@ -1286,6 +1278,11 @@ export function useChatConversationSync(sessionId: string, webUiIdentityMode: bo
       historyTrailingRefreshRef.current = false
     }
   }, [subscribeRealtime])
+
+  useEffect(() => {
+    if (!expanded && conversation) setToolScriptProgress({})
+    subscription.current?.setExpanded(expanded)
+  }, [expanded, conversation])
 
   const sendSessionCommand = useCallback(async (command: string): Promise<boolean> => {
     if (sessionMissing) return false
@@ -1377,7 +1374,7 @@ export function useChatConversationSync(sessionId: string, webUiIdentityMode: bo
       const url = (part as MessagePart).inlineData?.url
       if (url) previewUrlsRef.current.add(url)
     }
-    const author = findOwnAuthor(messagesRef.current)
+    const author = conversation ? conversationAuthor.current : findOwnAuthor(messagesRef.current)
 
     const held = isHeldDelivery(delivery) && !isSlashCommand
     const appendOptimistic = !isSlashCommand && !held
@@ -1416,10 +1413,12 @@ export function useChatConversationSync(sessionId: string, webUiIdentityMode: bo
           openParentSessionId: typeof posted.openParentSessionId === 'string' ? posted.openParentSessionId : null,
           openAgentId: typeof posted.openAgentId === 'string' ? posted.openAgentId : null,
         }
-      if (!appendOptimistic && !isSlashCommand) {
+      if (!appendOptimistic && !isSlashCommand && pendingSentMessageIdsRef.current.has(clientMessageId)) {
         acceptedLocalQueueRef.current.set(clientMessageId, queuedMessagesRef.current)
-        queueRefreshNeededRef.current = true
-        scheduleHistoryRefresh()
+        if (!conversation) {
+          queueRefreshNeededRef.current = true
+          scheduleHistoryRefresh()
+        }
       }
     } catch (e) {
       console.error('Failed to send message:', e)
@@ -1453,7 +1452,7 @@ export function useChatConversationSync(sessionId: string, webUiIdentityMode: bo
 
     setLoading(false)
     return { accepted: true, ...opened }
-  }, [loading, scheduleHistoryRefresh, sendSessionCommand, sessionId, sessionMissing, webUiIdentityMode])
+  }, [conversation, loading, scheduleHistoryRefresh, sendSessionCommand, sessionId, sessionMissing, webUiIdentityMode])
 
 
   /** Changes the delivery of, or removes, one of the user's queued messages; the queue then refreshes. */
@@ -1474,10 +1473,12 @@ export function useChatConversationSync(sessionId: string, webUiIdentityMode: bo
     } catch (error) {
       setMessages(prev => [...prev, createLocalSessionNotice(t('chat.queue.changeFailed'), (error instanceof Error && error.message) || t('chat.queue.changeFailedStatus', { status: 0 }))])
     } finally {
-      queueRefreshNeededRef.current = true
-      scheduleHistoryRefresh()
+      if (!conversation) {
+        queueRefreshNeededRef.current = true
+        scheduleHistoryRefresh()
+      }
     }
-  }, [scheduleHistoryRefresh, sessionId])
+  }, [conversation, scheduleHistoryRefresh, sessionId])
 
   // Confirmed settings do not advance history/runtime authority or invalidate an active draft.
   const mergeConfirmedSettings = useCallback((settings: ConfirmedSessionSettings) => {
@@ -1498,48 +1499,39 @@ export function useChatConversationSync(sessionId: string, webUiIdentityMode: bo
 
   const retryEarlierHistory = useCallback(() => {
     setEarlierHistoryError(false)
-    setContextHistoryError(null)
-    setContextHistoryRetry(revision => revision + 1)
     return fetchHistory('full')
   }, [fetchHistory])
-
-  useEffect(() => {
-    if (windowedHistoryRef.current || historyMode !== 'continuous' || connectionState !== 'connected' || sessionMissing || archivePage.loading) return
-    if (archiveSnapshotRevisionRef.current === historySnapshotRevision) return
-    archiveSnapshotRevisionRef.current = historySnapshotRevision
-    void loadArchivePage(archiveBoundaryRef.current.firstSeq === undefined ? 'initial' : 'later')
-  }, [historyMode, connectionState, historySnapshotRevision, loadArchivePage, sessionMissing, archivePage.loading])
 
   useEffect(() => () => { archiveRequestRef.current?.abort() }, [sessionId])
 
   const continuousMessages = useMemo(() => {
-    // A bootstrap tail cannot prove absence in its unloaded active prefix.
-    // Wait for that authority before publishing originals, including on remount.
-    const committed = windowed ? windowed.rows : prepared?.windowedHistory ? messages.filter(isRawHistoryMessage)
-      : isFullHistoryLoaded ? projectContinuousHistory(timelineState.archiveMessages, messages,
-      resolvedContext.cache === blockExpansionCache ? resolvedContext.blocks : new Map()) : []
+    const committed = windowed?.rows ?? (prepared?.windowedHistory ? messages.filter(isRawHistoryMessage) : NO_MESSAGES)
     const canonicalClientIds = new Set(committed.map(getClientMessageId).filter(Boolean))
     return [...committed, ...messages.filter(message => message.__meta?.temporary
       && (!getClientMessageId(message) || !canonicalClientIds.has(getClientMessageId(message))))]
-  }, [blockExpansionCache, isFullHistoryLoaded, messages, prepared, resolvedContext, timelineState.archiveMessages, windowed])
+  }, [messages, prepared, windowed])
 
   const pendingSendQueue = useMemo(() => projectPendingSendQueue({ messages, serverQueue: queuedMessages, localQueue: localQueuedSends, queueLength: sessionQueueLength }),
     [localQueuedSends, messages, queuedMessages, sessionQueueLength])
 
-  const page = useMemo(() => windowed
-    ? { ...archivePage, hasEarlier: windowed.hasEarlier, hasLater: windowed.hasLater }
-    : archivePage, [archivePage, windowed?.hasEarlier, windowed?.hasLater])
+  const loadedWindow = windowed
+  const page = useMemo(() => {
+    // A page around a chosen message is on its way: the reader isn't at the latest one.
+    const anchoring = !windowed && (archivePage.loading || archivePage.error)
+      && (archivePage.direction === 'around' || archivePage.direction === 'initial' && initialArchiveSeq !== undefined)
+    return { ...archivePage, hasEarlier: !!loadedWindow?.hasEarlier, hasLater: !!loadedWindow?.hasLater || anchoring }
+  }, [archivePage, initialArchiveSeq, loadedWindow?.hasEarlier, loadedWindow?.hasLater, !windowed])
 
   return {
-    continuousMessages,
-    windowedHistory: !!windowed || !!prepared?.windowedHistory,
-    continuousHistoryReady: isFullHistoryLoaded && (windowed ? !(archivePage.loading && archivePage.direction === 'initial')
-      : !prepared?.windowedHistory && resolvedContext.cache === blockExpansionCache && resolvedContext.key === contextDemandKey),
+    continuousMessages, acceptConversation, historyStateEventVersionRef, conversationFrame,
+    windowedHistory: !conversation && (!!windowed || !!prepared?.windowedHistory),
+    continuousHistoryReady: isFullHistoryLoaded && !(archivePage.loading && archivePage.direction === 'initial'),
     archivePage: page,
     loadArchivePage,
     messages,
     queuedMessages: pendingSendQueue.queuedMessages,
     queueFooterCount: pendingSendQueue.footerCount,
+    queuedOmitted: pendingSendQueue.omittedCount,
     pendingSend: pendingSendQueue.pendingSendIds.size > 0,
     sessionRecord,
     sessionMissing,
@@ -1554,7 +1546,7 @@ export function useChatConversationSync(sessionId: string, webUiIdentityMode: bo
     toolCallActivity,
     historyLoaded,
     isFullHistoryLoaded,
-    earlierHistoryError: earlierHistoryError || contextHistoryError === contextDemandKey,
+    earlierHistoryError,
     connectionState,
     reconnectCountdown,
     stateUnavailableReason,

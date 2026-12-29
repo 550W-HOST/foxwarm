@@ -136,6 +136,8 @@ public sealed partial class RequestPrefixTests
         Assert.Equal(captures[0]["tools"]!.ToJsonString(), captures[1]["tools"]!.ToJsonString());
         Assert.True(JsonNode.DeepEquals(captures[0]["tool_choice"], captures[1]["tool_choice"]));
         var tools = captures[1]["tools"]!.AsArray();
+        var child = tools.Single(tool => (string?)tool!["name"] == "create_child_session");
+        Assert.Equal("object", (string?)child!["parameters"]!["properties"]!["newAgent"]!["type"]);
         Assert.Equal(
             hostedTools ? "image_generation" : "function",
             tools[^1]!["type"]!.GetValue<string>()

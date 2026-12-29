@@ -9,66 +9,34 @@ async function loadTypeScriptModule(relativePath) {
 
 globalThis.window ??= { location: { pathname: '/', origin: 'http://localhost' }, addEventListener() {}, removeEventListener() {} }
 
-const { plainActivitySteps, plainCallText } = await loadTypeScriptModule('../src/components/plainActivity.ts')
-const { buildConversationActivitySummary } = await loadTypeScriptModule('../src/components/conversationActivity.ts')
+const { plainActivityStepText } = await loadTypeScriptModule('../src/components/plainActivity.ts')
+const { activityLabel } = await loadTypeScriptModule('../src/components/conversationActivity.ts')
 const { getRuntimeActivityText, getRuntimeStatusView, plainRuntimeLabel } = await loadTypeScriptModule('../src/runtimeStatus.ts')
 const { topicMark, nextSeen, topicNotices } = await loadTypeScriptModule('../src/topicActivity.ts')
 
-const call = (id, name, args) => ({ role: 'model', parts: [{ functionCall: { id, name, args } }], __meta: { timestamp: 1 } })
-const result = (id, name, response) => ({ role: 'user', parts: [{ functionResponse: { tool_use_id: id, name, response } }], __meta: { timestamp: 2 } })
-
-test('a call reads as its stated summary, otherwise as the kind of thing it did', () => {
-  assert.equal(plainCallText({ name: 'exec', args: { summary: '查看可用运行节点', command: 'pwd' } }), '查看可用运行节点')
-  assert.equal(plainCallText({ name: 'ctl', args: { command: 'node list', summary: 'List the Nodes' } }), 'List the Nodes')
-  assert.equal(plainCallText({ name: 'wait', args: { reason: 'Waiting for the report' } }), 'Waiting for the report')
-  // Without one: the file by name, or a plain kind; never a command, a path or a tool name.
-  assert.equal(plainCallText({ name: 'read', args: { filePath: 'docs/notes.txt' } }), 'Read notes.txt')
-  assert.equal(plainCallText({ name: 'write', args: { filePath: 'site/trip.html', content: '<html>' } }), 'Change trip.html')
-  assert.equal(plainCallText({ name: 'apply_patch', args: { patch: '*** Begin Patch\n*** Update File: src/app.ts\n@@\n-a\n+b\n*** End Patch' } }), 'Change app.ts')
-  assert.equal(plainCallText({ name: 'exec', args: { command: 'curl https://www.bing.com/search?q=x' } }), 'Run a command')
-  assert.equal(plainCallText({ name: 'ctl', args: { command: 'skill load web-search' } }), 'Take an action')
-  assert.equal(plainCallText({ name: 'create_child_session', args: { name: 'x' } }), 'Arrange background work')
-  assert.equal(plainCallText({ name: 'task', args: { action: 'create', title: 'x' } }), 'Arrange background work')
-  // Background work hands back its result and notes progress; a message is a message either way.
-  assert.equal(plainCallText({ name: 'task', args: { action: 'complete', taskId: 'task_1', result: 'x' } }), 'Hand back the result')
-  assert.equal(plainCallText({ name: 'task', args: { action: 'update', taskId: 'task_1', note: 'x' } }), 'Note progress')
-  assert.equal(plainCallText({ name: 'send_to_session', args: { sessionId: 'main/x', message: 'x' } }), 'Send a message')
-  assert.equal(plainCallText({ name: 'mcp:github/list_issues', args: {} }), 'Take an action')
-})
-
-test('steps keep their order and say how each went', () => {
-  const messages = [
-    call('a', 'exec', { summary: 'Check the environment', command: 'pwd' }),
-    result('a', 'exec', { output: '/work' }),
-    call('b', 'exec', { summary: 'Fetch train prices', command: 'curl x' }),
-    result('b', 'exec', { error: 'HTTPError 403' }),
-    call('c', 'write', { filePath: 'page.html', content: 'x' }),
-  ]
-  // A command that exits nonzero didn't work either.
-  const exited = [call('d', 'exec', { summary: 'Fetch', command: 'false' }), result('d', 'exec', { output: 'Exit code: 0 in the text\n---\nExit code: 3\nDuration: 4ms' })]
-  assert.equal(plainActivitySteps(exited, false)[0].state, 'failed')
-  const ok = [call('e', 'exec', { summary: 'Fetch', command: 'true' }), result('e', 'exec', { output: 'ok\n---\nExit code: 0' })]
-  assert.equal(plainActivitySteps(ok, false)[0].state, 'done')
-  assert.deepEqual(plainActivitySteps(messages, true).map(step => [step.text, step.state]), [
-    ['Check the environment', 'done'],
-    ['Fetch train prices', 'failed'],
-    ['Change page.html', 'running'],
-  ])
-  // After a Stop, a call without a result never finished.
-  assert.equal(plainActivitySteps(messages, false).at(-1).state, 'unfinished')
-})
-
-test('a hosted search that failed reads as failed, wherever its result arrived', () => {
-  const block = (type, extra) => ({ providerMeta: { anthropic: { contentBlocks: [{ type, ...extra }] } } })
-  const use = block('server_tool_use', { id: 'srv1', name: 'web_search', input: { query: 'train fares' } })
-  const failed = block('web_search_tool_result', { tool_use_id: 'srv1', content: { type: 'web_search_tool_result_error', error_code: 'too_many_requests' } })
-  const model = parts => ({ role: 'model', parts, __meta: { timestamp: 1 } })
-  const same = plainActivitySteps([model([use, failed])], false)
-  assert.deepEqual(same.map(step => [step.text, step.state]), [['Search the web: train fares', 'failed']])
-  // A deferred result in a later message pairs by its tool ID too.
-  assert.deepEqual(plainActivitySteps([model([use]), model([failed])], false).map(step => step.state), ['failed'])
-  const found = block('web_search_tool_result', { tool_use_id: 'srv1', content: [{ type: 'web_search_result', url: 'https://example.com', title: 'Fares' }] })
-  assert.deepEqual(plainActivitySteps([model([use, found])], false).map(step => step.state), ['done'])
+test('a server-projected step localizes its phrase and keeps a call summary as stated', () => {
+  const step = text => ({ seq: 1, key: 'a', state: 'done', text })
+  assert.equal(plainActivityStepText(step({ summary: 'Check the environment' })), 'Check the environment')
+  assert.equal(plainActivityStepText(step({ key: 'read', name: 'notes.txt' })), 'Read notes.txt')
+  assert.equal(plainActivityStepText(step({ key: 'readFile' })), 'Read a file')
+  assert.equal(plainActivityStepText(step({ key: 'change', name: 'page.html' })), 'Change page.html')
+  assert.equal(plainActivityStepText(step({ key: 'changeFiles' })), 'Change files')
+  assert.equal(plainActivityStepText(step({ key: 'command' })), 'Run a command')
+  assert.equal(plainActivityStepText(step({ key: 'question' })), 'Ask you a question')
+  assert.equal(plainActivityStepText(step({ key: 'wait' })), 'Wait for background work')
+  assert.equal(plainActivityStepText(step({ key: 'handBack' })), 'Hand back the result')
+  assert.equal(plainActivityStepText(step({ key: 'progressNote' })), 'Note progress')
+  assert.equal(plainActivityStepText(step({ key: 'message' })), 'Send a message')
+  assert.equal(plainActivityStepText(step({ key: 'background' })), 'Arrange background work')
+  assert.equal(plainActivityStepText(step({ key: 'image' })), 'Make an image')
+  assert.equal(plainActivityStepText(step({ key: 'other' })), 'Take an action')
+  assert.equal(plainActivityStepText(step({ key: 'search', query: 'train fares' })), 'Search the web: train fares')
+  assert.equal(plainActivityStepText(step({ key: 'webSearch' })), 'Search the web')
+  assert.equal(plainActivityStepText(step({ key: 'openPage', site: 'example.com' })), 'Open example.com')
+  // Missing safe parameters fall back to the general phrase instead of rendering an empty slot.
+  assert.equal(plainActivityStepText(step({ key: 'read' })), 'Read a file')
+  assert.equal(plainActivityStepText(step({ key: 'change' })), 'Change files')
+  assert.equal(plainActivityStepText(step({ key: 'search' })), 'Search the web')
 })
 
 test('platform models keep whether they search the web', async () => {
@@ -80,15 +48,10 @@ test('platform models keep whether they search the web', async () => {
   assert.deepEqual(usage.models.map(model => [model.key, model.webSearch ?? false]), [['cloud/searching', true], ['cloud/plain', false]])
 })
 
-test('a plain Activity summary counts steps and leaves out communication', () => {
-  const messages = [
-    call('a', 'exec', { summary: 'Check', command: 'pwd' }),
-    result('a', 'exec', { output: 'ok' }),
-    call('b', 'create_child_session', { name: 'x' }),
-    result('b', 'create_child_session', { sessionId: 'main/x' }),
-  ]
-  assert.equal(buildConversationActivitySummary(messages, messages, true)(messages), '2 steps')
-  assert.match(buildConversationActivitySummary(messages, messages)(messages), /2 calls/)
+test('an Activity label counts steps in plain mode and leaves out child sessions and messages', () => {
+  const activity = { detailCount: 4, stepCount: 2, called: 2, created: 1, sent: 1, received: 1, requestFailed: false }
+  assert.equal(activityLabel(activity, true), '2 steps')
+  assert.match(activityLabel(activity, false), /2 calls/)
 })
 
 test('the plain status shows tool summaries and plain stages, not reasoning headings or captions', () => {

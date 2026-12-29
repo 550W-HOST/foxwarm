@@ -1,7 +1,7 @@
 // A browser signed in through a Foxwarm Cloud account (hosted) holds its own revocable login.
 // The authenticated session payload names the account; this module keeps it for the WebUI.
 import { API_BASE_PATH } from './config'
-import { clearBrowserAuth } from './browserAuth'
+import { clearBrowserAuth, setSigningOut } from './browserAuth'
 import { releaseModelsDraft } from './management/modelsDraft'
 
 /** The signed-in account as the menu shows it: name, picture and the sign-in it came through. */
@@ -51,11 +51,15 @@ export const canSignOut = (hosted: boolean) => accountId !== null || hosted
  * is only forgotten here.
  */
 export async function signOutAccount(): Promise<boolean> {
+  // Revocation ends the live connection, whose login check must not redirect ahead of us: the
+  // Models draft would still be protected and the browser would ask a second time.
+  setSigningOut(true)
   if (accountId !== null) {
     try {
       const response = await fetch(`${API_BASE_PATH}/auth/signout`, { method: 'POST', credentials: 'same-origin', cache: 'no-store' })
-      if (!response.ok && response.status !== 401) return false
+      if (!response.ok && response.status !== 401) { setSigningOut(false); return false }
     } catch {
+      setSigningOut(false)
       return false
     }
   }

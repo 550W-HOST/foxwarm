@@ -61,7 +61,16 @@ public sealed record QueueItem(
     public QueueDelivery Delivery { get; init; }
 
     // Held when-idle input: skipped by every drain until it is released at an idle turn end.
-    internal bool Held => Delivery == QueueDelivery.WhenIdle && !Trigger;
+    internal string? ScriptRunId => SessionWait.Text(OpenFields?["scriptRunId"]);
+    internal JsonObject? ScriptEvent => OpenFields?["scriptEvent"] as JsonObject;
+    internal ScriptCandidate? Candidate { get; init; }
+    internal bool Held => ScriptRunId is null && Delivery == QueueDelivery.WhenIdle && !Trigger;
+
+    // Runtime-only: when this item was made, for the queue preview. Zero for items read from disk.
+    internal long QueuedAt { get; init; } = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
+
+    // Runtime-only: what the finished command or script was for, as its call stated it. Queue preview only.
+    internal string? Purpose { get; init; }
 
     // Runtime-only: the model request in flight when no-wake input arrived at a busy Session.
     internal object? AdmittedDuringRequest { get; init; }

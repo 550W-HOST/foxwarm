@@ -14,13 +14,14 @@ internal sealed partial class SessionManager
         ResolvedTool resolved,
         ToolAuthorizationRequest request,
         WorkspaceTools? files = null,
-        ToolAuthorizationPolicy? policy = null
+        ToolAuthorizationPolicy? policy = null,
+        AuthorizationPath? remoteCwd = null
     )
     {
         var operations = OperationPlan.AuthorizationOperations(
             resolved,
             request,
-            OperationContext(owner, files, policy: policy)
+            OperationContext(owner, files, policy: policy, remoteCwd: remoteCwd)
         );
         // Agents this call creates: every operation on them targets a new descendant.
         var created = operations
@@ -28,6 +29,11 @@ internal sealed partial class SessionManager
             .Select(operation => SessionWait.Text(operation.Resources["targetAgent"]))
             .OfType<string>()
             .ToHashSet(StringComparer.Ordinal);
+        if (resolved is { Source: "builtin", Name: "create_child_session" } && resolved.Args.ContainsKey("newAgent")
+            && ToolApprovalScope.Current?.CreatedChildAgent is null)
+            foreach (var operation in operations)
+                if (SessionWait.Text(operation.Resources["targetAgent"]) is { } childAgent)
+                    created.Add(childAgent);
         var result = new List<AuthorizationOperation>(operations.Count);
         foreach (var operation in operations)
             result.Add(await WithFactsAsync(owner, operation, created));
@@ -41,7 +47,8 @@ internal sealed partial class SessionManager
         SessionOwner owner,
         WorkspaceTools? files,
         AuthorizationAssessment? assessment = null,
-        ToolAuthorizationPolicy? policy = null
+        ToolAuthorizationPolicy? policy = null,
+        AuthorizationPath? remoteCwd = null
     ) =>
         new(CurrentNode(owner))
         {
@@ -77,6 +84,7 @@ internal sealed partial class SessionManager
                     return null;
                 }
             },
+            NewChildAgentName = args => ToolApprovalScope.Current?.CreatedChildAgent ?? agents.NewChildAgentName(args),
             AgentDefaultNode = agent =>
             {
                 try
@@ -105,8 +113,9 @@ internal sealed partial class SessionManager
                 }
             },
             PairingNodeId = (pendingId, nodeId) => Nodes.Registry.PreviewApprovalId(pendingId, nodeId),
-            DefaultExecCwd = files is null
-                ? null
+            DefaultExecCwd =
+                remoteCwd is not null ? () => remoteCwd
+                : files is null ? null
                 : () =>
                 {
                     try

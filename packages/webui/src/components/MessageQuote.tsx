@@ -71,7 +71,7 @@ export const MessageQuoteBlock = memo(function MessageQuoteBlock({ reference, te
           {expanded ? t('timeline.quote.less') : t('timeline.quote.more')}
         </button>}
       </span>
-      {controller && <button type="button" data-search-exclude data-message-quote-open aria-label={label} title={label} onClick={() => controller.open(reference)}
+      {controller && <button type="button" data-search-exclude data-message-quote-open aria-label={label} data-tooltip onClick={() => controller.open(reference)}
         className="foxwarm-touch-target foxwarm-touch-target-28 -my-1 inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-fw-sm opacity-75 hover:bg-fw-hover hover:text-fw-text-strong hover:opacity-100 focus-visible:opacity-100">
         <ArrowUpRight size={14} aria-hidden="true" />
       </button>}

@@ -37,7 +37,7 @@ function Receipt({ id, data, dismiss }: { id: string; data: ChannelReceipt; dism
         : t('management.channels.saved', { id })}
       {restart.length > 0 && <> {t('management.channels.pendingRestart', { settings: restart.join(', ') })}</>}
     </span>
-    <button aria-label={t('common.close')} onClick={dismiss}><X size={16} /></button>
+    <button aria-label={t('common.close')} data-tooltip onClick={dismiss}><X size={16} /></button>
   </div>
 }
 
@@ -95,7 +95,7 @@ function ChannelRow({ row, node, callback, multiple, openFile, open }: {
         <button data-channel-action={primary} className={`channel-button ${needs && !disabled ? 'highlight' : ''}`} onClick={() => open({ kind: primary, ...editable })}>{actionLabel}</button>
         {/* Without the config file (simple mode's Settings), a disabled channel can have nothing more. */}
         {entries.length > 0 && <>
-          <button data-channel-action="more" aria-label={t('management.channels.more', { id })} className="channel-icon" aria-haspopup="menu" aria-expanded={!!trigger} onClick={e => setTrigger(trigger ? null : e.currentTarget)}><Ellipsis size={18} /></button>
+          <button data-channel-action="more" aria-label={t('management.channels.more', { id })} data-tooltip className="channel-icon" aria-haspopup="menu" aria-expanded={!!trigger} onClick={e => setTrigger(trigger ? null : e.currentTarget)}><Ellipsis size={18} /></button>
           <ContextMenu open={!!trigger} anchor={trigger} trigger={trigger} preferredPlacement="bottom-end" entries={entries} focusOnOpen onClose={() => { setTrigger(null); trigger?.focus({ preventScroll: true }) }} />
         </>}
       </> : node !== undefined && openFile && <button className="channel-button" onClick={openFile}>{t('management.section.config')}</button>}
@@ -117,10 +117,10 @@ export default function ChannelsPanel({ channels, sharedAccess, rawYaml, dirty, 
   const addLabel = t(simple ? 'simple.settings.connectChatApp' : 'management.channels.add')
   return <div className="channel-list-wrap">
     <ManagementSectionActions>
-      {openFile && <button data-setup-edit-config aria-label={fileLabel} title={fileLabel} onClick={openFile} className="inline-flex h-8 items-center justify-center gap-1.5 rounded-md px-2 text-xs font-medium text-fw-text hover:bg-fw-hover">
+      {openFile && <button data-setup-edit-config aria-label={fileLabel} data-tooltip onClick={openFile} className="inline-flex h-8 items-center justify-center gap-1.5 rounded-md px-2 text-xs font-medium text-fw-text hover:bg-fw-hover">
         <FileCode2 size={15} aria-hidden="true" /><span className="management-action-label">{fileLabel}</span>
       </button>}
-      {!unavailable && writable && <button data-channel-add className="channel-button primary" aria-label={addLabel} title={addLabel} disabled={saving} onClick={() => open({ kind: 'pick' })}>
+      {!unavailable && writable && <button data-channel-add className="channel-button primary" aria-label={addLabel} data-tooltip disabled={saving} onClick={() => open({ kind: 'pick' })}>
         <Plus size={16} /><span className="management-action-label">{addLabel}</span>
       </button>}
       {refresh}

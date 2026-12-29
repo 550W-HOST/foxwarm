@@ -9,6 +9,7 @@ import { writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { chooseManagementSection, createHostFixture, sleep, until } from './mainHostFixture.mjs'
 import { shot } from './screenshots.mjs'
+import { waitForWebUiReady } from './webuiReadiness.mjs'
 
 const locale = process.env.FOXWARM_SCREENSHOT_LOCALE || 'en'
 const host = await createHostFixture('approval-waiting', {
@@ -60,6 +61,9 @@ test('the title, status bar and Session list count the held turn as waiting', as
 
 test('Management › Sessions counts and filters it as waiting', async () => {
   await page.evaluate(() => { location.hash = '#nodes' })
+  await chooseManagementSection(page, 'agents')
+  await page.waitForFunction(() => /1 waiting|1 个等待中/.test(document.querySelector('[data-architecture-agent-id="main"]')?.innerText || ''))
+  assert.doesNotMatch(await page.$eval('[data-architecture-agent-id="main"]', row => row.innerText), /1 active|1 个正在运行/)
   await chooseManagementSection(page, 'sessions')
   const architecture = (await host.api('GET', '/api/session-list/architecture?limit=20&childLimit=5')).body
   assert.equal(architecture.summary.busy, 0)
@@ -69,13 +73,18 @@ test('Management › Sessions counts and filters it as waiting', async () => {
 })
 
 test('the waterfall draws the wait apart, live and after the decision', async () => {
-  await page.click('[data-sessions-view="timeline"]')
+  await chooseManagementSection(page, 'timeline')
+  await (await page.waitForSelector(`[data-waterfall-key="session|${sessionId}"][aria-expanded="false"] button`)).click()
   await page.waitForSelector('[data-waterfall-row="call"]')
   await until(approvalRow, 'the approval row')
   await sleep(3000)
   assert.equal(await stat(4), '0', 'a call that has not started is no tool call')
   assert.equal(await page.$('[data-waterfall-slowest]'), null)
   await shot(page, { journey: 'J03', step: 'approval', caption: 'Waterfall while waiting', name: `13-waterfall-pending-${locale}` })
+  await page.click('[data-waterfall-row="call"]')
+  await page.waitForSelector('[data-session-waterfall]', { hidden: true })
+  await page.click('[data-tab-id="system:agents"]')
+  await page.waitForSelector(`[data-waterfall-key="session|${sessionId}"][aria-expanded="true"]`)
   const [pending] = (await host.api('GET', route + '/questions')).body.approvals
   assert((await host.api('POST', `${route}/approvals/${encodeURIComponent(pending.id)}`, { decision: 'approve' })).status < 300)
   await until(async () => !(await host.api('GET', route + '/history')).body.session?.busy, 'the turn ends')
@@ -83,9 +92,10 @@ test('the waterfall draws the wait apart, live and after the decision', async ()
   assert.ok(await approvalRow(), 'the recorded wait keeps its bar')
   await shot(page, { journey: 'J03', step: 'approval', caption: 'Waterfall after the decision', name: `13-waterfall-decided-${locale}` })
   await page.setViewport({ width: 390, height: 844, isMobile: true, hasTouch: true })
-  await page.waitForSelector('[data-sessions-view="timeline"]')
-  await sleep(500)
-  await page.click('[data-sessions-view="timeline"]')
+  // Switching to mobile emulation reloads the app. Rows can mount behind the boot splash.
+  await waitForWebUiReady(page)
+  await chooseManagementSection(page, 'timeline')
+  await (await page.waitForSelector(`[data-waterfall-key="session|${sessionId}"][aria-expanded="false"] button`)).click()
   await page.waitForSelector('[data-waterfall-row="call"]')
   assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth))
   await shot(page, { journey: 'J03', step: 'approval', caption: 'Waterfall after the decision, phone', name: `13-waterfall-phone-${locale}` })
@@ -102,8 +112,11 @@ test('a rejected call still lists its wait apart from the work', async () => {
   assert((await host.api('POST', `${route}/approvals/${encodeURIComponent(pending.id)}`, { decision: 'reject' })).status < 300)
   await until(async () => !(await host.api('GET', route + '/history')).body.session?.busy, 'the turn ends')
   await page.waitForFunction(() => document.body.innerText.includes('Not deployed.'))
-  // The first call waited too: both finished turns say so.
-  const summaries = () => page.evaluate(() => document.body.innerText.split('\n').filter(line => /^(Worked|工作) .*(Waited|等待) [345]/.test(line)))
-  await until(async () => (await summaries()).length === 2, 'both waits listed')
+  // Both approvals were held for at least three seconds. Opening Management can take longer.
+  const waits = await until(async () => {
+    const seconds = await page.evaluate(() => [...document.body.innerText.matchAll(/^(?:Worked|工作) .*(?:Waited|等待) (\d+)(?:s| 秒)/gm)].map(match => Number(match[1])))
+    return seconds.length === 2 && seconds
+  }, 'both waits listed')
+  assert.ok(waits.every(seconds => seconds >= 3), `approval waits in seconds: ${waits}`)
   assert.deepEqual(errors, [])
 })

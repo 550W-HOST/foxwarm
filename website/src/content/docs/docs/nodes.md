@@ -32,7 +32,7 @@ You can do the same from a Session with commands: `/node bootstrap-info` prints 
 ### Client choices
 
 - The Foxwarm Node app for Windows and Apple Silicon Macs installs like other apps and connects from **New nodes** with one click; see [Foxwarm Node for Windows](/docs/installing/#node-app-windows) and [for macOS](/docs/installing/#node-app-macos).
-- The standard CLI client runs directly on Linux, macOS, or Windows. Linux x64 onboarding downloads the standalone native client; it needs no Node.js or other runtime. Other platforms keep the Node.js client.
+- The standard CLI client runs directly on Linux, macOS, or Windows. On Linux x64, Windows x64 and Apple Silicon Macs, onboarding downloads the standalone native client; it needs no Node.js or other runtime. Other platforms use the Node.js client.
 - The interactive client adds a local approval interface for tool calls.
 - The Docker bootstrap selects the native client for Linux x64 containers and the Node.js client for other supported container architectures. Credentials and Agent files persist through data mounts.
 - The Browser Node extension provides supported browser operations.
@@ -93,7 +93,7 @@ Executable providers use the [provider protocol](https://github.com/550W-HOST/fo
 
 ## Access and trust
 
-Node authentication identifies a client. [Tool rules](/docs/access-control/) decide which Agents may use it; **Permissions…** in a Node's row menu in **Management › Nodes** opens them for that Node; with [Node trees](/docs/access-control/#node-trees), granting a Node also covers the Nodes created under it. Neither replaces the host's file permissions or network controls.
+Node authentication identifies a client. [Tool rules](/docs/access-control/) decide which Agents may use it; **Permissions…** in a Node's row menu in **Management › Nodes** opens them for that Node; with [Node trees](/docs/access-control/#node-trees), granting a Node also covers the Nodes created under it. Absolute directories in rules apply on every matching Node; update resident Node clients together with the server so that it can check paths there (see [Instance-wide rules](/docs/access-control/#instance-wide-rules)). None of this replaces the host's file permissions or network controls.
 
 Grant shell access only to environments suitable for the task.
 

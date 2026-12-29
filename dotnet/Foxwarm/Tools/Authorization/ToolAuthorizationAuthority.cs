@@ -104,7 +104,7 @@ internal sealed class ToolApprovalRequiredException(
         return new(
             "tool_approval_unavailable",
             check.Assessment.Request.Connection is not null
-                ? "The command, Node or Cloudflare connection changed during approval. The command was not started."
+                ? "The command, Node or connection changed during approval. The command was not started."
                 : $"This call changed while it waited for approval: {check.Resolved.Source} `{check.Resolved.Name}` now needs approval under rule {RuleId(check.Assessment)}, which the approval did not cover. It was not executed."
         );
     }
@@ -176,6 +176,7 @@ internal sealed class ToolAuthorizationAuthority
     )
     {
         this.documents = documents;
+        ApprovalRules = new(documents);
         this.clock = clock;
         this.retryDelay = retryDelay;
     }
@@ -189,6 +190,8 @@ internal sealed class ToolAuthorizationAuthority
 
     // The policy file Agent tools must not read; null when the policy isn't a file.
     internal string? PolicyPath => documents.PhysicalPath(ConfigDocumentName.ToolAuthorization);
+
+    internal ApprovalRules ApprovalRules { get; }
 
     internal string PolicyLocator => documents.Locator(ConfigDocumentName.ToolAuthorization);
 

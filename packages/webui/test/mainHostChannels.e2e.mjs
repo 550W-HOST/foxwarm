@@ -4,6 +4,7 @@ import { join } from 'node:path'
 import test from 'node:test'
 import { parse } from 'yaml'
 import { catalog } from './i18nCatalog.mjs'
+import { answerConfirm } from './confirmDialogDriver.mjs'
 import { createHostFixture, chooseManagementSection, sleep, until } from './mainHostFixture.mjs'
 import { chooseSelectOption, readSelectOptions } from './selectDriver.mjs'
 import { waitForWebUiReady } from './webuiReadiness.mjs'
@@ -269,5 +270,67 @@ ${fixtureChannel}  telegram: {enabled: false, botToken: "\${secret:team.bot}"}
     await shot('phone-add-zh')
     assert.equal(await page.$eval('[data-channel-dialog]', node => node.scrollWidth - node.clientWidth), 0)
     assert.deepEqual(errors, [])
+  } finally { await host.cleanup() }
+})
+
+test('config file keeps its draft on an external change and reloads only after confirmation', async () => {
+  const host = await createHostFixture('config-conflict')
+  try {
+    const path = join(host.data, 'state/config.yaml')
+    const read = () => readFile(path, 'utf8')
+    await host.start()
+    await host.save({ default: 'local/test', providers: { local: { providerType: 'openai-responses', baseUrl: 'http://127.0.0.1:9/v1', models: ['test'] } } })
+    await host.api('POST', '/api/webui/settings', { mode: 'full' })
+    const baseline = await read()
+    const page = await host.openApp()
+    page.setDefaultTimeout(10_000)
+    const visible = selector => page.waitForSelector(selector, { visible: true })
+    const click = async selector => { await visible(selector); await page.click(selector) }
+    const configText = () => page.$eval(yaml, node => node.textContent)
+
+    await click('[data-sidebar-nav="management"]')
+    await chooseManagementSection(page, 'config')
+    await visible(yaml)
+    await page.focus(yaml)
+    await page.keyboard.down('Control'); await page.keyboard.press('Home'); await page.keyboard.up('Control')
+    await page.keyboard.sendCharacter('# local config edit\n')
+    assert.match(await configText(), /# local config edit/)
+
+    // Another administrator updates the real file while this page holds the draft.
+    const external = baseline + '# external admin edit\n'
+    assert.equal((await host.api('POST', '/api/setup/config', { yaml: external, baseYaml: baseline })).status, 200)
+    assert.equal(await read(), external)
+
+    // A status refresh owned by another section advances status but not the draft's baseline.
+    await chooseManagementSection(page, 'channels')
+    const refreshed = page.waitForResponse(response => response.url().endsWith('/api/setup/status'))
+    await click('[data-setup-refresh]')
+    await refreshed
+    await chooseManagementSection(page, 'config')
+    await visible(yaml)
+    assert.match(await configText(), /# local config edit/)
+
+    const conflict = page.waitForResponse(response => response.url().endsWith('/api/setup/config') && response.request().method() === 'POST')
+    await click('#setup-panel-config [data-save-bar-save]:not([disabled])')
+    const response = await conflict
+    const body = JSON.parse(response.request().postData())
+    assert.equal(response.status(), 409)
+    assert.equal(body.baseYaml, baseline)
+    assert.match(body.yaml, /# local config edit/)
+    await visible('[data-save-feedback="config"][role="alert"]')
+    assert.match(await configText(), /# local config edit/)
+    assert.equal(await read(), external)
+
+    // Reload asks before discarding the draft; cancel keeps it, confirm replaces it with the file.
+    await click('[data-config-reload]')
+    await answerConfirm(page, false)
+    await page.waitForFunction(() => !document.querySelector('[data-confirm-dialog][open]'))
+    assert.match(await configText(), /# local config edit/)
+    await click('[data-config-reload]')
+    await answerConfirm(page, true)
+    await until(async () => (await configText()).includes('# external admin edit'), 'reload shows the externally updated config')
+    assert.doesNotMatch(await configText(), /# local config edit/)
+    await page.waitForFunction(() => !document.querySelector('[data-save-feedback="config"]') && document.querySelector('#setup-panel-config [data-save-bar-save]')?.disabled)
+    assert.equal(await page.$('[data-config-reload]'), null)
   } finally { await host.cleanup() }
 })

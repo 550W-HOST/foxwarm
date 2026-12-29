@@ -3,6 +3,7 @@
 # drill overrides), `helm lint` and `helm template` of the chart for each ci/*-values.yaml with a
 # Kubernetes schema check (kubeconform), and a parse of every rendered deployment configuration
 # by Foxwarm itself. Needs docker (CLI with the compose plugin), helm and kubeconform on PATH;
+# FOXWARM_SCHEMA_CACHE names a directory that keeps the downloaded Kubernetes schemas;
 # FOXWARM_CHECK_BINARY (a Foxwarm build) or FOXWARM_HOSTED_IMAGE (the hosted image) enables the
 # parse check.
 set -eu
@@ -61,6 +62,19 @@ parse "$here/deployment.yaml"
 parse "$here/deployment.operator.yaml"
 parse "$here/drills/deployment.drill.yaml"
 
+# kubeconform downloads the Kubernetes schemas it needs. Keep what arrived and retry the rest; a
+# schema that stays unavailable still fails the check.
+schemas="${FOXWARM_SCHEMA_CACHE:-$work/schemas}"
+mkdir -p "$schemas"
+validate() { # $1: rendered manifests
+  attempt=1
+  until kubeconform -strict -summary -cache "$schemas" -kubernetes-version "$kubernetes" "$1"; do
+    [ "$attempt" -lt 4 ] || return 1
+    sleep $((attempt * 10))
+    attempt=$((attempt + 1))
+  done
+}
+
 chart="$here/helm/foxwarm"
 for values in "$chart"/ci/*-values.yaml; do
   name="$(basename "$values" .yaml)"
@@ -69,7 +83,7 @@ for values in "$chart"/ci/*-values.yaml; do
   helm template foxwarm "$chart" -f "$values" --show-only templates/replicas.yaml > "$work/replicas.yaml"
   grep -qx 'kind: StatefulSet' "$work/replicas.yaml"
   grep -qx '  serviceName: foxwarm-peers' "$work/replicas.yaml"
-  kubeconform -strict -summary -kubernetes-version "$kubernetes" "$work/$name.yaml"
+  validate "$work/$name.yaml"
   # The ConfigMap's deployment.yaml, as a replica reads it.
   awk '/^  deployment.yaml: \|/{grab=1; next} grab && /^    /{sub(/^    /, ""); print; next} grab{grab=0}' "$work/$name.yaml" > "$work/$name.deployment.yaml"
   test -s "$work/$name.deployment.yaml"

@@ -85,6 +85,12 @@ test('a busy send row stays in the queue lane until the server preview or histor
   const serverRow = { role: 'user', parts: [{ text: 'queued while busy' }], __meta: { temporary: true, queuedPreview: true, synthetic: 'queued-0-user', clientMessageId: 'busy' } }
   assert.deepEqual(projectPendingSendQueue({ messages: committed, serverQueue: [serverRow], localQueue: [local], queueLength: 1 }).queuedMessages, [serverRow])
 
+  const preview = Array.from({ length: 20 }, (_, index) => ({ role: 'user', parts: [{ text: `event ${index}` }], __meta: { queuedPreview: true, synthetic: `queued-${index}-background` } }))
+  const omitted = (serverQueue, queueLength) => projectPendingSendQueue({ messages: committed, serverQueue, localQueue: [local], queueLength }).omittedCount
+  assert.equal(omitted(preview, 23), 3, 'the browser row does not stand in for a row the server left out')
+  assert.equal(omitted(preview.slice(1), 19), 0, 'the browser row does not fill the preview')
+  assert.equal(omitted(preview.slice(1), 20), 0, 'a length that arrives before its preview leaves nothing out')
+
   const canonical = { role: 'user', parts: [{ text: 'queued while busy' }], __meta: { seq: 2, timestamp: 9, clientMessageId: 'busy' } }
   assert.deepEqual(projectPendingSendQueue({ messages: [...committed, canonical], serverQueue: [], localQueue: [local], queueLength: 0 }).queuedMessages, [])
 })

@@ -85,6 +85,7 @@ internal sealed class CompactPlanFiles(
 {
     internal async Task<string> ReadAsync(string path, CancellationToken token)
     {
+        using var scope = ToolApprovalScope.EnterFiles(owner, node, cwd);
         await sessions.AuthorizeNodeFileAsync(owner, node, path, "read", files, token);
         byte[] bytes;
         if (node == "master")
@@ -103,6 +104,7 @@ internal sealed class CompactPlanFiles(
 
     internal async Task ExecuteAsync(string name, JsonObject args, CancellationToken token)
     {
+        using var scope = ToolApprovalScope.EnterFiles(owner, node, cwd);
         await sessions.AuthorizeToolAsync(
             owner,
             new(name, "node", name, args, ExecutionNode: node),

@@ -240,7 +240,7 @@ function TimerInspector({ timer, owner, now, onInspectSession, onOpenSession, on
           <SystemInspectorField label={t('systemTimers.field.owner')}>
             <span className="flex min-w-0 items-center gap-1">
               <button type="button" onClick={() => onInspectSession(timer.sessionId)} className="min-w-0 truncate text-left text-fw-accent hover:underline" data-system-timer-owner={timer.sessionId}>{owner?.displayName || timer.sessionId}</button>
-              <button type="button" aria-label={t('systemTimers.inspector.openOwner')} title={t('system.sessions.open')} onClick={() => onOpenSession(timer.sessionId)} className="rounded p-0.5 text-fw-text-muted hover:bg-fw-hover hover:text-fw-text"><ExternalLink className="h-3 w-3" /></button>
+              <button type="button" aria-label={t('systemTimers.inspector.openOwner')} data-tooltip={t('system.sessions.open')} onClick={() => onOpenSession(timer.sessionId)} className="rounded p-0.5 text-fw-text-muted hover:bg-fw-hover hover:text-fw-text"><ExternalLink className="h-3 w-3" /></button>
             </span>
           </SystemInspectorField>
           <SystemInspectorField label={t('systemTimers.field.agent')}>{timerOwnerAgent(timer, owner)}</SystemInspectorField>
@@ -364,7 +364,7 @@ export default function SystemTimers({ phone, sessionFilter: sessionId, onSessio
           {sessionId ? (
             <span className="inline-flex max-w-full items-center gap-1 rounded-full bg-fw-accent-surface px-2.5 py-1 text-xs text-fw-accent" data-system-timers-session-filter={sessionId}>
               <ListFilter className="h-3 w-3" /><span className="truncate">{t('systemTimers.filter.session', { session: owners[sessionId]?.displayName || sessionId })}</span>
-              <button type="button" aria-label={t('systemTimers.filter.clearSession')} onClick={() => onSessionFilterChange(null)} className="rounded-full p-0.5 hover:bg-fw-hover"><X className="h-3 w-3" /></button>
+              <button type="button" aria-label={t('systemTimers.filter.clearSession')} data-tooltip onClick={() => onSessionFilterChange(null)} className="rounded-full p-0.5 hover:bg-fw-hover"><X className="h-3 w-3" /></button>
             </span>
           ) : null}
         </div>

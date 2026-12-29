@@ -38,6 +38,7 @@ internal sealed class TaskService : IDisposable
     internal string? OwnerSessionId(string taskId) => store.OwnerSessionId(taskId);
 
     internal string? CreatorSessionId(string taskId) => store.CreatorSessionId(taskId);
+    internal Task<bool> HasDelegatedWorkAsync(string creator) => store.HasDelegatedWorkAsync(creator);
 
     internal Task<JsonObject> ExecuteAsUserAsync(JsonObject args) => ExecuteAsUserAsync(args, null);
 
@@ -78,42 +79,15 @@ internal sealed class TaskService : IDisposable
                 warnings,
                 receipt
             );
-        if (result.CommentOwner is { } commentOwner && taskId is not null)
-        {
-            try
-            {
-                var title = Text(result.Payload["task"]?["title"]) ?? taskId;
-                await manager.SendTaskNotificationAsync(
-                    null,
-                    commentOwner,
-                    $"Note on task {taskId} — {title}\n{Text(normalized["note"])}",
-                    true,
-                    taskId,
-                    "note",
-                    "note"
-                );
-                receipt.Count++;
-            }
-            catch
-            {
-                warnings.Add("Comment saved, but the owner notification could not be delivered.");
-            }
-        }
-        if (result.Completed)
-            await DeliverCompletionAsync(result.Payload["task"]!.AsObject(), null, warnings, receipt, null);
-        if (result.Cancelled)
-            await DeliverCancellationAsync(
-                result.Payload["task"]!.AsObject(), null, Text(normalized["reason"]), warnings, receipt, null);
-        if (warnings.Count > 0)
-            result.Payload["warning"] = string.Join(" ", warnings);
-        if (result.Assignment is not null || result.Completed || result.CommentOwner is not null)
-            result.Payload["task"] = (await store.ExecuteAsync(new JsonObject { ["action"] = "get", ["taskId"] = taskId! }, null, work: work))
-                .Payload["task"]!.DeepClone();
+        await DeliverOutcomeAsync(result, normalized, null, taskId, warnings, receipt, null, work);
         result.Payload["sentNotifications"] = receipt.Count;
         return result.Payload;
     }
 
     internal JsonObject Summaries(IReadOnlyList<string> ids) => store.Summaries(ids);
+
+    internal bool HasOpenOwnedTasks(string[] sessions) => store.HasOpenOwnedTasks(sessions);
+    internal Task<bool> HasOpenOwnedTasksAsync(string[] sessions) => store.HasOpenOwnedTasksAsync(sessions);
 
     internal Task<Dictionary<string, JsonObject>> SessionTasksAsync(IReadOnlyList<string> sessionIds) =>
         store.SessionTasksAsync(sessionIds);
@@ -222,22 +196,41 @@ internal sealed class TaskService : IDisposable
                 delivered: delivered
             );
         }
+        await DeliverOutcomeAsync(result, args, actor, resultTaskId, warnings, receipt, delivered, work);
+        if (action is not ("list" or "get"))
+            result.Payload["sentNotifications"] = receipt.Count;
+        return result;
+    }
+
+    // What follows any operation's assignment notices: the note, completion or cancellation
+    // notice, the warnings, and the Task as it is after delivery. A null actor is the user.
+    private async Task DeliverOutcomeAsync(
+        TaskStoreResult result,
+        JsonObject args,
+        string? actor,
+        string? taskId,
+        List<string> warnings,
+        NotificationReceipt receipt,
+        Action<SessionDelivery>? delivered,
+        TaskWorkScope? work
+    )
+    {
         if (result.CommentOwner is { } commentOwner && commentOwner != actor)
         {
             try
             {
                 // TaskStore sets CommentOwner only after loading the Task by its required ID.
-                var taskId = resultTaskId!;
-                var title = Text(result.Payload["task"]?["title"]) ?? taskId;
+                var title = Text(result.Payload["task"]?["title"]) ?? taskId!;
                 await manager.SendTaskNotificationAsync(
                     actor,
                     commentOwner,
                     $"Note on task {taskId} — {title}\n{Text(args["note"])}",
                     true,
-                    taskId,
+                    taskId!,
                     "note",
                     "note",
-                    TaskDelivery(delivered, taskId, "note", title, "note")
+                    TaskDelivery(delivered, taskId!, "note", title, "note"),
+                    Text(result.Payload["task"]?["status"])
                 );
                 receipt.Count++;
             }
@@ -248,11 +241,11 @@ internal sealed class TaskService : IDisposable
         }
         if (result.Completed)
         {
-            if (resultTaskId is null)
+            if (taskId is null)
                 throw new InvalidDataException("Task completion did not return a task ID.");
             await DeliverCompletionAsync(
                 result.Payload["task"]!.AsObject(),
-                actor!,
+                actor,
                 warnings,
                 receipt,
                 delivered
@@ -260,15 +253,14 @@ internal sealed class TaskService : IDisposable
         }
         if (result.Cancelled)
             await DeliverCancellationAsync(
-                result.Payload["task"]!.AsObject(), actor!, Text(args["reason"]), warnings, receipt, delivered);
+                result.Payload["task"]!.AsObject(), actor, Text(args["reason"]), warnings, receipt, delivered);
+        if ((result.Completed || result.Cancelled) && Text(result.Payload["task"]?["ownerSessionId"]) is { } owner)
+            await manager.TaskEndedForArchiveAsync(owner);
         if (warnings.Count > 0)
             result.Payload["warning"] = string.Join(" ", warnings);
         if (result.Assignment is not null || result.Completed || result.CommentOwner is not null)
-            result.Payload["task"] = (await store.ExecuteAsync(new JsonObject { ["action"] = "get", ["taskId"] = resultTaskId! }, null, work: work))
+            result.Payload["task"] = (await store.ExecuteAsync(new JsonObject { ["action"] = "get", ["taskId"] = taskId! }, null, work: work))
                 .Payload["task"]!.DeepClone();
-        if (action is not ("list" or "get"))
-            result.Payload["sentNotifications"] = receipt.Count;
-        return result;
     }
 
     internal Task MigrateLegacyGoalAsync(string sessionId, string goal, long anchorSeq)
@@ -282,6 +274,20 @@ internal sealed class TaskService : IDisposable
         IReadOnlyList<long> sequences,
         bool consume
     ) => store.TaskContext(sessionId, sequences, consume);
+
+    internal async Task RequireAssignableAsync(string taskId, string source)
+    {
+        var task = (await store.ExecuteAsync(new JsonObject { ["action"] = "get", ["taskId"] = taskId }, source))
+            .Payload["task"]!.AsObject();
+        if (Text(task["status"]) is "completed" or "cancelled")
+            throw new TaskError("TASK_TERMINAL", $"Task {taskId} is terminal.", 409);
+        if (Text(task["createdBySessionId"]) != source && Text(task["ownerSessionId"]) != source)
+            throw new TaskError(
+                "TASK_FORBIDDEN",
+                $"Session {source} cannot assign task {taskId} (creator or owner required).",
+                403
+            );
+    }
 
     internal Task<AttachedChildResult> CreateAttachedChildAsync(
         string taskId,
@@ -307,18 +313,7 @@ internal sealed class TaskService : IDisposable
         await mutationLane.WaitAsync().ConfigureAwait(false);
         try
         {
-            var task = (await store.ExecuteAsync(new JsonObject { ["action"] = "get", ["taskId"] = taskId }, source))
-                .Payload["task"]!.AsObject();
-            if (Text(task["status"]) is "completed" or "cancelled")
-                throw new TaskError("TASK_TERMINAL", $"Task {taskId} is terminal.", 409);
-            var owner = Text(task["ownerSessionId"]);
-            var creator = Text(task["createdBySessionId"]);
-            if (creator != source && owner != source)
-                throw new TaskError(
-                    "TASK_FORBIDDEN",
-                    $"Session {source} cannot assign task {taskId} (creator or owner required).",
-                    403
-                );
+            await RequireAssignableAsync(taskId, source);
             child = await create().ConfigureAwait(false);
             try
             {
@@ -404,7 +399,8 @@ internal sealed class TaskService : IDisposable
                     plan.NewOwner is null ? "released" : "transferred",
                     title,
                     "previous"
-                )
+                ),
+                Text(task["status"])
             );
         if (plan.NewOwner is { } next)
             newOwnerDelivered = await DeliverAsync(
@@ -425,7 +421,8 @@ internal sealed class TaskService : IDisposable
                     plan.PreviousOwner is null ? "assigned" : "transferred",
                     title,
                     "new"
-                )
+                ),
+                Text(task["status"])
             );
         return newOwnerDelivered;
     }
@@ -438,12 +435,14 @@ internal sealed class TaskService : IDisposable
     /// creator once, like a completion. Self-created and user-created Tasks notify nobody; the
     /// Task's status and owner don't change.
     /// </summary>
-    internal async Task NotifyOwnerInterruptedAsync(
+    internal async Task<bool> NotifyOwnerInterruptedAsync(
         string ownerSessionId,
         bool failed,
-        string? error
+        string? error,
+        string? parent = null
     )
     {
+        var notified = false;
         var owner = await resolveSessionId(ownerSessionId) ?? ownerSessionId;
         foreach (var task in await store.OpenOwnedTasksAsync(owner))
         {
@@ -465,8 +464,11 @@ internal sealed class TaskService : IDisposable
                     true,
                     taskId,
                     failed ? "failed" : "stopped",
-                    "completion"
+                    "completion",
+                    status: Text(task["status"])
                 );
+                if (parent is not null && (await resolveSessionId(creator) ?? creator) == parent)
+                    notified = true;
             }
             catch (Exception failure)
             {
@@ -477,6 +479,8 @@ internal sealed class TaskService : IDisposable
                 );
             }
         }
+
+        return notified;
 
         static string Bounded(string? text)
         {
@@ -525,7 +529,7 @@ internal sealed class TaskService : IDisposable
             {
                 await manager.SendTaskNotificationAsync(
                     source, target, text, trigger, taskId, "cancelled", recipient,
-                    TaskDelivery(delivered, taskId, "cancelled", title, recipient)
+                    TaskDelivery(delivered, taskId, "cancelled", title, recipient), "cancelled"
                 );
                 receipt.Count++;
             }
@@ -577,7 +581,8 @@ internal sealed class TaskService : IDisposable
             receipt,
             "completion",
             "completed",
-            TaskDelivery(delivered, taskId, "completed", Text(task["title"]) ?? taskId, "completion")
+            TaskDelivery(delivered, taskId, "completed", Text(task["title"]) ?? taskId, "completion"),
+            "completed"
         );
     }
 
@@ -616,7 +621,8 @@ internal sealed class TaskService : IDisposable
         NotificationReceipt receipt,
         string recipient,
         string eventName,
-        Action<SessionDelivery>? delivered
+        Action<SessionDelivery>? delivered,
+        string? status
     )
     {
         var canonicalTarget = await resolveSessionId(target) ?? target;
@@ -635,12 +641,11 @@ internal sealed class TaskService : IDisposable
                 taskId,
                 eventName,
                 recipient,
-                delivered
+                delivered,
+                status
             );
             receipt.Count++;
             await store.MarkNotificationAsync(taskId, field, "sent", revision);
-            if (recipient == "new")
-                return true;
             return true;
         }
         catch

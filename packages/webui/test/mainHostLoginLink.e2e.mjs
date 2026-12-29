@@ -35,8 +35,10 @@ test('a signed-in phone opens the sign-in link like the root address', async () 
     }
     const assertHome = async label => {
       await sleep(500)
+      // The Session list loads after the page is ready.
       for (const selector of ['[data-mobile-session-home]', '[data-mobile-page-header]', 'nav[data-sidebar-footer]', '[data-session-id="login-link"]']) {
-        assert.ok(await page.evaluate(value => [...document.querySelectorAll(value)].some(element => element.checkVisibility()), selector), `${label}: ${selector}`)
+        await page.waitForFunction(value => [...document.querySelectorAll(value)].some(element => element.checkVisibility()), {}, selector)
+          .catch(cause => { throw new Error(`${label}: ${selector}`, { cause }) })
       }
       await assertNoToken(label)
     }
@@ -46,7 +48,10 @@ test('a signed-in phone opens the sign-in link like the root address', async () 
     }
 
     // Signed out, the link still signs in and lands on the home.
-    await page.evaluate(() => localStorage.clear())
+    // Leave the app first: while it is still signing in it renews its cookie, and a renewal that
+    // overlaps the clearing puts the cookie back.
+    await page.goto('about:blank')
+    await history.send('Storage.clearDataForOrigin', { origin: fixture.origin, storageTypes: 'local_storage' })
     await history.send('Network.clearBrowserCookies')
     await page.goto(fixture.origin + '/')
     await page.waitForSelector('input[type="password"]')

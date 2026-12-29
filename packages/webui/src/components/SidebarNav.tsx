@@ -1,16 +1,18 @@
 import { useLayoutEffect, useRef, useState, type ComponentType, type ReactNode, type Ref } from 'react'
 import { navLabelsFit } from '../nodeLaunch'
 import { useI18n } from '../i18n/react'
+import { tooltip } from '../tooltip'
 
 export interface SidebarNavEntry {
   key: string
   icon: ComponentType<{ className?: string }>
   label: string
-  title: string
   active?: boolean
   onClick: () => void
   /** Shown after the icon (and label), such as a count. */
   trailing?: ReactNode
+  /** What `trailing` says, for the tooltip. */
+  detail?: string
   /** Overlaid on the icon, such as an attention dot. */
   decoration?: ReactNode
   buttonRef?: Ref<HTMLButtonElement>
@@ -19,7 +21,9 @@ export interface SidebarNavEntry {
 }
 
 const GAP = 4
-const buttonClass = 'flex h-8 min-w-0 items-center justify-center gap-1.5 rounded-md px-2 text-sm font-medium whitespace-nowrap'
+const buttonClass = 'flex h-8 min-w-0 items-center justify-center gap-1.5 rounded-md text-sm font-medium whitespace-nowrap'
+// Least padding; a row with room spreads the rest over its buttons.
+const padding = (mode: NavLabelMode) => mode === 'labels' ? 'px-1' : 'px-1.5'
 
 type NavLabelMode = 'full' | 'labels' | 'icons'
 
@@ -76,13 +80,14 @@ export function SidebarNavRow({ entries }: { entries: SidebarNavEntry[] }) {
           data-sidebar-nav={entry.key}
           data-active={entry.active || undefined}
           onClick={entry.onClick}
-          title={entry.title}
           aria-label={labels ? undefined : entry.label}
+          // Beside a label, `trailing` is already part of the button's name.
+          {...(labels ? { 'data-tooltip': entry.detail ? true : undefined, 'data-tooltip-detail': entry.detail } : tooltip({ name: entry.label, detail: entry.detail }))}
           aria-current={entry.active && !entry.popup ? 'page' : undefined}
           aria-haspopup={entry.popup ? 'dialog' : undefined}
           aria-expanded={entry.popup ? entry.popup.open : undefined}
-          // With labels each button keeps its natural width and shares the rest; icons share equally.
-          className={`${buttonClass} ${labels ? 'flex-auto' : 'flex-1'} transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-fw-focus-ring/40 ${entry.active || entry.popup?.open
+          // Each button keeps its natural width and shares the rest.
+          className={`${buttonClass} ${padding(mode)} flex-auto transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-fw-focus-ring/40 ${entry.active || entry.popup?.open
             ? 'bg-fw-accent-surface text-fw-accent dark:bg-fw-accent-surface-strong/40'
             : 'text-fw-text hover:bg-fw-hover dark:text-fw-text-strong'}`}
         >
@@ -91,7 +96,7 @@ export function SidebarNavRow({ entries }: { entries: SidebarNavEntry[] }) {
       ))}
       {/* Natural widths with icons and labels, then with labels alone, for the row-wide switch. */}
       <div ref={measureRef} aria-hidden="true" className="pointer-events-none invisible absolute left-0 top-0 flex h-0 w-max overflow-hidden" style={{ gap: GAP }}>
-        {(['full', 'labels'] as const).flatMap(shown => entries.map(entry => <span key={`${shown}:${entry.key}`} className={`${buttonClass} shrink-0`}>{content({ ...entry, decoration: null }, shown)}</span>))}
+        {(['full', 'labels'] as const).flatMap(shown => entries.map(entry => <span key={`${shown}:${entry.key}`} className={`${buttonClass} ${padding(shown)} shrink-0`}>{content({ ...entry, decoration: null }, shown)}</span>))}
       </div>
     </nav>
   )

@@ -112,37 +112,19 @@ internal static class ModelOptions
 
 internal static class ModelEffectivePreview
 {
-    private static readonly string[] BuiltinFactFields =
-    [
-        "contextLimit",
-        "maxOutput",
-        "imageInput",
-        "audioInput",
-        "effort",
-        "pricing",
-        MessageEffort.Option,
-        "historyReasoningField",
-    ];
+    private static readonly string[] BuiltinFactFields = ModelFields.All.Values
+        .Where(f => f.Builtin).Select(f => f.Name).ToArray();
 
+    // Cleanup tries removals cumulatively. Keep built-in overrides first and idle policy last.
     private static readonly string[] RedundantCheckFields =
     [
-        "contextLimit",
-        "maxOutput",
-        "imageInput",
-        "audioInput",
+        .. BuiltinFactFields,
         "effort",
         "pricing",
         MessageEffort.Option,
         "historyReasoningField",
-        "providerImageOutputFormat",
-        "maxRequestImageBytes",
-        "maxRequestImages",
-        "asyncCompact",
-        "compactPrewarm",
-        "disallowEmptyResponse",
-        "idleCompactMinutes",
-        "idleCompactMinContextPercent",
-        "idleCompactSessions",
+        .. ModelFields.All.Values.Where(f => !f.Builtin).Select(f => f.Name)
+            .OrderBy(name => name.StartsWith("idleCompact", StringComparison.Ordinal)),
     ];
 
     internal static JsonObject Build(
@@ -204,7 +186,9 @@ internal static class ModelEffectivePreview
                         .Select(s => (JsonNode?)JsonValue.Create(s))
                         .ToArray()
                 ),
-                ["requiresKey"] = known.RequiresKeyForBaseUrl(connection.BaseUrl),
+                ["requiresKey"] =
+                    endpointService?.Id != Foxwarm.ChatGpt.ChatGptAccount.ServiceId
+                    && known.RequiresKeyForBaseUrl(connection.BaseUrl),
                 ["hasKey"] = connection.Token.Trim().Length > 0,
                 ["keyPlaceholder"] = ModelApiKeys.IsPlaceholder(connection.Token),
                 ["missingSecrets"] = new JsonArray(
@@ -303,7 +287,7 @@ internal static class ModelEffectivePreview
             ["upstreamModelId"] = leaf.UpstreamModelId,
             ["baseUrl"] = SanitizeDisplayUrl(leaf.BaseUrl),
             ["service"] = info?.EndpointService?.Id,
-            ["requiresKey"] = known.RequiresKeyForBaseUrl(leaf.BaseUrl),
+            ["requiresKey"] = !leaf.UsesChatGptPlan && known.RequiresKeyForBaseUrl(leaf.BaseUrl),
             ["hasKey"] = leaf.Token.Trim().Length > 0,
             ["keyPlaceholder"] = ModelApiKeys.IsPlaceholder(leaf.Token),
             ["missingSecrets"] = new JsonArray(
@@ -752,30 +736,19 @@ internal static class ModelEffectivePreview
         if (
             Math.Abs(left.ContextLimit - right.ContextLimit) > 1e-12
             || Math.Abs(left.MaxOutput - right.MaxOutput) > 1e-12
-            || left.ProviderImageOutputFormat != right.ProviderImageOutputFormat
             || left.MaxRequestImageBytes != right.MaxRequestImageBytes
             || left.MaxRequestImages != right.MaxRequestImages
-            || left.ImageInput != right.ImageInput
-            || left.AudioInput != right.AudioInput
             || left.DefaultEffort != right.DefaultEffort
             || !left.AllowedEfforts.SequenceEqual(right.AllowedEfforts, StringComparer.Ordinal)
         )
             return false;
-        foreach (
-            var field in new[]
-            {
-                MessageEffort.Option,
-                "historyReasoningField",
-                "asyncCompact",
-                "compactPrewarm",
-                "disallowEmptyResponse",
-                "idleCompactMinutes",
-                "idleCompactMinContextPercent",
-                "idleCompactSessions",
-            }
-        )
+        foreach (var field in RedundantCheckFields)
+        {
+            if (field is "contextLimit" or "maxOutput" or "maxRequestImageBytes" or "maxRequestImages" or "effort" or "pricing")
+                continue;
             if (!JsonEqual(left.Configuration[field], right.Configuration[field]))
                 return false;
+        }
 
         var leftPrice = left.Configuration["pricing"] as JsonObject;
         var rightPrice = right.Configuration["pricing"] as JsonObject;

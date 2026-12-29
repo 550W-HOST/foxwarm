@@ -326,7 +326,7 @@ public sealed partial class LocalSessionTurnHost
                     if (tools is SessionToolExecutor batchTools)
                         batchTools.BeginBatch(batchAssistant, result);
                     var toolParts = await ExecuteToolBatchAsync(
-                            ToolCallControls.Plan(calls),
+                            ToolCallControls.Plan(calls, ConfirmModelCalls),
                             registered.Token
                         )
                         .ConfigureAwait(false);
@@ -543,6 +543,8 @@ public sealed partial class LocalSessionTurnHost
         return rows;
     }
 
+    private bool ConfirmModelCalls => tools is SessionToolExecutor { Manager.ToolCallConfirmation: true };
+
     private static IReadOnlyList<JsonObject> ExtractFunctionCalls(JsonObject assistant)
     {
         var calls = new List<JsonObject>();
@@ -667,7 +669,7 @@ public sealed partial class LocalSessionTurnHost
     /// The turn ended idle (a final answer or an ended turn without a wait), so held when-idle
     /// input is released in the same save and the post-release trigger runs it.
     /// </param>
-    public async Task ReleaseBusyAsync(bool llmFailed = false, bool releaseHeld = false)
+    public async Task ReleaseBusyAsync(bool llmFailed = false, bool releaseHeld = false, Exception? turnError = null)
     {
         var releaseForeground = entry.CaptureForegroundRelease?.Invoke();
         var beforeLlmFailed = false;
@@ -723,6 +725,10 @@ public sealed partial class LocalSessionTurnHost
         entry.InvokeCommitted(entry.Snapshot());
         if (markedLlmFailed && entry.TurnFailed is { } turnFailed)
             await turnFailed().ConfigureAwait(false);
+        else if (entry.TurnEnded is { } ended && entry.WithState(s => !s.Stopping &&
+            (turnError is not null || releaseHeld && SessionWait.Current(s.Meta) is null
+                && !s.Queue.Any(SessionTurnRunner.Deliverable))))
+            await ended(turnError).ConfigureAwait(false);
     }
 
     // Undoes an uncommitted release: each released item that is still queued becomes held again.
@@ -756,7 +762,7 @@ public sealed partial class LocalSessionTurnHost
             // A call may stop its segment, but cannot consume unrelated waiting work.
             return entry.Foreground.StoppingDelegatedWork
                 ? state.Queue.Where(item => item.SentToModel).ToArray()
-                : state.Queue.ToArray();
+                : state.Queue.Where(item => item.ScriptRunId is null).ToArray();
         });
         foreach (var item in items.Where(item => item.Type != QueueItemType.CompactCommit))
             SessionIngress.EnsureSupportedForRunner(item);
@@ -786,7 +792,7 @@ public sealed partial class LocalSessionTurnHost
     )
     {
         var available = finalizing
-            ? state.Queue.ToArray()
+            ? state.Queue.Where(item => item.ScriptRunId is null).ToArray()
             : state.Queue.Where(SessionTurnRunner.Deliverable).ToArray();
         // Input a user withdrew or replaced after selection is skipped; the replacement stays queued.
         selectedItems = selectedItems.Where(item => !item.Withdrawn).ToArray();

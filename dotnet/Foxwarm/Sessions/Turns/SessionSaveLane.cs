@@ -257,7 +257,7 @@ public sealed partial class SessionSaveLane
             SaveKind.BestEffort
         );
 
-    public Task<bool> CommitBackgroundExecCompletionAsync(string execId, string message) =>
+    public Task<bool> CommitBackgroundExecCompletionAsync(string execId, string message, string? purpose = null) =>
         AdmitWithReceiptAsync(
             new QueueItem(
                 QueueItemType.Background,
@@ -267,7 +267,10 @@ public sealed partial class SessionSaveLane
                     ["execId"] = execId,
                     ["externalEventId"] = "exec-completion:" + execId,
                 }
-            ),
+            )
+            {
+                Purpose = purpose,
+            },
             "exec-completion:" + execId
         );
 

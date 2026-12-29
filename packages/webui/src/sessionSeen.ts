@@ -45,6 +45,9 @@ export function useNewResults(sessions: readonly ResultSessionLike[], options: {
   const [pending, setPending] = useState<Record<string, number>>({})
   const pendingRef = useRef(pending); pendingRef.current = pending
   const retryRef = useRef<ReturnType<typeof setTimeout>>(undefined)
+  // The latest result reported of each Session. A render can still lack `pending` when the effect
+  // below runs again, so that can't tell what was already reported.
+  const reportedRef = useRef<Record<string, number>>({})
   const results = useMemo(() => confirmed && mergeSeen(confirmed, pending), [confirmed, pending])
   const [pageVisible, setPageVisible] = useState(() => document.visibilityState === 'visible')
   const onSeenRef = useRef(options.onSeen); onSeenRef.current = options.onSeen
@@ -92,10 +95,12 @@ export function useNewResults(sessions: readonly ResultSessionLike[], options: {
   useEffect(() => {
     if (!results || !pageVisible || !visibleKey) return
     const visible = new Set(visibleKey.split('\0'))
-    const shown = sessions.filter(session => (visible.has(session.id) || session.aliases?.some(alias => visible.has(alias))) && isUnseen(session, results))
+    const shown = sessions.filter(session => (visible.has(session.id) || session.aliases?.some(alias => visible.has(alias)))
+      && isUnseen(session, results) && reportedRef.current[session.id] !== session.lastResultAt)
     if (!shown.length) return
     // Taken as seen at once, so each result is reported once.
     const seen = Object.fromEntries(shown.map(session => [session.id, session.lastResultAt!]))
+    Object.assign(reportedRef.current, seen)
     setPending(current => ({ ...current, ...seen }))
     report(seen)
   }, [sessions, results, pageVisible, visibleKey, report])

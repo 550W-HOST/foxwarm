@@ -205,7 +205,8 @@ internal sealed partial class NodeClient
                             ["capabilities"] = Capabilities(
                                 options.ToolCallInterceptor is not null,
                                 browserTools.Definitions(),
-                                options.HostTools?.Definitions()
+                                options.HostTools?.Definitions(),
+                                options.HostTools is Foxwarm.DesktopControl.DesktopTools
                             ),
                             ["nodeProtocol"] = new JsonObject { ["min"] = ProtocolMin, ["max"] = ProtocolMax },
                             ["requestedName"] = Authenticated ? null : requestedName,
@@ -666,7 +667,8 @@ internal sealed partial class NodeClient
                         frame["args"] as JsonObject,
                         agent,
                         Text(frame, "sessionCwd"),
-                        NodeFileTools.Flag(frame, "programmatic")
+                        NodeFileTools.Flag(frame, "programmatic"),
+                        ExpectedPaths.Parse(frame["expectedPaths"])
                     );
                 response = new JsonObject
                 {
@@ -691,7 +693,8 @@ internal sealed partial class NodeClient
                         agent,
                         restrict,
                         connection.ApprovalStop.Token,
-                        Text(frame, "sessionCwd")
+                        Text(frame, "sessionCwd"),
+                        Text(frame, "expectedPath")
                     );
                     if (file is null)
                         return;
@@ -721,7 +724,8 @@ internal sealed partial class NodeClient
                             NodeFileTools.Flag(frame, "overwrite"),
                             length,
                             connection.ApprovalStop.Token,
-                            Text(frame, "sessionCwd")
+                            Text(frame, "sessionCwd"),
+                            Text(frame, "expectedPath")
                         ),
                     };
                 }
@@ -735,7 +739,8 @@ internal sealed partial class NodeClient
                         Text(frame, "filePath") ?? "",
                         agent,
                         NodeFileTools.Flag(frame, "restrictToAgentDir"),
-                        Text(frame, "sessionCwd")
+                        Text(frame, "sessionCwd"),
+                        Text(frame, "expectedPath")
                     ),
                 };
             else
@@ -749,7 +754,8 @@ internal sealed partial class NodeClient
                         Text(frame, "dataBase64") ?? "",
                         NodeFileTools.Flag(frame, "overwrite"),
                         NodeFileTools.Flag(frame, "restrictToAgentDir"),
-                        Text(frame, "sessionCwd")
+                        Text(frame, "sessionCwd"),
+                        Text(frame, "expectedPath")
                     ),
                 };
             await connection.Send(response);
@@ -843,7 +849,8 @@ internal sealed partial class NodeClient
     internal static JsonObject Capabilities(
         bool intercepted = false,
         JsonArray? browser = null,
-        JsonArray? host = null
+        JsonArray? host = null,
+        bool desktopSharing = false
     )
     {
         using var stream = typeof(NodeClient).Assembly.GetManifestResourceStream(
@@ -883,6 +890,8 @@ internal sealed partial class NodeClient
             && !OperatingSystem.IsWindows()
         )
             capabilities.Remove("services");
+        if (desktopSharing)
+            capabilities["services"]![Foxwarm.DesktopControl.DesktopTools.SharingService] = 1;
         if (NodePtyService.IsSupported && capabilities["services"] is JsonObject services)
             services["vscode-pty"] = 1;
         // A loopback tunnel reaches what exec on this Node reaches, so it is offered only with

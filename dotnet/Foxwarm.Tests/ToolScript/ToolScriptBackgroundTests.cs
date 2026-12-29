@@ -81,6 +81,37 @@ public sealed class ToolScriptBackgroundTests
     }
 
     [Fact]
+    public async Task Parallel_run_publishes_only_foreground_changes_and_then_follows_live_cwd()
+    {
+        if (!Supported)
+            return;
+        await using var f = await ScriptFixture.Create();
+        var host = new LocalSessionTurnHost(f.Owner.Entry, f.Owner.Registry.Store, new ControlledChat(), f.Tools);
+        var root = Directory(f);
+        var release = Path.Combine(root, "release");
+        var live = System.IO.Directory.CreateDirectory(Path.Combine(root, "live")).FullName;
+        var script = Background(
+            "call_tool('exec', {'command':'mkdir early && cd early'})\n"
+                + Blocking(release)
+                + "call_tool('exec', {'command':'mkdir late && cd late'})\n"
+                + "return call_tool('write', {'filePath':'result','content':'done'})"
+        );
+        var parts = await host.ExecuteToolBatchAsync(ToolCallControls.Plan([
+            ActivityIndexTests.Call("exec", "exec", new() { ["command"] = "mkdir other && cd other" }),
+            ActivityIndexTests.Call("script", "run_script", script),
+        ]), default).WaitAsync(TimeSpan.FromSeconds(30));
+        var receipt = parts[1]!["functionResponse"]!["response"]!;
+        Assert.Equal("running", SessionWait.Text(receipt["status"]));
+        Assert.Equal(Path.Combine(root, "early"), f.Manager.ExecutionPlacement(f.Owner).Cwd);
+        await f.Owner.UpdateCwdAsync(live);
+        await File.WriteAllTextAsync(release, "go");
+        var completion = await Event(f.Owner, SessionWait.Text(receipt["runId"])!);
+        Assert.Contains("status: completed", Text(completion));
+        Assert.Equal(Path.Combine(live, "late"), f.Manager.ExecutionPlacement(f.Owner).Cwd);
+        Assert.True(File.Exists(Path.Combine(live, "late", "result")));
+    }
+
+    [Fact]
     public async Task A_longer_run_detaches_runs_past_its_wait_and_reports_completion_once()
     {
         if (!Supported)
@@ -138,6 +169,30 @@ public sealed class ToolScriptBackgroundTests
         Assert.Equal(1, Events(f.Owner, runId));
         // A queued completion remains a valid wait source.
         f.Manager.ValidateWait(f.Owner, new JsonObject { ["waitExecIds"] = new JsonArray(runId) });
+    }
+
+    [Fact]
+    public async Task A_queued_purpose_masks_a_secret_before_it_is_shortened()
+    {
+        await using var f = await ScriptFixture.Create();
+        var secret = new string('s', 40);
+        var entry = f.Owner.Entry;
+        entry.WithState(state =>
+        {
+            state.HistoryRedaction = (_, message, _) =>
+                JsonNode.Parse(message.ToJsonString().Replace(secret, "[masked]"))!.AsObject();
+            return true;
+        });
+        // The secret starts before the 200-character limit and ends after it.
+        await entry.SaveLane.CommitBackgroundExecCompletionAsync(
+            "quiet-owl",
+            "done",
+            new string('a', 180) + secret + " tail"
+        );
+        var purpose = entry.WithState(state => state.Queue[^1].Purpose)!;
+        Assert.Contains("[masked]", purpose);
+        Assert.DoesNotContain("sss", purpose);
+        Assert.True(purpose.Length <= 200);
     }
 
     [Fact]

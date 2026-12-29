@@ -280,7 +280,22 @@ internal sealed partial class VectorRuntime
         using (await operations.EnterAsync())
             hits = await DenseCandidatesAsync(limit, options, count => table.SearchAsync(vector, Predicate(options), count), Archive, cancellationToken);
         cancellationToken.ThrowIfCancellationRequested();
-        return Combine(hits, await Lexical.QueryAsync(query, limit, options), limit);
+        var lexical = await Lexical.QueryAsync(query, limit, options);
+        // FTS renames its documents in place. Match old dense IDs to the same families before
+        // fusion so a lexical message folds into its containing dense range only once.
+        if (lexical.Hits.Count > 0)
+            foreach (var group in hits.GroupBy(hit => Text(hit["session_id"])))
+            {
+                var canonical = Archive(group.Key).CanonicalSessionId;
+                if (canonical == group.Key)
+                    continue;
+                foreach (var hit in group)
+                {
+                    hit["session_id"] = canonical;
+                    hit["source_family"] = Family(hit);
+                }
+            }
+        return Combine(hits, lexical, limit);
     }
 
     internal static async Task<IReadOnlyList<JsonObject>> DenseCandidatesAsync(int limit, VectorSearchOptions? options,

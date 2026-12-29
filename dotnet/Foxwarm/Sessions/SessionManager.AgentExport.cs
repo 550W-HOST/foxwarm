@@ -178,6 +178,7 @@ internal sealed partial class SessionManager
             var recording = false;
             try
             {
+                using var pause = (ToolScript.Store as ToolScript.ToolScriptRunStore)?.PauseDeletion();
                 await run.WriteAsync(
                     metadata,
                     global,

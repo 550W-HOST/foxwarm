@@ -25,6 +25,7 @@ const zh: Translation<typeof en> = {
   'systemNodes.ports.consequence': '通过 {address} 的连接将中断。再次发布时，公网地址可能会变化。',
   'systemNodes.ports.release': '取消发布',
   'systemNodes.ports.failed': '无法确认是否已取消发布，请刷新列表查看。',
+  'systemNodes.offlineDetails': '节点离线，连接后可查看详情。',
   'systemNodes.lastSeenAt': '最后在线 {time}',
   'systemNodes.sessionsCell': '会话 {sessions}',
   'systemNodes.column.node': '节点',

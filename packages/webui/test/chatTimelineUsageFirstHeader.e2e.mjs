@@ -207,6 +207,9 @@ test('Detailed: the badge ends the first shown reasoning header, else the first 
 
   // The badge on a reasoning header opens its panel without opening the reasoning card.
   const reasoningBadge = await page.evaluateHandle(() => [...document.querySelectorAll('[data-model-thread-card="reasoning"]')].find(card => card.textContent.includes('REASONED-BATCH')).querySelector('[data-usage-badge]'))
+  // Its tooltip explains the abbreviations; the browser's own doesn't show beside it.
+  assert.deepEqual(await reasoningBadge.evaluate(badge => [badge.dataset.tooltipDetail, badge.querySelector('[title]') || badge.title]),
+    ['C: input read from cache\nI: uncached input\nO: output\nCloud: API time', ''])
   await reasoningBadge.click()
   await page.waitForSelector('[data-usage-badge-details]')
   assert.equal(await reasoningBadge.evaluate(badge => badge.getAttribute('aria-expanded')), 'true')

@@ -153,8 +153,8 @@ export default function ProposalsView({ phone, onOpenSession: navigateToSession,
     : panelElement
 
   const actions = <>
-    <button type="button" className="task-button task-icon-button" title={t('proposals.refresh')} aria-label={t('proposals.refresh')} disabled={loading} onClick={reload}><RefreshCw size={15} className={loading ? 'animate-spin' : ''} /></button>
-    <button type="button" className="task-button" data-proposal-settings-open aria-label={t('proposals.agent.title')} onClick={() => openSettings()}><Settings2 size={15} />{!phone && <span className="management-action-label">{t('proposals.agent.title')}</span>}</button>
+    <button type="button" className="task-button task-icon-button" data-tooltip aria-label={t('proposals.refresh')} disabled={loading} onClick={reload}><RefreshCw size={15} className={loading ? 'animate-spin' : ''} /></button>
+    <button type="button" className="task-button" data-proposal-settings-open aria-label={t('proposals.agent.title')} data-tooltip onClick={() => openSettings()}><Settings2 size={15} />{!phone && <span className="management-action-label">{t('proposals.agent.title')}</span>}</button>
   </>
 
   return <section ref={rootRef} data-proposals-view aria-busy={loading} className="tasks-workbench flex h-full min-h-0 min-w-0 flex-col bg-fw-canvas text-fw-text"
@@ -178,7 +178,7 @@ export default function ProposalsView({ phone, onOpenSession: navigateToSession,
       <div className="tasks-main foxwarm-content-gutter">
         <div className="tasks-content foxwarm-content-column">
           {onlyIds && <p className="proposals-banner flex items-center justify-between gap-2" data-proposal-run-filter>{t('proposals.runFilter', { count: onlyIds.length })}
-            <button type="button" className="task-button task-icon-button" aria-label={t('proposals.runFilter.clear')} onClick={() => setOnlyIds(null)}><X size={14} /></button></p>}
+            <button type="button" className="task-button task-icon-button" aria-label={t('proposals.runFilter.clear')} data-tooltip onClick={() => setOnlyIds(null)}><X size={14} /></button></p>}
           {enableError && <p role="alert" className="tasks-error mb-3">{enableError}</p>}
           {loading && !list ? <div role="status" className="tasks-empty"><RefreshCw size={22} className="animate-spin" /><p>{t('proposals.loading')}</p></div>
             : error && !list ? <p role="alert" className="tasks-error">{error}</p>
@@ -189,7 +189,7 @@ export default function ProposalsView({ phone, onOpenSession: navigateToSession,
                 <span className="proposals-group-count">{t('proposals.count', { count: proposals.length })}</span>
                 {agent !== '@skills' && <div className="proposals-group-actions">
                   {reviewState(agentsByName.get(agent), agent)}
-                  <button type="button" className="task-button task-icon-button" title={t('proposals.agent.settingsFor', { agent })} aria-label={t('proposals.agent.settingsFor', { agent })} onClick={() => openSettings(agent)}><Settings2 size={14} /></button>
+                  <button type="button" className="task-button task-icon-button" data-tooltip aria-label={t('proposals.agent.settingsFor', { agent })} onClick={() => openSettings(agent)}><Settings2 size={14} /></button>
                 </div>}
               </div>
               <div className="proposals-list">{proposals.map(row)}</div>

@@ -24,6 +24,7 @@ public sealed class ArchiveSequenceProjectionTests
         ("model", """{"role":"model","parts":[{"thinking":"hidden","text":"thought"},{"text":"first ","phase":"commentary"},{"text":"second"},{"text":"third","phase":"final_answer"}],"modelVisible":false,"__meta":{"timestamp":4,"llmRequestTiming":{"startedAt":1.50,"completedAt":2,"flag":true},"noticeType":"retry"}}"""),
         ("model", """{"role":"model","parts":[{"text":"x","phase":"commentary"},{"text":"y"}],"__meta":{"timestamp":5,"noticeType":true}}"""),
         ("model", """{"role":"model","parts":[{"thinking":"only"}],"__meta":{"timestamp":6}}"""),
+        ("model", """{"role":"model","modelVisible":false,"__meta":{"timestamp":5,"noticeType":"llm-retry","retry":{"modelId":"wire","final":false}}}"""),
         ("model", """{"role":"model","parts":[{"text":"priced"}],"__meta":{"timestamp":6,"modelId":"demo/one","usage":{"cachedTokens":1200,"inputTokens":30,"outputTokens":4,"cost":0.0125,"reasoningTokens":2},"llmSegment":{"outputStart":1,"outputEndExclusive":2,"complete":true}}}"""),
         ("model", """{"role":"model","parts":[{"text":"partial"}],"__meta":{"timestamp":6,"modelId":"demo/one","llmSegment":{"complete":false}}}"""),
         ("model", """{"role":"model","parts":[{"text":"odd usage"}],"__meta":{"timestamp":6,"modelId":7,"usage":{"cost":{"amount":1}}}}"""),

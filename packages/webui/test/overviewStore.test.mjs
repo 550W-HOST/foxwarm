@@ -101,6 +101,40 @@ test('a gap keeps the view until the next snapshot replaces it', async () => {
   assert.equal(store.rows.size, 0)
 })
 
+test('a backlog of failures yields space to work and waits without inflating Node activity', async () => {
+  const { OverviewStore, sessionGroups, nodeViews } = await load()
+  const store = new OverviewStore()
+  const failures = Array.from({ length: 42 }, (_, i) => ({ id: `failure-${i}`, agent: `agent-${i % 7}`, active: true, state: 'llm-failed' }))
+  store.apply(snapshot({ sessions: [
+    ...failures,
+    { id: 'pending', agent: 'agent-0', active: true, state: 'waiting' },
+    { id: 'work', agent: 'z', active: true, state: 'running-tool' },
+  ], inFlight: { models: [], tools: [{ id: 1, sessionId: 'work', tool: { source: 'node', name: 'exec' }, startedAt: 900 }], asks: [] } }), 1_000)
+  const { agents } = sessionGroups(store, 1_000)
+  assert.equal(agents[0].rows[0].row.id, 'pending')
+  assert.equal(agents.at(-1).rows[0].row.id, 'work')
+  assert.equal(nodeViews(store, 1_000).nodes[0].active, 1)
+})
+
+test('ordinary waits yield to running Sessions at both display limits', async () => {
+  const { OverviewStore, sessionGroups } = await load()
+  const visible = sessions => {
+    const store = new OverviewStore()
+    store.apply(snapshot({ sessions, inFlight: { models: [], tools: [], asks: [] } }), 1_000)
+    return sessionGroups(store, 1_000).agents.flatMap(group => group.rows.map(view => view.row.id))
+  }
+  const work = { id: 'work', agent: 'z', active: true, state: 'running-tool' }
+  const waits = (agent, count) => Array.from({ length: count }, (_, i) => ({ id: `${agent}/${i}`, agent, active: true, state: 'waiting' }))
+  assert.ok(visible([...waits('z', 6), work]).includes('work'))
+  assert.ok(visible([...'abcdef'].flatMap(agent => waits(agent, 5)).concat(work)).includes('work'))
+  assert.deepEqual(visible([
+    { ...work, id: 'failure', state: 'llm-failed' },
+    ...waits('z', 1), work,
+    { ...work, id: 'question', state: 'waiting', hasOpenQuestion: true },
+    { ...work, id: 'approval', awaitingApproval: true },
+  ]), ['approval', 'question', 'work', 'z/0', 'failure'])
+})
+
 test('rows are capped per Agent and overall; quiet Agents share one line', async () => {
   const { OverviewStore, sessionGroups, AGENT_ROW_LIMIT, TOTAL_ROW_LIMIT } = await load()
   const store = new OverviewStore()
@@ -340,6 +374,44 @@ test('cards follow the order work started in, also within one delta', async () =
   assert.deepEqual(providerViews(store, 1_100).providers.map(view => view.key), ['api:p1', 'api:p2'], 'a call that started and ended in the delta lingers, before the one that started after it')
 })
 
+test('the latest list continues with calls from before the feed, once each', async () => {
+  const { OverviewStore } = await load()
+  const call = (n, startedAt, more = {}) => ({ sessionId: `main/c${n}`, tool: 'exec', source: 'node', server: null, node: 'master', startedAt, durationMs: 100, outcome: 'ok', rules: null, ...more })
+  const names = store => store.latest().map(item => `${item.sessionId}:${item.kind}`)
+  // Nobody watched before: everything that finished before the snapshot comes from Activity.
+  const store = new OverviewStore(), first = { ...snapshot(), at: 100_000 }
+  store.apply(first, 100_000)
+  store.setPast([call(1, 99_950), call(2, 90_000), call(3, 80_000, { outcome: 'denied', rules: [{ layer: 'global', id: 'no-exec', effect: 'deny' }] }),
+    call(4, 70_000, { outcome: 'approval-rejected' }), call(5, 60_000, { sessionId: null }), call(6, 60_000, { deleted: true }), call(7, 50_000, { currentSessionId: 'main/moved' })], first)
+  assert.deepEqual(names(store), ['main/c2:tool', 'main/c3:deny', 'main/c4:ask', 'main/moved:tool'])
+  assert.equal(store.latest()[1].rule.id, 'no-exec')
+  // New work comes first, and a resynchronizing snapshot keeps what came before.
+  const recent = [{ kind: 'tool', id: 9, sessionId: 'main/new', tool: { source: 'node', name: 'exec', node: 'master' }, startedAt: 101_000, endedAt: 102_000, ok: true }]
+  const again = { ...snapshot({ recent }), at: 103_000 }
+  store.apply(again, 103_000)
+  assert.equal(names(store)[0], 'main/new:tool')
+  assert.equal(names(store).length, 5)
+  // A call that ends while the first snapshot is prepared is in Activity and in the next delta: it
+  // shows once, also after a resynchronizing snapshot, and one like it a moment earlier stays.
+  const early = new OverviewStore(), blank = { ...snapshot(), at: 10_000 }
+  const live = { id: 11, sessionId: 'main/c1', tool: { source: 'node', name: 'exec', node: 'master' } }
+  early.apply(blank, 10_000)
+  early.setPast([call(1, 9_840), call(1, 9_810), call(1, 9_000)], blank)
+  assert.equal(names(early).length, 3)
+  early.apply({ type: 'overview-delta', at: 10_010, events: [{ kind: 'tool', phase: 'start', ...live, at: 9_860 }, { kind: 'tool', phase: 'end', id: 11, ok: true, at: 9_942 }] }, 10_010)
+  assert.deepEqual(early.latest().map(item => item.endedAt), [9_942, 9_910, 9_100])
+  const resync = { ...snapshot({ recent: [{ kind: 'tool', ...live, startedAt: 9_860, endedAt: 9_942, ok: true }] }), at: 11_000 }
+  early.apply(resync, 11_000)
+  assert.equal(names(early).length, 3)
+  // Another page watched already: only calls before its list are added, up to its first entry.
+  const second = new OverviewStore()
+  second.apply(again, 103_000)
+  second.setPast([call(8, 101_950), { ...call(0, 101_890), sessionId: 'main/new' }, call(3, 101_500), call(2, 90_000)], again)
+  assert.deepEqual(names(second), ['main/new:tool', 'main/c3:tool', 'main/c2:tool'])
+  second.reset()
+  assert.deepEqual(names(second), [])
+})
+
 test('hours of traffic keep the store bounded without the view pruning it', async () => {
   const { OverviewStore } = await load()
   const store = new OverviewStore()
@@ -370,5 +442,5 @@ test('hours of traffic keep the store bounded without the view pruning it', asyn
   // About 12 s of targets (4 frames of new work each 3 s, with their exec Nodes), the last 2.4 s of wires.
   for (const [key, size] of Object.entries(sizes)) assert.ok(size <= 20, `${key} holds ${size} entries: ${JSON.stringify(sizes)}`)
   assert.ok(store.rows.size <= 2, 'the snapshot\'s busy row and at most one traffic row are active')
-  assert.ok(store.recent.length <= 20)
+  assert.ok(store.recent.length <= 40)
 })

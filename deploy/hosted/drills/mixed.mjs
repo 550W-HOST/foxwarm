@@ -76,7 +76,7 @@ async function replace(env, tenants, stop, start) {
     for (const tenant of tenants) {
       const at = Date.now()
       pending.push(read(env.publicUrl, tenant).then(() => ({ slug: tenant.slug, at }),
-        e => ({ slug: tenant.slug, at, error: e.message })))
+        e => ({ slug: tenant.slug, at, error: e.message, localPort: e.localPort, reusedSocket: e.reusedSocket })))
     }
   }
   const oldBoot = (await env.status(stop)).replica

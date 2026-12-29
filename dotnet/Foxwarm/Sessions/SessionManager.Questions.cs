@@ -62,9 +62,43 @@ internal sealed partial class SessionManager
         RequireNewSecretNames(
             questions.OfType<JsonObject>().Select(SessionQuestions.SecretName).OfType<string>()
         );
+        return await OpenQuestionAsync(owner, questions, context, toolCallId, callSeq, OptionalString(args, "afterAsk"));
+    }
+
+    internal async Task<AskUserResult> RequestDesktopAccessAsync(
+        SessionOwner owner, JsonObject args, string? toolCallId, long? callSeq, CancellationToken token)
+    {
+        Keys(args, ["node", "reason"], ["node", "reason"]);
+        var node = RequiredString(args, "node");
+        var reason = RequiredString(args, "reason").Trim();
+        if (string.IsNullOrWhiteSpace(node) || reason.Length is 0 or > SessionQuestions.MaxQuestionLength)
+            throw new InvalidDataException("Provide a Node and a short reason for requesting access.");
+        var status = await DesktopSharingAsync(node, "mode", new(), token);
+        var mode = SessionWait.Text(status["mode"]);
+        if (mode != "selected")
+        {
+            var message = mode switch
+            {
+                "off" => "Desktop control is off on this computer. The person has to turn it on from the Foxwarm menu there.",
+                "all" => "The entire desktop is already available on this computer. No request is needed.",
+                _ => throw new InvalidDataException("Unknown desktop control mode."),
+            };
+            return new(new JsonObject { ["mode"] = mode, ["message"] = message }, null);
+        }
+        var question = new JsonObject
+        {
+            ["question"] = reason,
+            ["desktopAccess"] = new JsonObject { ["node"] = node },
+        };
+        return await OpenQuestionAsync(owner, new JsonArray(question), null, toolCallId, callSeq, null);
+    }
+
+    private async Task<AskUserResult> OpenQuestionAsync(SessionOwner owner, JsonArray questions,
+        string? context, string? toolCallId, long? callSeq, string? requested)
+    {
         var envelope = owner.Entry.Snapshot().AuthorityEnvelope;
         var external = ExternalRuntimeState.IsExternal(envelope);
-        var after = OptionalString(args, "afterAsk") ?? (external ? "continue" : "wait");
+        var after = requested ?? (external ? "continue" : "wait");
         if (after is not ("wait" or "continue"))
             throw new InvalidDataException("afterAsk must be wait or continue.");
         if (external && after == "wait")
@@ -165,6 +199,8 @@ internal sealed partial class SessionManager
         var text = SessionQuestions.RenderAnswer(questionId, record, answer);
         var stored = (JsonObject)answer.DeepClone();
         stored["questionId"] = questionId;
+        if (SessionQuestions.DesktopAccess(record) is { } access)
+            stored["desktopAccess"] = access.DeepClone();
         // The message carries its question texts so the WebUI can show the answer as Q/A
         // pairs after the record itself has been pruned.
         stored["questions"] = new JsonArray(

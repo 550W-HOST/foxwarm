@@ -1,7 +1,7 @@
 import { useMemo, useRef, useState, type ReactNode, type SyntheticEvent } from 'react'
 import { useDndContext, useDroppable } from '@dnd-kit/core'
-import { ArrowDownToLine, ArrowLeftToLine, ArrowRightToLine, ArrowUpToLine, Columns2, Minus, MoreHorizontal, PanelLeftOpen, PanelTopOpen, Rows2, X } from 'lucide-react'
-import WorkbenchTabs, { type WorkbenchTabRevealRequest } from './WorkbenchTabs'
+import { ArrowDownToLine, ArrowLeftToLine, ArrowRightToLine, ArrowUpToLine, Columns2, Minus, MoreHorizontal, PanelLeftOpen, PanelTopOpen, RotateCcw, Rows2, X } from 'lucide-react'
+import WorkbenchTabs, { moveTabFocus, TabIcon, type WorkbenchTabRevealRequest } from './WorkbenchTabs'
 import WorkbenchPaneDragArea from './WorkbenchPaneDragArea'
 import ContextMenu, { type ContextMenuEntry } from './ContextMenu'
 import type { WorkbenchPaneEdge, WorkbenchPaneRect, WorkbenchTab } from '../workbench/types'
@@ -32,7 +32,7 @@ export interface WorkbenchPaneProps {
   focused: boolean
   emphasizeFocus?: boolean
   dragEnabled?: boolean
-  showPaneControls?: boolean
+  /** The mobile shell has no tab strip. */
   hideTabStrip?: boolean
   /** The workbench has more than one pane. */
   multiPane: boolean
@@ -46,6 +46,8 @@ export interface WorkbenchPaneProps {
   canMoveTabToNewWindow: (tabId: string) => boolean
   onCloseOtherTabs: (tabId: string) => void
   onCloseAllTabs: () => void
+  canReopenClosedTabs: boolean
+  onReopenClosedTabs: () => void
   onSplitRight: () => void
   onSplitDown: () => void
   /** Read when the pane menu opens, so that it reflects the layout on screen. */
@@ -65,7 +67,7 @@ function ToolbarButton({ title, disabled, onClick, children, collapseMarker }: {
       disabled={disabled}
       data-workbench-pane-collapse={collapseMarker}
       className={toolbarButtonClass}
-      title={title}
+      data-tooltip
       aria-label={title}
     >
       {children}
@@ -88,24 +90,49 @@ export type WorkbenchPaneToolbarProps = {
   collapsed: boolean
   verticalRail: boolean
   multiPane: boolean
-  tabCount: number
+  tabs: WorkbenchTab[]
+  activeTabId: string | null
   onSetCollapsed: (paneId: string, collapsed: boolean) => void
+  onSelectTab: (tabId: string) => void
   getMergeTargets: () => WorkbenchPaneMergeTarget[]
   onMergePane: (targetPaneId: string) => void
   onCloseAllTabs: () => void
+  canReopenClosedTabs: boolean
+  onReopenClosedTabs: () => void
+  onSplitRight: () => void
+  onSplitDown: () => void
+}
+
+/** Whether a pane's tab list is scrolled because its tabs don't all fit. */
+function paneTabsOverflow(anchor: HTMLElement): boolean {
+  const pane = anchor.closest<HTMLElement>('[data-pane-id]')
+  if (!pane) return false
+  const row = pane.querySelector<HTMLElement>('.foxwarm-workbench-tab-row')
+  if (row) return row.scrollWidth > row.clientWidth + 1
+  const list = pane.querySelector<HTMLElement>('[role="tablist"]')
+  return !!list && (list.scrollWidth > list.clientWidth + 1 || list.scrollHeight > list.clientHeight + 1)
 }
 
 /**
- * The pane's own actions, apart from the tabs' Close: merging its tabs into a neighboring pane,
- * which only rearranges them, and closing all of its tabs, which closes each one.
+ * The pane's own actions, apart from the tabs' Close: splitting off the shown tab and merging its
+ * tabs into a neighboring pane, which only rearrange tabs, and closing all of its tabs.
  */
-function PaneActionsMenu({ multiPane, tabCount, getMergeTargets, onMergePane, onCloseAllTabs }: Omit<WorkbenchPaneToolbarProps, 'paneId' | 'collapsed' | 'verticalRail' | 'onSetCollapsed'>) {
+function PaneActionsMenu({ tabs, activeTabId, getMergeTargets, onMergePane, onCloseAllTabs, onSplitRight, onSplitDown, onSelectTab, canReopenClosedTabs, onReopenClosedTabs }: Omit<WorkbenchPaneToolbarProps, 'paneId' | 'collapsed' | 'verticalRail' | 'multiPane' | 'onSetCollapsed'>) {
   const { t } = useI18n()
-  const [menu, setMenu] = useState<{ anchor: HTMLElement; keyboard: boolean; targets: WorkbenchPaneMergeTarget[] } | null>(null)
+  const [menu, setMenu] = useState<{ anchor: HTMLElement; keyboard: boolean; targets: WorkbenchPaneMergeTarget[]; tabsOverflow: boolean } | null>(null)
   const buttonRef = useRef<HTMLButtonElement>(null)
+  const tabCount = tabs.length
   const entries = useMemo<ContextMenuEntry[]>(() => {
     if (!menu) return []
-    const result: ContextMenuEntry[] = menu.targets.map((target) => {
+    // Splitting moves the shown tab into the new pane, so this one must keep another.
+    const splittable = tabCount > 1
+    const result: ContextMenuEntry[] = [
+      { key: 'split-right', label: t('workbench.pane.splitRight'), icon: <Columns2 className="h-4 w-4" />, disabled: !splittable, disabledNote: 'split-note', onSelect: onSplitRight },
+      { key: 'split-down', label: t('workbench.pane.splitDown'), icon: <Rows2 className="h-4 w-4" />, disabled: !splittable, disabledNote: 'split-note', onSelect: onSplitDown },
+      ...(splittable ? [] : [{ key: 'split-note', type: 'note' as const, label: t('workbench.pane.splitNeedsTab') }]),
+    ]
+    if (menu.targets.length) result.push({ key: 'separator-merge', type: 'separator' })
+    result.push(...menu.targets.map((target) => {
       const item = MERGE_ITEMS[target.edge]
       const action = t(item.label)
       // Several panes along one edge are told apart by their place on screen, which holds even when
@@ -128,9 +155,22 @@ function PaneActionsMenu({ multiPane, tabCount, getMergeTargets, onMergePane, on
         icon: <item.Icon className="h-4 w-4" />,
         onSelect: () => onMergePane(target.paneId),
       }
-    })
+    }))
+    // Only tabs that don't all fit in the strip need the menu's list; every tab stays selectable.
+    if (menu.tabsOverflow && tabCount > 0) {
+      result.push({ key: 'tabs-header', type: 'header', label: t('workbench.pane.tabsList') })
+      result.push(...tabs.map((tab) => ({
+        key: `tab:${tab.id}`,
+        label: <span className="block max-w-[18rem] truncate">{tab.title}</span>,
+        title: tab.title,
+        icon: <TabIcon tab={tab} />,
+        checked: tab.id === activeTabId,
+        selection: 'radio' as const,
+        onSelect: () => onSelectTab(tab.id),
+      })))
+    }
+    if (tabCount > 1 || canReopenClosedTabs) result.push({ key: 'separator-close', type: 'separator' })
     if (tabCount > 1) {
-      if (result.length) result.push({ key: 'separator-close', type: 'separator' })
       result.push({
         key: 'close-tabs',
         label: t('workbench.pane.closeTabs', { count: tabCount }),
@@ -138,13 +178,18 @@ function PaneActionsMenu({ multiPane, tabCount, getMergeTargets, onMergePane, on
         onSelect: onCloseAllTabs,
       })
     }
+    if (canReopenClosedTabs) {
+      result.push({
+        key: 'reopen-closed-tab',
+        label: t('workbench.menu.reopenClosed'),
+        icon: <RotateCcw className="h-4 w-4" />,
+        onSelect: onReopenClosedTabs,
+      })
+    }
     return result
-  }, [menu, onCloseAllTabs, onMergePane, t, tabCount])
+  }, [menu, activeTabId, canReopenClosedTabs, onCloseAllTabs, onMergePane, onReopenClosedTabs, onSelectTab, onSplitDown, onSplitRight, t, tabs, tabCount])
 
-  // A lone pane has no pane controls; its tab menu still closes several tabs. Every pane of a split
-  // has a neighbor, so the menu is never empty there.
-  if (!multiPane) return null
-  const open = (anchor: HTMLElement, keyboard: boolean) => setMenu({ anchor, keyboard, targets: getMergeTargets() })
+  const open = (anchor: HTMLElement, keyboard: boolean) => setMenu({ anchor, keyboard, targets: getMergeTargets(), tabsOverflow: paneTabsOverflow(anchor) })
   const title = t('workbench.pane.actions')
   // The menu renders in a portal but its events still pass through the pane in React; they must not
   // focus the pane or start a pane drag before an item acts.
@@ -156,7 +201,7 @@ function PaneActionsMenu({ multiPane, tabCount, getMergeTargets, onMergePane, on
         type="button"
         data-workbench-pane-actions
         className={`${toolbarButtonClass} ${menu ? 'bg-fw-hover text-fw-text-strong' : ''}`}
-        title={title}
+        data-tooltip
         aria-label={title}
         aria-haspopup="menu"
         aria-expanded={!!menu}
@@ -202,7 +247,7 @@ export function WorkbenchPaneToolbar({ paneId, collapsed, verticalRail, multiPan
             : <Minus className="h-4 w-4" />}
         </ToolbarButton>
       )}
-      <PaneActionsMenu multiPane={multiPane} {...menu} />
+      <PaneActionsMenu {...menu} />
     </>
   )
 }
@@ -247,7 +292,6 @@ export default function WorkbenchPane({
   focused,
   emphasizeFocus = true,
   dragEnabled = true,
-  showPaneControls = true,
   hideTabStrip = false,
   multiPane,
   contentSlot,
@@ -260,6 +304,8 @@ export default function WorkbenchPane({
   canMoveTabToNewWindow,
   onCloseOtherTabs,
   onCloseAllTabs,
+  canReopenClosedTabs,
+  onReopenClosedTabs,
   onSplitRight,
   onSplitDown,
   getMergeTargets,
@@ -276,11 +322,17 @@ export default function WorkbenchPane({
       collapsed={collapsed}
       verticalRail={verticalRail}
       multiPane={multiPane}
-      tabCount={tabs.length}
+      tabs={tabs}
+      activeTabId={activeTabId}
       onSetCollapsed={onSetCollapsed}
+      onSelectTab={onSelectTab}
       getMergeTargets={getMergeTargets}
       onMergePane={onMergePane}
       onCloseAllTabs={onCloseAllTabs}
+      canReopenClosedTabs={canReopenClosedTabs}
+      onReopenClosedTabs={onReopenClosedTabs}
+      onSplitRight={onSplitRight}
+      onSplitDown={onSplitDown}
     />
   )
 
@@ -299,6 +351,7 @@ export default function WorkbenchPane({
           <div
             role="tablist"
             aria-label={t('workbench.pane.tabs')}
+            onKeyDown={moveTabFocus}
             aria-orientation={verticalRail ? 'vertical' : 'horizontal'}
             data-workbench-pane-drag-blank
             className={`flex min-h-0 min-w-0 flex-1 gap-1 bg-fw-neutral-surface dark:bg-fw-canvas ${verticalRail ? 'flex-col items-center overflow-y-auto px-1 py-2' : 'items-center overflow-x-auto px-2'}`}
@@ -337,21 +390,7 @@ export default function WorkbenchPane({
               focused={focused}
               dragEnabled={dragEnabled}
               paneDragEnabled={multiPane && dragEnabled}
-              toolbar={(
-                <>
-                  {showPaneControls && tabs.length !== 1 && (
-                    <>
-                      <ToolbarButton title={t('workbench.pane.splitRight')} disabled={!activeTabId} onClick={onSplitRight}>
-                        <Columns2 className="h-4 w-4" />
-                      </ToolbarButton>
-                      <ToolbarButton title={t('workbench.pane.splitDown')} disabled={!activeTabId} onClick={onSplitDown}>
-                        <Rows2 className="h-4 w-4" />
-                      </ToolbarButton>
-                    </>
-                  )}
-                  {paneControls}
-                </>
-              )}
+              toolbar={paneControls}
               onSelectTab={onSelectTab}
               onCloseTab={onCloseTab}
               onKeepTab={onKeepTab}
@@ -359,6 +398,8 @@ export default function WorkbenchPane({
               canMoveTabToNewWindow={canMoveTabToNewWindow}
               onCloseOtherTabs={onCloseOtherTabs}
               onCloseAllTabs={onCloseAllTabs}
+              canReopenClosedTabs={canReopenClosedTabs}
+              onReopenClosedTabs={onReopenClosedTabs}
             />
           )}
           <div className="foxwarm-workbench-pane-body min-h-0 flex-1 overflow-hidden bg-fw-canvas">

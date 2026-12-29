@@ -306,31 +306,26 @@ public sealed partial class SqliteArchiveMessageStore
             {
                 var branch = branches[index];
                 command.Parameters.AddWithValue("$timeSession" + index, branch.SessionId);
-                command.Parameters.AddWithValue(
-                    "$timeCap" + index,
-                    (object?)branch.MaxMessageSeq ?? DBNull.Value
-                );
-                scopes.Add(
-                    $"(m.session_id=$timeSession{index} AND ($timeCap{index} IS NULL OR m.seq<=$timeCap{index}))"
-                );
+                var cap = Filter(command, "m.seq <=", "$timeCap" + index, branch.MaxMessageSeq);
+                scopes.Add($"(m.session_id=$timeSession{index}{cap})");
             }
             string Endpoint(string column, string sequence) =>
                 $"coalesce({column},(SELECT m.timestamp FROM archive_messages m WHERE m.seq=archive_blocks.{sequence} AND ({string.Join(" OR ", scopes)} ) LIMIT 1))";
-            timeFilter =
-                $" AND ($startTime IS NULL OR {Endpoint("raw_end_timestamp", "raw_end_seq")} >= $startTime) AND ($endTime IS NULL OR {Endpoint("raw_start_timestamp", "raw_start_seq")} < $endTime)";
-            command.Parameters.AddWithValue("$startTime", (object?)startTime ?? DBNull.Value);
-            command.Parameters.AddWithValue("$endTime", (object?)endTime ?? DBNull.Value);
+            timeFilter = Filter(command, Endpoint("raw_end_timestamp", "raw_end_seq") + " >=", "$startTime", startTime)
+                + Filter(command, Endpoint("raw_start_timestamp", "raw_start_seq") + " <", "$endTime", endTime);
         }
         command.CommandText =
-            $"SELECT agent,id,level,source_kind,source_start,source_end,source_block_ids_json,raw_start_seq,raw_end_seq,raw_start_timestamp,raw_end_timestamp,summary,memory_facts_json,created_at,{(HasFrictionColumn(connection) ? "friction_score" : "NULL")} FROM archive_blocks WHERE session_id=$session AND ($first IS NULL OR id >= $first) AND ($last IS NULL OR id <= $last){timeFilter} ORDER BY id {(descending ? "DESC" : "ASC")}";
+            $"SELECT agent,id,level,source_kind,source_start,source_end,source_block_ids_json,raw_start_seq,raw_end_seq,raw_start_timestamp,raw_end_timestamp,summary,memory_facts_json,created_at,{(HasFrictionColumn(connection) ? "friction_score" : "NULL")} FROM archive_blocks WHERE session_id=$session"
+            + Filter(command, "id >=", "$first", first)
+            + Filter(command, "id <=", "$last", last)
+            + timeFilter
+            + $" ORDER BY id {(descending ? "DESC" : "ASC")}";
         if (limit is { } boundedLimit)
         {
             command.CommandText += " LIMIT $limit";
             command.Parameters.AddWithValue("$limit", boundedLimit);
         }
         command.Parameters.AddWithValue("$session", canonical);
-        command.Parameters.AddWithValue("$first", (object?)first ?? DBNull.Value);
-        command.Parameters.AddWithValue("$last", (object?)last ?? DBNull.Value);
         return ReadBlocks(command, canonical);
     }
 

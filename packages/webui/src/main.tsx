@@ -15,6 +15,7 @@ import { isStandaloneWebUi } from './updateReload'
 import { initializeWindowFrame } from './windowFrame'
 import { installWindowShortcuts } from './workbenchShortcuts'
 import { installModalFocusTrap } from './modalFocus'
+import { installTooltips } from './tooltip'
 import { markIosStandaloneViewport, syncViewportHeight } from './viewportHeight'
 import { API_BASE_PATH } from './config'
 import { installHttpDiagnostics } from './httpDiagnostics'
@@ -42,6 +43,7 @@ initializeThemeRuntime()
 initializeWindowFrame()
 installWindowShortcuts()
 installModalFocusTrap()
+installTooltips()
 
 // A file dropped where nothing takes it would replace the WebUI with that file.
 const unhandledFileDrag = (event: DragEvent) => !event.defaultPrevented && !!event.dataTransfer?.types.includes('Files')
@@ -64,7 +66,7 @@ delete window.foxwarmBoot?.connection
 setConnectionFlowTopic(connectionArrival?.topic)
 const previewEnter = isPreviewEnterPath(window.location.pathname)
 const embeddedTarget = parseFoxwarmEmbeddedTarget(window.location.search)
-const popupTarget = parseFoxwarmPopupTarget(window.location.search)
+const popupTarget = parseFoxwarmPopupTarget(window.location.search, window.location.hash)
 // The standalone page's mode root signals boot readiness itself, once the chosen app has mounted.
 const modeRoot = !popupTarget && !embeddedTarget
 const content = popupTarget

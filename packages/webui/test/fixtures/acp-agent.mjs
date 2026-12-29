@@ -39,8 +39,9 @@ for await (const line of createInterface({ input: process.stdin })) {
   if (method === 'session/prompt') {
     update({ sessionUpdate: 'usage_update', used: 12500, size: 50000, cost: { amount: 0.45, currency: 'EUR' } })
     const response = await fetch(`${control}/prompt?model=${model}&effort=${effort}`, { method: 'POST', body: JSON.stringify(params.prompt) })
-    const { text, usage } = await response.json()
+    const { text, usage, hold } = await response.json()
     update({ sessionUpdate: 'agent_message_chunk', content: { type: 'text', text } })
+    if (hold) await fetch(`${control}/commit`)
     reply({ stopReason: 'end_turn', usage })
   }
 }

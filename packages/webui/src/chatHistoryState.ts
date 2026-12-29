@@ -217,6 +217,9 @@ export function buildOptimisticUserMessage(options: {
   }
 }
 
+/** Queued rows the server previews at most (`queuedPreviewLimit`). */
+const QUEUED_PREVIEW_LIMIT = 20
+
 /**
  * The visible queue for one Chat. Server preview items owned by a pending committed-lane send are
  * hidden (that row already shows the input); browser rows for busy sends show until the server
@@ -227,7 +230,7 @@ export function projectPendingSendQueue(options: {
   serverQueue: Message[]
   localQueue: Message[]
   queueLength: number
-}): { queuedMessages: Message[]; footerCount: number; pendingSendIds: ReadonlySet<string> } {
+}): { queuedMessages: Message[]; footerCount: number; omittedCount: number; pendingSendIds: ReadonlySet<string> } {
   const pendingSendIds = new Set<string>()
   for (const message of options.messages) {
     const id = message.__meta?.optimistic ? getClientMessageId(message) : null
@@ -251,6 +254,8 @@ export function projectPendingSendQueue(options: {
     queuedMessages: local.length ? [...server, ...local] : server,
     // While a pending send owns part of the queue, only identified foreign preview items are counted.
     footerCount: pendingSendIds.size ? server.length : options.queueLength,
+    // Only a full server preview leaves rows out; the length and a shorter preview merely arrive separately.
+    omittedCount: options.serverQueue.length >= QUEUED_PREVIEW_LIMIT ? Math.max(0, options.queueLength - options.serverQueue.length) : 0,
     pendingSendIds,
   }
 }

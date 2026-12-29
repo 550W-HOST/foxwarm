@@ -107,6 +107,7 @@ internal sealed partial class SessionManager
                     && !Nodes.ExecClaims.Has(source, id)
                     && !HasCopyTransfer(source, id)
                     && !ToolScript.IsDetached(source.Id, id)
+                    && !source.Entry.WithState(s => s.Meta[SessionSaveLane.Listeners]?[id] is not null)
                     && !queued.Contains(id)
                     && !source.Entry.WithState(state =>
                         state.Queue.Any(item => SessionWait.Text(item.OpenFields?["execId"]) == id)

@@ -40,6 +40,7 @@ async function seedOrderedTree(data, now = Date.now()) {
   await add('lead-active-b', 'Check the sidebar order', now - 5 * 60 * 1000, { parentSessionId: 'lead' })
   await add('triage', 'Weekly triage', now - 3 * HOUR, { sidebarOrder: 1000 })
   await add('notes', 'Meeting notes', now - HOUR)
+  await add('notes-draft', 'Draft minutes', now - 2 * HOUR, { parentSessionId: 'notes' })
   await add('triage-old', 'Older issue', now - 48 * HOUR, { parentSessionId: 'triage' })
   await writeFile(join(data, 'state/sessions.json'), JSON.stringify({ sessions: rows }))
 }
@@ -85,7 +86,7 @@ test('the Sidebar tree orders by activity and ignores a saved manual order', { t
 
     const limited = await fixture.api('GET', '/api/sessions?limit=2')
     assert.equal(limited.body.sessions.length, 2)
-    assert.equal((await fixture.api('GET', '/api/sessions')).body.sessions.length, 30)
+    assert.equal((await fixture.api('GET', '/api/sessions')).body.sessions.length, 31)
     assert.equal((await fixture.api('GET', '/api/sessions?limit=101')).status, 400)
 
     const page = await fixture.openApp()
@@ -95,6 +96,36 @@ test('the Sidebar tree orders by activity and ignores a saved manual order', { t
     await page.waitForSelector(`${LIST} [data-session-id="lead"] button[aria-expanded="false"]`)
     assert.equal(await page.evaluate(() => localStorage.getItem('foxwarm_session_list_view_mode_v1')), 'time')
     assert.deepEqual(await page.$$eval(`${LIST} [data-session-id]`, rows => rows.map(row => row.dataset.sessionId)), ['lead', 'notes', 'triage'])
+
+    // Hold a replay with exactly the same children as its preview. The next row must stay put.
+    await page.evaluate(() => {
+      const fetch = window.fetch
+      const held = new Promise(resolve => { window.releaseNotes = resolve })
+      window.restoreFetch = () => { window.fetch = fetch }
+      window.fetch = async (...args) => {
+        const response = await fetch(...args)
+        if (!response.url.endsWith('/session-list/children')) return response
+        const body = await response.json()
+        const notes = body.children.find(group => group.parentSessionId === 'notes')
+        if (notes) {
+          notes.sessions[0].displayName = 'Updated minutes'
+          window.notesHeld = true
+          await held
+        }
+        return Response.json(body)
+      }
+    })
+    const notesToggle = `${LIST} [data-session-id="notes"] button[aria-expanded]`
+    await page.click(notesToggle)
+    await page.waitForFunction(() => window.notesHeld && document.querySelector('[data-session-id="notes-draft"]'))
+    const triageTop = () => page.$eval(`${LIST} [data-session-id="triage"]`, row => row.getBoundingClientRect().top)
+    const top = await triageTop()
+    assert.equal(await page.$('[data-session-branch-loading="notes"]'), null)
+    await page.evaluate(() => window.releaseNotes())
+    await page.waitForFunction(() => document.querySelector('[data-session-id="notes-draft"]')?.textContent.includes('Updated minutes'))
+    assert.equal(await triageTop(), top)
+    await page.evaluate(() => window.restoreFetch())
+    await page.click(notesToggle)
 
     // Opening the pinned parent by hand shows the active children first, then the newest old one.
     await page.click(`${LIST} [data-session-id="lead"] button[aria-expanded="false"]`)
@@ -107,6 +138,7 @@ test('the Sidebar tree orders by activity and ignores a saved manual order', { t
       const fetch = window.fetch
       window.branchRequests = []
       const resume = new Promise(resolve => { window.resumeRefresh = resolve })
+      const more = new Promise(resolve => { window.resumeMore = resolve })
       let revision = 0
       window.fetch = async (...args) => {
         const response = await fetch(...args)
@@ -115,14 +147,24 @@ test('the Sidebar tree orders by activity and ignores a saved manual order', { t
         const body = await response.json()
         // Hold any background invalidation. Neither click should wait for it.
         if (path.endsWith('/sidebar')) await resume
-        else window.branchRequests.push([path, JSON.parse(args[1]?.body ?? '{}').parents])
+        else {
+          const { parents, limit } = JSON.parse(args[1].body)
+          window.branchRequests.push([path, parents, limit])
+          await more
+        }
         // Like Main, reject a cursor from a previous revision.
         if (JSON.parse(args[1]?.body ?? '{}').parents?.some(parent => parent.cursor)) body.reset = true
         body.revision = `change-${++revision}`
         return Response.json(body)
       }
     })
-    await page.click(`${LIST} [data-session-continuation-owner="lead"]`)
+    const moreButton = `${LIST} [data-session-continuation-owner="lead"]`
+    await page.waitForSelector(`${moreButton}:enabled`)
+    const height = await page.$eval(moreButton, button => button.offsetHeight)
+    await page.click(moreButton)
+    await page.waitForSelector(`${moreButton}:disabled`)
+    assert.deepEqual(await page.$eval(moreButton, button => [button.textContent.trim(), button.offsetHeight]), ['Loading…', height])
+    await page.evaluate(() => window.resumeMore())
     await page.waitForFunction(() => document.querySelectorAll('[data-session-list-scroll-container] [data-session-id^="lead-old-"]').length === 11, { timeout: 3000 })
     assert.deepEqual(await branchRows(page, 'lead'), ['lead-active-b', 'lead-active-a', ...Array.from({ length: 11 }, (_, index) => 'lead-old-' + String(24 - index).padStart(2, '0'))])
 
@@ -131,9 +173,14 @@ test('the Sidebar tree orders by activity and ignores a saved manual order', { t
     const expanded = await branchRows(page, 'lead')
     assert.equal(expanded.length, 23)
     assert.equal(new Set(expanded).size, 23)
-    assert.deepEqual(await page.evaluate(() => window.branchRequests), [
-      ['/api/session-list/children', [{ parentSessionId: 'lead' }]],
-      ['/api/session-list/children', [{ parentSessionId: 'lead' }]],
+    // A replay already past /sidebar can still finish the initial recent window (5) and
+    // its three-row top-up after the preview appears. Only the clicks grow that window.
+    const growth = await page.evaluate(() => window.branchRequests.filter(([, parents, limit]) =>
+      !(parents.length === 1 && parents[0].parentSessionId === 'lead' && !parents[0].cursor
+        && (limit === 5 && parents[0].window === 'recent' || limit === 3 && !parents[0].window))))
+    assert.deepEqual(growth, [
+      ['/api/session-list/children', [{ parentSessionId: 'lead' }], 13],
+      ['/api/session-list/children', [{ parentSessionId: 'lead' }], 23],
     ])
 
     await page.evaluate(() => window.resumeRefresh())

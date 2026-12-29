@@ -1,203 +1,135 @@
 import { memo, useCallback, useMemo, useRef } from 'react'
 import type { ReactNode, UIEvent } from 'react'
-import { Diff } from './chatShared'
+import { LimitedText, type OutputMatch } from './LimitedOutput'
 import { SyntaxHighlightedText } from './SyntaxHighlightedText'
+import { changedParts, diffLines, diffRuns, splitRows, type DiffRun, type DiffSource, type SplitRow, type SplitSide } from './diffRows'
 import { useI18n } from '../i18n/react'
 
 /** The unified renderer shows unchanged context once, not once per input side. */
 export const getUnifiedDiffSearchText = (oldText: string, newText: string, oldTextEnd?: string): string => (
   typeof oldTextEnd === 'string' ? [oldText, oldTextEnd, newText].join('\u0000')
-    : Diff.diffLines(oldText, newText).map(change => change.value).join('\u0000')
+    : diffLines(oldText, newText).map(change => change.value).join('\u0000')
 )
 
-interface DiffPreviewProps {
-  oldText: string
-  oldTextEnd?: string
-  replacedLineCount?: number
-  newText: string
-  diffViewMode: 'unified' | 'split'
-  filePath?: string
+const lineClass = {
+  removed: 'foxwarm-diff-removed-line bg-fw-diff-removed-surface',
+  added: 'foxwarm-diff-added-line bg-fw-diff-added-surface',
+} as const
+const tokenClass = {
+  removed: 'foxwarm-diff-removed-token bg-fw-diff-removed-surface-strong text-fw-diff-removed-text',
+  added: 'foxwarm-diff-added-token bg-fw-diff-added-surface-strong text-fw-diff-added-text',
+} as const
+
+const Parts = ({ side, start, end, filePath }: { side: SplitSide; start?: number; end?: number; filePath?: string }) => <>{changedParts(side, start, end).map((part, index) => (
+  <span key={index} className={part.changed ? tokenClass[side.kind as 'removed' | 'added'] : 'text-fw-text-strong'}><SyntaxHighlightedText text={part.text} filePath={filePath} /></span>
+))}</>
+
+function SpanLine({ count }: { count?: number }) {
+  const { t } = useI18n()
+  return <div data-search-exclude className="foxwarm-diff-span text-fw-text-muted text-center select-none">{count === undefined ? '⋯' : t('tools.editSpan', { count })}</div>
 }
 
-const DiffPreview = memo(function DiffPreview({ oldText, oldTextEnd, replacedLineCount, newText, diffViewMode, filePath }: DiffPreviewProps) {
-  const { t } = useI18n()
-  const span = typeof oldTextEnd === 'string'
-  const lineChanges = useMemo(() => span ? [] : Diff.diffLines(oldText, newText), [span, oldText, newText])
-  const diffOldScrollRefs = useRef<HTMLDivElement | null>(null)
-  const diffNewScrollRefs = useRef<HTMLDivElement | null>(null)
-  const diffLastScrollSide = useRef<'old' | 'new' | null>(null)
-
-  const handleOldScroll = useCallback((e: UIEvent<HTMLDivElement>) => {
-    if (diffLastScrollSide.current === 'new') return
-    diffLastScrollSide.current = 'old'
-    const oldDiv = e.currentTarget
-    const newDiv = diffNewScrollRefs.current
-    if (newDiv) {
-      newDiv.scrollLeft = oldDiv.scrollLeft
-      newDiv.scrollTop = oldDiv.scrollTop
-    }
-    setTimeout(() => {
-      diffLastScrollSide.current = null
-    }, 50)
-  }, [])
-
-  const handleNewScroll = useCallback((e: UIEvent<HTMLDivElement>) => {
-    if (diffLastScrollSide.current === 'old') return
-    diffLastScrollSide.current = 'new'
-    const newDiv = e.currentTarget
-    const oldDiv = diffOldScrollRefs.current
-    if (oldDiv) {
-      oldDiv.scrollLeft = newDiv.scrollLeft
-      oldDiv.scrollTop = newDiv.scrollTop
-    }
-    setTimeout(() => {
-      diffLastScrollSide.current = null
-    }, 50)
-  }, [])
-
-  // A span supplies only the two anchors, so a diff against the start would invent context.
-  const oldElements: ReactNode[] = []
-  const newElements: ReactNode[] = []
-  if (span) {
-    const removed = (text: string, key: string) => (
-      <div key={key} className="foxwarm-diff-removed-line bg-fw-diff-removed-surface text-fw-text-strong pl-2">
-        <SyntaxHighlightedText text={text} filePath={filePath} />
+/** The unified view's text from `start` to `end`; `base` is where the diff begins in a longer text. */
+const UnifiedDiff = memo(function UnifiedDiff({ runs, start, end, base = 0, spanLines, filePath }: { runs: DiffRun[]; start: number; end: number; base?: number; spanLines?: number; filePath?: string }) {
+  return <div className="foxwarm-diff-preview font-mono text-xs bg-fw-surface-sunken dark:bg-fw-canvas p-2 rounded border border-fw-border-strong whitespace-pre-wrap break-all cursor-text">
+    {runs.map((run, index) => {
+      if (run.start >= end || run.end <= start) return null
+      if (run.kind === 'span') return <SpanLine key={index} count={spanLines} />
+      const from = Math.max(start, run.start)
+      return <div key={index} data-text-start={base + from} className={`${run.kind === 'same' ? '' : lineClass[run.kind]} pl-2`}>
+        <Parts side={run} start={from - run.start} end={Math.min(end, run.textEnd) - run.start} filePath={filePath} />
       </div>
-    )
-    oldElements.push(
-      removed(oldText, 'start'),
-      <div key="gap" data-search-exclude className="foxwarm-diff-span text-fw-text-muted text-center select-none">
-        {replacedLineCount === undefined ? '⋯' : t('tools.editSpan', { count: replacedLineCount })}
-      </div>,
-      removed(oldTextEnd, 'end'),
-    )
-    if (newText) newElements.push(
-      <div key="new" className="foxwarm-diff-added-line bg-fw-diff-added-surface text-fw-text-strong pl-2">
-        <SyntaxHighlightedText text={newText} filePath={filePath} />
-      </div>,
-    )
+    })}
+  </div>
+})
+
+/** One side of the split view. Unchanged lines stay together, for syntax that spans lines. */
+function splitSide(rows: SplitRow[], side: 'left' | 'right', spanLines: number | undefined, filePath?: string): ReactNode[] {
+  const elements: ReactNode[] = []
+  for (let index = 0; index < rows.length; index += 1) {
+    const item = rows[index][side]
+    if (item === undefined) continue
+    if (item === null) elements.push(<div key={index} className="bg-fw-neutral-surface dark:bg-fw-surface text-fw-text-muted dark:text-fw-text select-none block">&nbsp;</div>)
+    else if (item.kind === 'span') elements.push(<SpanLine key={index} count={spanLines} />)
+    else if (item.kind === 'same') {
+      const first = index
+      let text = item.text + '\n'
+      while (rows[index + 1]?.[side]?.kind === 'same') text += rows[++index][side]!.text + '\n'
+      elements.push(<div key={first} className="text-fw-text-strong block"><SyntaxHighlightedText text={text} filePath={filePath} /></div>)
+    } else elements.push(<div key={index} className={`${lineClass[item.kind]} text-fw-text-strong block`}>{item.text ? <Parts side={item} filePath={filePath} /> : <br />}</div>)
   }
+  return elements
+}
 
-  if (diffViewMode === 'unified') {
-    const elements: ReactNode[] = [...oldElements, ...newElements]
-    let i = 0
-
-    while (i < lineChanges.length) {
-      const change = lineChanges[i]
-
-      if (change.removed && i + 1 < lineChanges.length && lineChanges[i + 1].added) {
-        const charDiff = Diff.diffWords(change.value, lineChanges[i + 1].value)
-        elements.push(
-          <div key={i} className="foxwarm-diff-removed-line bg-fw-diff-removed-surface pl-2">
-            {charDiff.map((part, j) => part.removed
-              ? <span key={j} className="foxwarm-diff-removed-token bg-fw-diff-removed-surface-strong text-fw-diff-removed-text"><SyntaxHighlightedText text={part.value} filePath={filePath} /></span>
-              : !part.added ? <span key={j} className="text-fw-text-strong"><SyntaxHighlightedText text={part.value} filePath={filePath} /></span> : null)}
-          </div>
-        )
-        elements.push(
-          <div key={i + 1} className="foxwarm-diff-added-line bg-fw-diff-added-surface pl-2">
-            {charDiff.map((part, j) => part.added
-              ? <span key={j} className="foxwarm-diff-added-token bg-fw-diff-added-surface-strong text-fw-diff-added-text"><SyntaxHighlightedText text={part.value} filePath={filePath} /></span>
-              : !part.removed ? <span key={j} className="text-fw-text-strong"><SyntaxHighlightedText text={part.value} filePath={filePath} /></span> : null)}
-          </div>
-        )
-        i += 2
-      } else if (change.removed) {
-        elements.push(<div key={i} className="foxwarm-diff-removed-line bg-fw-diff-removed-surface pl-2"><span className="text-fw-text-strong"><SyntaxHighlightedText text={change.value} filePath={filePath} /></span></div>)
-        i++
-      } else if (change.added) {
-        elements.push(<div key={i} className="foxwarm-diff-added-line bg-fw-diff-added-surface pl-2"><span className="text-fw-text-strong"><SyntaxHighlightedText text={change.value} filePath={filePath} /></span></div>)
-        i++
-      } else {
-        elements.push(<div key={i} className="pl-2"><span className="text-fw-text-strong"><SyntaxHighlightedText text={change.value} filePath={filePath} /></span></div>)
-        i++
-      }
-    }
-
-    return <div className="foxwarm-diff-preview font-mono text-xs bg-fw-surface-sunken dark:bg-fw-canvas p-2 rounded border border-fw-border-strong whitespace-pre-wrap break-all cursor-text">{elements}</div>
-  }
-
-  let i = 0
-
-  while (i < lineChanges.length) {
-    const change = lineChanges[i]
-
-    if (change.removed && i + 1 < lineChanges.length && lineChanges[i + 1].added) {
-      const removedLinesSplit = change.value.split('\n')
-      const addedLinesSplit = lineChanges[i + 1].value.split('\n')
-      const removedLines = change.value.endsWith('\n') ? removedLinesSplit.slice(0, -1) : removedLinesSplit
-      const addedLines = lineChanges[i + 1].value.endsWith('\n') ? addedLinesSplit.slice(0, -1) : addedLinesSplit
-      const maxLines = Math.max(removedLines.length, addedLines.length)
-
-      for (let lineIdx = 0; lineIdx < maxLines; lineIdx++) {
-        const removedLine = removedLines[lineIdx]
-        const addedLine = addedLines[lineIdx]
-
-        if (removedLine !== undefined && addedLine !== undefined) {
-          const charDiff = Diff.diffWords(removedLine, addedLine)
-          oldElements.push(
-            <div key={`${i}-old-${lineIdx}`} className="foxwarm-diff-removed-line bg-fw-diff-removed-surface block">
-              {charDiff.map((part, j) => part.removed
-                ? <span key={j} className="foxwarm-diff-removed-token bg-fw-diff-removed-surface-strong text-fw-diff-removed-text"><SyntaxHighlightedText text={part.value} filePath={filePath} /></span>
-                : !part.added ? <span key={j} className="text-fw-text-strong"><SyntaxHighlightedText text={part.value} filePath={filePath} /></span> : null)}
-            </div>
-          )
-          newElements.push(
-            <div key={`${i}-new-${lineIdx}`} className="foxwarm-diff-added-line bg-fw-diff-added-surface block">
-              {charDiff.map((part, j) => part.added
-                ? <span key={j} className="foxwarm-diff-added-token bg-fw-diff-added-surface-strong text-fw-diff-added-text"><SyntaxHighlightedText text={part.value} filePath={filePath} /></span>
-                : !part.removed ? <span key={j} className="text-fw-text-strong"><SyntaxHighlightedText text={part.value} filePath={filePath} /></span> : null)}
-            </div>
-          )
-        } else if (removedLine !== undefined) {
-          oldElements.push(<div key={`${i}-old-${lineIdx}`} className="foxwarm-diff-removed-line bg-fw-diff-removed-surface text-fw-text-strong block"><SyntaxHighlightedText text={removedLine || '\u00A0'} filePath={filePath} /></div>)
-          newElements.push(<div key={`${i}-new-pad-${lineIdx}`} className="bg-fw-neutral-surface dark:bg-fw-surface text-fw-text-muted dark:text-fw-text select-none block">&nbsp;</div>)
-        } else if (addedLine !== undefined) {
-          oldElements.push(<div key={`${i}-old-pad-${lineIdx}`} className="bg-fw-neutral-surface dark:bg-fw-surface text-fw-text-muted dark:text-fw-text select-none block">&nbsp;</div>)
-          newElements.push(<div key={`${i}-new-${lineIdx}`} className="foxwarm-diff-added-line bg-fw-diff-added-surface text-fw-text-strong block"><SyntaxHighlightedText text={addedLine || '\u00A0'} filePath={filePath} /></div>)
-        }
-      }
-
-      i += 2
-    } else if (change.removed) {
-      const actualLines = change.value.endsWith('\n') ? change.value.split('\n').slice(0, -1) : change.value.split('\n')
-      actualLines.forEach((line, lineIdx) => {
-        oldElements.push(<div key={`${i}-${lineIdx}`} className="foxwarm-diff-removed-line bg-fw-diff-removed-surface text-fw-text-strong block"><SyntaxHighlightedText text={line || '\u00A0'} filePath={filePath} /></div>)
-        newElements.push(<div key={`${i}-pad-${lineIdx}`} className="bg-fw-neutral-surface dark:bg-fw-surface text-fw-text-muted dark:text-fw-text select-none block">&nbsp;</div>)
-      })
-      i++
-    } else if (change.added) {
-      const actualLines = change.value.endsWith('\n') ? change.value.split('\n').slice(0, -1) : change.value.split('\n')
-      actualLines.forEach((line, lineIdx) => {
-        oldElements.push(<div key={`${i}-pad-${lineIdx}`} className="bg-fw-neutral-surface dark:bg-fw-surface text-fw-text-muted dark:text-fw-text select-none block">&nbsp;</div>)
-        newElements.push(<div key={`${i}-${lineIdx}`} className="foxwarm-diff-added-line bg-fw-diff-added-surface text-fw-text-strong block"><SyntaxHighlightedText text={line || '\u00A0'} filePath={filePath} /></div>)
-      })
-      i++
-    } else {
-      oldElements.push(<div key={i} className="text-fw-text-strong block"><SyntaxHighlightedText text={change.value} filePath={filePath} /></div>)
-      newElements.push(<div key={i} className="text-fw-text-strong block"><SyntaxHighlightedText text={change.value} filePath={filePath} /></div>)
-      i++
-    }
-  }
-
+/** Two columns that scroll sideways together. */
+const SplitDiff = memo(function SplitDiff({ rows, start, end, spanLines, filePath }: { rows: SplitRow[]; start: number; end: number; spanLines?: number; filePath?: string }) {
+  const { t } = useI18n()
+  const oldScroll = useRef<HTMLDivElement | null>(null)
+  const newScroll = useRef<HTMLDivElement | null>(null)
+  const lastSide = useRef<'old' | 'new' | null>(null)
+  const follow = useCallback((side: 'old' | 'new', other: typeof oldScroll) => (event: UIEvent<HTMLDivElement>) => {
+    if (lastSide.current && lastSide.current !== side) return
+    lastSide.current = side
+    if (other.current) other.current.scrollLeft = event.currentTarget.scrollLeft
+    setTimeout(() => { lastSide.current = null }, 50)
+  }, [])
+  const shown = rows.slice(start, end)
   return (
     <div className="foxwarm-diff-preview font-mono text-xs border border-fw-border-strong rounded overflow-hidden cursor-text">
       <div className="grid grid-cols-2">
         <div className="bg-fw-surface-sunken dark:bg-fw-canvas">
           <div className="foxwarm-diff-removed-header bg-fw-diff-removed-surface text-fw-diff-removed-text font-semibold px-2 py-1 border-b border-fw-border-strong">- {t('timeline.diff.old')}</div>
-          <div ref={diffOldScrollRefs} onScroll={handleOldScroll} className="p-2 whitespace-pre overflow-auto max-h-[80vh]">
-            <div className="inline-block min-w-full">{oldElements}</div>
+          <div ref={oldScroll} onScroll={follow('old', newScroll)} className="p-2 whitespace-pre overflow-x-auto overflow-y-hidden">
+            <div className="inline-block min-w-full">{splitSide(shown, 'left', spanLines, filePath)}</div>
           </div>
         </div>
         <div className="bg-fw-surface-sunken dark:bg-fw-canvas border-l border-fw-border-strong">
           <div className="foxwarm-diff-added-header bg-fw-diff-added-surface text-fw-diff-added-text font-semibold px-2 py-1 border-b border-fw-border-strong">+ {t('timeline.diff.new')}</div>
-          <div ref={diffNewScrollRefs} onScroll={handleNewScroll} className="p-2 whitespace-pre overflow-auto max-h-[80vh]">
-            <div className="inline-block min-w-full">{newElements}</div>
+          <div ref={newScroll} onScroll={follow('new', oldScroll)} className="p-2 whitespace-pre overflow-x-auto overflow-y-hidden">
+            <div className="inline-block min-w-full">{splitSide(shown, 'right', spanLines, filePath)}</div>
           </div>
         </div>
       </div>
     </div>
   )
 })
+
+/** A whole diff. */
+const DiffPreview = memo(function DiffPreview({ oldText, oldTextEnd, replacedLineCount, newText, diffViewMode, filePath }: DiffSource & { diffViewMode: 'unified' | 'split'; filePath?: string }) {
+  const runs = useMemo(() => diffRuns({ oldText, oldTextEnd, newText }), [oldText, oldTextEnd, newText])
+  const rows = useMemo(() => diffViewMode === 'split' ? splitRows(runs) : [], [diffViewMode, runs])
+  return diffViewMode === 'split' ? <SplitDiff rows={rows} start={0} end={rows.length} spanLines={replacedLineCount} filePath={filePath} />
+    : <UnifiedDiff runs={runs} start={0} end={Infinity} spanLines={replacedLineCount} filePath={filePath} />
+})
+
+/** A diff, or a line between diffs: a file's name or a hunk's place. `searchText` is what Find counts in that line. */
+export type DiffItem = { key: string; className?: string } & (
+  | { diff: DiffSource; filePath?: string }
+  | { node: ReactNode; searchText: string }
+)
+
+/** The diffs of one call, limited together like one long text. */
+export const LimitedDiffs = ({ items, diffViewMode, match, slot }: { items: DiffItem[]; diffViewMode: 'unified' | 'split'; match?: OutputMatch | null; slot: string }) => {
+  const signature = JSON.stringify(items.map(item => 'diff' in item ? [item.key, item.diff, item.filePath] : [item.key, item.searchText]))
+  // The items are made anew on every render of the card; the diffs are computed when their texts change.
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  const { text, blocks } = useMemo(() => {
+    let text = ''
+    const blocks = items.map(item => {
+      const start = text.length, runs = 'diff' in item ? diffRuns(item.diff) : [], rows = diffViewMode === 'split' ? splitRows(runs) : []
+      // In the split view a character stands for a row: its rows don't wrap, and Find uses the unified view.
+      text += !('diff' in item) ? (diffViewMode === 'split' ? '\n' : item.searchText + '\n') : diffViewMode === 'split' ? '\n'.repeat(rows.length) : runs.map(run => run.text).join('')
+      return { start, end: text.length, runs, rows }
+    })
+    return { text, blocks }
+  }, [diffViewMode, signature])
+  return <LimitedText text={text} match={match} slot={slot} wrap={diffViewMode === 'unified'} inset={26} uncounted={items.filter(item => !('diff' in item)).length} render={(start, end) => items.map((item, index) => {
+    const { start: from, end: to, runs, rows } = blocks[index]
+    if (from >= end || to <= start) return null
+    return <div key={item.key} data-text-start={from} className={from >= start && index > 0 ? item.className : undefined}>{!('diff' in item) ? item.node
+      : diffViewMode === 'split' ? <SplitDiff rows={rows} start={Math.max(0, start - from)} end={end - from} spanLines={item.diff.replacedLineCount} filePath={item.filePath} />
+        : <UnifiedDiff runs={runs} base={from} start={Math.max(0, start - from)} end={end - from} spanLines={item.diff.replacedLineCount} filePath={item.filePath} />}</div>
+  })} />
+}
 
 export default DiffPreview

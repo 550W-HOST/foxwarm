@@ -8,7 +8,7 @@ export const MANAGEMENT_SECTIONS = [
   'sessions', 'tasks', 'proposals',
   'agents', 'nodes', 'models',
   'channels', 'mcp', 'connections', 'timers', 'webhooks',
-  'usage', 'activity', 'logs',
+  'timeline', 'usage', 'activity', 'logs',
   'authorization', 'secrets',
   'members', 'transfers', 'config',
   'appearance', 'notifications',
@@ -21,7 +21,7 @@ export const MANAGEMENT_GROUPS: ReadonlyArray<{ id: string; label: PlainMessageK
   { id: 'runtime', label: 'management.group.runtime', sections: ['sessions', 'tasks', 'proposals'] },
   { id: 'resources', label: 'management.group.resources', sections: ['agents', 'nodes', 'models'] },
   { id: 'connections', label: 'management.group.connections', sections: ['channels', 'mcp', 'connections', 'timers', 'webhooks'] },
-  { id: 'monitoring', label: 'management.group.monitoring', sections: ['usage', 'activity', 'logs'] },
+  { id: 'monitoring', label: 'management.group.monitoring', sections: ['timeline', 'usage', 'activity', 'logs'] },
   { id: 'security', label: 'management.group.security', sections: ['authorization', 'secrets'] },
   { id: 'instance', label: 'management.group.instance', sections: ['members', 'transfers', 'config'] },
   { id: 'preferences', label: 'management.group.preferences', sections: ['appearance', 'notifications'] },
@@ -40,6 +40,7 @@ export const SECTION_TEXT = {
   connections: { label: 'management.section.connections', description: 'management.description.connections', keywords: 'management.keywords.connections' },
   timers: { label: 'system.section.timers', description: 'management.description.timers', keywords: 'management.keywords.timers' },
   webhooks: { label: 'system.section.webhooks', description: 'management.description.webhooks', keywords: 'management.keywords.webhooks' },
+  timeline: { label: 'system.section.timeline', description: 'management.description.timeline', keywords: 'management.keywords.timeline' },
   usage: { label: 'system.section.usage', description: 'management.description.usage', keywords: 'management.keywords.usage' },
   activity: { label: 'system.section.activity', description: 'management.description.activity', keywords: 'management.keywords.activity' },
   logs: { label: 'management.section.logs', description: 'management.description.logs', keywords: 'management.keywords.logs' },
@@ -73,7 +74,7 @@ export function sectionText(section: ManagementSection, simple = false): { label
   return { label: own?.label ?? SECTION_TEXT[section].label, description: own?.description ?? SECTION_TEXT[section].description }
 }
 
-export const SYSTEM_SECTION_IDS = ['overview', 'sessions', 'agents', 'nodes', 'timers', 'webhooks', 'usage', 'activity'] as const
+export const SYSTEM_SECTION_IDS = ['overview', 'sessions', 'agents', 'nodes', 'timers', 'webhooks', 'timeline', 'usage', 'activity'] as const
 export type SystemSectionId = typeof SYSTEM_SECTION_IDS[number]
 export const SETUP_SECTION_IDS = ['models', 'channels', 'mcp', 'connections', 'authorization', 'secrets', 'members', 'transfers', 'config', 'appearance', 'notifications'] as const
 export type SetupSectionId = typeof SETUP_SECTION_IDS[number]

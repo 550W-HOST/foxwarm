@@ -24,11 +24,7 @@ public sealed class PersistentSessionAuthorityStore : ISessionAuthority
     private readonly Func<SessionSnapshot, Task>? publishProjection;
     private readonly Func<JsonObject?>? mainFields;
     private readonly Action? checkLifetime;
-    private readonly Action<
-        SessionSnapshot,
-        IReadOnlyList<ArchiveMessageRecord>,
-        IReadOnlyList<ArchiveBlockRecord>
-    >? archiveCommitted;
+    private readonly Action<SessionSnapshot, IReadOnlyList<ArchiveMessageRecord>>? archiveCommitted;
     private volatile bool retired;
     private Exception? identityUnavailable;
 
@@ -55,11 +51,7 @@ public sealed class PersistentSessionAuthorityStore : ISessionAuthority
         Func<SessionSnapshot, Task>? publishProjection = null,
         Func<JsonObject?>? mainFields = null,
         Action? checkLifetime = null,
-        Action<
-            SessionSnapshot,
-            IReadOnlyList<ArchiveMessageRecord>,
-            IReadOnlyList<ArchiveBlockRecord>
-        >? archiveCommitted = null,
+        Action<SessionSnapshot, IReadOnlyList<ArchiveMessageRecord>>? archiveCommitted = null,
         Foxwarm.Storage.IBlobStore? imageBlobs = null
     )
     {
@@ -231,7 +223,7 @@ public sealed class PersistentSessionAuthorityStore : ISessionAuthority
         finally
         {
             if (published)
-                NotifyArchiveCommitted(stagedSnapshot, records, []);
+                NotifyArchiveCommitted(stagedSnapshot, records);
         }
         await PublishProjectionAsync(stagedSnapshot, publicationError).ConfigureAwait(false);
     }
@@ -299,21 +291,20 @@ public sealed class PersistentSessionAuthorityStore : ISessionAuthority
         finally
         {
             if (published)
-                NotifyArchiveCommitted(stagedSnapshot, records, newBlocks);
+                NotifyArchiveCommitted(stagedSnapshot, records);
         }
         await PublishProjectionAsync(stagedSnapshot, publicationError).ConfigureAwait(false);
     }
 
     private void NotifyArchiveCommitted(
         SessionSnapshot snapshot,
-        IReadOnlyList<ArchiveMessageRecord> messages,
-        IReadOnlyList<ArchiveBlockRecord> blocks
+        IReadOnlyList<ArchiveMessageRecord> messages
     )
     {
         // Derived indexing cannot change the result of an authority commit, including a post-rename failure.
         try
         {
-            archiveCommitted?.Invoke(snapshot, messages, blocks);
+            archiveCommitted?.Invoke(snapshot, messages);
         }
         catch { }
     }

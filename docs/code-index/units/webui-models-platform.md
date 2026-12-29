@@ -9,7 +9,7 @@ Management › Models for a hosted tenant whose deployment supplies [platform mo
 
 ## D-setup-models-platform-switch
 
-[2026-12-17, user request] With a platform catalog, Models starts its content with the shared [segmented control](./webui-small-components.md) (the one Management › Sessions uses for List / Timeline): **Platform models** / **Your own models**.
+[2026-12-17, user request] With a platform catalog, Models starts its content with the shared [segmented control](./webui-small-components.md): **Platform models** / **Your own models**.
 
 - **Platform view**: the budget card, the **Available models** card and the default model and aliases card. The [context size](./hosted-platform-models.md#d-hosted-platform-context) is editable for each platform model; the model definitions and rates stay read-only.
 - **Own view**: the providers card with Add provider, the default model and aliases card, "Also in this file", and the Overview / YAML pair in the section header. That pair concerns only the tenant's file, so it shows only in this view.
@@ -44,7 +44,7 @@ Management › Models for a hosted tenant whose deployment supplies [platform mo
 - Usage refreshes the snapshot itself (`usePlatformBudget`): on entry, again with each new usage report, and once the budget week ends. When that reset read fails or still returns the outgoing week (a browser clock ahead of the server), it checks again after 5, 15, 30, 60 and 120 seconds, then waits for the next report. A 404 is final. A charged failure without a successful request produces no `usage-changed`, so an open card can show the balance from before it until the next report or reload.
 - Strings are in the `platformModels` catalog area.
 
-**Web search badge** (2026-12-18 coordinator decision). A model with hosted web search carries a Web search badge (`WebSearchBadge`) in Management › Models: platform models from the `webSearch` flag of `GET /api/platform-usage`, own models from the `webSearch` flag of their resolved leaf (`ModelProvenance.LeafJson`). A model without search tells the user to switch to one that can ([conditional memory](./conditional-memory.md)); the badge is where they find it.
+**Web search badge** (2026-12-18 coordinator decision). A model with hosted web search carries a Web search badge (`WebSearchBadge`) in Management › Models: platform models from the `webSearch` flag of `GET /api/platform-usage`, own models from the `webSearch` flag of their resolved leaf (`ModelProvenance.LeafJson`), shown only when the provider's effective protocol [sends the search tool](./webui-provider-settings.md#d-setup-provider-web-search) (`supportsWebSearch`). A model without search tells the user to switch to one that can ([conditional memory](./conditional-memory.md)); the badge is where they find it.
 
 ## Function index
 

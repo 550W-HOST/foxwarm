@@ -83,6 +83,20 @@ Use `call_tool("read", ...)`, `call_tool("write", ...)`, or `call_tool("exec", .
 
 ## Script APIs
 
+### `previous_call(reference)`
+
+To fix a large failed call without copying its arguments, use the reference in the error result:
+
+```python
+c = previous_call('retry_0123456789ab')
+c['args']['oldText'] = c['args']['oldText'].replace('teh', 'the')
+return call_tool(c)
+```
+
+Each lookup returns a fresh `{'name': ..., 'args': ...}`. You can also pass a recent tool call ID (the latest match wins). Check for partial effects before retrying. `call_tool` uses current permissions, Node and working directory. The script sees private placeholders. When you retry with the original tool, the host restores them before checking permissions and running the call. An expired reference or a secret marker that cannot be restored stops the retry. `secretEnv` contains secret names only.
+
+The live Session keeps up to 64 direct calls from completed batches (2 MiB total), including successes. Compaction does not clear them. Restarting or unloading the Session clears them; archived history cannot supply missing calls. Nested calls have no references. Timer, webhook and granted runs cannot use this function.
+
 ### `call_tool(...)`
 
 Use one bridge for builtin, MCP, and node tools. Pass the tool as a string: a builtin or declared tool name, or a tool ID from `ctl tool search` for MCP and Node tools:
@@ -189,6 +203,40 @@ return {"inlineDataItems": [image["inlineData"] for image in images]}
 A real script host call may use `send_to_session` to queue a message to its own canonical Session, as well as other permitted Sessions. This exception belongs to actual run/continue execution; direct model/tool self-send remains rejected. Existing generic/target permissions and configured handoff recall/confirmation fields still apply. Self-notifications identify script provenance without a reply route back to the same Session. Use `currentSessionTurnAction: "continue"` (or omit it) for notifications rather than assuming a nested send changes the calling turn.
 
 To run periodic checks without first asking a model, load `timer-automation` and create an `action: "toolscript"` timer. Scheduled invocations keep ordinary explicit tools and model requests, but have no calling model turn: a terminal nested `wait` cannot arm the owner's Session wait, and returned send/task controls are not consumed as caller-turn actions. Source files are reauthorized and reread each tick; failures/pauses remain run diagnostics unless the script explicitly notifies a Session.
+
+### Collect child replies
+
+Call `listen()` before `create_child_session` to receive replies from the children you create, including those created by nested scripts on this call stack. Use `receive()` to collect them. Only the outer script can call them, and only in a background run you start; timers, webhooks and granted runs cannot.
+
+`receive(timeoutSecs=3600)` returns the next child-to-parent message, Task notification or stop event, or `None` on timeout. Use zero to check without waiting. With no children and no messages it raises an error. Each event has `id`, `sourceSessionId`, `type` (`message`, `task`, `stopped`), `event`, `taskId`, `status`, `text` and `time` (Unix milliseconds). A child's question is a message: answer with `send_to_session`, or call `ask_agent` for help.
+
+This example expects one final message per child; it reuses each Node once its child has reported:
+
+```python
+listen()
+jobs, free = list(args['jobs']), list(args['nodes'])
+busy, saved = {}, []
+while jobs or busy:
+    while jobs and free:
+        job, node = jobs.pop(), free.pop()
+        child = call_tool('create_child_session', {'suffix': job, 'node': node, 'message': args['instructions'][job]})
+        busy[child['sessionId']] = [job, node]
+    m = receive()
+    if m is None:
+        ask_agent('Still waiting for ' + str(list(busy)))
+        continue
+    if m['sourceSessionId'] not in busy or m['event'] == 'idle': continue
+    job, node = busy.pop(m['sourceSessionId'])
+    call_tool('write', {'filePath': job + '.txt', 'content': m['text']})
+    call_tool('run_script', {'filePath': args['release'], 'args': {'node': node}})
+    free.append(node)
+    saved.append([job, m['event']])
+return saved
+```
+
+`idle` means the child ended its turn without reporting; it may still report later. `idle` may never come while the child still has a timer or a long-running command, so keep a receive timeout. If you assign a Task to each child, treat its `completed` event as final instead. If children may ask questions first, check `m['type']` and `m['event']` before treating a message as final.
+
+While it waits, `run_script` returns `running` with the run ID. End your turn or wait on that ID; the script resumes by itself. On a normal restart it can resume a receive or sleep, or continue after a host call that finishes within about five seconds. An interrupted nested script or a longer call ends the run. The run record lists every message under `received`. When the run ends, unread messages go to you as usual. If Main stops abruptly while the script is working, the run fails and the message it was handling is delivered to you again, so its effects may already have happened.
 
 ### Ending the caller turn with `wait`
 
@@ -346,7 +394,8 @@ Run management uses the `ctl script` commands:
 - `ctl script list` (`list_toolscript_runs`): one summary row per run with `runId`, `status`, `mode`, `scriptPath`, `createdAt` and, once finished, `completedAt`
 - `ctl script get <run-id>` (`get_toolscript_run`): the run's full record, including a waiting run's `continuationId`
 - `ctl script cancel <run-id>` (`cancel_toolscript_run`)
- A run can be inspected or resumed only by its owner session.
+
+A run can be inspected or resumed only by its owner session. Finished run records are kept for 30 days.
 
 ## Execution results and diagnostics
 

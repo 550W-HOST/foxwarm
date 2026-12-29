@@ -68,6 +68,8 @@ internal sealed partial class SessionToolExecutor
                 if (node == "master")
                     return await ToolOutputGuard.SaveLocalAsync(text, workspace, name);
             }
+            // A resident Node writes the relative path in the Agent directory, not the Session's.
+            using var spill = ToolApprovalScope.EnterFiles(hosted, node, null);
             await sessions.AuthorizeNodeFileAsync(hosted, node, path, "read", files, token);
             await sessions.AuthorizeNodeFileAsync(hosted, node, path, "write", files, token);
             if (sessions.NodeProviders.IsProviderNode(node))

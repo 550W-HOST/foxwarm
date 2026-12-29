@@ -1,4 +1,4 @@
-// Management › Sessions › Timeline › Waterfall against a mock API: rows for the time in view, folded
+// Management › Timeline › Waterfall against a mock API: rows for the time in view, folded
 // idle time, grouped short calls, totals that show missing parts, live growth, keyboard use, and a
 // phone layout. FOXWARM_SCREENSHOT_DIR=<dir> also saves screenshots. All data is fictional.
 import test, { after, before } from 'node:test'
@@ -40,9 +40,13 @@ before(async () => {
         initializeThemeRuntime()
         window.opened = []
         const current = new URLSearchParams(location.search).get('current') || undefined
+        function Timeline() {
+          const [scope, onScopeChange] = React.useState({ sessionId: current, connectedOnly: !!current })
+          return React.createElement(View, { scope, onScopeChange, onSelectSession: id => window.opened.push(id) })
+        }
         void initializeLocale().then(() => createRoot(document.getElementById('root')).render(
-          React.createElement('div', { 'data-system-section': 'sessions', style: { height: '100vh', overflow: 'auto', padding: 16 } },
-            React.createElement(View, { currentSession: current, onSelectSession: id => window.opened.push(id) }))))
+          React.createElement('div', { 'data-system-section': 'timeline', style: { height: '100vh', overflow: 'auto', padding: 16 } },
+            React.createElement(Timeline))))
       `,
       loader: 'tsx', resolveDir: packageRoot, sourcefile: 'waterfall-fixture.tsx',
     },
@@ -79,7 +83,6 @@ async function open({ span = 5, width = 1200, height = 900, phone = false, local
   await page.emulateMediaFeatures([{ name: 'prefers-color-scheme', value: dark ? 'dark' : 'light' }])
   await page.setViewport(phone ? { width: 390, height: 844, isMobile: true, hasTouch: true, deviceScaleFactor: 2 } : { width, height })
   await page.evaluateOnNewDocument((span, locale) => {
-    localStorage.setItem('foxwarm.timeline.view', 'waterfall')
     if (!localStorage.getItem('foxwarm.timeline.waterfallSpan')) localStorage.setItem('foxwarm.timeline.waterfallSpan', String(span))
     localStorage.setItem('foxwarm_locale_v1', locale)
   }, span * MINUTE, locale)
@@ -89,6 +92,7 @@ async function open({ span = 5, width = 1200, height = 900, phone = false, local
   return page
 }
 
+const expand = async (page, key) => page.$eval(`[data-waterfall-key="${key}"][aria-expanded="false"] button`, button => button.click())
 const rows = page => page.$$eval('[data-waterfall-row]', items => items.map(item => ({ key: item.dataset.waterfallKey, type: item.dataset.waterfallRow, label: item.getAttribute('aria-label'), top: item.getBoundingClientRect().top })))
 const stats = page => page.$$eval('[data-waterfall-stat]', items => items.map(item => [...item.children].map(child => child.textContent)))
 const scrollBy = async (page, left, top = 0) => { await page.$eval('[data-waterfall-scroll]', (element, left, top) => { element.scrollLeft += left; element.scrollTop += top }, left, top); await sleep(120) }
@@ -102,10 +106,10 @@ const layoutProblems = page => page.evaluate(() => {
   const problems = []
   for (const row of document.querySelectorAll('[data-waterfall-row]')) {
     const figures = row.querySelector('[data-waterfall-figures]')
-    if (!figures) continue
+    if (!figures && row.dataset.waterfallRow === 'session') continue
     const bars = [...row.querySelectorAll('[role="gridcell"] > span')].map(bar => bar.getBoundingClientRect()).filter(bar => bar.height > 2)
     if (!bars.some(bar => Math.min(bar.right, right) - Math.max(bar.left, left) >= Math.min(bar.width, 6) - 0.5)) problems.push(`no bar: ${row.getAttribute('aria-label')}`)
-    const place = figures.getAttribute('data-waterfall-figures')
+    const place = figures?.getAttribute('data-waterfall-figures')
     if (place === 'after' || place === 'before') {
       const box = figures.getBoundingClientRect()
       if (bars.some(bar => bar.left < box.right - 1 && bar.right > box.left + 1)) problems.push(`covered ${place}: ${row.getAttribute('aria-label')}`)
@@ -119,12 +123,19 @@ test('rows follow the time in view and the row being read stays put', async () =
   const now = Date.now()
   respond = body => waterfallResponse(body, now)
   const page = await open()
+  const initial = await rows(page)
+  assert.deepEqual(initial.map(row => row.key), ['session|release-lead', 'summary|release-lead', 'session|api-migration', 'session|test-triage'])
+  assert.match(initial[1].label, /^7 calls, model calls ×3/)
+  await save(page, 'waterfall-newest')
+  await expand(page, 'summary|release-lead')
+  await expand(page, 'session|api-migration')
+  await expand(page, 'session|test-triage')
   const newest = await rows(page)
   assert.ok(newest.some(row => row.label.startsWith('Release 2.4')) && newest.some(row => row.label.startsWith('Test triage')))
   assert.ok(!newest.some(row => row.label.startsWith('Weekly report')), 'a session without activity in view has no row')
   assert.equal(await page.$$eval('[data-waterfall-slowest]', items => items.length), 1)
   assert.match(newest.find(row => row.label.includes('repeat 200') && row.label.startsWith('exec')).label, /Running$/)
-  await save(page, 'waterfall-newest')
+  await save(page, 'waterfall-expanded')
 
   // A wider theme puts the edit durations just across the right edge at this zoom.
   await page.evaluate(() => document.documentElement.style.setProperty('--foxwarm-small-font-size-px', '15px'))
@@ -153,8 +164,9 @@ test('totals cover the time in view, and missing costs never look complete', asy
   const now = Date.now()
   respond = body => waterfallResponse(body, now, { running: false })
   const page = await open({ span: 60 })
-  await page.waitForFunction(() => document.querySelectorAll('[data-waterfall-stat]')[3].textContent.includes('76') || document.querySelector('[data-waterfall-stat]').textContent.length < 0, { timeout: 8000 }).catch(() => {})
   const all = waterfallData(now, { running: false }).events
+  // Older pages of the hour arrive after the first rows: wait until every model call is counted.
+  await page.waitForFunction(count => document.querySelectorAll('[data-waterfall-stat]')[3].children[1].textContent === count, { timeout: 8000 }, String(all.filter(event => event.kind === 'llm').length))
   const [range, cost, tokens, models, tools, errors] = await stats(page)
   const priced = all.filter(event => event.usage?.cost !== undefined).reduce((sum, event) => sum + event.usage.cost, 0)
   // A range that crosses local midnight names both days.
@@ -169,10 +181,81 @@ test('totals cover the time in view, and missing costs never look complete', asy
   const docs = (await rows(page)).find(row => row.label.startsWith('Docs refresh'))
   assert.ok(!docs.label.includes('$'), docs.label)
   // An expanded parent shows its own cost; collapsed, it says how many sessions are included.
+  assert.match((await rows(page)).find(row => row.key === 'summary|test-triage').label, /1 failed/)
   assert.match((await rows(page))[0].label, /\$[\d.]+ own$/)
   await page.click('[data-waterfall-row="session"] button'); await sleep(150)
   const collapsed = await rows(page)
+  assert.match(collapsed[0].label, /1 failed/)
   assert.match(collapsed[0].label, /\$[\d.]+\+ in 5 sessions$/)
+  await page.close()
+})
+
+test('a first child opens the branch, and only a manual branch collapse hides it on return', async () => {
+  const now = Date.now()
+  const sessions = [{ id: 'parent' }]
+  respond = () => answer(now, sessions.map(({ id }) => call(id, 1, now - 60_000, now - 10_000)), { sessions })
+  const page = await open()
+  const parent = '[data-waterfall-key="session|parent"] button'
+  const child = '[data-waterfall-key="session|child"]'
+  await page.click(parent)
+  await page.click(parent)
+  sessions.push({ id: 'child', parentSessionId: 'parent' })
+  await page.click('[aria-label="Reload"]')
+  await page.waitForSelector(child, { timeout: 5000 })
+  assert.deepEqual((await rows(page)).map(row => row.key), ['session|parent', 'summary|parent', 'session|child'])
+  await page.click(parent)
+  await page.click('[aria-label="Zoom out"]')
+  await page.waitForFunction(() => document.querySelector('[data-waterfall-span]').textContent === '10m')
+  assert.equal(await page.$(child), null)
+  await page.close()
+})
+
+test('reopening a branch never expands its calls when the child leaves the window', async () => {
+  const now = Date.now()
+  const events = Array.from({ length: 60 }, (_, i) => call('parent', i + 1, now - (60 - i) * 20_000, now - (60 - i) * 20_000 + 19_000))
+  events.push(call('child', 1, now - 3 * MINUTE, now - MINUTE))
+  respond = () => answer(now, events, { sessions: [{ id: 'parent' }, { id: 'child', parentSessionId: 'parent' }] })
+  const page = await open()
+  await page.click('[data-waterfall-key="session|parent"] button')
+  await expand(page, 'session|parent')
+  await scrollBy(page, -1300)
+  assert.deepEqual((await rows(page)).map(row => row.key), ['session|parent'])
+  await expand(page, 'session|parent')
+  await page.click('[data-waterfall-jump-newest]')
+  await page.waitForSelector('[data-waterfall-key="summary|parent"][aria-expanded="true"]')
+  await page.close()
+})
+
+test('zooming away from the newest activity keeps the first surviving row in place', async () => {
+  const now = Date.now()
+  const events = ['a', 'b', 'c'].flatMap(id => Array.from({ length: 90 }, (_, i) => {
+    const start = now - (90 - i) * 20_000
+    return call(id, i + 1, start, start + 15_000)
+  }))
+  respond = () => answer(now, events)
+  const page = await open()
+  for (const id of ['c', 'b', 'a']) await expand(page, `session|${id}`)
+  await scrollBy(page, -900, 200)
+  const edge = await page.$eval('[data-waterfall-scroll]', e => e.getBoundingClientRect().top + 32)
+  for (const direction of ['in', 'out', 'out', 'out', 'in', 'in']) {
+    const before = (await rows(page)).filter(row => row.top >= edge)
+    await page.click(`[aria-label="Zoom ${direction}"]`)
+    await sleep(250)
+    const after = new Map((await rows(page)).map(row => [row.key, row.top]))
+    const kept = before.find(row => after.has(row.key))
+    assert.ok(kept && Math.abs(after.get(kept.key) - kept.top) <= 1, `Zoom ${direction}: ${kept?.key} moved`)
+  }
+  await page.close()
+})
+
+test('waterfall opens first and remembers an explicit choice of columns', async () => {
+  const now = Date.now()
+  respond = body => waterfallResponse(body, now)
+  const page = await open()
+  assert.deepEqual(await page.$$eval('[data-timeline-view]', buttons => buttons.map(b => b.dataset.timelineView)), ['waterfall', 'columns'])
+  await page.click('[data-timeline-view="columns"]')
+  await page.reload()
+  await page.waitForSelector('[data-sequence-row]', { timeout: 5000 })
   await page.close()
 })
 
@@ -180,6 +263,7 @@ test('short calls share a row until opened or zoomed in', async () => {
   const now = Date.now()
   respond = body => waterfallResponse(body, now)
   const page = await open({ span: 10 })
+  await expand(page, 'session|api-migration')
   const group = (await rows(page)).find(row => row.type === 'group' && /^1\d\d short calls/.test(row.label))
   assert.ok(group, 'the dense turn is one row')
   const before = (await rows(page)).length
@@ -199,15 +283,17 @@ test('keyboard moves between rows, opens sessions and moves through time', async
   await page.keyboard.press('Home')
   assert.match(await active(), /^Release 2\.4/)
   await page.keyboard.press('ArrowDown')
-  assert.match(await active(), /^API migration/)
+  assert.match(await active(), /^7 calls/)
+  await page.keyboard.press('ArrowRight')
   const count = (await rows(page)).length
   await page.keyboard.press('ArrowLeft'); await sleep(150)
   assert.ok((await rows(page)).length < count, 'Left collapses')
   await page.keyboard.press('ArrowRight'); await sleep(150)
   assert.equal((await rows(page)).length, count, 'Right expands')
   await page.keyboard.press('End')
-  assert.match(await active(), /Responding/)
-  await page.keyboard.press('Home'); await page.keyboard.press('ArrowDown'); await page.keyboard.press('Enter')
+  assert.match(await active(), /^Test triage/)
+  await page.keyboard.press('Home'); await page.keyboard.press('ArrowDown'); await page.keyboard.press('ArrowLeft')
+  await page.keyboard.press('ArrowDown'); await page.keyboard.press('Enter')
   assert.deepEqual(await page.evaluate(() => window.opened), ['api-migration'])
   assert.ok(await page.$('[data-session-waterfall][data-following]'))
   await page.keyboard.down('Shift'); await page.keyboard.press('ArrowLeft'); await page.keyboard.up('Shift'); await sleep(150)
@@ -228,6 +314,8 @@ test('running calls grow and new activity arrives without losing place', async (
     return answer
   }
   const page = await open()
+  await expand(page, 'summary|release-lead')
+  await expand(page, 'session|test-triage')
   const running = () => page.$$eval('[data-waterfall-row="call"]', items => items.find(item => item.getAttribute('aria-label').includes('repeat 200') && item.getAttribute('aria-label').startsWith('exec')).getAttribute('aria-label'))
   const first = await running()
   await sleep(2200)
@@ -244,6 +332,7 @@ test('a phone puts names over full-width bars and never scrolls the page sideway
   respond = body => waterfallResponse(body, now)
   const page = await open({ phone: true, locale: 'zh-CN' })
   assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth))
+  await expand(page, 'summary|release-lead')
   assert.ok((await rows(page)).length > 5)
   assert.deepEqual(await layoutProblems(page), [])
   assert.equal(await page.$eval('[data-timeline-view="waterfall"]', element => element.textContent), '瀑布图')
@@ -337,6 +426,7 @@ test('a long wait for approval folds like any time in which nothing ran', async 
   const held = { state: 'running-tool', busy: true, queueLength: 0, awaitingApproval: true, approvalWaits: [{ start: now - 600 * MINUTE }], tool: { name: 'exec', argsPreview: 'Deploy', startedAt: now - 600 * MINUTE } }
   respond = body => body.after ? answer(now, [], { sessions: [], range: undefined }) : answer(now, [call('lead', 1, now - 602 * MINUTE, now - 600 * MINUTE)], { sessions: [{ id: 'lead', busy: true, runtimeState: held }] })
   const page = await open({ current: 'lead' })
+  await expand(page, 'session|lead')
   const labels = (await rows(page)).map(row => row.label)
   assert.ok(labels.some(label => label.startsWith('Waiting for approval') && label.includes('10h')), labels.join(' | '))
   assert.ok(labels.some(label => label.startsWith('one')), labels.join(' | '))
@@ -404,6 +494,7 @@ test('moving from many rows to a quiet period keeps rows on screen', async () =>
   const events = [call('active', 1, now - 20 * MINUTE, now - 10 * MINUTE), ...Array.from({ length: 70 }, (_, index) => call('active', index + 2, now - 190_000 + index * 1000, now - 160_000 + index * 1000))]
   respond = body => answer(now, body.after ? [] : events, { range: { from: now - 20 * MINUTE } })
   const page = await open()
+  await expand(page, 'session|active')
   await scrollBy(page, 0, 1200)
   assert.ok(await page.$eval('[data-waterfall-scroll]', element => element.scrollTop) > 1000)
   await scrollBy(page, -100_000); await sleep(200)
@@ -434,7 +525,6 @@ test('the first activity shows in a view opened without any history', async () =
     : answer(Date.now(), [], { range: { from: null, to: null } })
   const page = await (await browser.createBrowserContext()).newPage()
   await page.evaluateOnNewDocument(() => {
-    localStorage.setItem('foxwarm.timeline.view', 'waterfall')
     // The visible refresh, sooner than its usual 30 seconds.
     const interval = window.setInterval
     window.setInterval = (run, delay, ...rest) => interval(run, delay === 30_000 ? 400 : delay, ...rest)
@@ -442,7 +532,7 @@ test('the first activity shows in a view opened without any history', async () =
   await page.goto(origin)
   await page.waitForFunction(() => document.body.innerText.includes('No session activity yet.'))
   active = true
-  await page.waitForSelector('[data-waterfall-row="call"]', { timeout: 8000 })
+  await page.waitForSelector('[data-waterfall-row="session"]', { timeout: 8000 })
   assert.equal((await stats(page))[3][1], '1')
   await page.close()
 })

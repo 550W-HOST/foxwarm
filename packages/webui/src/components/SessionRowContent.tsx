@@ -20,6 +20,7 @@ import {
   type SessionListDetailedFields,
 } from '../sessionListFields'
 import { useI18n } from '../i18n/react'
+import { tooltip } from '../tooltip'
 
 const getToneClass = (tone: 'accent' | 'special' | 'warning' | 'danger' | 'muted'): string =>
   tone === 'muted' ? 'text-fw-text-muted' : `text-fw-${tone}`
@@ -98,7 +99,7 @@ function DetailedChildrenToggle({ total, expanded, activeCount, labelled, placem
       // Inherit the line's type: some themes size buttons separately.
       style={{ fontSize: 'inherit', lineHeight: 'inherit' }}
       className={`${className} text-left hover:bg-fw-text-strong/10 hover:text-fw-text-strong focus:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-fw-focus-ring`}
-      title={title}
+      {...tooltip({ name: title, describe: true })}
       aria-label={labelled ? undefined : action}
       aria-expanded={expanded}
     >

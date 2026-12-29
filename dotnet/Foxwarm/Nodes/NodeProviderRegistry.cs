@@ -1,4 +1,5 @@
 using System.Collections.Concurrent;
+using System.Collections.Immutable;
 using System.Text.Json.Nodes;
 using System.Text.RegularExpressions;
 using Foxwarm.Models;
@@ -14,12 +15,14 @@ internal sealed partial class NodeProviderRegistry
     private readonly Dictionary<string, ExecutableNodeProvider> providers = new(
         StringComparer.Ordinal
     );
-    private readonly ConcurrentDictionary<string, JsonObject> discovered = new(
-        StringComparer.Ordinal
-    );
+    // Readers always see one complete projection: writers build the next one and swap it in.
+    private volatile ImmutableDictionary<string, JsonObject> discovered =
+        ImmutableDictionary.Create<string, JsonObject>(StringComparer.Ordinal);
+    private readonly Lock publishing = new();
+    private readonly Dictionary<string, long> published = new(StringComparer.Ordinal);
     private readonly PendingWriteRefs pending;
     private readonly bool grantFiltered;
-    private readonly int? connectionTenant;
+    private readonly ICommandConnections? connections;
     private readonly RuntimeTimeZone? clock;
 
     internal NodeProviderRegistry(
@@ -28,13 +31,13 @@ internal sealed partial class NodeProviderRegistry
         PendingWriteRefs? pending = null,
         TenantProviders? tenant = null,
         RuntimeTimeZone? clock = null,
-        int? connectionTenant = null
+        ICommandConnections? connections = null
     )
     {
         this.native = native;
         this.clock = clock;
         grantFiltered = tenant is not null;
-        this.connectionTenant = connectionTenant;
+        this.connections = connections;
         this.pending = pending ?? new();
         forwardEvent = value => ServiceReceived?.Invoke(value);
         forwardDisconnect = (generation, reason) =>
@@ -94,8 +97,8 @@ internal sealed partial class NodeProviderRegistry
             : native.ShellDefaultCwd(id);
 
     // Synchronous readers consume a projection only; subprocess discovery never runs under their locks.
-    // Actual effects resolve the exact owner/capability asynchronously: once per tool call (see
-    // ToolCallResolution), and freshly outside one.
+    // Actual effects resolve the exact owner/capability asynchronously, once per tool call (see
+    // ToolCallResolution), against an inventory at most a few seconds old.
     internal JsonArray Snapshot()
     {
         var values = discovered.ToDictionary(
@@ -162,42 +165,83 @@ internal sealed partial class NodeProviderRegistry
             ? provider.ParentNode
             : null;
 
-    private async Task<Dictionary<string, JsonArray>> DiscoverProvidersAsync(
+    private async Task<Dictionary<string, (JsonArray Nodes, long Listing)>> DiscoverProvidersAsync(
+        bool fresh,
         CancellationToken token
     )
     {
-        var inventories = new Dictionary<string, JsonArray>(StringComparer.Ordinal);
+        var inventories = new Dictionary<string, (JsonArray, long)>(StringComparer.Ordinal);
         foreach (var provider in providers.Values)
-            inventories.Add(provider.Id, await provider.ListAsync(token));
+        {
+            var (nodes, _, listing) = await provider.InventoryAsync(_ => true, fresh, token);
+            inventories.Add(provider.Id, (nodes, listing));
+        }
         return inventories;
     }
 
-    internal async Task<JsonArray> ListAsync(CancellationToken token)
+    /// <summary>Drops every cached inventory, for a caller that knows the Providers changed.</summary>
+    internal void ForgetInventories()
     {
-        var inventories = await DiscoverProvidersAsync(token);
-        native.Registry.ObserveProviders(inventories);
-        discovered.Clear();
-        foreach (var value in inventories.Values.SelectMany(nodes => nodes.OfType<JsonObject>()))
-            PublishDescriptor(value);
+        foreach (var provider in providers.Values)
+            provider.InvalidateInventory();
+    }
+
+    /// <summary>Every Provider's Nodes; <paramref name="fresh"/> is the user's own request to look again.</summary>
+    internal async Task<JsonArray> ListAsync(CancellationToken token, bool fresh = false)
+    {
+        var inventories = await DiscoverProvidersAsync(fresh, token);
+        Observe(inventories);
+        Publish(inventories.Select(pair => (pair.Key, pair.Value.Nodes, pair.Value.Listing)));
         ReconcileChannels();
         return Snapshot();
     }
 
-    private async Task<JsonArray> DiscoverProviderAsync(
+    // A cached inventory answers only for an admitted Node it shows ready. Anything else, and
+    // every lifecycle step, lists again.
+    private void Observe(
+        Dictionary<string, (JsonArray Nodes, long Listing)> inventories,
+        ApprovedNodeRegistry.Mutation? mutation = null
+    ) =>
+        native.Registry.ObserveProviders(
+            inventories.ToDictionary(
+                pair => pair.Key,
+                pair => pair.Value.Nodes,
+                StringComparer.Ordinal
+            ),
+            mutation
+        );
+
+    private async Task<(JsonArray Nodes, long Listing)> DiscoverProviderAsync(
         ExecutableNodeProvider provider,
         CancellationToken token,
-        ApprovedNodeRegistry.Mutation? mutation
+        ApprovedNodeRegistry.Mutation? mutation,
+        string? wanted = null
     )
     {
         var parent = provider.ParentNode;
-        var inventories =
-            parent is not null && parent.Contains('/') && !native.Registry.Forest().Contains(parent)
-                ? await DiscoverProvidersAsync(token)
-                : new Dictionary<string, JsonArray>(StringComparer.Ordinal)
-                {
-                    [provider.Id] = await provider.ListAsync(token),
-                };
-        native.Registry.ObserveProviders(inventories, mutation);
+        Dictionary<string, (JsonArray Nodes, long Listing)> inventories;
+        if (parent is not null && parent.Contains('/') && !native.Registry.Forest().Contains(parent))
+            inventories = await DiscoverProvidersAsync(true, token);
+        else
+        {
+            var (nodes, cached, listing) = await provider.InventoryAsync(
+                known =>
+                    known
+                        .OfType<JsonObject>()
+                        .Any(value =>
+                            SessionWait.Text(value["id"]) == wanted
+                            && SessionWait.Text(value["availability"]) == "ready"
+                        )
+                    && native.Registry.Forest().Contains(wanted!),
+                fresh: wanted is null || mutation is not null,
+                token
+            );
+            // The request that listed a cached inventory already observed it.
+            if (cached)
+                return (nodes, listing);
+            inventories = new(StringComparer.Ordinal) { [provider.Id] = (nodes, listing) };
+        }
+        Observe(inventories, mutation);
         return inventories[provider.Id];
     }
 
@@ -224,7 +268,8 @@ internal sealed partial class NodeProviderRegistry
     internal async Task<JsonObject?> ResolveAsync(
         string id,
         CancellationToken token,
-        ApprovedNodeRegistry.Mutation? mutation = null
+        ApprovedNodeRegistry.Mutation? mutation = null,
+        bool fresh = false
     )
     {
         ValidateId(id);
@@ -246,23 +291,26 @@ internal sealed partial class NodeProviderRegistry
         if (!providers.TryGetValue(id[..slash], out var provider))
             return null;
         JsonArray nodes;
+        long listing;
         try
         {
-            nodes = await DiscoverProviderAsync(provider, token, mutation);
+            (nodes, listing) = await DiscoverProviderAsync(
+                provider,
+                token,
+                mutation,
+                fresh ? null : id
+            );
         }
         catch
         {
-            discovered.TryRemove(id, out _);
+            Unpublish(id);
             ForgetToolCall(id);
             throw;
         }
         var descriptor = nodes
             .OfType<JsonObject>()
             .FirstOrDefault(value => SessionWait.Text(value["id"]) == id);
-        if (descriptor is not null)
-            PublishDescriptor(descriptor);
-        else
-            discovered.TryRemove(id, out _);
+        Publish([(provider.Id, nodes, listing)], only: id);
         ReconcileChannels(id);
         RecordToolCall(id, descriptor);
         return descriptor;
@@ -279,14 +327,69 @@ internal sealed partial class NodeProviderRegistry
         return true;
     }
 
+    // Shows each Provider's listing unless a later one is already shown, all in one swap. An
+    // unchanged result swaps nothing. `only` limits the change to one Node.
+    private void Publish(
+        IEnumerable<(string Provider, JsonArray Nodes, long Listing)> inventories,
+        string? only = null
+    )
+    {
+        lock (publishing)
+        {
+            var next = discovered.ToBuilder();
+            foreach (var (provider, nodes, listing) in inventories)
+            {
+                if (listing < published.GetValueOrDefault(provider))
+                    continue;
+                published[provider] = listing;
+                var listed = nodes
+                    .OfType<JsonObject>()
+                    .ToDictionary(value => SessionWait.Text(value["id"])!, StringComparer.Ordinal);
+                foreach (var id in discovered.Keys)
+                    if (
+                        id.StartsWith(provider + "/", StringComparison.Ordinal)
+                        && (only is null || id == only)
+                        && !listed.ContainsKey(id)
+                    )
+                        next.Remove(id);
+                foreach (var (id, descriptor) in listed)
+                    if (only is null || id == only)
+                        Show(next, id, descriptor);
+            }
+            discovered = next.ToImmutable();
+        }
+    }
+
+    private void Show(
+        ImmutableDictionary<string, JsonObject>.Builder next,
+        string id,
+        JsonObject descriptor
+    )
+    {
+        if (!HasAuthorizationAncestry(id))
+            next.Remove(id);
+        else if (!next.TryGetValue(id, out var shown) || !JsonNode.DeepEquals(shown, descriptor))
+            next[id] = (JsonObject)descriptor.DeepClone();
+    }
+
     private void PublishDescriptor(JsonObject descriptor)
     {
-        var id = SessionWait.Text(descriptor["id"])!;
-        if (HasAuthorizationAncestry(id))
-            discovered[id] = (JsonObject)descriptor.DeepClone();
-        else
-            discovered.TryRemove(id, out _);
+        lock (publishing)
+        {
+            var next = discovered.ToBuilder();
+            Show(next, SessionWait.Text(descriptor["id"])!, descriptor);
+            discovered = next.ToImmutable();
+        }
     }
+
+    private void Unpublish(string id)
+    {
+        lock (publishing)
+            discovered = discovered.Remove(id);
+    }
+
+    /// <summary>The current discovery projection; the same object until something changes.</summary>
+    internal object Projection => discovered;
 
     private void RequireAuthorizationAncestry(string id)
     {
@@ -320,10 +423,10 @@ internal sealed partial class NodeProviderRegistry
         return forest;
     }
 
-    internal async Task RefreshAsync(string id, CancellationToken token)
+    internal async Task RefreshAsync(string id, CancellationToken token, bool fresh = false)
     {
         if (IsProviderNode(id))
-            _ = await ResolveAsync(id, token);
+            _ = await ResolveAsync(id, token, fresh: fresh);
     }
 
     internal JsonArray Definitions(string id)
@@ -389,7 +492,7 @@ internal sealed partial class NodeProviderRegistry
         return definitions;
     }
 
-    internal bool ConnectionTarget(string node) => grantFiltered && connectionTenant is int tenantId
+    internal bool ConnectionTarget(string node) => grantFiltered && connections?.TenantId is int tenantId
         && IsProviderNode(node) && providers.TryGetValue(node.Split('/')[0], out var driver)
         && driver.TenantId == tenantId && driver.ResourceNamespace is not null;
 
@@ -408,7 +511,7 @@ internal sealed partial class NodeProviderRegistry
         if (descriptor["exec"]?.GetValue<bool>() == true)
         {
             var exec = LocalExecManager.Definitions(descriptor["execEnv"]?.GetValue<bool>() == true
-                && ConnectionTarget(descriptor["id"]!.GetValue<string>()))[0]!.DeepClone();
+                && ConnectionTarget(descriptor["id"]!.GetValue<string>()) ? connections!.Services : ConnectionServices.None)[0]!.DeepClone();
             if (descriptor["execEnv"]?.GetValue<bool>() != true)
                 exec["parameters"]!["properties"]!.AsObject().Remove("secretEnv");
             definitions.Add(exec);
@@ -422,7 +525,10 @@ internal sealed partial class NodeProviderRegistry
         bool environment = false
     )
     {
-        var descriptor = await ResolveForToolCallAsync(node, token);
+        // Secrets leave Main only for a declaration listed for this request.
+        var descriptor = environment
+            ? await ResolveAsync(node, token, fresh: true)
+            : await ResolveForToolCallAsync(node, token);
         RequireAuthorizationAncestry(node);
         if (
             descriptor is null
@@ -449,7 +555,7 @@ internal sealed partial class NodeProviderRegistry
         try
         {
             backend = ResolveExecBackend(providerId, node, destination);
-            descriptor = await ResolveAsync(node, token);
+            descriptor = await ResolveAsync(node, token, fresh: true);
         }
         catch (Exception error) when (error is InvalidOperationException or IOException)
         {

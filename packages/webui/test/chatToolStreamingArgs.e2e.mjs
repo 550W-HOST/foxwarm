@@ -71,9 +71,34 @@ before(async () => {
       row('tool', [{ functionResponse: { tool_use_id: 'final-bad', name: 'exec', response: { error: 'invalid arguments' } } }]),
       row('model', [{ text: 'STREAM-READY' }]),
     ]
+    // Static prepared Conversation rows and each committed Activity's technical details.
+    const conversationRows = [
+      { key: '1:0:user:0', kind: 'user', seq: 1, lastSeq: 1, literalUserText: true, message: messages[0] },
+      { key: '2:0:activity:0', kind: 'activity', seq: 2, lastSeq: 3, partIndex: 0, role: 'model', timestamp: messages[1].__meta.timestamp,
+        activity: { detailCount: 2, called: 1, created: 0, sent: 0, received: 0, requestFailed: false, pendingRequests: 0, missingRequests: 0 } },
+      { key: '4:0:activity:0', kind: 'activity', seq: 4, lastSeq: 5, partIndex: 0, role: 'model', timestamp: messages[3].__meta.timestamp,
+        activity: { detailCount: 2, called: 1, created: 0, sent: 0, received: 0, requestFailed: false, pendingRequests: 0, missingRequests: 0 } },
+      { key: '6:0:activity:0', kind: 'activity', seq: 6, lastSeq: 7, partIndex: 0, role: 'model', timestamp: messages[5].__meta.timestamp,
+        activity: { detailCount: 2, called: 1, created: 0, sent: 0, received: 0, requestFailed: false, pendingRequests: 0, missingRequests: 0 } },
+      { key: '8:0:text:0', kind: 'text', seq: 8, lastSeq: 8, partIndex: 0, message: messages[7] },
+    ]
+    const conversationDetails = {
+      '2:0:activity:0': { historyVersion: 1, latestSeq: 8, row: '2:0:activity:0', throughSeq: 3, hasEarlier: false, hasLater: false, messages: [messages[1], messages[2]] },
+      '4:0:activity:0': { historyVersion: 1, latestSeq: 8, row: '4:0:activity:0', throughSeq: 5, hasEarlier: false, hasLater: false, messages: [messages[3], messages[4]] },
+      '6:0:activity:0': { historyVersion: 1, latestSeq: 8, row: '6:0:activity:0', throughSeq: 7, hasEarlier: false, hasLater: false, messages: [messages[5], messages[6]] },
+    }
     const session = { id: 'fixture/stream', busy: true, runtimeState: { state: 'requesting-model', busy: true, queueLength: 0 }, queueLength: 0, messageCount: messages.length, historyVersion: 1 }
+    const conversationTail = { session, queueLength: 0, queuedMessages: [],
+      controls: { isEmpty: false, turnIncomplete: false, latestUserInputAt: [...messages].reverse().find(message => message.role === 'user')?.__meta?.timestamp ?? null },
+      confirmedIds: [] }
+    const conversationResponse = (url, page) => Response.json(new URL(url, location.href).searchParams.get('tail') === '1' ? { ...page, tail: conversationTail } : page)
     window.fetch = async input => {
       const url = String(input)
+      if (url.includes('/history/conversation/details')) {
+        const row = new URL(url, location.href).searchParams.get('row')
+        return conversationDetails[row] ? Response.json(conversationDetails[row]) : Response.json({ error: 'Missing activity' }, { status: 404 })
+      }
+      if (url.includes('/history/conversation')) return conversationResponse(url, { historyVersion: 1, latestSeq: 8, hasEarlier: false, hasLater: false, rows: conversationRows })
       return Response.json(url.includes('/history') ? { session, messages, queuedMessages: [], queueLength: 0, historyVersion: 1 }
         : url.includes('/models') ? { models: [] }
         : url.includes('/asr/status') ? { configured: false, available: false } : {})
@@ -85,14 +110,23 @@ before(async () => {
       emit(payload) { this.onmessage?.({ data: JSON.stringify(payload) }) }
       send(raw) { const payload = JSON.parse(raw); if (payload.type === 'set-subscriptions') queueMicrotask(() => {
         this.emit({ type: 'subscriptions-accepted', revision: payload.revision, sessionListResolutions: {}, sessionResolutions: { 'fixture/stream': 'fixture/stream' } })
+        this.view = payload.conversations?.find(view => view.sessionId === 'fixture/stream')
+        if (window.__draft) this.sendDraft()
         this.emit({ type: 'subscriptions-applied', revision: payload.revision })
       }) }
+      sendDraft() {
+        const toolCalls = this.view && !this.view.expanded
+          ? window.__draft.toolCalls.map(({ index, id, name }) => ({ index, id, name })) : window.__draft.toolCalls
+        this.emit({ type: 'model-stream-snapshot', sessionId: 'fixture/stream', projection: this.view?.projection,
+          draft: { ...window.__draft, toolCalls } })
+      }
     }
     window.WebSocket = Socket
-    window.__stream = (sequence, toolCalls) => window.__socket.emit({ type: 'model-stream-snapshot', sessionId: 'fixture/stream', draft: {
-      streamId: 'live', iteration: 2, sequence, startedAt: Date.now(), llmRequestId: 'request-live', reasoning: '', text: '', toolCalls,
-    } })
-    setLocalePreference('en').then(() => createRoot(document.getElementById('root')).render(<Chat historyMode="active" sessionId="fixture/stream" canonicalSessionId="fixture/stream" sessionDisplayName="Streaming" timelineView={params.get('view') || 'detailed'} fullWidth />))
+    window.__stream = (sequence, toolCalls) => {
+      window.__draft = { streamId: 'live', iteration: 2, sequence, startedAt: Date.now(), llmRequestId: 'request-live', reasoning: '', text: '', toolCalls }
+      window.__socket.sendDraft()
+    }
+    setLocalePreference('en').then(() => createRoot(document.getElementById('root')).render(<Chat sessionId="fixture/stream" canonicalSessionId="fixture/stream" sessionDisplayName="Streaming" timelineView={params.get('view') || 'detailed'} fullWidth />))
   `
   const bundle = await build({ stdin: { contents: source, resolveDir: webui, sourcefile: 'chat-tool-streaming-fixture.tsx', loader: 'tsx' }, bundle: true, format: 'iife', platform: 'browser', target: 'chrome120', write: false, define: { 'process.env.NODE_ENV': JSON.stringify('test') }, logLevel: 'silent' })
   server = createServer((_request, response) => {
@@ -172,7 +206,7 @@ test('streaming calls show the arguments read so far instead of raw JSON', async
 
   const write = await (await liveCard(1)).evaluate(card => {
     const args = card.querySelector('.foxwarm-tool-call-args')
-    return { text: args.querySelector('pre').textContent, keywords: [...args.querySelectorAll('.text-fw-syntax-keyword')].map(node => node.textContent), links: args.querySelectorAll('a, button').length, path: args.querySelector('pre').previousElementSibling?.textContent }
+    return { text: args.querySelector('pre').textContent, keywords: [...args.querySelectorAll('.text-fw-syntax-keyword')].map(node => node.textContent), links: args.querySelectorAll('a, button').length, path: args.querySelector('pre').closest('[data-output-text]').previousElementSibling?.textContent }
   })
   assert.equal(write.path, 'src/stats.py')
   assert.ok(write.keywords.includes('def') && write.keywords.includes('for'), JSON.stringify(write))
@@ -260,10 +294,11 @@ const unsafeDrafts = [
 ]
 for (const view of ['detailed', 'conversation']) test(`unfinished questions, deep and malformed drafts stay inert (${view})`, async () => {
   await mount(view)
+  const collapsed = view === 'conversation' ? await page.$$eval('[data-activity-expanded="false"] [data-activity-toggle="top"]', toggles => toggles.length) : 0
   await page.evaluate(toolCalls => window.__stream(1, toolCalls), unsafeDrafts)
   if (view === 'conversation') {
     // The draft is part of the live activity; open it to see its cards.
-    await page.waitForFunction(() => [...document.querySelectorAll('[data-activity-expanded="false"] [data-activity-toggle="top"]')].length > 0)
+    await page.waitForFunction(count => [...document.querySelectorAll('[data-activity-expanded="false"] [data-activity-toggle="top"]')].length > count, {}, collapsed)
     await page.evaluate(() => [...document.querySelectorAll('[data-activity-expanded="false"] [data-activity-toggle="top"]')].at(-1).click())
   }
   await page.waitForFunction(() => [...document.querySelectorAll('.foxwarm-tool-card')].some(card => card.textContent.includes('Oops')))

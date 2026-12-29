@@ -18,6 +18,12 @@ Compact `ToJsonText()` retains the 1000-level DOM writer limit of parameterless 
 
 JSON readers need no migration. Affected serialized text and provider request bytes may change once at upgrade; subsequent requests use the same deterministic encoding. Already committed raw history is not rewritten solely for encoding. The existing canonical ECMAScript serializers for history identity, model routing fingerprints and journal object hashes retain their own normalization and byte contracts.
 
+### D-large-integers
+
+[2026-12-25] Tool arguments and results carry 64-bit IDs. For integer literals without a decimal point or exponent and within finite binary64 range, `EcmaNumber` keeps the original digits beyond ±(2^53−1). `EcmaJson`, the journal codec and Main's tool text formatters preserve those IDs. Other JSON numbers keep their `JSON.stringify` form. Existing stored text stays in place. A new encoding of a previously rounded input such as 2^60 can change its request prefix and journal identity once.
+
+Archive admission still compares the decoded row with the original message. `EcmaJson.NeedsNumberText` checks for lossy decimal or exponent conversion, overflow and unsupported CLR decimals before that check. The turn host stores just those result values as literal text, retaining surrounding fields and sibling calls. [Argument parsing](./session-domain.md#tool-argument-parsing) rejects such input per call. The [`.fwagent` format](./agent-transfer.md) still requires safe integers.
+
 ## Contracts
 
 Managed and NativeAOT Main use the same JSON construction and metadata paths. Publication mode does not change persisted keys, wire names, null handling or numeric values. Managed publication remains the default.

@@ -8,7 +8,7 @@ export interface SessionNotice {
   summary: string;
   details?: string;
   /** Presentation-only follow-up offered by the client; never read from persisted notice data. */
-  action?: 'open-model-settings';
+  action?: 'open-model-settings' | 'manage-chatgpt-usage';
 }
 
 export function parseSessionNotice(value: unknown): SessionNotice | null {
