@@ -249,6 +249,7 @@ internal sealed partial class SessionManager
         }
         // External channels learn that the WebUI has a request; a channel that renders buttons
         // may offer the decision, and MessageRouter.HandleExternalPressAsync decides who may.
+        Alert?.Invoke(owner, new("approval", id));
         BroadcastPrompt(
             owner,
             new("approval", id, ChannelApprovalText(required, record), required.CallFacts?.Connection is null ? ApprovalChoices : [])

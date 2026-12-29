@@ -157,6 +157,7 @@ public sealed class SessionRegistry
     internal Func<Exception, bool, Task>? OnTurnFailure { get; set; }
     public Func<SessionEntry, Task>? OnTurnStarting { get; set; }
     public Func<SessionEntry, ChatResult, Task>? OnTurnCompleted { get; set; }
+    internal Action<long, string[]>? OnResult { get; set; }
 
     /// <summary>Delivers the missing-report notice to the parent: entry, parent ID, last reply.</summary>
     internal Func<SessionEntry, string, string, Task>? OnChildReportMissing { get; set; }

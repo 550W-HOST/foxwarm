@@ -17,6 +17,7 @@ public sealed class SessionControl
         var entry = registry.GetRequired(sessionId);
         entry.RevokeExternalRun?.Invoke();
         var handle = entry.BeginStop();
+        entry.WaitingViewers = [];
         var aborted = handle is not null;
         if (handle is not null)
         {

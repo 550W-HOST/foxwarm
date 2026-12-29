@@ -12,6 +12,7 @@ The Session list's **New result** mark: a Session finished something for the use
 | Function | Kind | Description |
 |----------|------|-------------|
 | `SessionTurnResult.IsNew(state, inputs)` | helper | Whether a normally finished turn left the user a new result |
+| `SessionTurnResult.Viewers(inputs)` | helper | Distinct authenticated WebUI senders for [completion push](./webui-session-idle-notifications.md#delivery); a suspended wait retains them in the live entry until resumption or Stop. Background results alone have no recipients. |
 | `SessionSeen` | class | What each viewer has seen; `Read`, `Mark`, `Rename`, `Forget`, and `Changed` for the viewer's other pages |
 | `hasNewResult(session, results)` | function | Whether a row shows the mark now |
 | `useNewResults(sessions, { visibleSessionIds, onSeen })` | hook | Loads and follows the viewer's seen results, reports the ones on screen, returns the marked Session IDs |

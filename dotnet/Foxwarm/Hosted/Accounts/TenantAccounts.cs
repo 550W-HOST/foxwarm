@@ -140,6 +140,22 @@ internal sealed partial class TenantAccounts(TenantDb db, Uri origin, string slu
         return await command.ExecuteScalarAsync(ct) is double seconds ? TimeSpan.FromSeconds(seconds) : TimeSpan.Zero;
     }, token: token);
 
+    // Unattended notifications never extend a login or provision a pending membership.
+    internal Task<BrowserPrincipal?> PushPrincipalAsync(byte[] digest, CancellationToken token) =>
+        db.ReadAsync<BrowserPrincipal?>(async (tx, ct) =>
+        {
+            await using var command = tx.Command($"""
+                SELECT account_id,m.role,m.sessions,m.agents
+                FROM tenant_login_tokens CROSS JOIN LATERAL foxwarm_work_access(account_id) m
+                WHERE digest=$1 AND {Remaining}>0 AND (m.role='admin' OR (m.role='member' AND NOT m.pending))
+                """, digest);
+            await using var row = await command.ExecuteReaderAsync(ct);
+            if (!await row.ReadAsync(ct)) return null;
+            var admin = row.GetString(1) == "admin";
+            return new("account", row.GetGuid(0).ToString(), row.GetString(1),
+                admin ? [] : row.GetFieldValue<string[]>(2), WorkAgents: admin ? [] : row.GetFieldValue<string[]>(3));
+        }, token: token);
+
     internal async Task<IDisposable?> TrackPreviewAsync(HttpContext context, byte[] digest) =>
         await AdmitAsync(context, digest, fromCookie: true, preview: true);
 

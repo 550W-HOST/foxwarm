@@ -1126,11 +1126,13 @@ public sealed partial class LocalSessionTurnHost
     /// A turn ended with its final answer: a reply it leaves for the user becomes the Session's
     /// latest result. The next save, at the latest the one that releases the Session, keeps it.
     /// </summary>
-    internal void RecordResult() =>
-        entry.WithState(state =>
+    internal long? RecordResult() =>
+        entry.WithState<long?>(state =>
         {
-            if (!state.Stopping && SessionTurnResult.IsNew(state, entry.TurnInputs))
-                state.Meta[SessionTurnResult.Field] = clock();
+            if (state.Stopping || !SessionTurnResult.IsNew(state, entry.TurnInputs)) return null;
+            var now = clock();
+            state.Meta[SessionTurnResult.Field] = now;
+            return now;
         });
 
     // Audit record of who started the turn, kept on each of its tool rows.

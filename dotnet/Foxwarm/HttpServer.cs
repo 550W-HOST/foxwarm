@@ -484,7 +484,7 @@ internal sealed class HttpServer
             var document = sessions.Storage.Documents.Open(Storage.StateDocumentName.WebPush);
             var push = new WebPush(new(document, owner.Secrets), new(cookieOrigin, sessions.Capabilities.Egress), signingKey,
                 authentication, app.Lifetime.ApplicationStopping);
-            push.Register(app);
+            push.Register(app, access);
         }
         if (signInEnabled)
         {

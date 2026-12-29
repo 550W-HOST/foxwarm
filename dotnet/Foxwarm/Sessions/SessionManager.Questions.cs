@@ -123,6 +123,7 @@ internal sealed partial class SessionManager
             );
         // External channels have no answer card; they receive the question as text, and a channel
         // that renders buttons may add the options of a single-select question.
+        Alert?.Invoke(owner, new("question", id));
         BroadcastPrompt(
             owner,
             new(

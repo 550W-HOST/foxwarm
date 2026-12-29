@@ -356,12 +356,19 @@ public sealed class SessionTurnRunner
                 try
                 {
                     completed = false;
+                    var waitingViewers = entry.WaitingViewers;
+                    entry.WaitingViewers = [];
                     var result = await host.ChatAsync(turnId, providerShutdown.Token)
                         .ConfigureAwait(false);
                     foreground.Seal(SessionForeground.Outcome(result));
                     completed = !result.Suspended;
-                    if (completed)
-                        host.RecordResult();
+                    var resultAt = completed ? host.RecordResult() : null;
+                    var viewers = SessionTurnResult.Viewers(entry.TurnInputs);
+                    if (viewers.Length == 0) viewers = waitingViewers;
+                    entry.WaitingViewers = result.Suspended && entry.WithState(s => SessionWait.Current(s.Meta) is not null)
+                        ? viewers : [];
+                    if (resultAt is { } time && viewers.Length > 0)
+                        registry.OnResult?.Invoke(time, viewers);
                     if (
                         (result.AssistantMessage is not null || result.Usage is not null)
                         && !closing

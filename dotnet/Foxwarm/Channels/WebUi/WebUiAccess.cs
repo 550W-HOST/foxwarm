@@ -110,6 +110,11 @@ internal sealed class WebUiAccess(SessionRuntime runtime, AccessConfiguration co
 
     internal SessionManager Manager => runtime.Manager;
 
+    internal BrowserPrincipal? PushIdentity(string id, Func<string, bool> matches) =>
+        configuration.Snapshot.TryGetValue(id, out var identity) && identity.WebUi
+            && identity.Role != "guest" && matches(identity.Token)
+            ? new("identity", id, identity.Role, identity.Sessions, WorkAgents: identity.Agents) : null;
+
     internal void Start()
     {
         configuration.Changed += Revoke;

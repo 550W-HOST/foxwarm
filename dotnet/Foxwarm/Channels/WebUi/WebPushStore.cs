@@ -14,6 +14,7 @@ internal sealed class WebPushStore(IStateDocument document, InstanceSecrets secr
     private JsonObject? current;
     private bool reported;
     internal sealed class UnreadableException : Exception;
+    private bool loaded;
 
     private static string Seal((byte[] Key, string KeyId) keys, byte[] bytes) =>
         Convert.ToBase64String(EncryptedRecord.Seal(keys.Key, bytes, Encoding.UTF8.GetBytes(keys.KeyId)));
@@ -29,7 +30,7 @@ internal sealed class WebPushStore(IStateDocument document, InstanceSecrets secr
     {
         lock (gate)
         {
-            if (current is null && document.ReadText() is { } text)
+            if (!loaded && document.ReadText() is { } text)
             {
                 // A locked key ring or database error is not permission to discard data.
                 var keys = secrets.DeriveKey(Purpose);
@@ -41,6 +42,7 @@ internal sealed class WebPushStore(IStateDocument document, InstanceSecrets secr
                     throw new UnreadableException();
                 }
             }
+            loaded = true;
             return current;
         }
     }
@@ -82,7 +84,7 @@ internal sealed class WebPushStore(IStateDocument document, InstanceSecrets secr
     {
         var text = Seal(secrets.DeriveKey(Purpose), Encoding.UTF8.GetBytes(next.ToJsonString()));
         try { document.ReplaceText(text); }
-        catch { current = null; throw; }
+        catch { loaded = false; current = null; throw; }
         return current = next;
     }
 }

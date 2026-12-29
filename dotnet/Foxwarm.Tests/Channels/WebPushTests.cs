@@ -4,6 +4,7 @@ using System.Text;
 using System.Text.Json.Nodes;
 using Foxwarm.Channels.WebUi;
 using Foxwarm.Secrets;
+using Foxwarm.Sessions;
 using Foxwarm.Net;
 using Foxwarm.Storage;
 using Microsoft.AspNetCore.Http;
@@ -31,6 +32,7 @@ public sealed class WebPushTests
     {
         internal HttpStatusCode Status = HttpStatusCode.Created;
         internal readonly List<byte[]> Bodies = [];
+        internal readonly TaskCompletionSource Received = new(TaskCreationOptions.RunContinuationsAsynchronously);
         internal string? Authorization;
         internal string? Encoding;
         protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
@@ -38,6 +40,7 @@ public sealed class WebPushTests
             Authorization = request.Headers.Authorization?.ToString();
             Encoding = request.Content!.Headers.ContentEncoding.Single();
             Bodies.Add(await request.Content.ReadAsByteArrayAsync(cancellationToken));
+            Received.TrySetResult();
             return new(Status) { Content = new UnreadContent() };
         }
 
@@ -146,6 +149,58 @@ public sealed class WebPushTests
         Assert.Equal(category, (string?)response["error"]);
         Assert.Equal(category, (string?)store.Read()!["devices"]![(string)body["id"]!]!["error"]);
         Assert.Equal("https://example.org", (string?)JsonNode.Parse(WebEncoders.Base64UrlDecode(gateway.Authorization!.Split('.')[1]))!["sub"]);
+    }
+
+    [Fact]
+    public async Task New_requests_coalesce_after_excluding_seen_and_resolved_items_and_clicks_follow_current_state()
+    {
+        await using var f = await ActivityIndexTests.Fixture.Create();
+        using var secrets = new InstanceSecrets(f.Temp.Path);
+        var store = new WebPushStore(new FileStateDocuments(f.Temp.Path).Open(StateDocumentName.WebPush), secrets);
+        var gateway = new Gateway();
+        using var sender = new WebPushSender(new Uri("https://example.org"), EgressPolicy.Unguarded, gateway);
+        using var access = new WebUiAccess(new SessionRuntime(f.Manager), new AccessConfiguration(new()));
+        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var push = new WebPush(store, sender, "instance", null, default) { Delay = (_, _) => release.Task };
+        push.Connect(access);
+        await Call(push, "subscribe", Subscription(store.Prepare()));
+
+        async Task<string> Ask() => (await f.Manager.AskUserAsync(f.Owner,
+            new() { ["questions"] = new JsonArray(new JsonObject { ["question"] = "Which one?" }) }, null)).WaitQuestionId!;
+        Task Close(string id) => f.Manager.AskUserAsync(f.Owner, new() { ["close"] = id }, null);
+        var seen = await Ask();
+        await Call(push, "seen", new() { ["session"] = f.Owner.Id, ["request"] = seen });
+        await Close(await Ask());
+        var first = await Ask();
+        var second = await Ask();
+        release.SetResult();
+        await gateway.Received.Task.WaitAsync(TimeSpan.FromSeconds(15));
+        var device = store.Read()!["devices"]!.AsObject().Single().Value!;
+        var target = Assert.Single(device["targets"]!.AsObject());
+        Assert.Equal([first, second], target.Value!["events"]!.AsArray().Select(e => (string)e!));
+        var body = new JsonObject { ["target"] = target.Key };
+        async Task<JsonObject> Resolve() => Assert.IsType<JsonObject>(((IValueHttpResult)await Call(push, "resolve", body)).Value);
+        Assert.Equal(first, (string?)(await Resolve())["request"]);
+        await Close(first);
+        Assert.Null((await Resolve())["request"]);
+        Assert.Single(gateway.Bodies);
+    }
+
+    [Fact]
+    public void Only_committed_browser_senders_own_a_completion_and_sensitive_requests_have_no_preview()
+    {
+        static JsonObject Row(JsonObject sender) => new() { ["__meta"] = new JsonObject { ["sender"] = sender } };
+        Assert.Equal(["instance", "account:sam", "identity:chris"], SessionTurnResult.Viewers([
+            Row(InputSender.Administrator()), Row(InputSender.Account("sam", true)), Row(InputSender.Account("sam", false)),
+            Row(InputSender.Identity("chris")), new() { ["parts"] = new JsonArray("background event") },
+        ]));
+        var state = new SessionRegistry(new InMemorySessionAuthorityStore(), new FakeChatService()).Add("s").State;
+        SessionQuestions.Add(state.Meta, "q", new JsonArray(new JsonObject
+        {
+            ["question"] = "Private question", ["secret"] = new JsonObject { ["name"] = "KEY" },
+        }), null, false);
+        Assert.Null(WebPush.Preview(state, new("question", "q")));
+        Assert.Equal("Release", (string?)WebPush.Payload("Release", null, true, "question", 1)["body"]);
     }
 
     [Fact]

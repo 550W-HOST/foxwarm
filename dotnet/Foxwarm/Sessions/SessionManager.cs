@@ -904,6 +904,7 @@ internal sealed partial class SessionManager : IAsyncDisposable
 
     internal event Action<SessionRuntimeEvent>? Changed;
     internal event Action? TopologyChanged;
+    internal event Action<SessionOwner, SessionAlert>? Alert;
 
     // Binding checks from this runtime's topology subscribers share the notification order,
     // including when an earlier subscriber is still completing a selected revocation.
@@ -1182,6 +1183,7 @@ internal sealed partial class SessionManager : IAsyncDisposable
             catch (Exception error) when (error is IOException or InvalidOperationException) { }
             await MaybeRefreshStaleAsync(hosted);
         };
+        registry.OnResult = (time, viewers) => Alert?.Invoke(hosted, new("result", time.ToString(), viewers));
         registry.OnTurnCompleted = (_, result) =>
         {
             if (ExternalRuntimeState.IsExternal(hosted.Entry.Snapshot().AuthorityEnvelope))

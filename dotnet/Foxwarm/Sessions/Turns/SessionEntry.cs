@@ -67,6 +67,7 @@ public sealed class SessionEntry
 
     // Input rows the current turn has committed; one busy period can run several turns.
     internal List<JsonObject> TurnInputs { get; } = [];
+    internal string[] WaitingViewers { get; set; } = [];
     internal Func<Exception?, Task>? TurnEnded { get; set; }
     internal Func<Task>? TurnStopped { get; set; }
 

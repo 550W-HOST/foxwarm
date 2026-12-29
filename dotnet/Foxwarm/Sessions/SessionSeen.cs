@@ -18,6 +18,12 @@ internal sealed class SessionSeen(IStateDocument document)
     /// <summary>A viewer saw a Session's result: viewer, Session ID, result time.</summary>
     internal event Action<string, string, long>? Changed;
 
+    internal bool HasSeen(string viewer, string sessionId, long result)
+    {
+        lock (gate)
+            return Load().TryGetValue(viewer, out var value) && value.Seen.GetValueOrDefault(sessionId) >= result;
+    }
+
     /// <summary>
     /// What the viewer has seen: <c>since</c> and the result time by Session ID, for the Sessions
     /// they can see now. A Session can move out of their reach, or their access can be narrowed,

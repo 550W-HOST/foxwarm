@@ -2,6 +2,8 @@ using System.Text.Json.Nodes;
 
 namespace Foxwarm.Sessions;
 
+internal sealed record SessionAlert(string Kind, string Id, string[]? Viewers = null);
+
 /// <summary>
 /// Whether a finished turn left the user a new result: it wrote a reply, and the reply is for
 /// someone who reads it in the WebUI. The list's New result mark compares the time kept in
@@ -10,6 +12,18 @@ namespace Foxwarm.Sessions;
 internal static class SessionTurnResult
 {
     internal const string Field = "lastResultAt";
+
+    // Only an authenticated WebUI input identifies a recipient. In particular, a normal
+    // result in the list can also have been produced by a timer or another Session.
+    internal static string[] Viewers(IReadOnlyList<JsonObject> inputs) => inputs
+        .Select(row => row["__meta"]?[InputSender.Field]).OfType<JsonObject>()
+        .Select(sender => SessionWait.Text(sender["kind"]) switch
+        {
+            "administrator" when sender["accountId"] is null => "instance",
+            "administrator" or "account" when SessionWait.Text(sender["accountId"]) is { } id => "account:" + id,
+            "identity" when SessionWait.Text(sender["id"]) is { } id => "identity:" + id,
+            _ => null,
+        }).OfType<string>().Distinct(StringComparer.Ordinal).ToArray();
 
     /// <summary>
     /// A turn with input from a WebUI user always counts. Otherwise the reply goes elsewhere when

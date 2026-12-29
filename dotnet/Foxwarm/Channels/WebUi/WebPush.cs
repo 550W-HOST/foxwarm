@@ -20,8 +20,10 @@ internal sealed partial class WebPush(
     private static string? Text(JsonNode? node) => SessionWait.Text(node);
     private static string Stamp(string token) => Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(token)));
 
-    internal void Register(WebApplication app)
+    internal void Register(WebApplication app, WebUiAccess access)
     {
+        Connect(access);
+        app.Lifetime.ApplicationStopping.Register(() => access.Manager.Alert -= Enqueue);
         app.Lifetime.ApplicationStopped.Register(sender.Dispose);
         app.MapPost("/api/push/{operation}", HandleAsync);
     }
@@ -73,6 +75,8 @@ internal sealed partial class WebPush(
 
     private async Task<IResult> OperateAsync(string operation, string viewer, string proof, JsonObject body, HttpRequest request)
     {
+        var principal = request.HttpContext.Features.GetRequiredFeature<BrowserPrincipal>();
+        if (operation == "seen") return Seen(viewer, body);
         if (operation == "prepare")
             return Results.Ok(new JsonObject { ["publicKey"] = Text(store.Prepare()["publicKey"]) });
         var state = store.Read();
@@ -96,6 +100,7 @@ internal sealed partial class WebPush(
             {
                 ["devices"] = list, ["publicKey"] = Text(state?["publicKey"]),
                 ["current"] = local ? device!["preferences"]?.DeepClone() : null,
+                ["matches"] = local && Text(body["endpoint"]) == Text(device!["endpoint"]),
             });
         }
         if (operation == "remove" && device is not null)
@@ -126,12 +131,18 @@ internal sealed partial class WebPush(
                     ["auth"] = Text(body["auth"]), ["p256dh"] = Text(body["p256dh"]),
                     ["platform"] = Text(body["platform"]) is "iphone" or "ipad" or "android" ? Text(body["platform"]) : "desktop",
                     ["preferences"] = preferences, ["updated"] = Now,
+                    ["expires"] = SessionWait.Number(body["expirationTime"]),
                 };
                 return true;
             });
             return saved ? Results.Ok(new JsonObject { ["id"] = deviceId }) : Results.Conflict();
         }
+        if (operation == "resolve") return await ResolveAsync(principal, body, request.HttpContext.RequestAborted);
         if (!local) return Results.NotFound();
+        if (operation == "covered") return Results.Ok(new JsonObject
+        {
+            ["covered"] = Text(body["session"]) is { } session && Visible(principal, session) && Covered(device!, viewer, body),
+        });
         if (operation == "preferences" && Preferences(body) is { } updated)
         {
             var saved = store.Change(next =>
@@ -183,7 +194,8 @@ internal sealed partial class WebPush(
     private async Task<string?> DeliverAsync(string id, JsonObject device, JsonObject payload, CancellationToken token)
     {
         var state = store.Read()!;
-        if (stopping.IsCancellationRequested || Text(state["devices"]?[id]?["proof"]) != Text(device["proof"])) return "expired";
+        if (stopping.IsCancellationRequested || Text(state["devices"]?[id]?["proof"]) != Text(device["proof"])
+            || !JsonNode.DeepEquals(state["devices"]?[id]?["preferences"], device["preferences"])) return "expired";
         using var lifetime = CancellationTokenSource.CreateLinkedTokenSource(token, stopping);
         var status = await sender.SendAsync(state, device, payload, lifetime.Token);
         var error = status switch
