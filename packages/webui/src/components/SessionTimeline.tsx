@@ -7,8 +7,10 @@ import SessionWaterfallView from './SessionWaterfallView'
 type TimelineView = 'columns' | 'waterfall'
 const VIEW_KEY = 'foxwarm.timeline.view'
 
-export interface TimelineScope { sessionId?: string; connectedOnly: boolean }
+export interface TimelineScope { sessionId?: string; connectedOnly: boolean; expansion?: ReadonlyMap<string, boolean> }
 export interface TimelineViewProps {
+  expansion?: ReadonlyMap<string, boolean>
+  onExpansionChange: (expansion: ReadonlyMap<string, boolean>) => void
   pinned: string | null
   connectedOnly: boolean
   setConnectedOnly: (connected: boolean) => void
@@ -33,5 +35,6 @@ export default function SessionTimeline({ scope, onScopeChange, currentSession, 
   const pinned = scope.sessionId || currentSession || null
   const View = view === 'waterfall' ? SessionWaterfallView : SessionSequenceView
   return <View pinned={pinned} connectedOnly={scope.connectedOnly} onSelectSession={onSelectSession} viewSwitch={viewSwitch}
-    setConnectedOnly={connectedOnly => onScopeChange({ sessionId: pinned ?? undefined, connectedOnly })} />
+    expansion={scope.expansion} onExpansionChange={expansion => onScopeChange({ ...scope, expansion })}
+    setConnectedOnly={connectedOnly => onScopeChange({ ...scope, sessionId: pinned ?? undefined, connectedOnly })} />
 }

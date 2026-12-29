@@ -1,4 +1,4 @@
-import { liveSequenceEvents, orderSequenceColumns, sequenceEventKey, type SequenceColumnState, type SequenceData, type SequenceEvent } from './sessionSequence'
+import { sequenceCalls, liveSequenceEvents, orderSequenceColumns, sequenceEventKey, type SequenceColumnState, type SequenceData, type SequenceEvent } from './sessionSequence'
 
 /** One bar: a model call, a tool call, a ToolScript subcall of one, or a wait for a tool call's approval. */
 export interface WaterfallCall {
@@ -93,7 +93,7 @@ export function buildWaterfallModel(data: SequenceData, now: number, only?: Set<
     if (only && !only.has(column.id)) continue
     sessions.set(column.id, { id: column.id, label: column.label, agent: column.agent, state: column.state, createdAt: created.get(column.id), children: [], calls: [] })
   }
-  for (const event of [...data.events, ...liveSequenceEvents(data.sessions, now)]) {
+  for (const event of [...sequenceCalls(data), ...liveSequenceEvents(data.sessions, now)]) {
     // The event that completes the request stands for all of it.
     if (event.partial) continue
     const calls = sessions.get(event.sessionId)?.calls

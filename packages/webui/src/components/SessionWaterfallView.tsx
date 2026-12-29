@@ -253,7 +253,7 @@ const WaterfallRowView = memo(function WaterfallRowView({ row, context, top, id,
 })
 
 /** Sessions, their model calls and tool calls as nested rows over a scrolling, proportional time axis. */
-export default function SessionWaterfallView({ pinned, connectedOnly, setConnectedOnly, onSelectSession, viewSwitch }: TimelineViewProps) {
+export default function SessionWaterfallView({ expansion, onExpansionChange, pinned, connectedOnly, setConnectedOnly, onSelectSession, viewSwitch }: TimelineViewProps) {
   const { t } = useI18n()
   const { data, paging, loading, error, loadNewest, loadOlder, trimOlder } = useSequencePaging()
   const [now, setNow] = useState(Date.now())
@@ -262,7 +262,6 @@ export default function SessionWaterfallView({ pinned, connectedOnly, setConnect
   const [connectedSpan, setConnectedSpan] = useState<number | null>(null)
   useEffect(() => { setConnectedSpan(null) }, [pinned])
   const autoSpanRef = useRef(DEFAULT_SPAN)
-  const [expansion, setExpansion] = useState<ReadonlyMap<string, boolean>>(new Map())
   const [view, setView] = useState({ left: 0, top: 0, width: 0, height: 0 })
   const [following, setFollowing] = useState(true)
   const followRef = useRef(true)
@@ -323,7 +322,7 @@ export default function SessionWaterfallView({ pinned, connectedOnly, setConnect
     if (!model || !scale) return []
     const margin = laneWidth * SESSION_MARGIN
     return waterfallRows(model, items, inView, session => shownRef.current.has(`session|${session.id}`) &&
-      session.calls.some(call => scale.x(call.end) >= left - margin && scale.x(call.start) <= left + laneWidth + margin), expansion)
+      session.calls.some(call => scale.x(call.end) >= left - margin && scale.x(call.start) <= left + laneWidth + margin), expansion ?? new Map())
   }, [model, scale, items, inView, left, laneWidth, expansion])
   const viewCalls = useMemo(() => model ? [...model.sessions.values()].flatMap(session => session.calls.filter(inView)) : [], [model, inView])
   const totals = useMemo(() => waterfallTotals(viewCalls), [viewCalls])
@@ -509,19 +508,17 @@ export default function SessionWaterfallView({ pinned, connectedOnly, setConnect
 
   const onOpen = useCallback((sessionId: string, seq?: number) => openSessionAtSeq(sessionId, seq, onSelectSession), [onSelectSession])
   const onToggle = useCallback((row: WaterfallRow) => {
-    setExpansion(previous => {
-      const next = new Map(previous)
-      // An earlier page can extend a short group at the front.
-      if (row.type === 'group' && row.expanded) {
-        for (const call of row.calls) next.delete(`group|${call.key}`)
-      } else {
-        // A leaf's arrow controls its calls; a parent's arrow controls only its subtree.
-        const key = row.type === 'session' && row.sessionCount === 1 ? `summary|${row.sessionId}` : row.key
-        next.set(key, !row.expanded)
-      }
-      return next
-    })
-  }, [])
+    const next = new Map(expansion)
+    // An earlier page can extend a short group at the front.
+    if (row.type === 'group' && row.expanded) {
+      for (const call of row.calls) next.delete(`group|${call.key}`)
+    } else {
+      // A leaf's arrow controls its calls; a parent's arrow controls only its subtree.
+      const key = row.type === 'session' && row.sessionCount === 1 ? `summary|${row.sessionId}` : row.key
+      next.set(key, !row.expanded)
+    }
+    onExpansionChange(next)
+  }, [expansion, onExpansionChange])
 
   const context = useMemo<RowContext | null>(() => scale ? { scale, left, laneWidth, nameWidth, rowHeight, phone, slowest, now, inView, onOpen, onToggle } : null, [scale, left, laneWidth, nameWidth, rowHeight, phone, slowest, now, inView, onOpen, onToggle])
   const onKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {

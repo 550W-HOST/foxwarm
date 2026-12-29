@@ -225,6 +225,7 @@ internal static partial class SqliteArchiveSequence
           'timing',json_extract(message_json,'$.__meta.llmRequestTiming'),
           'visible',json_extract(message_json,'$.modelVisible'),
           'notice',json_extract(message_json,'$.__meta.noticeType'),
+          'retryModel',json_extract(message_json,'$.__meta.retry.modelId'),
           'modelId',json_extract(message_json,'$.__meta.modelId'),
           'usage',json(CASE WHEN json_type(message_json,'$.__meta.usage')='object' THEN json_object(
             'cachedTokens',json_extract(message_json,'$.__meta.usage.cachedTokens'),

@@ -15,6 +15,8 @@ const zh: Translation<typeof en> = {
   'sequence.task.update': '任务更新',
   'sequence.unavailable': '时间线不可用（{status}）',
   'sequence.openAtPoint': '在此处打开会话',
+  'sequence.retrySucceeded': '失败后重试成功',
+  'sequence.requestHadFailure': '请求失败过',
   'sequence.failed': '失败',
   'sequence.canceled': '已取消',
   'sequence.responding': '正在回复',

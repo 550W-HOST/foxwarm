@@ -5,6 +5,8 @@ Secondary files: `dotnet/Foxwarm/Sessions/SessionManager.AgentOps.cs`, `dotnet/F
 
 ## Purpose
 
+An archived `llm-retry` notice yields one `llm` error at its timestamp, with the recorded model ID and no notice text. The immutable archive contains the first failed attempt; later attempts update the active notice at the same sequence. Neither a final outcome nor a retry count can be recovered reliably from that row. See the [timeline presentation](./webui-session-waterfall.md#behavior).
+
 Implements [D-session-delivery-seq](../threads/session-sequence-view.md#d-session-delivery-seq) and the read-only projection behind [D-session-sequence-projection](../threads/session-sequence-view.md#d-session-sequence-projection).
 
 ## Function index

@@ -61,6 +61,9 @@ test('the title, status bar and Session list count the held turn as waiting', as
 
 test('Management › Sessions counts and filters it as waiting', async () => {
   await page.evaluate(() => { location.hash = '#nodes' })
+  await chooseManagementSection(page, 'agents')
+  await page.waitForFunction(() => /1 waiting|1 个等待中/.test(document.querySelector('[data-architecture-agent-id="main"]')?.innerText || ''))
+  assert.doesNotMatch(await page.$eval('[data-architecture-agent-id="main"]', row => row.innerText), /1 active|1 个正在运行/)
   await chooseManagementSection(page, 'sessions')
   const architecture = (await host.api('GET', '/api/session-list/architecture?limit=20&childLimit=5')).body
   assert.equal(architecture.summary.busy, 0)
@@ -78,6 +81,10 @@ test('the waterfall draws the wait apart, live and after the decision', async ()
   assert.equal(await stat(4), '0', 'a call that has not started is no tool call')
   assert.equal(await page.$('[data-waterfall-slowest]'), null)
   await shot(page, { journey: 'J03', step: 'approval', caption: 'Waterfall while waiting', name: `13-waterfall-pending-${locale}` })
+  await page.click('[data-waterfall-row="call"]')
+  await page.waitForSelector('[data-session-waterfall]', { hidden: true })
+  await page.click('[data-tab-id="system:agents"]')
+  await page.waitForSelector(`[data-waterfall-key="session|${sessionId}"][aria-expanded="true"]`)
   const [pending] = (await host.api('GET', route + '/questions')).body.approvals
   assert((await host.api('POST', `${route}/approvals/${encodeURIComponent(pending.id)}`, { decision: 'approve' })).status < 300)
   await until(async () => !(await host.api('GET', route + '/history')).body.session?.busy, 'the turn ends')
