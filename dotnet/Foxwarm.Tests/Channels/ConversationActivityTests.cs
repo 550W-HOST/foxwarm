@@ -180,23 +180,46 @@ public sealed class ConversationActivityTests
     }
 
     [Theory]
-    [InlineData(20d, 20d, true)]
-    [InlineData(20d, 25d, false)]
-    public void Inputs_delivered_together_share_the_processing_after_them(double first, double second, bool complete)
+    [InlineData(new[] { 20d, 20d }, true)]
+    [InlineData(new[] { 20d, 20.02 }, true)]
+    [InlineData(new[] { 20d, 20.999 }, true)]
+    [InlineData(new[] { 20d, 21d }, false)]
+    // Each gap counts, not the whole run.
+    [InlineData(new[] { 20d, 20.6, 21.2 }, true)]
+    [InlineData(new[] { 20d, 20.6, 21.6 }, false)]
+    public void Inputs_delivered_together_share_the_processing_after_them(double[] inputs, bool complete)
     {
         List<JsonObject> history =
         [
             Row("user", 1, At(0), TextPart("Go")), Request(2, 0, 5), Result(3, 2, 5, 10),
-            Task(4, first), Task(5, second), Request(6, 30, 40), Result(7, 6, 40, 50),
-            WithMeta(Row("model", 8, At(60), TextPart("Done")),
-                new() { ["llmRequestId"] = "r8", ["llmRequestTiming"] = Timing(50, 60) }),
+            .. inputs.Select((at, index) => Task(4 + index, at)), Request(7, 30, 40), Result(8, 7, 40, 50),
+            WithMeta(Row("model", 9, At(60), TextPart("Done")),
+                new() { ["llmRequestId"] = "r9", ["llmRequestTiming"] = Timing(50, 60) }),
         ];
         Assert.Equal(complete, Flag(Assert.Single(Activities(history))["complete"]));
 
         // Never answered: the reply ends the activity without another start.
-        history.RemoveRange(5, 2);
-        history[^1] = Row("model", 8, At(60), TextPart("Done"));
+        history.RemoveRange(history.Count - 3, 2);
+        history[^1] = Row("model", 9, At(60), TextPart("Done"));
         Assert.False(Flag(Assert.Single(Activities(history))["complete"]));
+    }
+
+    [Fact]
+    public void A_new_child_session_shows_the_work_on_its_first_task()
+    {
+        var opening = Row("user", 1, At(0), new JsonObject
+        {
+            ["system"] = "<foxwarm-system kind=\"session-boundary\" event=\"new-child\" parentSessionId=\"main\" currentSessionId=\"child\" seq=\"1\" />\nYou are a child session.",
+        });
+        var activity = Assert.Single(Activities(
+        [
+            opening, Task(2, 0.025), Request(3, 0.06, 10), Result(4, 3, 10, 20),
+            WithMeta(Row("model", 5, At(30), TextPart("Done")),
+                new() { ["llmRequestId"] = "r5", ["llmRequestTiming"] = Timing(20, 30) }),
+        ]));
+        Assert.True(Flag(activity["complete"]));
+        Assert.True(Flag(activity["workedShown"]));
+        Assert.Equal(29_940d, NumberValue(activity["workedMs"]), 3);
     }
 
     [Theory]

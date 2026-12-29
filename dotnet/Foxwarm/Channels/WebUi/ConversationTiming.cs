@@ -19,6 +19,10 @@ internal static partial class ConversationTiming
 {
     private const double MinWaitingGapMs = 2000;
 
+    // Inputs of one delivery are saved one after another, usually tens of milliseconds apart,
+    // before the request that answers them all starts.
+    private const double SameDeliveryGapMs = 1000;
+
     private readonly record struct RightBoundary(double? Time, int Index);
 
     private sealed class SegmentInfo(
@@ -473,9 +477,9 @@ internal static partial class ConversationTiming
                 {
                     var time = timestamps[inputs[at]];
                     if (time is not double inputTime) { complete = false; continue; }
-                    // Inputs delivered together share a clock and the processing after them.
+                    // Inputs delivered together share the processing after them.
                     var next = at + 1;
-                    while (next < inputs.Count && timestamps[inputs[next]] == inputTime) next++;
+                    while (next < inputs.Count && timestamps[inputs[next]] - timestamps[inputs[next - 1]] < SameDeliveryGapMs) next++;
                     var following = next < inputs.Count ? timestamps[inputs[next]] : null;
                     // A display cut ends at the start of a request, which can answer the last input before it.
                     if (!Covers(info.Merged, live, inputTime)
