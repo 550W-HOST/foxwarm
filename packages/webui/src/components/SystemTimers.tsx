@@ -12,7 +12,7 @@ import FileViewerDialog from './FileViewerDialog'
 import EmptyState from './EmptyState'
 import SaveBar from './SaveBar'
 import { useConfirm } from './ConfirmDialog'
-import { prefillComposer } from '../composerSubmissions'
+import { draftInMain } from '../sessionDraft'
 import { ManagementSectionActions } from '../management/sectionActions'
 import { TIMER_EXAMPLES } from '../timerExamples'
 import ContextMenu from './ContextMenu'
@@ -393,7 +393,7 @@ export default function SystemTimers({ phone, sessionFilter: sessionId, onSessio
   ].filter(Boolean).join(' · ')
   const filtered = !!(query || agent || action || state !== 'all' || sessionId)
   const clearFilters = () => { setQuery(''); setAgent(null); setAction(null); setState('all'); if (sessionId) onSessionFilterChange(null) }
-  const create = (text: string) => { prefillComposer('main', text); onOpenSession('main') }
+  const create = (text: string) => { void draftInMain(text, onOpenSession) }
   const empty = loaded && !error && timers.length === 0
 
   return (
