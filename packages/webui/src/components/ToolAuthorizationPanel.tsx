@@ -10,7 +10,9 @@ import SimpleCodeEditor from './SimpleCodeEditor'
 import SetupLoadState from './SetupLoadState'
 import SaveBar from './SaveBar'
 import ManagementAgentsDialog from './ManagementAgentsDialog'
-import { RuleList, pill } from './SystemAgentLayers'
+import { INSTALLATION_RULES_CHANGED, RuleList, pill } from './SystemAgentLayers'
+import PolicyExamples from './PolicyExamples'
+import { policyStarter } from '../policyExamples'
 
 type PolicyState = {
   exists: boolean
@@ -69,35 +71,6 @@ function policyError(data: Record<string, unknown>, fallback: string) {
   return new YamlSaveError(typeof data.ruleId === 'string' ? t('toolAuthorization.error.rule', { id: data.ruleId, message }) : message, position)
 }
 
-// The commented examples preserve the absent policy. The Node restriction comes first so
-// enabling all three together never lets an approval override read-only access.
-function policyTemplate(selector: string) {
-  return `version: 1
-defaultAction: allow
-
-## ${t('toolAuthorization.examples.start')}
-## ${t('toolAuthorization.examples.order')}
-#rules:
-## ${t('toolAuthorization.examples.readOnly')}
-#  - id: read-only-node
-#    ${selector}
-#    op: [env.write, env.exec, env.browser, env.tool]
-#    action: deny
-
-## ${t('toolAuthorization.examples.exec')}
-#  - id: ask-exec
-#    op: env.exec
-#    action: ask
-
-## ${t('toolAuthorization.examples.write')}
-#  - id: ask-write
-#    op: env.write
-#    node: master
-#    path: {within: "\${agent.dir}/protected"}
-#    action: ask
-`
-}
-
 // An ordinary policy: only the chosen Agents may write configuration. The deny has no caller, so it
 // covers Agents created later; everything else keeps the default.
 function managementPolicy(agents: string[]) {
@@ -126,13 +99,14 @@ rules:
 export default function ToolAuthorizationPanel({ active, refreshRequest, nodeId }: ToolAuthorizationPanelProps) {
   const { t, rich } = useI18n()
   const selector = `node: {exact: ${JSON.stringify(nodeId ?? 'build-box')}}`
-  const template = policyTemplate(selector)
+  const template = policyStarter(nodeId)
   const [policy, setPolicy] = useState<PolicyState | null>(null)
   const [text, setText] = useState('')
   const [loadError, setLoadError] = useState<string | null>(null)
   const [saving, setSaving] = useState(false)
   const [saveResult, setSaveResult] = useState<SaveResult | null>(null)
   // Reveal a syntax or policy validation failure only in the document it describes.
+  // An inserted example is revealed the same way.
   const [errorAt, setErrorAt] = useState<YamlErrorPosition | null>(null)
   const [previewing, setPreviewing] = useState(false)
   const [preview, setPreview] = useState<PreviewState | null>(null)
@@ -283,6 +257,7 @@ export default function ToolAuthorizationPanel({ active, refreshRequest, nodeId 
       if (!response.ok) throw policyError(data, t('toolAuthorization.error.save', { status: response.status }))
       baseRevisionRef.current = String(data.revision ?? '')
       loadedTextRef.current = submitted
+      window.dispatchEvent(new Event(INSTALLATION_RULES_CHANGED))
       const warnings = warningsOf(data.warnings)
       const scripted = data.scripted === true
       const defaultAction = typeof data.defaultAction === 'string' ? data.defaultAction : 'allow'
@@ -381,7 +356,10 @@ export default function ToolAuthorizationPanel({ active, refreshRequest, nodeId 
 
       {/* Nothing editable until the policy has loaded once: an empty editor would read as "no policy". */}
       {!policy ? <div className="mt-4 flex flex-1 flex-col"><SetupLoadState error={loadError} onRetry={() => void load(false)} /></div> : <>
-      <div className="mt-4 min-h-72 flex-1" onKeyDownCapture={handleSaveShortcut}>
+      <div className="mt-3 shrink-0">
+        <PolicyExamples text={text} shape="policy" nodeId={nodeId} disabled={saving} onInsert={(next, at) => { updateText(next); setErrorAt(at) }} />
+      </div>
+      <div className="mt-3 min-h-72 flex-1" onKeyDownCapture={handleSaveShortcut}>
         <SimpleCodeEditor value={text} onChange={updateText} revealRequest={errorAt} language="yaml" height="100%" modelUri={TOOL_AUTHORIZATION_YAML_MODEL_URI} ariaLabel={t('toolAuthorization.editor')} />
       </div>
       <SaveBar className="mt-4 shrink-0" dirty={text !== loadedTextRef.current} saving={saving} saveLabel={t('toolAuthorization.save')} onSave={() => void save()}

@@ -36,7 +36,7 @@ rules:
 
 In the WebUI, edit these rules in **Management › Tool authorization**. Before there is a policy, you can choose **Choose management Agents…** to draft one that lets only the Agents you pick use tools to change configuration, models and tool authorization. Review the draft and choose **Save policy** to apply it. It limits only the configuration tools: other Agents that can run commands or write files on `master` may still edit the configuration files directly, so add rules for them too.
 
-To write your own, the editor starts with three commented examples: keep a Node read-only, ask before any command, and ask before writing to a folder on `master`. Remove the `#` from `rules:` and from an example's lines to use it. **Permissions…** in a Node's row menu (**…**) in **Management › Nodes** opens the editor for that Node. If the file has a mistake, the error names its line, column and field.
+To write your own, the editor starts with three commented examples: keep a Node read-only, ask before any command, and ask before writing to a folder on `master`. Remove the `#` from `rules:` and from an example's lines to use it. **Insert example** adds one of them to rules you already have, also on an Agent's **Rules** tab; it stays a draft until you save. **Permissions…** in a Node's row menu (**…**) in **Management › Nodes** opens the editor for that Node. If the file has a mistake, the error names its line, column and field.
 
 To restrict one Agent, list what it may do and finish with a deny for that Agent, as above. Ask the agent to load the `access-control` Skill for the complete matcher reference and safe update steps.
 

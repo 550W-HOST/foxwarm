@@ -1,9 +1,11 @@
 // System › Agents inspector: the layers an Agent's system prompt is built from and the rule
 // layers every one of its tool calls must pass.
-import { useEffect, useMemo, useState, type ReactNode } from 'react'
+import { useContext, useEffect, useMemo, useState, type ReactNode } from 'react'
 import { BookOpen, ChevronDown, ChevronRight, ExternalLink, FileText, FolderOpen, Pencil, ShieldCheck } from 'lucide-react'
 import YAML from 'yaml'
 import SimpleCodeEditor from './SimpleCodeEditor'
+import PolicyExamples from './PolicyExamples'
+import { OverlayOwnerVisible } from './menuPositioning'
 import FileViewerDialog from './FileViewerDialog'
 import { NodeFileViewer } from './CodeLinkMenu'
 import type { NodeFileRef } from '../nodeFiles'
@@ -258,10 +260,21 @@ function whoMayChange(agents: Map<string, AgentRegistryEntry>, id: string) {
 
 type InstallationPolicy = { rules: unknown[]; selfOnlyRules?: number[]; defaultAction: string; scripted?: boolean; error?: string } | { loadError: string }
 
-/** The global policy's rules, read-only, from Setup › Authorization's route. */
+/** Window event: the installation policy was saved in this page. */
+export const INSTALLATION_RULES_CHANGED = 'foxwarm:installation-rules-changed'
+
+/** The global policy's rules, read-only, from Setup › Authorization's route: read again when saved there and whenever this section is shown again. */
 function useInstallationPolicy() {
+  const visible = useContext(OverlayOwnerVisible)
+  const [generation, setGeneration] = useState(0)
+  useEffect(() => {
+    const refresh = () => setGeneration(value => value + 1)
+    window.addEventListener(INSTALLATION_RULES_CHANGED, refresh)
+    return () => window.removeEventListener(INSTALLATION_RULES_CHANGED, refresh)
+  }, [])
   const [policy, setPolicy] = useState<InstallationPolicy | null>(null)
   useEffect(() => {
+    if (!visible) return
     let live = true
     void fetch(`${API_BASE_PATH}/setup/authorization`).then(async response => {
       const payload = await response.json().catch(() => ({}))
@@ -279,7 +292,7 @@ function useInstallationPolicy() {
       return { rules: Array.isArray(document.rules) ? document.rules : [], defaultAction: String(document.defaultAction || 'allow') }
     }).then(next => { if (live) setPolicy(next) }).catch(cause => { if (live) setPolicy({ loadError: cause instanceof Error ? cause.message : String(cause) }) })
     return () => { live = false }
-  }, [])
+  }, [visible, generation])
   return policy
 }
 
@@ -327,6 +340,7 @@ function OwnLayerEditor({ agent, onSave }: { agent: AgentRegistryEntry; onSave: 
   }, [agent.rules])
   const [editing, setEditing] = useState(false)
   const [text, setText] = useState(original)
+  const [inserted, setInserted] = useState<{ line: number; column: number } | null>(null)
   const [error, setError] = useState('')
   const [saving, setSaving] = useState(false)
   const [previewing, setPreviewing] = useState(false)
@@ -384,7 +398,8 @@ function OwnLayerEditor({ agent, onSave }: { agent: AgentRegistryEntry; onSave: 
   )
   return (
     <div data-rule-editor>
-      <div className="overflow-hidden rounded-lg border border-fw-accent-border"><SimpleCodeEditor value={text} onChange={setText} language="yaml" height={280} modelUri={agentRulesYamlModelUri(agent.id)} ariaLabel={t('systemAgents.rules.editorLabel', { agent: agent.id })} /></div>
+      <div className="mb-2"><PolicyExamples text={text} shape="layer" nodeId={agent.defaultNode ?? undefined} disabled={saving} onInsert={(next, at) => { setText(next); setInserted(at) }} /></div>
+      <div className="overflow-hidden rounded-lg border border-fw-accent-border"><SimpleCodeEditor value={text} onChange={setText} revealRequest={inserted} language="yaml" height={280} modelUri={agentRulesYamlModelUri(agent.id)} ariaLabel={t('systemAgents.rules.editorLabel', { agent: agent.id })} /></div>
       {error ? <div className="mt-2 rounded-lg bg-fw-danger-surface px-3 py-2 text-xs text-fw-danger" role="alert" data-rule-error>{error}</div> : null}
       <div className="mt-2 flex flex-wrap items-center justify-end gap-2">
         {editorHasScript ? (

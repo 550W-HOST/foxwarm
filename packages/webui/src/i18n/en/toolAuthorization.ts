@@ -25,6 +25,12 @@ export default {
   'toolAuthorization.management.yaml.reason': 'Only management Agents can change configuration, models and tool authorization.',
   // The reason is the server's own text.
   'toolAuthorization.invalid': 'The saved policy is invalid, so Agents can’t respond and no tool can run until it’s fixed: {error}',
+  'toolAuthorization.examples.insert': 'Insert example',
+  'toolAuthorization.examples.docs': 'Access control docs',
+  'toolAuthorization.examples.unavailable': 'Examples can’t be added while the YAML has errors or a script sets the rules.',
+  'toolAuthorization.examples.readOnlyLabel': 'Keep a node read-only',
+  'toolAuthorization.examples.execLabel': 'Ask before any command',
+  'toolAuthorization.examples.writeLabel': 'Ask before writing to a folder',
   'toolAuthorization.examples.start': "To use a rule, remove the # from rules: and from that rule's lines.",
   'toolAuthorization.examples.order': 'First match wins. Agent rules may further restrict access.',
   'toolAuthorization.examples.readOnly': 'Keep this Node read-only. Set exact to its ID.',
