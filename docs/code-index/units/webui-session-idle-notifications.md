@@ -1,6 +1,6 @@
 # Unit: webui-session-idle-notifications
 
-Files: packages/webui/src/sessionIdleNotifications.ts, packages/webui/src/sessionIdleAttention.ts
+Files: packages/webui/src/sessionIdleNotifications.ts, packages/webui/src/sessionIdleAttention.ts, packages/webui/public/sw.js, packages/webui/public/push/worker.js
 Secondary files: packages/webui/src/components/SessionListCore.tsx, packages/webui/src/App.tsx
 
 ## Purpose
@@ -22,6 +22,10 @@ Browser-local Notify when idle for Sessions: when a watched Session's turn finis
 - Each live App or Code-sidebar root retains its own latest successfully created page Notification per canonical session. A later successful delivery is retained before the prior same-session handle is closed best-effort; failed delivery leaves the prior handle available, and unrelated sessions remain unaffected. Seeing the Session here or on another device, or its deletion, closes the handle. An OS/user close removes only that exact current handle.
 - [Desktop](./desktop-notifications.md#d-desktop-notifications) presents these page notifications under the app's own identity. The same registry and click path select the conversation in the original window.
 - Notifications name the Session by its display title (`sessionDisplayTitle`, [D-webui-session-display-title](./webui-session-list.md#d-webui-session-display-title)).
+
+## Push worker
+
+`HttpServer` serves the mount-relative `push/worker.js` and the retired `sw.js` without login or long-term caching so a browser can update either registration. The push worker shows a visible notification immediately, then focuses a matching top-level window on click or opens the mount root with an opaque target fragment. Its narrow `push/` scope never controls application documents. Neither worker handles fetches. Startup unregisters only the old root script at this mount; that script also retires itself and its timestamped caches on update. Reload leaves other registrations and caches alone.
 
 ## Design Decisions
 

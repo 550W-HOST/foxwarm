@@ -175,11 +175,13 @@ void initializeLocale().finally(() => createRoot(document.getElementById('root')
   </StrictMode>,
 ))
 
-// Unregister any existing service workers
+// Leave other registrations (including Code webviews) alone. Old installations
+// can still have the network-first worker at this exact mount.
 if ('serviceWorker' in navigator) {
-  navigator.serviceWorker.getRegistrations().then((registrations) => {
-    registrations.forEach((registration) => {
-      registration.unregister()
-    })
-  })
+  const root = new URL('./', location.href)
+  void navigator.serviceWorker.getRegistration(root).then(reg => {
+    if (reg?.scope === root.href && reg.active?.scriptURL === new URL('sw.js', root).href) {
+      return reg.unregister()
+    }
+  }).catch(() => {})
 }

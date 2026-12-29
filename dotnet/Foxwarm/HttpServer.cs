@@ -316,6 +316,16 @@ internal sealed class HttpServer
                     await next();
                     return;
                 }
+                // Worker updates must keep working after a login expires. Serve only
+                // these two fixed, credential-free scripts, never a login document.
+                if (WebUiEnabled && distRoot is not null && context.Request.Method == "GET"
+                    && context.Request.Path.Value is "/push/worker.js" or "/sw.js")
+                {
+                    context.Response.Headers.CacheControl = "no-cache";
+                    var assets = new HttpAssets(Path.GetDirectoryName(distRoot)!);
+                    await assets.ServeAsync(context, Path.GetFileName(distRoot) + context.Request.Path.Value);
+                    return;
+                }
                 if (authentication?.IsPublicAuthRoute(context.Request) == true)
                 {
                     await next();

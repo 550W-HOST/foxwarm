@@ -29,7 +29,7 @@ const zh: Translation<typeof en> = {
   'sidebar.settings.application': '应用',
   'sidebar.settings.reload': '重新加载 WebUI',
   'sidebar.settings.reloadLabel': '重新加载应用',
-  'sidebar.settings.reloadTitle': '清除缓存后重新加载应用',
+  'sidebar.settings.reloadTitle': '重新加载应用',
   'sidebar.settings.openLogs': '打开日志',
   'sidebar.settings.downloadBrowserLog': '下载浏览器日志',
   'sidebar.settings.signOut': '退出登录',

@@ -39,7 +39,7 @@ A collection of small, reusable React UI components and utility functions for th
 - `QueuedMessageStatus` — Separate muted queue-count/dequeue footer, aligned by its owning timeline
 - `RuntimeBusySpinner` — Shared decorative busy ring for list rows, collapsed rail, and timeline runtime status
 - `ReasoningCard` — Collapsible card displaying AI reasoning/thinking Markdown through the shared model-thread-card chrome; an optional Search reveal opens only its body without changing manual disclosure.
-- `ReloadAppButton` — Button that clears service workers and caches before hard-reloading
+- `ReloadAppButton` — Reloads the current page while keeping device subscriptions
 - `FoxwarmMark` — Decorative gradient fox mark shared by the Sidebar brand row and theme preview, with a per-instance SVG gradient ID
 - `Sidebar` — Main application sidebar with session list, navigation, and settings
 - `SyntaxHighlightedText` — Lightweight regex-based syntax highlighter for code snippets
@@ -71,8 +71,7 @@ A collection of small, reusable React UI components and utility functions for th
 | `getReasoningPreview(text)` | ~70–75 | Returns collapsed preview text for reasoning card header |
 | `RuntimeBusySpinner({ className })` | RuntimeBusySpinner.tsx | Renders the shared small busy ring with scoped stepped CSS rotation |
 | `ReasoningCard({ ... })` | ~78–120 | Expandable card rendering markdown reasoning with debounce support |
-| `hardReloadApp()` | ~5–15 | Unregisters service workers, clears caches, then reloads the page |
-| `ReloadAppButton({ ... })` | ~18–35 | Button component wrapping hardReloadApp with loading state |
+| `ReloadAppButton({ ... })` | ~18–35 | Page reload button with loading state |
 | `Sidebar({ ... })` | Sidebar.tsx | Brand row with settings and collapse, the navigation row with the Nodes menu, and the session list ([D-sidebar-navigation](./webui-sidebar-navigation.md#d-sidebar-navigation)) |
 | `buildCodeRegex(language)` | ~50–75 | Constructs a tokenizing regex for a given language |
 | `classifyToken(language, value)` | ~77–90 | Determines token kind (keyword, string, comment, etc.) from matched text |
@@ -114,7 +113,7 @@ A collection of small, reusable React UI components and utility functions for th
 - `ImageParts` renders PNG/JPEG/GIF/WebP through direct same-origin authenticated URLs with lazy loading, opens the shared [image viewer](./webui-image-preview.md) instead of a browser tab, exposes active/unsafe formats as download links, and shows an explicit unavailable state for transport-marked legacy failures or load errors. Canonical persistence and transport behavior: [image blob lifecycle](../threads/image-blob-lifecycle.md).
 - Runtime rows and message-aligned queue actions follow [Session runtime presentation](../threads/session-runtime-presentation.md).
 - In the console component treatment, both finished and processing Reasoning cards use the neutral panel/input/hover/border/text grammar; processing may use the stronger neutral hover surface but does not claim the blue semantic allocation reserved for System cards. The canonical color allocation is [D-webui-thread-card-color-allocation](./webui-timeline-thread-cards.md#d-webui-thread-card-color-allocation).
-- `hardReloadApp` performs a destructive cache/service-worker purge before triggering `window.location.reload()`.
+- Reload keeps origin-wide caches and service workers intact, including Code and [Web Push](./webui-session-idle-notifications.md#push-worker).
 - `SyntaxHighlightedText` performs client-side regex tokenization without external highlighting libraries; classification is heuristic-based per language.
 - `SpecialBlock` owns only per-block disclosure, copy state, and format-specific compact chrome, while its rendered child owns the format-specific work. Its LaTeX variant is transparent and borderless and removes the nested KaTeX display margin; Mermaid retains the labeled panel chrome. `MermaidDiagram` dynamically imports Mermaid on demand and keeps malformed model output recoverable through the parent block's exact Raw view. The canonical parser, security, header, spacing, and control-visibility contract is [D-webui-assistant-special-blocks](./webui-chat-shared.md#d-webui-assistant-special-blocks).
 - `CreateTabButton` manages local dropdown state with click-outside detection and syncs terminal defaults from props via effects; it no longer displays a session/default-context hint because terminal creation is cwd/node-based.

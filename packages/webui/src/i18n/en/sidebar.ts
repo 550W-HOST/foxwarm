@@ -27,7 +27,7 @@ export default {
   'sidebar.settings.application': 'Application',
   'sidebar.settings.reload': 'Reload WebUI',
   'sidebar.settings.reloadLabel': 'Reload app',
-  'sidebar.settings.reloadTitle': 'Reload app and clear service-worker/cache state first',
+  'sidebar.settings.reloadTitle': 'Reload app',
   'sidebar.settings.openLogs': 'Open logs',
   'sidebar.settings.downloadBrowserLog': 'Download browser log',
   'sidebar.settings.signOut': 'Sign out',
