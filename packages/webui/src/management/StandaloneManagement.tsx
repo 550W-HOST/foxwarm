@@ -46,6 +46,7 @@ export default function StandaloneManagement({ initialSection, initialFocus, nav
 } & Pick<SetupViewProps, 'focusModelsRequest' | 'onFocusModelsRequestHandled' | 'webUiSettings' | 'onBrandingSaved'>) {
   const [section, setShownSection] = useState<ManagementSection | null>(initialSection)
   const [timelineScope, setTimelineScope] = useState<TimelineScope>({ connectedOnly: false })
+  const [usageRequest, setUsageRequest] = useState<SystemViewProps['usageRequest']>(null)
   const [activityRequest, setActivityRequest] = useState<SystemViewProps['activityRequest']>(null)
   const setSection = useCallback((next: ManagementSection | null, scope?: TimelineScope) => {
     if (next === 'timeline') setTimelineScope(scope ?? { connectedOnly: false })
@@ -84,7 +85,11 @@ export default function StandaloneManagement({ initialSection, initialFocus, nav
       }).catch(() => {})
     return () => controller.abort()
   }, [loaded, setup.onBrandingSaved])
-  return <ManagementRuntimeProvider navigate={setSection} system={onSelectSession ? { onSelectSession, agentRequest, timelineScope, setTimelineScope, activityRequest, setActivityRequest } : undefined} initialFocus={initialFocus}
+  return <ManagementRuntimeProvider navigate={setSection} system={onSelectSession ? { onSelectSession, agentRequest, timelineScope, setTimelineScope, activityRequest, setActivityRequest,
+    usageRequest, onOpenUsage: period => {
+      setUsageRequest(current => ({ period, nonce: (current?.nonce ?? 0) + 1 }))
+      setSection('usage')
+    }, } : undefined} initialFocus={initialFocus}
     setup={{
       webUiSettings: loaded ? settings : undefined,
       onBrandingSaved: setSettings,

@@ -78,7 +78,6 @@ const zh: Translation<typeof en> = {
   'systemOverview.rules.allowed': '允许',
   'systemOverview.rules.asked': '审批',
   'systemOverview.rules.denied': '拒绝',
-  'systemOverview.rules.open': '在活动中显示被拒绝的调用',
   'systemOverview.action.allow': '允许',
   'systemOverview.action.ask': '需审批',
   'systemOverview.action.deny': '拒绝',

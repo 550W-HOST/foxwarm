@@ -52,7 +52,7 @@ export interface SystemOverviewProps {
   onShowAgent: (agent: string) => void
   onShowNodes: () => void
   onShowSection: (section: 'webhooks' | 'timers' | 'usage') => void
-  onShowActivity: (filters: ActivityFilters) => void
+  onShowActivity: (filters: ActivityFilters, period?: 'recent') => void
 }
 
 /** Management unmounts Overview when hidden; a background browser page can keep it mounted. */
@@ -368,9 +368,9 @@ export default function SystemOverview({ phone, onShowTimeline, onOpenSession, o
     <div className="ov-kicker text-right">{t('systemOverview.lastMinutes', { minutes: windowMinutes })}</div>
     <div className="ov-big" data-overview-counters>
       <button type="button" onClick={() => onShowSection('usage')} title={t('systemOverview.counter.openUsage')}><b>{formatCount(counters.modelRequests || 0)}</b><span>{t('systemOverview.counter.modelRequests')}</span></button>
-      <button type="button" onClick={() => onShowActivity({ kind: 'all' })} title={t('systemOverview.counter.openActivity')}><b>{formatCount(counters.toolCalls || 0)}</b><span>{t('systemOverview.counter.toolCalls')}</span></button>
+      <button type="button" onClick={() => onShowActivity({ kind: 'all' }, 'recent')} title={t('systemOverview.counter.openActivity')}><b>{formatCount(counters.toolCalls || 0)}</b><span>{t('systemOverview.counter.toolCalls')}</span></button>
       <button type="button" data-alert={(counters.providerErrors || 0) > 0} onClick={() => onShowSection('usage')} title={t('systemOverview.counter.openUsage')}><b>{formatCount(counters.providerErrors || 0)}</b><span>{t('systemOverview.counter.providerErrors')}</span></button>
-      <button type="button" data-alert={(counters.denied || 0) > 0} onClick={() => onShowActivity({ kind: 'all', outcome: 'denied' })} title={t('systemOverview.counter.openActivity')}><b>{formatCount(counters.denied || 0)}</b><span>{t('systemOverview.counter.denied')}</span></button>
+      <button type="button" data-alert={(counters.denied || 0) > 0} onClick={() => onShowActivity({ kind: 'all', outcome: 'denied' }, 'recent')} title={t('systemOverview.counter.openActivity')}><b>{formatCount(counters.denied || 0)}</b><span>{t('systemOverview.counter.denied')}</span></button>
     </div>
     <div className="ov-secondary">{t('systemOverview.counter.secondary', {
       asked: formatCount(counters.asked || 0),
@@ -469,7 +469,7 @@ export default function SystemOverview({ phone, onShowTimeline, onOpenSession, o
                 {policy ? <span className="ov-muted" title={policy}>{policy}</span> : null}
               </div>
               {rules.agentLayers ? <div className="ov-rline"><span className="ov-dot" data-status="ok" /><span>{t('systemOverview.rules.agents')}</span><span className="ov-grow" /><span className="ov-muted">{t('systemOverview.rules.agentCount', { count: rules.agentLayers })}</span></div> : null}
-              <button type="button" className="ov-counts-row text-left" title={t('systemOverview.rules.open')} onClick={() => onShowActivity({ kind: 'all', outcome: 'denied' })}>
+              <button type="button" className="ov-counts-row text-left" title={t('systemOverview.counter.openActivity')} onClick={() => onShowActivity({ kind: 'all' }, 'recent')}>
                 <span><b>{formatCount(counters.toolCalls || 0)}</b>{t('systemOverview.rules.allowed')}</span>
                 <span className="ov-asked"><b>{formatCount(counters.asked || 0)}</b>{t('systemOverview.rules.asked')}</span>
                 <span className="ov-denied"><b>{formatCount(counters.denied || 0)}</b>{t('systemOverview.rules.denied')}</span>
@@ -598,6 +598,7 @@ function LatestList({ t, items, skew, now, loading, phone, onOpenSession, onShow
 // Row activities that mean work in progress, with the trace state they show.
 const OVERLAY_STATES = {
   ask: { tone: 'ask', label: 'systemOverview.state.approval' },
+  failed: { tone: 'err', label: 'systemOverview.state.failed' },
   model: { tone: 'model', label: 'systemOverview.state.requesting' },
   tool: { tone: 'tool', label: 'systemOverview.state.running' },
   compacting: { tone: 'model', label: 'systemOverview.state.running' },
@@ -673,6 +674,7 @@ function SelectedTrace({ t, store, sessionId, now, onOpen, onInspect, onTimeline
       lines.push({ tone: 'err', text: t(last.status === 'rejected' ? 'systemOverview.latest.rejected' : last.status === 'expired' ? 'systemOverview.latest.expired' : 'systemOverview.latest.cancelled', { tool: last.tool.name }) })
     }
   }
+  if (state.tone === 'idle' && row?.awaitingApproval) state = { tone: 'ask', label: t('systemOverview.state.approval') }
   if (state.tone === 'idle' && row?.state === 'waiting') state = row.waitReason ? { tone: 'wait', label: row.waitReason, wait: t('systemOverview.state.waiting') } : { tone: 'wait', label: t('systemOverview.state.waiting') }
   if (!lines.length) lines.push({ tone: 'idle', text: t('systemOverview.trace.idle'), pending: true })
   return <section className="ov-card ov-hub ov-trace" aria-label={t('systemOverview.trace.label')} data-overview-trace={sessionId}>

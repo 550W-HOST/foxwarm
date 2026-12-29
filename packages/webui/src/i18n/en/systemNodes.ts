@@ -24,6 +24,7 @@ export default {
   'systemNodes.ports.consequence': 'Connections to {address} will stop. Publishing again may give you a different address.',
   'systemNodes.ports.release': 'Unpublish',
   'systemNodes.ports.failed': 'Couldn’t confirm the change. Refresh the list to check the address.',
+  'systemNodes.offlineDetails': 'This node is offline. Details will be available when it connects.',
   'systemNodes.lastSeenAt': 'Last seen {time}',
   'systemNodes.sessionsCell': 'Sessions {sessions}',
   'systemNodes.column.node': 'Node',

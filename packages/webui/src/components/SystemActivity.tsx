@@ -12,9 +12,10 @@ import SegmentedControl from './SegmentedControl'
 import { formatDateTime, t } from '../i18n'
 import { useI18n } from '../i18n/react'
 
-type ActivityPeriod = 'day' | 'week' | 'month' | 'all'
+type ActivityPeriod = 'recent' | 'day' | 'week' | 'month' | 'all'
 
-const PERIODS: ReadonlyArray<{ id: ActivityPeriod; label: 'systemActivity.period.day' | 'systemActivity.period.week' | 'systemActivity.period.month' | 'systemActivity.period.all'; ms?: number }> = [
+const PERIODS: ReadonlyArray<{ id: ActivityPeriod; label: 'systemActivity.period.recent' | 'systemActivity.period.day' | 'systemActivity.period.week' | 'systemActivity.period.month' | 'systemActivity.period.all'; ms?: number }> = [
+  { id: 'recent', label: 'systemActivity.period.recent', ms: 15 * 60_000 },
   { id: 'day', label: 'systemActivity.period.day', ms: 86_400_000 },
   { id: 'week', label: 'systemActivity.period.week', ms: 7 * 86_400_000 },
   { id: 'month', label: 'systemActivity.period.month', ms: 30 * 86_400_000 },
@@ -111,7 +112,7 @@ function Detail({ item, stacked }: { item: ActivityItem; stacked: boolean }) {
 
 export interface SystemActivityProps {
   /** Opens the section with these filters; each new object is a new request. */
-  request?: { filters: ActivityFilters } | null
+  request?: { filters: ActivityFilters; period?: ActivityPeriod } | null
   onOpenSession: (sessionId: string) => void
 }
 
@@ -157,7 +158,7 @@ export default function SystemActivity({ request, onOpenSession }: SystemActivit
     setOutcome(requestedOutcome || '')
     setOrigin(requestedOrigin || '')
     setText(requestedText || ''); setSearch(requestedText || '')
-    setPeriod('all')
+    setPeriod(request.period ?? 'all')
   }, [request])
 
   useEffect(() => {

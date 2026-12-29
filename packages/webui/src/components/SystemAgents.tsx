@@ -54,6 +54,7 @@ export type AgentRegistryEntry = {
   defaultCwd: string | null
   sessionCount: number
   activeSessionCount: number
+  waitingSessionCount: number
   queuedSessionCount: number
   /** Latest message time of the Agent's Sessions, in milliseconds. */
   lastActivity: number | null
@@ -132,7 +133,9 @@ function AgentRow({ agent, depth, selected, onSelect, onCreateSession }: { agent
           <div className="mt-0.5 truncate text-fw-small text-fw-text-muted">{[agent.inherit ? t('systemAgents.row.memoryFrom', { agent: agent.inherit }) : t('systemAgents.row.ownMemory'), agent.defaultNode ? t('systemAgents.row.startsOn', { node: agent.defaultNode }) : ''].filter(Boolean).join(' · ')}</div>
         </div>
         <div className="shrink-0 text-right text-fw-small tabular-nums text-fw-text-muted">
-          {active ? <div className="font-medium text-fw-accent">{t('systemAgents.row.active', { count: active })}</div> : <div>{t('systemAgents.row.sessions', { count: agent.sessionCount })}</div>}
+          {active ? <div className="font-medium text-fw-accent">{t('systemAgents.row.active', { count: active })}</div> : null}
+          {agent.waitingSessionCount ? <div>{t('systemOverview.agent.waiting', { count: agent.waitingSessionCount })}</div> : null}
+          {!active && !agent.waitingSessionCount ? <div>{t('systemAgents.row.sessions', { count: agent.sessionCount })}</div> : null}
           <div data-agent-last-activity>{agent.lastActivity ? formatRelativeTime(agent.lastActivity) : '—'}</div>
         </div>
         {onCreateSession ? <button type="button" data-agent-row-new-session={agent.id} disabled={!!agent.frozenForTransfer} aria-label={t('systemAgents.newSessionFor', { agent: agentDisplayName(agent.id, agent) })} {...tooltip({ name: t('systemAgents.newSession'), detail: agent.frozenForTransfer ? t('agentCreation.frozen') : undefined })} onClick={event => { event.stopPropagation(); onCreateSession(agent.id) }} className="rounded-md p-1 text-fw-text-muted opacity-0 hover:bg-fw-surface hover:text-fw-text focus:opacity-100 group-hover:opacity-100 disabled:cursor-not-allowed disabled:hover:bg-transparent disabled:hover:text-fw-text-muted"><Plus className="h-3.5 w-3.5" /></button> : null}

@@ -335,6 +335,15 @@ internal sealed partial class PgSessionCatalog(TenantDb database)
                 .ToArray();
     }
 
+    public JsonObject[] FailedRows(int limit)
+    {
+        using (ReadGate())
+            return Read(tx => Rows(tx,
+                $"SELECT {Columns} FROM session_catalog WHERE metadata_json::json->'meta'->>'llmFailed'='true' ORDER BY recent_rank,session_id LIMIT $1",
+                (long)limit
+            )).ToArray();
+    }
+
     public JsonObject[] AgentRoots(string agent, int limit, bool? empty = null)
     {
         using (ReadGate())

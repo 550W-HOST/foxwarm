@@ -2869,6 +2869,14 @@ html .foxwarm-composer-attachment-chip[data-composer-block-selected] {
 
 /* Keep the section picker inside a split pane, including short horizontal splits. */
 [data-management-center] { container: management / size; }
+
+/* In a narrow Usage pane the name column keeps its room and the share bar gives width back. */
+[data-usage-groups] { container: usage-groups / inline-size; }
+@container usage-groups (max-width: 720px) {
+  [data-usage-groups] table { table-layout: auto; }
+  [data-usage-groups] :is(thead th, tbody td):not(:first-child) { width: auto; }
+  [data-usage-groups] :is(thead th, tbody td):nth-child(5) { width: 7rem; }
+}
 [data-management-switcher-menu] { max-width: calc(100cqw - 112px); max-height: min(640px, calc(100cqh - 52px)); }
 @container management (max-width: 540px) {
   [data-management-header] { padding-inline: 6px; gap: 4px; }

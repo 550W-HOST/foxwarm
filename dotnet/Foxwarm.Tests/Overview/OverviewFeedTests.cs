@@ -7,6 +7,19 @@ namespace Foxwarm.Tests;
 
 public sealed class OverviewFeedTests
 {
+    [Theory]
+    [InlineData("{\"questions\":{\"open\":1}}", "waiting", false)]
+    [InlineData("{\"questions\":{\"open\":1,\"approvals\":1}}", "waiting", true)]
+    [InlineData("{\"llmFailed\":true}", "llm-failed", false)]
+    public void Attention_rows_need_only_catalog_metadata(string meta, string state, bool approval)
+    {
+        var row = new JsonObject { ["id"] = "overnight", ["meta"] = JsonNode.Parse(meta) };
+        var projected = OverviewState.Project(row)!;
+        Assert.True(projected["active"]!.GetValue<bool>());
+        Assert.Equal(state, projected["state"]!.GetValue<string>());
+        Assert.Equal(approval, projected["awaitingApproval"]?.GetValue<bool>() ?? false);
+    }
+
     private static OverviewSources Sources(
         Func<IReadOnlyList<JsonObject>>? rows = null,
         Func<string, JsonObject?>? row = null,

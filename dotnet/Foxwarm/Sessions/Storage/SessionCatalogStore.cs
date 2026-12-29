@@ -42,6 +42,7 @@ internal interface ISessionCatalogStore : IDisposable
     JsonObject[] BriefRows();
     JsonObject[] AcpRows(string agent, string grant, string? cwd, string? exact, string? after);
     JsonObject[] QuestionRows(int limit);
+    JsonObject[] FailedRows(int limit);
     // `empty`: null for all, true for only Sessions nobody has written in (no messages, not
     // busy, nothing queued), false for all others.
     JsonObject[] AgentSessions(string agent);
@@ -89,7 +90,7 @@ internal interface ISessionCatalogStore : IDisposable
     Dictionary<string, string[]> Paths(string[] ids);
     JsonObject Summary();
     JsonObject Summary(out long costCount);
-    Dictionary<string, (int Total, int Active, int Queued)> AgentActivityCounts();
+    Dictionary<string, (int Total, int Active, int Queued, int Waiting)> AgentActivityCounts();
     JsonArray AgentCounts();
     JsonArray NodeCounts();
     /// <summary>

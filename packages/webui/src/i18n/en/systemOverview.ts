@@ -76,7 +76,6 @@ export default {
   'systemOverview.rules.allowed': 'allowed',
   'systemOverview.rules.asked': 'asked',
   'systemOverview.rules.denied': 'denied',
-  'systemOverview.rules.open': 'Show denied calls in Activity',
   'systemOverview.action.allow': 'allow',
   'systemOverview.action.ask': 'ask',
   'systemOverview.action.deny': 'deny',

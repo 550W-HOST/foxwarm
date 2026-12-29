@@ -377,6 +377,16 @@ internal sealed partial class SessionCatalog : ISessionCatalogStore, ICatalogRow
                 .ToArray();
     }
 
+    public JsonObject[] FailedRows(int limit)
+    {
+        using (ReadGate())
+            return Rows(
+                    $"SELECT {Columns} FROM session_catalog WHERE json_extract(metadata_json,'$.meta.llmFailed')=1 ORDER BY recent_rank,session_id LIMIT $p0",
+                    limit
+                )
+                .ToArray();
+    }
+
     public Task<PresentationChange> SetBriefAsync(string id, string path, JsonObject stamp) =>
         Task.FromResult(CommitPresentation(() => SessionCatalogRules.SetBrief(this, id, path, stamp)));
 

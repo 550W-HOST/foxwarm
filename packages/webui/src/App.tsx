@@ -2424,7 +2424,7 @@ function App({ initialSetupPending }: { initialSetupPending: boolean }) {
                 currentSession: currentContextSessionId, onSelectSession: openChatTab,
                 onCreateAgent: handleCreateAgent, onCreateSession: handleCreateSession,
                 onAgentsChanged: () => { void Promise.all([fetchAgents(), fetchSessions()]) },
-                agentRequest, sessionsRequest: sessionsFilterRequest, usageRequest, timelineScope, setTimelineScope, activityRequest, setActivityRequest,
+                agentRequest, sessionsRequest: sessionsFilterRequest, usageRequest, onOpenUsage: openSystemUsage, timelineScope, setTimelineScope, activityRequest, setActivityRequest,
                 nodeLaunch, nodePendingApprovals: isMobile ? undefined : nodePendingApprovals,
                 onOpenAgentMemory: (workspace, filePath) => {
                   if (filePath) openCodeFile({ ...workspace, kind: 'openFile', path: filePath }, workspace)

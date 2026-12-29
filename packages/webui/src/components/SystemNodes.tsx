@@ -145,6 +145,8 @@ export default function SystemNodes({ nodes, previewSupport = NO_PREVIEWS, loade
   const details = (node: WebUiNodeTarget) => expanded === node.id ? (
     <div className="flex flex-wrap items-center gap-1.5 py-1" data-node-details={node.id}>
       {node.id !== node.displayName ? <span className="break-all font-mono text-fw-small text-fw-text-muted">{node.id}</span> : null}
+      {!node.online && !node.unavailable && !node.lastSeenAt && !Object.keys(node.services || {}).length && !node.portPublishing
+        ? <span className="text-fw-small text-fw-text-muted">{t('systemNodes.offlineDetails')}</span> : null}
       {/* Desktop sharing has its own section below. */}
       {Object.entries(node.services || {}).filter(([name]) => name !== DESKTOP_SHARING_SERVICE).map(([name, version]) => <span key={name} className="rounded-fw-tag bg-fw-surface-sunken px-2 py-0.5 font-mono text-fw-caption text-fw-text-muted">{name} v{version}</span>)}
       {node.lastSeenAt ? <span className="text-fw-small text-fw-text-muted">{t('systemNodes.lastSeenAt', { time: formatEventTime(node.lastSeenAt) })}</span> : null}

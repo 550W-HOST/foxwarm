@@ -249,7 +249,11 @@ internal sealed partial class SessionManager : IAsyncDisposable
         Overview = new(
             new(
                 token => Foxwarm.Overview.OverviewTopology.BuildAsync(this, token),
-                LocalProjections,
+                () => LocalProjections()
+                    .Concat(Catalog.QuestionRows(Foxwarm.Overview.OverviewFeed.MaxRows))
+                    .Concat(Catalog.FailedRows(Foxwarm.Overview.OverviewFeed.MaxRows))
+                    .DistinctBy(row => SessionCatalog.Text(row["id"]))
+                    .ToArray(),
                 // An idle Session named by an event has no overlay row; its catalog row names it.
                 id => LocalProjection(id) ?? Catalog.Get(id),
                 modelRouting.Cooldowns

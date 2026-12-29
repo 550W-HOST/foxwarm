@@ -456,6 +456,11 @@ internal sealed class OverviewState
         if (SessionWait.Text(row["id"]) is not { } id)
             return null;
         var runtime = row["_runtimeState"] as JsonObject;
+        var questions = row["meta"]?["questions"];
+        var waiting = SessionCatalog.Number(questions?["open"]) > 0;
+        var failed = SessionCatalog.Flag(row["meta"]?["llmFailed"]);
+        if ((runtime is null || SessionWait.Text(runtime["state"]) == "idle") && (waiting || failed))
+            runtime = new JsonObject { ["state"] = waiting ? "waiting" : "llm-failed" };
         var projected = new JsonObject
         {
             ["id"] = id,
@@ -475,7 +480,10 @@ internal sealed class OverviewState
             return projected;
         projected["state"] = SessionWait.Text(runtime["state"]) ?? "idle";
         // The turn itself is held; a background script's approval holds nothing.
-        if (SessionCatalog.Flag(runtime["awaitingApproval"]))
+        if (
+            SessionCatalog.Flag(runtime["awaitingApproval"])
+            || waiting && SessionCatalog.Number(questions?["approvals"]) > 0 && !SessionCatalog.Flag(row["busy"])
+        )
             projected["awaitingApproval"] = true;
         if (SessionWait.Number(runtime["since"]) is double since)
             projected["since"] = since;

@@ -52,8 +52,8 @@ export interface SystemViewProps {
   timelineScope: TimelineScope
   setTimelineScope: (scope: TimelineScope) => void
   /** The latest request to open Activity with filters; its owner outlives this view. */
-  activityRequest: { filters: ActivityFilters } | null
-  setActivityRequest: (request: { filters: ActivityFilters }) => void
+  activityRequest: { filters: ActivityFilters; period?: 'recent' } | null
+  setActivityRequest: (request: { filters: ActivityFilters; period?: 'recent' }) => void
   currentSession?: string
   onSelectSession: (sessionId: string) => void
   onCreateAgent?: (request: AgentCreationRequest) => Promise<void>
@@ -67,6 +67,7 @@ export interface SystemViewProps {
   /** Opens the Sessions list filtered by this state; a new nonce repeats the request. */
   sessionsRequest?: { status: ArchitectureStatusFilter; nonce: number } | null
   /** Opens the Usage section for this period; a new nonce repeats the request. */
+  onOpenUsage: (period: UsagePeriod) => void
   usageRequest?: { period: UsagePeriod; nonce: number } | null
   /** Code and Terminal actions on Node rows. */
   nodeLaunch?: SystemNodeLaunch
@@ -105,6 +106,7 @@ export default function SystemView({
   agentRequest,
   sessionsRequest,
   usageRequest,
+  onOpenUsage,
   timelineScope,
   setTimelineScope,
   activityRequest,
@@ -168,8 +170,8 @@ export default function SystemView({
     setStatusFilter(sessionsRequest.status)
   }, [sessionsRequest?.status, sessionsRequest?.nonce])
   const [timersSessionFilter, setTimersSessionFilter] = useState<string | null>(null)
-  const showActivity = useCallback((filters: ActivityFilters) => {
-    setActivityRequest({ filters })
+  const showActivity = useCallback((filters: ActivityFilters, period?: 'recent') => {
+    setActivityRequest({ filters, period })
     setSection('activity')
   }, [setSection, setActivityRequest])
   const showSessionTimers = (sessionId: string) => {
@@ -636,7 +638,7 @@ export default function SystemView({
         {managedBadge && <ManagementSectionActions>{managedBadge}</ManagementSectionActions>}
         <SystemOverview phone={phone} onShowTimeline={sessionId => navigate('timeline', { sessionId: sessionId || currentSession, connectedOnly: !!sessionId })}
           onOpenSession={onSelectSession} onInspectSession={inspectSessionFromSection} onShowAgent={agent => showAgent(agent)}
-          onShowNodes={() => setSection('nodes')} onShowSection={setSection} onShowActivity={showActivity} />
+          onShowNodes={() => setSection('nodes')} onShowSection={section => section === 'usage' ? onOpenUsage('today') : setSection(section)} onShowActivity={showActivity} />
       </div>
     ) : section === 'timeline' ? (
       <Suspense fallback={<div className="p-6 text-fw-ui text-fw-text-muted">{t('system.sessions.loadingTimeline')}</div>}>

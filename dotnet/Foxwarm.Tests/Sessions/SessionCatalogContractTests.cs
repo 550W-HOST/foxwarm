@@ -324,7 +324,7 @@ public abstract class SessionCatalogContractTests(ITestOutputHelper output)
             "[{\"agent\":\"beta\",\"count\":1},{\"agent\":\"main\",\"count\":2}]",
             catalog.AgentCounts().ToJsonString()
         );
-        Assert.Equal((2, 0, 0), catalog.AgentActivityCounts()["main"]);
+        Assert.Equal((2, 0, 0, 0), catalog.AgentActivityCounts()["main"]);
         Assert.Equal(["one", "three", "two"], catalog.SequenceSessions().Select(row => row.Id).Order(StringComparer.Ordinal));
         Assert.Throws<InvalidDataException>(() =>
             catalog.GetMany(Enumerable.Range(0, 201).Select(index => "s" + index))
@@ -529,7 +529,11 @@ public abstract class SessionCatalogContractTests(ITestOutputHelper output)
         approving["meta"]!["questions"] = new JsonObject { ["open"] = 1, ["revision"] = 1, ["approvals"] = 1 };
         var old = Row("old-wait", 5);
         old["meta"]!["wait"] = new JsonObject { ["id"] = "w2" };
-        catalog.Upsert([busy, queued, managed, waiting, asking, approving, old, Row("idle", 70)]);
+        var failed = Row("failed", 65);
+        failed["meta"]!["llmFailed"] = true;
+        catalog.Upsert([busy, queued, managed, waiting, asking, approving, old, failed]);
+        Assert.Equal(["failed"], Ids(catalog.FailedRows(10)));
+        Assert.Equal(2, catalog.AgentActivityCounts()["main"].Waiting);
         Assert.Equal(["busy", "managed", "queued"], catalog.RestartIds());
         Assert.Equal(["approving"], catalog.PendingApprovalIds());
         Assert.Equal(["approving", "asking"], Ids(catalog.QuestionRows(10)));
@@ -537,7 +541,7 @@ public abstract class SessionCatalogContractTests(ITestOutputHelper output)
         Assert.Equal(["waiting"], catalog.RecentWaitIds(30));
         Assert.Equal(["old-wait", "waiting"], catalog.RecentWaitIds(0).Order(StringComparer.Ordinal));
         Assert.Equal(
-            ["idle", "approving", "asking", "waiting", "managed", "queued", "busy", "old-wait"],
+            ["failed", "approving", "asking", "waiting", "managed", "queued", "busy", "old-wait"],
             Ids(catalog.List())
         );
         Assert.Equal(["asking", "waiting"], Ids(catalog.List(2, 2)));

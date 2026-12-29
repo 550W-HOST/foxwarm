@@ -6,7 +6,7 @@ namespace Foxwarm.Overview;
 
 /// <summary>What the feed reads from Main. Every source is Main-owned presentation data.</summary>
 /// <param name="Topology">Installation topology: counts, models, policy, Nodes, MCP, channels.</param>
-/// <param name="ActiveRows">The visible overlay rows of Main-local owners, without loading any.</param>
+/// <param name="ActiveRows">Local overlays and catalog rows needing attention, without loading owners.</param>
 /// <param name="Row">One overlay row, or null when the Session has none.</param>
 /// <param name="Cooldowns">Failover targets cooling now.</param>
 internal sealed record OverviewSources(

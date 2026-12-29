@@ -161,7 +161,7 @@ internal sealed partial class SessionManager
     }
 
     private void OverlayLiveAgentSessions(
-        Dictionary<string, (int Total, int Active, int Queued)> counts,
+        Dictionary<string, (int Total, int Active, int Queued, int Waiting)> counts,
         Dictionary<string, double>? lastActivity = null
     )
     {
@@ -186,10 +186,14 @@ internal sealed partial class SessionManager
             var count = counts.GetValueOrDefault(current.Agent);
             counts[current.Agent] = (
                 count.Total + (previous is null ? 1 : 0),
-                count.Active + (current.Busy ? 1 : 0) - (previous?.Busy == true ? 1 : 0),
+                count.Active + (SessionRuntimeState.Running(row) ? 1 : 0) - (previous?.Busy == true ? 1 : 0),
                 count.Queued
                     + (current.QueueLength > 0 ? 1 : 0)
-                    - (previous?.QueueLength > 0 ? 1 : 0)
+                    - (previous?.QueueLength > 0 ? 1 : 0),
+                count.Waiting
+                    + (SessionCatalog.Flag(row["_runtimeState"]?["awaitingApproval"])
+                        || !current.Busy && (current.Wait is not null || SessionCatalog.Number(current.Questions?["open"]) > 0) ? 1 : 0)
+                    - (previous is { Busy: false } && SessionCatalog.Number(previous.Questions?["open"]) > 0 ? 1 : 0)
             );
         }
     }
@@ -299,6 +303,7 @@ internal sealed partial class SessionManager
                             ? last
                             : (double?)null,
                     ["activeSessionCount"] = owned.Active,
+                    ["waitingSessionCount"] = owned.Waiting,
                     ["queuedSessionCount"] = owned.Queued,
                     ["memoryRoot"] = manifest.MemoryRoot,
                     ["memoryFileCount"] = manifest.Files.Count,
