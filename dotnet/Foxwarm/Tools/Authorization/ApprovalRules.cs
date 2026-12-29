@@ -61,7 +61,10 @@ internal sealed record ApprovalRuleOffer(JsonObject Anchor, JsonObject Match, st
                 return null;
             anchor = new() { ["layer"] = ConnectionLayer, ["id"] = "connection.use" };
             var target = new JsonObject();
-            foreach (var key in new[] { "provider", "id", "version", "accountId", "project" })
+            string[] keys = (string?)connection["provider"] == "github"
+                ? ["provider", "id", "version", "accountId", "installationId", "repositoryId", "fullName", "access"]
+                : ["provider", "id", "version", "accountId", "project"];
+            foreach (var key in keys)
                 target[key] = connection[key]!.DeepClone();
             match["connection"] = target;
         }
@@ -100,8 +103,17 @@ internal sealed record ApprovalRuleOffer(JsonObject Anchor, JsonObject Match, st
     {
         if (Match["command"] is not null)
         {
-            yield return "command";
-            yield return Match["connection"] is null ? "any" : "project";
+            if ((string?)Match["connection"]?["provider"] == "github")
+            {
+                var read = (string?)Match["connection"]!["access"] == "read";
+                yield return read ? "repository" : "command";
+                yield return read ? "command" : "repository";
+            }
+            else
+            {
+                yield return "command";
+                yield return Match["connection"] is null ? "any" : "project";
+            }
         }
         else
         {

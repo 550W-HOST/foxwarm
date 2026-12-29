@@ -22,7 +22,7 @@ internal sealed partial class SessionManager
             var expected = rule["match"]!["connection"]!;
             try
             {
-                var current = connections.Approval(Guid.Parse((string)expected["id"]!), agent, (string?)expected["project"] ?? "");
+                var current = connections.Approval(Guid.Parse((string)expected["id"]!), agent, expected.AsObject());
                 return JsonNode.DeepEquals(current["version"], expected["version"]);
             }
             catch (ConnectionTools.ConnectionError) { return false; }

@@ -87,12 +87,12 @@ internal static partial class UnifiedTools
         string query,
         string builtin,
         string ingress = CtlRegistry.Ingress,
-        bool masterNode = true
+        bool masterNode = true, ConnectionServices services = ConnectionServices.None
     )
     {
         foreach (var item in CtlRegistry.ForTarget("builtin", builtin, ingress))
         {
-            var command = item.ForRuntime(masterNode);
+            var command = item.ForRuntime(masterNode, services);
             var score = Score(
                 query,
                 [
@@ -342,7 +342,7 @@ internal static partial class UnifiedTools
                                             false,
                                             0,
                                             Kind: SearchKinds.Command,
-                                            Command: command.ForRuntime(registry.MasterNode)
+                                            Command: command.ForRuntime(registry.MasterNode, registry.Services)
                                         ),
                                         false
                                     )

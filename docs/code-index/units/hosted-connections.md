@@ -68,6 +68,12 @@ DNS, connection establishment and TLS handshake failures, rate limiting (429) an
 
 The [operator](./hosted-operator.md) checks for connection records through the boolean-only `foxwarm_has_connections` before requesting DEK rotation. Finish any requested rotation with connection-aware replicas before downgrading; do not rotate during rollback. Older rotators cannot rewrap connection rows.
 
+## GitHub commands
+
+`ctl connection list --provider github` lists the current Agent's selected repositories (`id`, `fullName`) by connection. The default is Cloudflare when available, otherwise GitHub. Only deployment capabilities shape the fixed declarations. `exec.connection` takes either `{id, project}` or `{id, repositoryId, access}`. `read` requests Contents and Pull requests read; `push` requests Contents write, `pr` requests Pull requests write and `push_pr` requests both writes. No workflow or administration permission is requested. Scope includes all branches allowed by GitHub. Rules bind the exact access value, repository, installation and connection version, plus the normal Agent, Node and tool. A rule can match one verbatim command or any command with those same permissions. Separate rules never combine. The same reservation, cancellation, masking and approval boundary as Cloudflare applies.
+
+The Provider image (`deploy/hosted/github/README.md`) supplies Git, gh and the credential helper. Each approved command receives `GH_TOKEN`, the selected path and an isolated process configuration for HTTPS credentials, bot authorship and disabled hooks. The `github-repository` skill explains how to keep credentials out of local edits, builds and tests and how to retry a failed PR separately.
+
 ## Publishing a Worker
 
 Configured spaces add `ctl connection list` and the `exec.connection` parameter to eligible Provider Nodes. Declarations are independent of current grants and accounts. Discovery returns `{provider,connections:[{id,accountId,accountName}]}` for the caller's Agent. An empty list gives `reason` (`reconnect`, `paused`, `not_allowed`, `none`, in priority order). Agent generation is checked before revealing account information. Management `status: reconnect`, discovery `reason: reconnect` and execution errors share `reconnectReason`: `expired`, `insufficient_lifetime`, `grant_rejected`, `admin_changed`, `registration_changed` or `refresh_unknown`.

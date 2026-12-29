@@ -62,6 +62,7 @@ internal sealed class ToolRegistry(
     // RuntimeCapabilities.MasterNode: without it, a call whose effect would land on master is
     // refused at resolution, before authorization or any effect.
     internal bool MasterNode { get; init; } = true;
+    internal ConnectionServices Services { get; init; }
 
     // Central known-secret masking for every dispatched result (builtin, MCP, Node,
     // Provider and ToolScript-nested), before the output guard saves or returns it.

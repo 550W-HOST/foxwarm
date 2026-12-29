@@ -56,6 +56,60 @@ public sealed partial class CloudConnectionTests
         runtime.Manager.DecideToolApprovalAsync(runtime.Owner, (string)record["id"]!, approve, null, new() { ["kind"] = "administrator" });
 
     [Fact]
+    public async Task GitHubRulesRequireTheExactRepositoryAndAccessAndMaskAfterDisconnect()
+    {
+        if (!OperatingSystem.IsLinux()) return;
+        using var target = new TempDirectory();
+        await using var f = await Fixture.OpenAsync(github: true);
+        var choice = await GitHubChoice(f);
+        f.GitHub!.ExtraRepositories = 1;
+        choice["repositoryIds"]!.AsArray().Add("10001");
+        var saved = await f.Call("confirm", choice, provider: "github");
+        JsonObject Request(string access, string repository = "9201", string command = "echo $GIT_AUTHOR_NAME:$GH_TOKEN") => new()
+        {
+            ["summary"] = "Use the selected repository", ["command"] = command,
+            ["connection"] = new JsonObject { ["id"] = saved.Id.ToString(), ["repositoryId"] = repository, ["access"] = access },
+        };
+        await using (var runtime = await Start(f, target.Path))
+        {
+            var listed = await runtime.Ctl("connection list --provider github");
+            Assert.Contains("octo-org/notes", listed.ToJsonString());
+            Assert.DoesNotContain("octo-org", (await runtime.Ctl("connection list")).ToJsonString());
+            var mixed = Request("read");
+            mixed["connection"]!["project"] = "other";
+            Assert.NotNull((await runtime.Call("exec", mixed)).FailureMessage());
+            foreach (var access in new[] { "read", "push_pr" })
+            {
+                var run = runtime.Call("exec", Request(access));
+                var pending = Assert.Single(await Pending(runtime, run));
+                Assert.Contains("octo-org/notes", pending.ToJsonString());
+                var rule = new JsonObject { ["kind"] = "repository", ["scope"] = "agent", ["duration"] = "always" };
+                var decision = await runtime.Manager.DecideToolApprovalAsync(runtime.Owner, (string)pending["id"]!, true,
+                    null, new() { ["kind"] = "administrator" }, ruleChoice: rule);
+                Assert.True((bool)decision["ruleSaved"]!);
+                var result = (await run).ToJsonString();
+                Assert.Contains("test-app[bot]", result);
+                GitHubMock.Safe(result);
+                var other = await runtime.Call("exec", Request(access, command: "echo $FOXWARM_GITHUB_REPOSITORY")).WaitAsync(TimeSpan.FromSeconds(10));
+                Assert.Contains("octo-org/notes", other.ToJsonString());
+            }
+            foreach (var request in new[] { Request("read", "10001"), Request("push"), Request("pr") })
+            {
+                var run = runtime.Call("exec", request);
+                await Decide(runtime, Assert.Single(await Pending(runtime, run)), false);
+                await run;
+            }
+            Assert.Equal(8, f.GitHub.TokenRequests.Count);
+            GitHubMock.Safe(new JsonArray(Records(runtime)).ToJsonString());
+            await f.Call("disconnect", saved.Reference, provider: "github");
+        }
+        await f.TakeOverAsync("replacement");
+        await using var next = await Start(f, target.Path);
+        Assert.True(next.Manager.Secrets!.Redactor.IsKnownValue(GitHubMock.Access + "2"));
+        Assert.False(next.Manager.Secrets.Redactor.IsKnownValue(GitHubMock.Access + "1"));
+    }
+
+    [Fact]
     public async Task Project_rule_allows_different_commands_only_for_the_same_live_authorization()
     {
         if (!OperatingSystem.IsLinux()) return;

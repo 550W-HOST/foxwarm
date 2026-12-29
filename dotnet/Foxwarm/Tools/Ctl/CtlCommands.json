@@ -4392,11 +4392,13 @@
     },
     {
       "path": "connection list",
-      "summary": "List Cloudflare connections and accounts this Agent can use for Workers publishing.",
-      "help": "Use a returned connection ID with exec.connection. Each command needs administrator approval. An empty list includes the reason.",
+      "summary": "List connected services this Agent can use: Cloudflare accounts for Workers publishing, or GitHub repositories with --provider github.",
+      "help": "Use a returned connection ID with exec.connection. Each command needs administrator approval unless a rule already allows it. An empty list includes the reason.",
       "ingress": ["model"],
       "target": { "source": "builtin", "name": "list_connections" },
-      "params": []
+      "params": [
+        { "name": "provider", "kind": "flag", "type": "enum", "values": ["cloudflare", "github"], "help": "Service to list: cloudflare (default) or github." }
+      ]
     },
     {
       "path": "secret list",

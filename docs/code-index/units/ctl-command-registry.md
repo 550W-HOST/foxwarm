@@ -29,6 +29,8 @@ Coordinator decisions:
 
 ## Registry
 
+`connection list` projects its service choices, summary and default from the [configured providers](./hosted-connections.md#github-commands). Deployment capabilities stay fixed for the runtime. No tenant grant data enters the registry.
+
 `session model --compact-prewarm off|busy|always|default` is a model-only flag on the same settings target. `default` clears the [Session override](./session-save-lane-state-ops.md); inspection returns both the raw and effective values. This flag does not change the user slash command.
 
 `fast start`, `fast update` and `fast stop` are model commands for [a fast thread within the current turn](./session-fast-thread.md). Their target is `builtin:fast_thread`, with a fixed action and optional `observe` object supplied through the usual value binding. They add no default tool declaration.

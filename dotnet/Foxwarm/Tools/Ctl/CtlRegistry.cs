@@ -91,7 +91,8 @@ internal sealed record CtlCommand(
     internal CtlCopy? WithoutMaster { get; init; }
 
     // Apply the installation's copy to an already parsed or projected model command.
-    internal CtlCommand ForRuntime(bool masterNode) =>
+    internal CtlCommand ForRuntime(bool masterNode, ConnectionServices services = ConnectionServices.None) =>
+        Name == "list_connections" ? ConnectionTools.Command(this, services) :
         !masterNode && WithoutMaster is { } copy ? View(CtlRegistry.Ingress, copy) : this;
 
     // The user handler and whether it needs the conversation's current Session.

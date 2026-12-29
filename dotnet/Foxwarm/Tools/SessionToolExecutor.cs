@@ -1749,6 +1749,7 @@ internal sealed partial class SessionToolExecutor(
         var registry = new ToolRegistry(mcp, path, nodes, providers)
         {
             MasterNode = capabilities.MasterNode,
+            Services = capabilities.Connections?.Services ?? ConnectionServices.None,
         };
         var handlers = new Dictionary<
             string,
@@ -1917,9 +1918,8 @@ internal sealed partial class SessionToolExecutor(
                     ),
                 token
             );
-        handlers["list_connections"] = (owner, args, _) => args.Count == 0
-            ? Task.FromResult(capabilities.Connections!.Available(owner.Hosted.Agent))
-            : throw new InvalidDataException("connection list takes no arguments.");
+        handlers["list_connections"] = (owner, args, _) =>
+            Task.FromResult(ConnectionTools.List(capabilities.Connections!, owner.Hosted.Agent, args));
         handlers["list_secrets"] = (owner, args, token) =>
             owner.Manager.ListSecretsAsync(
                 owner.Hosted,

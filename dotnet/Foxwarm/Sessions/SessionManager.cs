@@ -216,7 +216,7 @@ internal sealed partial class SessionManager : IAsyncDisposable
             pendingWrites,
             Capabilities.Providers,
             Clock,
-            Capabilities.Connections?.TenantId
+            Capabilities.Connections
         );
         Nodes.Changed += () => TopologyChanged?.Invoke();
         var workspaceRoot = Path.GetFullPath(workspace);
@@ -375,10 +375,10 @@ internal sealed partial class SessionManager : IAsyncDisposable
         foreach (var definition in Foxwarm.Nodes.NodeToolDefinitions.All())
             definitions.Add(definition?.DeepClone());
         if (LocalExecManager.IsSupported)
-            foreach (var definition in LocalExecManager.Definitions(Capabilities.Connections is not null))
+            foreach (var definition in LocalExecManager.Definitions(Capabilities.Connections?.Services ?? ConnectionServices.None))
                 definitions.Add(definition?.DeepClone());
         if (Capabilities.Connections is not null)
-            definitions.Add(ConnectionTools.ListDefinition());
+            definitions.Add(ConnectionTools.ListDefinition(Capabilities.Connections.Services));
         definitions.Add(ArtifactToolDefinition.Definition());
         definitions.Add(ArchiveRecallTool.Definition());
         foreach (var definition in ArchiveControlTools.Definitions())

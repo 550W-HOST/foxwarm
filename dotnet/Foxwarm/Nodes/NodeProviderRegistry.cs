@@ -22,7 +22,7 @@ internal sealed partial class NodeProviderRegistry
     private readonly Dictionary<string, long> published = new(StringComparer.Ordinal);
     private readonly PendingWriteRefs pending;
     private readonly bool grantFiltered;
-    private readonly int? connectionTenant;
+    private readonly ICommandConnections? connections;
     private readonly RuntimeTimeZone? clock;
 
     internal NodeProviderRegistry(
@@ -31,13 +31,13 @@ internal sealed partial class NodeProviderRegistry
         PendingWriteRefs? pending = null,
         TenantProviders? tenant = null,
         RuntimeTimeZone? clock = null,
-        int? connectionTenant = null
+        ICommandConnections? connections = null
     )
     {
         this.native = native;
         this.clock = clock;
         grantFiltered = tenant is not null;
-        this.connectionTenant = connectionTenant;
+        this.connections = connections;
         this.pending = pending ?? new();
         forwardEvent = value => ServiceReceived?.Invoke(value);
         forwardDisconnect = (generation, reason) =>
@@ -492,7 +492,7 @@ internal sealed partial class NodeProviderRegistry
         return definitions;
     }
 
-    internal bool ConnectionTarget(string node) => grantFiltered && connectionTenant is int tenantId
+    internal bool ConnectionTarget(string node) => grantFiltered && connections?.TenantId is int tenantId
         && IsProviderNode(node) && providers.TryGetValue(node.Split('/')[0], out var driver)
         && driver.TenantId == tenantId && driver.ResourceNamespace is not null;
 
@@ -511,7 +511,7 @@ internal sealed partial class NodeProviderRegistry
         if (descriptor["exec"]?.GetValue<bool>() == true)
         {
             var exec = LocalExecManager.Definitions(descriptor["execEnv"]?.GetValue<bool>() == true
-                && ConnectionTarget(descriptor["id"]!.GetValue<string>()))[0]!.DeepClone();
+                && ConnectionTarget(descriptor["id"]!.GetValue<string>()) ? connections!.Services : ConnectionServices.None)[0]!.DeepClone();
             if (descriptor["execEnv"]?.GetValue<bool>() != true)
                 exec["parameters"]!["properties"]!.AsObject().Remove("secretEnv");
             definitions.Add(exec);
