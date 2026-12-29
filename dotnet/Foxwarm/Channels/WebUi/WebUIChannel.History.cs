@@ -372,22 +372,24 @@ internal sealed partial class WebUIChannel
                 if (hosted is null)
                     return Results.NotFound(new JsonObject { ["error"] = "Session not found" });
                 if (
-                    !TryReadHistoryQuery(request, [.. WebUiDeliveryLookup.Attributes, "since"], out var query, out var error)
+                    !TryReadHistoryQuery(request, [.. WebUiDeliveryLookup.Keys.SelectMany(key => key), "since"], out var query, out var error)
                     || !TryParseSafe(query.GetValueOrDefault("since"), "since", out var since, out error)
                 )
                     return Results.BadRequest(new JsonObject { ["error"] = error });
-                var given = WebUiDeliveryLookup.Attributes.Where(query.ContainsKey).ToArray();
-                if (given.Length != 1 || since is null)
+                var given = query.Where(pair => pair.Key != "since").ToArray();
+                if (
+                    since is null
+                    || !WebUiDeliveryLookup.Keys.Any(key => key.Length == given.Length && key.All(query.ContainsKey))
+                )
                     return Results.BadRequest(
-                        new JsonObject { ["error"] = "Give since and one of firedAt, deliveryId or runId." }
+                        new JsonObject { ["error"] = "Give since with timerId and firedAt, or with webhook and deliveryId." }
                     );
                 return Results.Ok(
                     new JsonObject
                     {
                         ["seq"] = WebUiDeliveryLookup.Find(
                             hosted.Archive,
-                            given[0],
-                            query[given[0]],
+                            given,
                             since.Value,
                             request.HttpContext.RequestAborted
                         ),

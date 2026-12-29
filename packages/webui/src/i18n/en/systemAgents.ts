@@ -44,6 +44,7 @@ export default {
   'systemAgents.inspector.sessions': 'Sessions',
   'systemAgents.runs.title': 'Automatic runs',
   'systemAgents.runs.empty': 'Nothing starts this agent automatically.',
+  'systemAgents.runs.loadFailed': 'Couldn’t load everything: {error}',
   'systemAgents.runs.last': 'Last {time}',
   'systemAgents.runs.viewConversation': 'View conversation',
   'systemAgents.runs.viewReason': 'View reason',

@@ -26,6 +26,9 @@ test('Agent automatic runs lead back to the message, timer or channel behind the
     const timer = (id, fields) => ({ id, sessionId: 'ops', createdAt: 1, action: 'message', ...fields })
     await writeFile(join(state, 'timers.json'), JSON.stringify({ timers: [
       timer('minutely', { message: 'Check the queue', cron: '* * * * *' }),
+      timer('twin', { message: 'Check the queue again', cron: '* * * * *' }),
+      timer('gone', { message: 'Old report', cron: '0 1 1 * *', recentRuns: [{ at: Date.now() - 86_400_000, outcome: 'delivered', sessionId: 'deleted-session' }] }),
+      ...Array.from({ length: 6 }, (_, index) => timer(`extra-${index}`, { message: `Extra ${index}`, cron: '0 2 1 * *' })),
       timer('monthly', { message: 'Check the links', cron: '0 10 1 * *', recentRuns: [{ at: Date.now() - 86_400_000, outcome: 'failed', error: 'Node build-1 is offline.' }] }),
     ] }))
     await fixture.start()
@@ -40,9 +43,16 @@ test('Agent automatic runs lead back to the message, timer or channel behind the
     assert.equal(run.sessionId, 'ops', 'a message run keeps the Session that got it')
     const firedAt = encodeURIComponent(new Date(run.at).toISOString()), route = '/api/sessions/ops/history/delivery'
     let seq
-    await until(async () => (seq = (await fixture.api('GET', `${route}?firedAt=${firedAt}&since=${run.at}`)).body.seq), 'the run to be found')
-    assert.equal((await fixture.api('GET', `${route}?firedAt=never&since=1`)).body.seq, null)
-    assert.equal((await fixture.api('GET', `${route}?since=1`)).status, 400)
+    await until(async () => (seq = (await fixture.api('GET', `${route}?timerId=minutely&firedAt=${firedAt}&since=${run.at}`)).body.seq), 'the run to be found')
+    assert.equal((await fixture.api('GET', `${route}?timerId=twin-0&firedAt=${firedAt}&since=1`)).body.seq, null)
+    // Timers of one schedule fire in the same moment; each run finds its own message.
+    let twin
+    await until(async () => (twin = (await timers()).find(row => row.id === 'twin').recentRuns[0]), 'the second timer to run')
+    let twinSeq
+    await until(async () => (twinSeq = (await fixture.api('GET', `${route}?timerId=twin&firedAt=${encodeURIComponent(new Date(twin.at).toISOString())}&since=${twin.at}`)).body.seq), 'its message')
+    assert.notEqual(twinSeq, seq)
+    await fixture.api('PATCH', '/api/timers/twin', { sessionId: 'ops', paused: true })
+    assert.equal((await fixture.api('GET', `${route}?firedAt=${firedAt}&since=1`)).status, 400)
     await fixture.api('PATCH', '/api/timers/minutely', { sessionId: 'ops', paused: true })
 
     const page = await fixture.openApp()
@@ -50,8 +60,14 @@ test('Agent automatic runs lead back to the message, timer or channel behind the
     const openAgent = async () => {
       await page.click('[data-sidebar-nav="management"]')
       await chooseManagementSection(page, 'agents')
+      await page.waitForSelector('[data-agent-runs] li')
+      if (await page.$('[data-agent-runs-more]')) await page.click('[data-agent-runs-more]')
       await page.waitForSelector('[data-agent-run-webhook]')
     }
+    await page.click('[data-sidebar-nav="management"]')
+    await chooseManagementSection(page, 'agents')
+    await page.waitForSelector('[data-agent-runs-more]')
+    assert.equal((await page.$$('[data-agent-runs] li')).length, 5)
     await openAgent()
     const text = selector => page.$eval(selector, node => node.textContent)
     assert.match(await text('[data-agent-run-timer="minutely"]'), /Check the queue.*Resume/)
@@ -67,6 +83,14 @@ test('Agent automatic runs lead back to the message, timer or channel behind the
     await page.click('[data-agent-run-timer="monthly"] [data-agent-run-details]')
     await page.waitForSelector('[data-system-timer-inspector="monthly"]')
     await openAgent()
+    // Its Session is gone, so the timer is what can still be shown.
+    await page.click('[data-agent-run-timer="gone"] [data-agent-run-open]')
+    await page.waitForSelector('[data-system-timer-inspector="gone"]')
+    await openAgent()
+    // A changed binding makes the page read the channels again.
+    const reread = page.waitForRequest(request => request.url().endsWith('/api/agents/main/channels'), { timeout: 5000 })
+    await fixture.api('POST', '/api/sessions/ops/message', { text: '/channel mode normal' })
+    await reread
     for (const row of ['[data-agent-run-timer="minutely"]', '[data-agent-run-webhook="ci"]']) {
       await page.click(`${row} [data-agent-run-open]`)
       await page.waitForFunction(() => [...document.querySelectorAll('.foxwarm-chat-composer-form')].some(form => form.getClientRects().length))
@@ -74,7 +98,12 @@ test('Agent automatic runs lead back to the message, timer or channel behind the
     }
     await page.click('[data-agent-runs-new]')
     await page.waitForFunction(() => [...document.querySelectorAll('.foxwarm-chat-composer-form .cm-content')].some(editor => editor.getClientRects().length && editor.textContent.startsWith('/timer')))
-    assert.ok(seq > 0)
+    // The section in a tab of its own, without the Management Center, reads the webhooks itself.
+    await page.goto('about:blank')
+    await page.goto(`${fixture.origin}/#tab/manage:agents`, { waitUntil: 'networkidle0' })
+    await page.waitForSelector('[data-agent-runs-more]')
+    await page.click('[data-agent-runs-more]')
+    await page.waitForSelector('[data-agent-run-webhook="ci"]')
   } finally {
     await fixture.cleanup()
     model.close()

@@ -14,6 +14,10 @@ async function ensureMain() {
   if (!response.ok) throw new Error((await response.json().catch(() => ({}))).error || t('agentCreation.error.createSession'))
 }
 
+/** Whether this exact Session exists; unknown counts as yes, so opening it can say what is wrong. */
+export const sessionExists = (sessionId: string) =>
+  readSessionsById([sessionId], new AbortController().signal).then(([session]) => !!session, () => true)
+
 /** Puts `text` in the composer of `main` and opens it. */
 export async function draftInMain(text: string, onOpenSession: (sessionId: string) => void) {
   try { await ensureMain() } catch (cause) {

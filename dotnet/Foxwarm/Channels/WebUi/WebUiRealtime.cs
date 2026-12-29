@@ -137,6 +137,7 @@ internal sealed class WebUiRealtime(SessionRuntime runtime, WebUiLogs? logs = nu
                     or "session-list-invalidated"
                     or "timers-changed"
                     or "webhooks-changed"
+                    or "channels-changed"
                     or "usage-changed"
                     or "activity-changed"
                     or "proposals-changed"
@@ -307,6 +308,8 @@ internal sealed class WebUiRealtime(SessionRuntime runtime, WebUiLogs? logs = nu
         void TimersChanged() => Deliver(new JsonObject { ["type"] = "timers-changed" });
         // System › Webhooks refreshes on deliveries, handler progress and webhook config saves.
         void WebhooksChanged() => Deliver(new JsonObject { ["type"] = "webhooks-changed" });
+        // An Agent's Automatic runs rereads its channels when one starts, stops or is bound elsewhere.
+        void ChannelsChanged() => Deliver(new JsonObject { ["type"] = "channels-changed" });
         // Installation usage totals (System › Usage, status bar) follow the same list scope.
         void UsageChanged() => Deliver(new JsonObject { ["type"] = "usage-changed" });
         // System › Activity refreshes when recorded activity changes.
@@ -329,6 +332,8 @@ internal sealed class WebUiRealtime(SessionRuntime runtime, WebUiLogs? logs = nu
         runtime.Manager.IdentityMoved += IdentityMoved;
         runtime.Manager.Timers.Changed += TimersChanged;
         runtime.Manager.Webhooks.Changed += WebhooksChanged;
+        runtime.Manager.ChannelBindingsChanged += ChannelsChanged;
+        runtime.Manager.ChannelRegistry.Changed += ChannelsChanged;
         runtime.Manager.Usage.Changed += UsageChanged;
         runtime.Manager.Activity.Changed += ActivityChanged;
         runtime.Manager.Proposals.Changed += ProposalsChanged;
@@ -729,6 +734,8 @@ internal sealed class WebUiRealtime(SessionRuntime runtime, WebUiLogs? logs = nu
             runtime.Manager.IdentityMoved -= IdentityMoved;
             runtime.Manager.Timers.Changed -= TimersChanged;
             runtime.Manager.Webhooks.Changed -= WebhooksChanged;
+            runtime.Manager.ChannelBindingsChanged -= ChannelsChanged;
+            runtime.Manager.ChannelRegistry.Changed -= ChannelsChanged;
             runtime.Manager.Usage.Changed -= UsageChanged;
             runtime.Manager.Activity.Changed -= ActivityChanged;
             runtime.Manager.Proposals.Changed -= ProposalsChanged;

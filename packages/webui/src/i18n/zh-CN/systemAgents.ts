@@ -44,6 +44,7 @@ const zh: Translation<typeof en> = {
   'systemAgents.inspector.sessions': '会话',
   'systemAgents.runs.title': '自动运行',
   'systemAgents.runs.empty': '没有定时器、Webhook 或聊天渠道唤起这个 Agent。',
+  'systemAgents.runs.loadFailed': '没有全部加载出来：{error}',
   'systemAgents.runs.last': '上次 {time}',
   'systemAgents.runs.viewConversation': '查看对话',
   'systemAgents.runs.viewReason': '查看原因',

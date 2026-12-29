@@ -118,6 +118,8 @@ internal sealed class ChannelRegistry
     private readonly object gate = new();
     private readonly Dictionary<string, RegisteredChannel> channels = new(StringComparer.Ordinal);
 
+    internal event Action? Changed;
+
     internal void Register(string id, Func<string, string, CancellationToken, Task> send) =>
         Register(
             id,
@@ -131,12 +133,14 @@ internal sealed class ChannelRegistry
     {
         lock (gate)
             channels.Add(id, channel);
+        Changed?.Invoke();
     }
 
     internal void Unregister(string id)
     {
         lock (gate)
             channels.Remove(id);
+        Changed?.Invoke();
     }
 
     internal RegisteredChannel? Get(string id)

@@ -38,10 +38,12 @@ Share groups people by effective access: work first, then chat only. Work access
 [2026-12-29, user decision] An Agent's Overview lists what starts work in its Sessions without a person, with the latest result, so a user can follow a run back to its source and forward to its conversation.
 
 - Rows come from the existing lists, filtered here: `GET /api/timers` (`timerReachesAgent`: a new-Session timer belongs to the Agent it starts, whoever owns it; any other to its owner's Agent), the Management webhooks list (its target Session) and `GET /api/agents/{id}/channels`. Work handed over by other Agents is not listed; Sessions and Tasks show it.
-- A delivered message opens the message it became ([delivery lookup](./dotnet-webui-history-list.md)), or just the Session when it isn't found. Any other timer or webhook result opens that item in its own section. A paused, failed or finished script has no message to open.
+- A delivered message opens the message it became ([delivery lookup](./dotnet-webui-history-list.md)), or just the Session when it isn't found. When that Session was deleted, it opens the timer or webhook instead. Any other timer or webhook result opens that item in its own section. A paused, failed or finished script has no message to open.
+- The first five rows show, then twenty more at a time, so the sections below stay in reach. A list that can't be read is an error with Retry, not an empty section.
+- The lists follow `timers-changed`, `webhooks-changed` and `channels-changed` (a channel starting, stopping, or a chat bound, changed or detached).
 - Timers pause and resume in place. Webhooks and channels link to their sections.
 - Webhook deliveries live in memory, so without any the row says that nothing arrived since the last restart.
-- **New timer** puts `/timer ` in the Agent's main Session. For an Agent limited to an allowlist (every permission preset leaves timers out) or without a main Session it asks `main` to create one for that Agent. There is no one-click entry for the check an Agent's purpose template suggests: that would persist the template's identity on the Agent for this button alone.
+- **New timer** puts `/timer ` in the Agent's main Session. For an Agent without a main Session (looked up by ID) or limited to an allowlist (every permission preset leaves timers out) it asks `main` to create one for that Agent. The allowlist test approximates the policy, which has no route for "may this Session use timers"; under other rules the request can still be refused in the conversation. There is no one-click entry for the check an Agent's purpose template suggests: that would persist the template's identity on the Agent for this button alone.
 
 ## Design Decisions
 

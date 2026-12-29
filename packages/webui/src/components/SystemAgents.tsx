@@ -365,7 +365,7 @@ function AgentInspector({ agent, props }: { agent: AgentRegistryEntry; props: Sy
         {tab === 'overview' ? (
           <div className="space-y-5">
             <section><h3 className={systemHeading}>{t('systemAgents.inspector.sessions')}</h3><div className="mt-1.5"><AgentSessionList sessions={sessions} total={agent.sessionCount} onInspect={props.onInspectSession} onOpen={props.onOpenSession} onShowAll={() => props.onShowAgentSessions(agent.id)} /></div></section>
-            <AgentAutomaticRuns agent={agent} hasMain={!!sessions?.some(session => session.id === `${agent.id}/main`)} onOpenSession={props.onOpenSession} onOpen={props.onOpenAutomaticRun} />
+            <AgentAutomaticRuns key={agent.id} agent={agent} onOpenSession={props.onOpenSession} onOpen={props.onOpenAutomaticRun} />
             <section data-agent-access>
               <h3 className={systemHeading}>{t('systemAgents.inspector.access')}</h3>
               <p className="mt-1.5 text-xs leading-5 text-fw-text">

@@ -93,7 +93,7 @@ export function UsagePie({ usage, loaded = false, global = false }: { usage?: To
 }
 
 /** Owns a list's reload generation on the shared realtime connection. */
-export function useLiveSystemRows<T>(load: () => Promise<T[]>, eventType: 'timers-changed' | 'webhooks-changed', enabled = true) {
+export function useLiveSystemRows<T>(load: () => Promise<T[]>, eventType: 'timers-changed' | 'webhooks-changed' | 'channels-changed', enabled = true) {
   const [rows, setRows] = useState<T[]>([])
   const [loaded, setLoaded] = useState(false)
   const [error, setError] = useState('')
