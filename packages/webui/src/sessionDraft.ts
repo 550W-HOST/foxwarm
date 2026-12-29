@@ -11,6 +11,8 @@ async function ensureMain() {
   const response = await fetch(`${API_BASE_PATH}/sessions`, {
     method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ agentId: 'main', sessionId: 'main' }),
   })
+  // Another tab may have created it since the check.
+  if (response.status === 409 && await sessionExists('main')) return
   if (!response.ok) throw new Error((await response.json().catch(() => ({}))).error || t('agentCreation.error.createSession'))
 }
 
@@ -18,12 +20,16 @@ async function ensureMain() {
 export const sessionExists = (sessionId: string) =>
   readSessionsById([sessionId], new AbortController().signal).then(([session]) => !!session, () => true)
 
-/** Puts `text` in the composer of `main` and opens it. */
+let drafting = false
+
+/** Puts `text` in the composer of `main` and opens it. A second click while this runs does nothing. */
 export async function draftInMain(text: string, onOpenSession: (sessionId: string) => void) {
+  if (drafting) return
+  drafting = true
   try { await ensureMain() } catch (cause) {
     window.alert(cause instanceof Error ? cause.message : String(cause))
     return
-  }
+  } finally { drafting = false }
   prefillComposer('main', text)
   onOpenSession('main')
 }

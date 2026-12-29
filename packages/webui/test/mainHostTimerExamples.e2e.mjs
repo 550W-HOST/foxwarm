@@ -6,7 +6,7 @@ import { writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { chooseManagementSection, createHostFixture, until } from './mainHostFixture.mjs'
 
-test('an example works before main exists', async () => {
+test('an example works before main exists, also when clicked twice or in two tabs', async () => {
   const fixture = await createHostFixture('timer-examples')
   try {
     // The first Setup save would create main; an installation configured by file has none.
@@ -19,9 +19,23 @@ test('an example works before main exists', async () => {
     await page.click('[data-sidebar-nav="management"]')
     await chooseManagementSection(page, 'timers')
     await page.waitForSelector('[data-system-timer-example="disks"]')
-    await page.click('[data-system-timer-example="disks"]')
+    // Another tab creates main between this page's check and its request, which then gets a 409.
+    const creations = [], alerts = []
+    page.on('dialog', dialog => { alerts.push(dialog.message()); void dialog.dismiss() })
+    await page.setRequestInterception(true)
+    page.on('request', async request => {
+      if (request.method() === 'POST' && new URL(request.url()).pathname === '/api/sessions') {
+        creations.push(request)
+        assert.ok((await fixture.api('POST', '/api/sessions', { agentId: 'main', sessionId: 'main' })).status < 300)
+      }
+      await request.continue()
+    })
+    await page.click('[data-system-timer-example="disks"]', { count: 2 })
     const shown = text => page.waitForFunction(start => [...document.querySelectorAll('.foxwarm-chat-composer-form .cm-content')].some(editor => editor.getClientRects().length && editor.textContent.startsWith(start)), {}, text)
     await shown('Check disks and backups')
+    assert.equal(creations.length, 1)
+    assert.equal(creations[0].response()?.status(), 409)
+    assert.deepEqual(alerts, [])
     const send = await page.waitForSelector('.foxwarm-chat-composer-form button[aria-label="Send message"]:not([disabled])', { visible: true })
     await send.click()
     await until(async () => JSON.stringify((await fixture.api('GET', '/api/sessions/main/history')).body).includes('Check disks and backups'), 'the request to arrive in main')
