@@ -1,10 +1,8 @@
 // Errors and offline sending on a real Main with a scripted Responses provider:
 // - a failed model request reads as one card, explained in the interface language, with its
 //   next steps (model settings, Retry) and the provider's original text under Details;
-// - a send that gets no response keeps the draft and says so beside it until the connection is back;
-//   a resend clears the notice, and a send that arrived after all leaves the draft once its
-//   message shows up;
-// - typing continues while a send is in flight, and only the sent content leaves the draft.
+// - ordinary messages live in a local FIFO, isolated from typing and other tabs;
+// - only recent sends from the current page resume automatically, after reconciliation.
 // FOXWARM_SCREENSHOT_DIR=<dir> also writes desktop and phone screenshots in English and Chinese.
 import test from 'node:test'
 import assert from 'node:assert/strict'
@@ -19,10 +17,13 @@ import { waitForWebUiReady } from './webuiReadiness.mjs'
 import { catalog } from './i18nCatalog.mjs'
 import { shot } from './screenshots.mjs'
 
-const DESKTOP = { width: 1280, height: 800 }
+const DESKTOP = { width: 1440, height: 900 }
 const PHONE = { width: 390, height: 844, deviceScaleFactor: 2, isMobile: true, hasTouch: true }
 const CHAT = '.foxwarm-chat-root'
-const EDITOR = `${CHAT} .cm-content`
+const EDITOR = `${CHAT} form .cm-content`
+const PENDING = `${CHAT} [data-pending-messages]`
+const URL = '/api/sessions/main/message'
+const full = { mode: 'full', locale: 'en', viewport: DESKTOP }
 
 function mockProvider() {
   const requests = []
@@ -82,7 +83,6 @@ async function open(fixture, page, { mode, locale, viewport }) {
   await page.waitForSelector(`${CHAT}[data-chat-connection-state="connected"] .cm-content`, { timeout: 20000 })
 }
 
-const sendState = page => page.evaluate(() => ({ sending: !!document.querySelector('.foxwarm-chat-root form[aria-busy="true"]') }))
 const composerText = page => page.$eval(EDITOR, element => element.textContent)
 const timelineText = page => page.$eval('.foxwarm-chat-messages', element => element.innerText)
 async function type(page, text) {
@@ -95,9 +95,17 @@ const send = async page => {
   await page.$eval(`${CHAT} form button[type="submit"]`, button => button.click())
 }
 
-async function newline(page) {
-  await page.keyboard.down('Shift'); await page.keyboard.press('Enter'); await page.keyboard.up('Shift')
+const enqueue = async (page, text) => {
+  await type(page, text)
+  await send(page)
+  await until(async () => await composerText(page) === '', 'the editor cleared after saving')
 }
+const settled = page => until(async () => !await page.$(PENDING), 'pending sends settled')
+const pasteFile = page => page.$eval(EDITOR, element => {
+  const data = new DataTransfer()
+  data.items.add(new File(['notes'], 'plan.txt', { type: 'text/plain' }))
+  element.dispatchEvent(new ClipboardEvent('paste', { clipboardData: data, bubbles: true, cancelable: true }))
+})
 
 async function goOffline(page) {
   await page.setOfflineMode(true)
@@ -172,252 +180,352 @@ test('a failed model request is one card with next steps in the interface langua
   })
 })
 
-test('a send without a response keeps the draft and says so until the connection is back', async () => {
+test('recent messages resume in order on reconnect, with the next draft kept separate', async () => {
   await withHost('send-failed', 'wire', async ({ fixture, page }) => {
-    const alert = `${CHAT} [data-composer-send-failure]`
-    const shots = [['en', PHONE, 'simple'], ['zh-CN', PHONE, 'simple'], ['en', DESKTOP, 'full'], ['zh-CN', DESKTOP, 'full']]
-    for (const [locale, viewport, mode] of shots) {
-      const composer = await catalog('composer', locale)
+    const posts = []
+    page.on('request', request => { if (request.url().endsWith(URL)) posts.push(JSON.parse(request.postData())) })
+    for (const [locale, viewport, mode, colorMode] of [['en', PHONE, 'simple', 'light'], ['zh-CN', PHONE, 'full', 'dark'], ['zh-CN', DESKTOP, 'full', 'light'], ['en', DESKTOP, 'full', 'dark']]) {
+      await page.evaluate(colorMode => localStorage.setItem('foxwarm_theme_selection_v3', JSON.stringify({ version: 3, themeId: 'foxwarm.default', lightThemeId: 'foxwarm.default', darkThemeId: 'foxwarm.default', colorMode })), colorMode)
       await open(fixture, page, { mode, locale, viewport })
+      const first = locale === 'en' ? 'Summarize the release notes' : '请先整理发布说明'
+      const second = locale === 'en' ? 'Show me the short version first' : '先给我看精简版'
+      const next = locale === 'en' ? 'One more thing' : '还有一件事'
+      const before = posts.length
       await goOffline(page)
-      const text = `Remind me to bring an umbrella (${locale}, ${mode}).`
-      await type(page, text)
-      await send(page)
-      await page.waitForSelector(alert)
-      assert.equal(await page.$eval(alert, element => element.dataset.composerSendFailure), 'network')
-      assert.equal(await page.$eval(alert, element => element.textContent), composer.text('composer.sendFailed.network'))
-      assert.equal(await composerText(page), text, 'the text stays in the box')
-      assert.equal(await page.$(`${CHAT} [data-system-event]`), null, 'no timeline notice repeats it')
-      await shot(page, { journey: 'J03', step: 'send-failed', caption: 'A message that could not be sent stays in the box', name: `send-failed-${locale === 'en' ? 'en' : 'zh'}-${viewport === PHONE ? 'phone' : 'desktop'}` })
-
-      // Reconnecting reloads the history: the connection notice goes, the draft stays.
+      await enqueue(page, first)
+      await enqueue(page, second)
+      await page.click('[data-pending-toggle]')
+      await type(page, next)
+      await page.waitForSelector('form [data-composer-action="send"]:not(:disabled)')
+      assert.deepEqual(await page.$$eval('[data-pending-row]', rows => rows.map(row => row.querySelector('[title]').title)), [first, second])
+      assert.equal(posts.length, before)
+      assert.ok(await page.$eval(PENDING, node => node.scrollWidth <= node.clientWidth))
+      await shot(page, { journey: 'J03', step: 'send-failed', caption: 'Pending messages stay separate from the next draft', name: `send-failed-${locale === 'en' ? 'en' : 'zh'}-${viewport === PHONE ? 'phone' : 'desktop'}` })
       await goOnline(page)
-      await until(async () => !(await page.$(alert)), 'the connection notice goes once the connection is back')
-      assert.equal(await composerText(page), text)
-      assert.ok(!(await timelineText(page)).includes(text))
-
-      // A reload restores the unsent text from the saved draft (the notice was page state).
-      await open(fixture, page, { mode, locale, viewport })
-      await until(async () => await composerText(page) === text, 'the draft after a reload')
-
-      // Sending again works and clears both.
-      await send(page)
-      await until(async () => (await timelineText(page)).includes(text), 'the resent message in the conversation')
-      await until(async () => !(await sendState(page)).sending, 'the resend answered')
-      assert.equal(await composerText(page), '')
-      assert.equal(await page.$(alert), null)
+      await settled(page)
+      assert.deepEqual(posts.slice(before).map(body => body.parts[0].text), [first, second])
+      assert.equal(await composerText(page), next)
+      await page.click(EDITOR)
+      await page.keyboard.down('Control'); await page.keyboard.press('A'); await page.keyboard.up('Control'); await page.keyboard.press('Backspace')
     }
   })
 })
 
-test('typing goes on during a slow send, and a send that arrived anyway leaves the draft', async () => {
-  await withHost('send-in-flight', 'wire', async ({ fixture, page }) => {
-    await open(fixture, page, { mode: 'full', locale: 'en', viewport: DESKTOP })
-    let behavior = 'delay'
+test('a slow send blocks overtaking, and a lost reply is reconciled before the next post', async () => {
+  await withHost('send-in-flight', 'wire', async ({ fixture, page, provider }) => {
+    await open(fixture, page, full)
+    const posts = [], events = []
+    let first
     await page.setRequestInterception(true)
     page.on('request', request => {
-      if (request.method() !== 'POST' || !request.url().endsWith('/api/sessions/main/message')) { void request.continue(); return }
-      if (behavior === 'delay') { setTimeout(() => void request.continue(), 1500); return }
-      // The server takes the message, but the browser never sees the response.
-      void fixture.api('POST', '/api/sessions/main/message', JSON.parse(request.postData()))
-        .then(response => { assert.ok(response.status < 300, String(response.status)); return request.abort('internetdisconnected') })
-    })
-
-    await type(page, 'first message')
-    await send(page)
-    await newline(page)
-    await page.keyboard.type('second thought')
-    assert.equal(await page.$eval(`${CHAT} form button[type="submit"]`, button => button.disabled), true, 'Send waits for the request')
-    await until(async () => (await timelineText(page)).includes('first message'), 'the first message in the conversation')
-    await until(async () => await composerText(page) === 'second thought', 'only the sent text leaves the box')
-
-    // Clear the box, then a send whose response is lost.
-    await page.click(EDITOR)
-    await page.keyboard.down('Control'); await page.keyboard.press('A'); await page.keyboard.up('Control')
-    await page.keyboard.press('Backspace')
-    behavior = 'lost-response'
-    await type(page, 'arrived anyway')
-    await send(page)
-    // While the POST is pending, the optimistic row and the already empty draft would pass
-    // both checks. Losing the response can remove that row before the real message arrives.
-    await until(async () => !(await sendState(page)).sending, 'the send with the lost response settled')
-    await until(async () => (await timelineText(page)).includes('arrived anyway'), 'the message that arrived')
-    await until(async () => await composerText(page) === '' && !await page.$(`${CHAT} [data-composer-send-failure]`), 'the draft without the delivered message')
-    assert.equal((await timelineText(page)).split('arrived anyway').length - 1, 1)
-  })
-})
-
-test('sending moves the text out at once; failures put it back, even after switching away, during Chinese input or an open pasted-text editor', async () => {
-  await withHost('send-held', 'wire', async ({ fixture, page }) => {
-    await open(fixture, page, { mode: 'full', locale: 'en', viewport: DESKTOP })
-    assert.equal((await fixture.api('POST', '/api/sessions', { agentId: 'main', sessionId: 'other' })).status, 200)
-    const held = [], posts = []
-    await page.setRequestInterception(true)
-    page.on('request', request => {
-      if (request.method() === 'POST' && request.url().endsWith('/api/sessions/main/message')) { posts.push(JSON.parse(request.postData())); held.push(request); return }
+      if (request.url().endsWith(URL + '-close')) events.push('check')
+      if (!request.url().endsWith(URL)) { void request.continue(); return }
+      const body = JSON.parse(request.postData())
+      posts.push(body); events.push(body.parts[0].text)
+      if (posts.length === 1) { first = request; return }
       void request.continue()
     })
-    const next = async () => { await until(() => held.length > 0, 'a held send'); return held.shift() }
-    const succeed = async text => {
-      void (await next()).continue()
-      await until(async () => (await timelineText(page)).includes(text), `"${text}" in the conversation`)
-    }
-    // The browser gets no response; a test may hand the captured body to the server later.
-    const lose = async () => { await (await next()).abort('internetdisconnected') }
-    const saved = () => page.evaluate(() => {
-      const value = localStorage.getItem('composer_draft_v1_main')
-      return value ? JSON.parse(value).segments.map(segment => segment.type === 'pasted-text' ? `[${segment.text}]` : segment.text ?? '').join('') : ''
-    })
-    const draftIs = (text, what) => until(async () => await composerText(page) === text.replaceAll('\n', '') && await saved() === text, what)
-    const clear = async () => {
-      await page.click(EDITOR)
-      await page.keyboard.down('Control'); await page.keyboard.press('A'); await page.keyboard.up('Control')
-      await page.keyboard.press('Backspace')
-    }
-    const sendDisabled = () => page.$eval(`${CHAT} form button[type="submit"]`, button => button.disabled)
-    const updateReloadAllowed = () => page.evaluate(() => window.dispatchEvent(new Event('foxwarm-before-update-reload', { cancelable: true })))
-    const failureShown = () => page.$(`${CHAT} [data-composer-send-failure]`).then(Boolean)
-
-    // Switching away and back: Send and update reloads wait for the first send; it succeeds and
-    // the draft keeps only what was written meanwhile.
-    await type(page, 'prefix')
-    await send(page)
-    assert.equal(await composerText(page), '', 'the sent text leaves the box at once')
-    await page.keyboard.type('tail')
-    await page.evaluate(() => window.foxwarmTest.switchToSession('other'))
-    await page.waitForSelector(`${CHAT}[data-chat-session-id="other"] .cm-content`)
-    assert.equal(await updateReloadAllowed(), false, 'a send in flight blocks the update reload from another Session')
-    await page.evaluate(() => window.foxwarmTest.switchToSession('main'))
-    await page.waitForSelector(`${CHAT}[data-chat-session-id="main"] .cm-content`)
-    await until(async () => await composerText(page) === 'tail', 'the draft after switching back')
-    assert.equal(await sendDisabled(), true, 'the first send is still in flight')
-    assert.equal(await updateReloadAllowed(), false)
-    await page.click(EDITOR)
-    await page.keyboard.press('End')
-    await page.keyboard.type(' more')
-    await page.keyboard.down('Control'); await page.keyboard.press('Enter'); await page.keyboard.up('Control')
-    await succeed('prefix')
-    await draftIs('tail more', 'the text written meanwhile')
-    assert.equal(posts.length, 1, 'no second send while the first was in flight')
-    assert.equal(await updateReloadAllowed(), true)
-
-    // A failure after switching away goes back into that Session's saved draft.
-    await clear()
-    await type(page, 'away')
-    await send(page)
-    await page.evaluate(() => window.foxwarmTest.switchToSession('other'))
-    await page.waitForSelector(`${CHAT}[data-chat-session-id="other"] .cm-content`)
-    await lose()
-    await page.evaluate(() => window.foxwarmTest.switchToSession('main'))
-    await page.waitForSelector(`${CHAT}[data-chat-session-id="main"] .cm-content`)
-    await draftIs('away', 'the failed send back in the draft')
-    assert.ok(await failureShown())
-
-    // Resending the same text: the earlier attempt arriving late removes nothing written since.
-    await send(page)
-    assert.equal(await failureShown(), false, 'a new send replaces the old notice')
-    await type(page, 'awayday')
-    assert.ok((await fixture.api('POST', '/api/sessions/main/message', posts.at(-2))).status < 300, 'the first attempt arrives late')
-    await succeed('away')
-    await sleep(300)
-    await draftIs('awayday', 'the text written after the resend')
-
-    // A failed send without a response that arrives later: the restored text leaves again,
-    // the text written after it stays.
-    await clear()
-    await type(page, 'yes')
-    await send(page)
-    await lose()
-    await draftIs('yes', 'the failed send back')
-    await page.click(EDITOR)
-    await page.keyboard.press('End')
-    await newline(page)
-    await page.keyboard.type('yesterday')
-    assert.ok((await fixture.api('POST', '/api/sessions/main/message', posts.at(-1))).status < 300, 'it arrives after all')
-    await until(async () => (await timelineText(page)).includes('yes'), 'the message that arrived')
-    await draftIs('yesterday', 'only the arrived text leaves the draft')
-    assert.equal(await failureShown(), false)
-
-    // Chinese input while the send fails: the text comes back once the character is chosen.
-    await clear()
-    await type(page, 'first')
-    await send(page)
-    const cdp = await page.createCDPSession()
-    await cdp.send('Input.imeSetComposition', { text: 'ni', selectionStart: 2, selectionEnd: 2 })
-    await lose()
-    await sleep(300)
-    assert.equal(await composerText(page), 'ni', 'the composition is left alone')
-    await cdp.send('Input.insertText', { text: '你' })
-    await draftIs('first\n你', 'the failed send in front of the chosen character')
-    // And while it succeeds: nothing changes.
-    await clear()
-    await type(page, 'second')
-    await send(page)
-    await cdp.send('Input.imeSetComposition', { text: 'hao', selectionStart: 3, selectionEnd: 3 })
-    await succeed('second')
-    await cdp.send('Input.insertText', { text: '好' })
-    await draftIs('好', 'only the chosen character')
-
-    // A pasted block open for editing when the send fails keeps its unsaved edit.
-    await clear()
-    await type(page, 'p1')
-    await send(page)
-    await page.$eval(EDITOR, (element, text) => {
-      const data = new DataTransfer()
-      data.setData('text/plain', text)
-      element.dispatchEvent(new ClipboardEvent('paste', { clipboardData: data, bubbles: true, cancelable: true }))
-    }, 'long pasted line\n'.repeat(80))
-    await page.click(`${CHAT} [data-composer-block-open]`)
-    const textarea = '[role="dialog"] textarea'
-    await page.waitForSelector(textarea)
-    await page.$eval(textarea, element => { element.select() })
-    await page.keyboard.type('newly edited')
-    await lose()
-    await sleep(300)
-    assert.equal(await page.$eval(textarea, element => element.value), 'newly edited', 'the editor stays open with its edit')
-    await page.evaluate(() => [...document.querySelectorAll('[role="dialog"] button')].find(button => button.textContent === 'Save').click())
-    await until(async () => !await page.$(textarea), 'the pasted-text editor closed')
-    await until(async () => await saved() === 'p1\n[newly edited]', 'the failed send in front of the saved block')
+    await enqueue(page, 'first message')
+    await page.waitForSelector('[data-pending-row="posting"]')
+    await enqueue(page, 'second thought')
+    await page.waitForSelector('[data-pending-toggle]')
+    assert.equal(posts.length, 1)
+    assert.equal(await page.evaluate(() => window.dispatchEvent(new Event('foxwarm-before-update-reload', { cancelable: true }))), false)
+    assert.equal((await fixture.api('POST', URL, posts[0])).status, 202)
+    await first.abort('internetdisconnected')
+    await settled(page)
+    assert.deepEqual(events, ['first message', 'check', 'second thought'])
+    await until(async () => (await timelineText(page)).includes('second thought'), 'second entered the timeline')
+    assert.equal((await timelineText(page)).split('first message').length - 1, 1)
+    assert.equal((await fixture.api('POST', URL, posts[0])).status, 202)
+    await until(() => provider.requests.length >= 1, 'the accepted input woke the model')
+    const history = await fixture.api('GET', '/api/sessions/main/history')
+    assert.equal(history.body.messages.filter(row => row.__meta?.clientMessageId === posts[0].clientMessageId).length, 1)
   })
 })
 
-test('a page reloaded during a send: an undelivered message comes back with a notice, a delivered one does not', async () => {
-  await withHost('send-reload', 'wire', async ({ fixture, page }) => {
-    await open(fixture, page, { mode: 'full', locale: 'en', viewport: DESKTOP })
-    const composer = await catalog('composer')
-    const alert = `${CHAT} [data-composer-send-failure]`
-    let deliver = false, delivered = 0
+test('lost requests are fenced; editing a pending message does not replace IME or pasted text', async () => {
+  await withHost('send-held', 'wire', async ({ fixture, page }) => {
+    await open(fixture, page, full)
+    const posts = []
+    let held
     await page.setRequestInterception(true)
     page.on('request', request => {
-      if (request.method() !== 'POST' || !request.url().endsWith('/api/sessions/main/message')) { void request.continue(); return }
-      // The request never gets a response before the reload; with `deliver`, the server has it.
-      if (deliver) void fixture.api('POST', '/api/sessions/main/message', JSON.parse(request.postData())).then(response => { delivered = response.status })
+      if (!request.url().endsWith(URL)) { void request.continue(); return }
+      posts.push(JSON.parse(request.postData()))
+      if (posts.length === 1) held = request
+      else void request.continue()
     })
-    const sentAndReloaded = async text => {
-      await type(page, text)
-      await send(page)
-      await until(async () => await composerText(page) === '', 'the sent text out of the box')
-      await page.keyboard.type('written meanwhile')
-      if (deliver) await until(() => delivered > 0, 'the message on the server').then(() => assert.ok(delivered < 300, String(delivered)))
-      await open(fixture, page, { mode: 'full', locale: 'en', viewport: DESKTOP })
-    }
-
-    await sentAndReloaded('lost in the reload')
-    await until(async () => await composerText(page) === 'lost in the reloadwritten meanwhile', 'the message back in front of the draft')
-    assert.equal(await page.$eval(alert, element => element.dataset.composerSendFailure), 'unconfirmed')
-    assert.equal(await page.$eval(alert, element => element.textContent), composer.text('composer.sendFailed.unconfirmed'))
-    assert.equal(await page.evaluate(() => localStorage.getItem('composer_pending_v1_main')), null)
-
+    await enqueue(page, 'first')
+    await until(() => !!held, 'the first POST')
     await page.click(EDITOR)
-    await page.keyboard.down('Control'); await page.keyboard.press('A'); await page.keyboard.up('Control')
-    await page.keyboard.press('Backspace')
-    deliver = true
-    await sentAndReloaded('delivered before the reload')
-    await until(async () => (await timelineText(page)).includes('delivered before the reload'), 'the delivered message in the conversation')
-    await sleep(500)
-    assert.equal(await composerText(page), 'written meanwhile', 'not put back')
-    assert.equal(await page.$(alert), null)
-    assert.equal(await page.evaluate(() => localStorage.getItem('composer_pending_v1_main')), null)
+    const cdp = await page.createCDPSession()
+    await cdp.send('Input.imeSetComposition', { text: 'ni', selectionStart: 2, selectionEnd: 2 })
+    await held.abort('internetdisconnected')
+    await page.waitForSelector('[data-pending-row="failed"]')
+    assert.equal(await composerText(page), 'ni')
+    await cdp.send('Input.insertText', { text: '你' })
+    await until(async () => await composerText(page) === '你', 'the IME commit')
+    assert.equal((await fixture.api('POST', URL, posts[0])).status, 409)
+    await page.click('[data-pending-menu]')
+    await page.click('[data-context-menu-key="edit"]')
+    await page.waitForSelector('[data-pending-edit] .cm-content')
+    await page.click('[data-pending-edit] .cm-content')
+    await page.keyboard.press('End'); await page.keyboard.type(' revised')
+    await page.click('[data-pending-edit] .fw-button-primary')
+    await page.waitForSelector('[data-pending-retry]')
+    assert.equal(await composerText(page), '你')
+    await page.click(EDITOR)
+    await page.$eval(EDITOR, element => {
+      const data = new DataTransfer(); data.setData('text/plain', 'long pasted line\n'.repeat(80))
+      element.dispatchEvent(new ClipboardEvent('paste', { clipboardData: data, bubbles: true, cancelable: true }))
+    })
+    await page.click('[data-pending-retry]')
+    await settled(page)
+    assert.ok(await page.$('form [data-composer-block-open]'))
+    assert.equal(posts[1].parts[0].text, 'first revised')
+    assert.equal(posts[1].attempt, 2)
+    assert.equal(posts[1].clientMessageId, posts[0].clientMessageId)
+  })
+})
+
+test('a reload checks an unfinished POST, waits for a click, and a second tab observes the same queue', async () => {
+  await withHost('send-reload', 'wire', async ({ fixture, page }) => {
+    await open(fixture, page, full)
+    const posts = []
+    await page.setRequestInterception(true)
+    page.on('request', request => {
+      if (!request.url().endsWith(URL)) { void request.continue(); return }
+      posts.push(JSON.parse(request.postData()))
+      if (posts.length > 1) void request.continue()
+    })
+    await enqueue(page, 'before reload')
+    await until(() => posts.length === 1, 'unfinished request')
+    await enqueue(page, 'also waiting')
+    await type(page, 'written meanwhile')
+    await open(fixture, page, full)
+    await page.click('[data-pending-toggle]')
+    await page.waitForSelector('[data-pending-row="failed"]')
+    const other = await page.browser().newPage()
+    await other.goto(fixture.origin, { waitUntil: 'networkidle0' })
+    await waitForWebUiReady(other)
+    await other.evaluate(() => window.foxwarmTest.switchToSession('main'))
+    await other.waitForSelector('[data-pending-toggle]')
+    assert.equal(posts.length, 1)
+    await page.bringToFront()
+    await page.click('[data-pending-retry]')
+    await settled(page)
+    await settled(other)
+    assert.equal(posts.length, 3)
+    assert.equal(posts[1].clientMessageId, posts[0].clientMessageId)
+    assert.equal(posts[1].attempt, 2)
+    assert.equal(await composerText(page), 'written meanwhile')
+    await other.close()
+  })
+})
+
+test('a stale tab cannot overwrite an edit; a reopened phone sends only the reviewed batch in order', async () => {
+  await withHost('send-tabs', 'wire', async ({ fixture, page }) => {
+    const mobile = { mode: 'full', locale: 'zh-CN', viewport: PHONE }
+    await open(fixture, page, mobile)
+    await goOffline(page)
+    await enqueue(page, '请先整理发布说明')
+    await enqueue(page, '只写重要改动')
+    await page.goto('about:blank')
+    await page.setOfflineMode(false)
+    await page.goto(fixture.origin, { waitUntil: 'networkidle0' })
+    await open(fixture, page, mobile)
+    await page.waitForSelector('[data-pending-retry]')
+    await page.click('[data-pending-toggle]')
+    await shot(page, { journey: 'J03', step: 'send-failed', caption: 'Review the pending batch after reopening', name: 'send-failed-resume-zh-phone' })
+    const startEdit = async target => {
+      await target.click('[data-pending-menu]')
+      await target.waitForSelector('[data-context-menu-key="edit"]')
+      await target.click('[data-context-menu-key="edit"]')
+      await target.waitForSelector('[data-pending-edit] .cm-content')
+      await target.click('[data-pending-edit] .cm-content')
+      await target.keyboard.press('End')
+    }
+    await startEdit(page)
+    await page.keyboard.type('，按日期排序')
+    await shot(page, { journey: 'J03', step: 'send-failed', caption: 'Edit a pending item without replacing the main draft', name: 'send-failed-edit-zh-phone' })
+    const other = await page.browser().newPage()
+    await other.goto(fixture.origin, { waitUntil: 'networkidle0' })
+    await waitForWebUiReady(other)
+    await other.evaluate(() => window.foxwarmTest.switchToSession('main'))
+    await other.waitForSelector('[data-pending-toggle]')
+    await other.click('[data-pending-toggle]')
+    await startEdit(other)
+    await other.keyboard.type('，按模块分组')
+    await other.click('[data-pending-edit] .fw-button-primary')
+    await other.waitForSelector('[data-pending-edit]', { hidden: true })
+    await page.bringToFront()
+    await page.click('[data-pending-edit] .fw-button-primary')
+    await page.waitForSelector('[data-pending-edit] [role="alert"]')
+    await page.click('[data-pending-edit] .fw-button-secondary')
+    const posts = []
+    page.on('request', request => { if (request.url().endsWith(URL)) posts.push(JSON.parse(request.postData()).parts[0].text) })
+    await page.click('[data-pending-retry]')
+    await settled(page)
+    await settled(other)
+    assert.deepEqual(posts, ['请先整理发布说明，按模块分组', '只写重要改动'])
+    await other.close()
+  })
+})
+
+test('an interrupted attachment POST is closed before a fresh upload, even when the old POST arrives late', async () => {
+  await withHost('send-reconcile', 'wire', async ({ fixture, page }) => {
+    await open(fixture, page, { mode: 'full', locale: 'zh-CN', viewport: PHONE })
+    const posts = [], events = []
+    let held
+    await page.setRequestInterception(true)
+    page.on('request', request => {
+      if (request.url().endsWith('/api/upload')) events.push('upload')
+      if (request.url().endsWith(URL + '-close')) events.push('check')
+      if (request.url().endsWith(URL)) {
+        events.push('post'); posts.push(JSON.parse(request.postData()))
+        if (posts.length === 1) { held = request; return }
+      }
+      void request.continue()
+    })
+    await type(page, '请检查附件'); await pasteFile(page); await send(page)
+    await until(() => !!held, 'first attachment POST')
+    await page.setOfflineMode(true)
+    await page.waitForFunction(() => !navigator.onLine)
+    await held.abort('internetdisconnected')
+    await page.waitForSelector('[data-pending-row="uncertain"]')
+    await page.click('[data-pending-menu]')
+    await page.waitForSelector('[data-context-menu-key="copy"]')
+    assert.equal(await page.$('[data-context-menu-key="edit"], [data-context-menu-key="delete"]'), null)
+    await page.keyboard.press('Escape')
+    await page.setOfflineMode(false)
+    await settled(page)
+    assert.deepEqual(events, ['upload', 'post', 'check', 'upload', 'post'])
+    assert.equal(posts[0].clientMessageId, posts[1].clientMessageId)
+    assert.notEqual(posts[0].uploadedFiles[0].path, posts[1].uploadedFiles[0].path)
+    assert.equal((await fixture.api('POST', URL, posts[0])).status, 202, 'a late replay sees the one accepted receipt')
+    await until(async () => (await fixture.api('GET', '/api/sessions/main/history')).body.messages.filter(row => row.__meta?.clientMessageId === posts[0].clientMessageId).length === 1, 'one admitted message')
+  })
+})
+
+test('a failed upload keeps the File on this page; reloading keeps only a chip and blocks submission', async () => {
+  await withHost('send-files', 'wire', async ({ fixture, page }) => {
+    await open(fixture, page, full)
+    let uploads = 0, posts = 0
+    await page.setRequestInterception(true)
+    page.on('request', request => {
+      if (request.url().endsWith('/api/upload') && ++uploads === 1) { void request.abort(); return }
+      if (request.url().endsWith(URL)) posts++
+      void request.continue()
+    })
+    await type(page, 'with file'); await pasteFile(page); await send(page)
+    await page.waitForSelector('[data-pending-row="failed"]')
+    assert.equal(posts, 0)
+    await page.click('[data-pending-retry]')
+    await settled(page)
+    assert.equal(uploads, 2); assert.equal(posts, 1)
+    await page.setOfflineMode(true)
+    await page.waitForFunction(() => !navigator.onLine)
+    await type(page, 'another file'); await pasteFile(page); await send(page)
+    await page.waitForSelector('[data-pending-row="queued"]')
+    await page.goto('about:blank')
+    await page.setOfflineMode(false)
+    await page.goto(fixture.origin, { waitUntil: 'networkidle0' })
+    await open(fixture, page, full)
+    await page.waitForSelector('[data-pending-row="queued"]')
+    assert.equal(await page.$('[data-pending-retry]'), null)
+    assert.match(await page.$eval(PENDING, element => element.innerText), /plan\.txt/)
+    assert.equal(posts, 1)
+  })
+})
+
+test('after two minutes reconnect pauses; deleting the old head does not release newer input or a command', async () => {
+  await withHost('send-paused', 'wire', async ({ fixture, page }) => {
+    await open(fixture, page, full)
+    const posts = []
+    page.on('request', request => { if (request.url().endsWith(URL)) posts.push(JSON.parse(request.postData())) })
+    await goOffline(page)
+    await enqueue(page, 'old message')
+    await page.evaluate(() => { const now = Date.now.bind(Date); Date.now = () => now() + 120001 })
+    await enqueue(page, 'newer message')
+    await goOnline(page)
+    await page.waitForSelector('[data-pending-retry]')
+    await page.click('[data-pending-toggle]')
+    await page.click('[data-pending-menu]')
+    await page.click('[data-context-menu-key="delete"]')
+    await page.click('dialog .fw-button-danger')
+    await page.waitForSelector('[data-pending-toggle]', { hidden: true })
+    assert.match(await page.$eval(PENDING, node => node.innerText), /newer message/)
+    await type(page, '/status'); await send(page)
+    await page.waitForSelector('form [role="alert"]')
+    assert.equal(await composerText(page), '/status')
+    assert.equal(posts.length, 0)
+    await page.click('[data-pending-retry]')
+    await settled(page)
+    assert.equal(posts.length, 1)
+    assert.equal(posts[0].parts[0].text, 'newer message')
+  })
+})
+
+test('a local queue expires by age, without removing a more recent draft or extending the first row', async () => {
+  await withHost('send-expiry', 'wire', async ({ fixture, page }) => {
+    await open(fixture, page, full)
+    await goOffline(page)
+    await enqueue(page, 'old input')
+    await page.evaluate(() => {
+      const now = Date.now.bind(Date)
+      window.advance = hours => { Date.now = () => now() + hours * 3600000 }
+      window.advance(167)
+    })
+    await enqueue(page, 'recent input')
+    await page.click('[data-pending-toggle]')
+    await page.waitForSelector('[data-pending-row] .text-fw-warning')
+    await page.evaluate(() => window.advance(169))
+    await enqueue(page, 'last input')
+    const titles = await page.$$eval('[data-pending-row] [title]', rows => rows.map(row => row.title))
+    assert.deepEqual(titles, ['recent input', 'last input'])
+  })
+})
+
+test('losing Session access hides pending text and blocks later sends', async () => {
+  await withHost('send-access', 'wire', async ({ fixture, page }) => {
+    await open(fixture, page, full)
+    let posts = 0
+    await page.setRequestInterception(true)
+    page.on('request', request => {
+      if (!request.url().endsWith(URL)) { void request.continue(); return }
+      posts++
+      void request.respond({ status: 403, contentType: 'application/json', body: JSON.stringify({ code: 'WEBUI_SESSION_NOT_ALLOWED' }) })
+    })
+    await page.setOfflineMode(true)
+    await page.waitForFunction(() => !navigator.onLine)
+    await enqueue(page, 'private first')
+    await enqueue(page, 'private second')
+    await page.setOfflineMode(false)
+    await page.waitForSelector(`${CHAT} [role="alert"]`)
+    await page.waitForSelector(`${CHAT} form [data-composer-action="send"]:disabled`)
+    assert.equal(posts, 1)
+    assert.equal(await page.$(PENDING), null)
+    assert.doesNotMatch(await page.$eval(CHAT, node => node.innerText), /private first|private second/)
+  })
+})
+
+test('storage refusal leaves the draft in place and sends nothing', async () => {
+  await withHost('send-storage', 'wire', async ({ fixture, page }) => {
+    await open(fixture, page, full)
+    const posts = []
+    page.on('request', request => { if (request.url().endsWith(URL)) posts.push(request.url()) })
+    await page.evaluate(() => {
+      const put = IDBObjectStore.prototype.put
+      IDBObjectStore.prototype.put = function (...args) {
+        if (this.name === 'queues') { this.transaction.abort(); return }
+        return put.apply(this, args)
+      }
+    })
+    await type(page, 'keep this text'); await send(page)
+    await page.waitForSelector(`${PENDING} [role="alert"]`)
+    assert.equal(await composerText(page), 'keep this text')
+    assert.equal(posts.length, 0)
   })
 })
 
@@ -451,7 +559,7 @@ test('a file removed after a reload keeps its name: undo cannot pair it with a n
   })
 })
 
-test('in an ACP Session, a send that arrived is confirmed once an earlier page of its history is loaded', async () => {
+test('an older page’s saved send can still be confirmed beyond the loaded ACP history', async () => {
   const host = await createHostFixture('send-acp-pages')
   try {
     await writeFile(join(host.data, 'state/config.yaml'), JSON.stringify({
@@ -492,19 +600,14 @@ with sqlite3.connect(sys.argv[1]) as db:
     await page.waitForFunction(root => document.querySelector(root)?.innerText.includes('entry-0150'), {}, root)
     assert.ok(!(await page.$eval(root, element => element.innerText)).includes('arrival-early'), 'the first page is not loaded yet')
 
-    await page.setRequestInterception(true)
-    page.on('request', request => {
-      if (request.method() === 'POST' && request.url().endsWith(`/api/sessions/${encodeURIComponent(sessionId)}/message`)) void request.abort('internetdisconnected')
-      else void request.continue()
-    })
-    await page.evaluate(id => { const original = crypto.randomUUID.bind(crypto); crypto.randomUUID = () => { crypto.randomUUID = original; return id } }, clientMessageId)
-    await page.click(`${root} .cm-content`)
-    await page.keyboard.type('arrival-early')
-    await page.$eval(`${root} form button[type="submit"]`, button => button.click())
-    await page.waitForSelector(`${root} [data-composer-send-failure="network"]`)
-    assert.equal(await page.$eval(`${root} .cm-content`, element => element.textContent), 'arrival-early')
-
-    // Reading back to the start loads the page that holds the message: it arrived.
+    // An older WebUI saved this unconfirmed send with no server-side receipt.
+    await page.evaluate(({ sessionId, clientMessageId }) => localStorage.setItem('composer_pending_v1_' + sessionId, JSON.stringify({
+      clientMessageId, draft: { version: 1, segments: [{ type: 'text', text: 'arrival-early' }] },
+    })), { sessionId, clientMessageId })
+    await page.reload({ waitUntil: 'networkidle0' })
+    await page.evaluate(id => window.foxwarmTest.switchToSession(id), sessionId)
+    await page.waitForFunction(id => !localStorage.getItem('composer_pending_v1_' + id), {}, sessionId)
+    // The opening tail can already confirm it. Paging back also has to leave the draft empty.
     await page.hover(`${root} .foxwarm-chat-messages`)
     await until(async () => {
       await page.mouse.wheel({ deltaY: -2000 })

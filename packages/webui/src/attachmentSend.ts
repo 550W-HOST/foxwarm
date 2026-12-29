@@ -29,7 +29,8 @@ export async function uploadReferencedFiles(
     const targetUrl = sessionId ? `${uploadUrl}?sessionId=${encodeURIComponent(sessionId)}` : uploadUrl
     const response = await fetchImpl(targetUrl, { method: 'POST', body: formData })
     if (!response.ok) {
-      const detail = await response.json().catch(() => null) as { error?: string } | null
+      const detail = await response.json().catch(() => null) as { error?: string; code?: string } | null
+      if (response.status === 401 || response.status === 403) throw new MessageSendError(response.status, detail?.code, detail?.error)
       throw new AttachmentUploadError(file.name, detail?.error)
     }
     const data = await response.json()

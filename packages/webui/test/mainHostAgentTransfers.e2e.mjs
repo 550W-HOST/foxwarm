@@ -30,7 +30,7 @@ const en = await catalog('agentTransfers'), zh = await catalog('agentTransfers',
 const simpleEn = await catalog('simple'), simpleZh = await catalog('simple', 'zh-CN')
 const sidebar = { en: await catalog('sidebar'), 'zh-CN': await catalog('sidebar', 'zh-CN') }
 const agentCreation = { en: await catalog('agentCreation'), 'zh-CN': await catalog('agentCreation', 'zh-CN') }
-const chatCatalog = await catalog('chat')
+const composerCatalog = await catalog('composer')
 const downloads = join(host.root, 'downloads')
 
 // The model: echoes the message's marker word (M-…); a message with M-hold waits for release().
@@ -436,7 +436,7 @@ test('an expired export no longer downloads; Retry makes a new file, and Discard
   assert.deepEqual(errors, [])
 })
 
-test('a message sent after the Agent was frozen elsewhere says why, keeps the draft, and the composer then shows the freeze', async () => {
+test('a message sent after the Agent was frozen elsewhere stays pending and the composer shows the freeze', async () => {
   await openSession('evals/runner')
   await page.waitForFunction(() => document.querySelector('[data-chat-session-id="evals/runner"] [contenteditable]')?.getAttribute('contenteditable') === 'true')
   // Another administrator freezes the Agent; this page hasn't read the change.
@@ -447,9 +447,10 @@ test('a message sent after the Agent was frozen elsewhere says why, keeps the dr
   await sendFromComposer('evals/runner', 'M-raced')
   await page.waitForSelector('[data-chat-session-id="evals/runner"] [data-composer-frozen]')
   const chat = await page.$eval('[data-chat-session-id="evals/runner"]', element => element.textContent)
-  assert.ok(chat.includes(chatCatalog.text('chat.send.notSent')), 'the refusal is explained')
+  await page.waitForSelector('[data-chat-session-id="evals/runner"] [data-pending-row="failed"]')
+  assert.ok((await text('[data-pending-messages]')).includes(composerCatalog.text('composer.pending.failed')))
   assert.ok(!chat.includes('Echo M-raced'))
-  assert.ok((await text('[data-chat-session-id="evals/runner"] [contenteditable]')).includes('M-raced'), 'the draft is kept')
+  assert.ok((await text('[data-pending-messages]')).includes('M-raced'), 'the message is kept')
   await shoot('app-chat-send-raced-freeze-desktop-en')
   assert.deepEqual(errors, [])
 })

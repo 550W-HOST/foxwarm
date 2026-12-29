@@ -30,6 +30,7 @@ import { t } from '../i18n'
 import { useI18n } from '../i18n/react'
 import { workbenchShortcutLabel } from '../workbenchShortcuts'
 import { dispatchSessionIdleDeleted } from '../sessionIdleAttention'
+import { clearPendingQueues } from '../pendingStore'
 import { isGeneratedSessionName, sessionDisplayTitle } from '../sessionTitle'
 import { getSessionQuestionAttention, type SessionQuestionsProjection } from '../sessionQuestions'
 import { tooltip } from '../tooltip'
@@ -946,7 +947,9 @@ export default function SessionListCore({ sessions, currentSession, onSelectSess
       } else {
         console.log('[DELETE] Success')
         const result = await response.json().catch(() => ({}))
-        dispatchSessionIdleDeleted(Array.isArray(result.deletedSessionIds) ? result.deletedSessionIds : [sessionId])
+        const deleted = Array.isArray(result.deletedSessionIds) ? result.deletedSessionIds : [sessionId]
+        dispatchSessionIdleDeleted(deleted)
+        void clearPendingQueues(deleted).catch(() => {})
         setContextMenu(null)
         setDeleteConfirm(null)
         setDeleteIncludeDescendants(false)

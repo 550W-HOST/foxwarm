@@ -9,7 +9,7 @@ import { t } from './i18n/core'
  */
 export type SendFailure =
   | { kind: 'network'; detail?: string; clientMessageId?: string }
-  | { kind: 'rejected'; status: number; detail?: string }
+  | { kind: 'rejected'; status: number; code?: string; detail?: string }
   | { kind: 'upload'; fileName: string; detail?: string }
   /** The page reloaded while the send was in flight, and its message isn't in the loaded history. */
   | { kind: 'unconfirmed'; clientMessageId: string; detail?: undefined }
@@ -20,7 +20,7 @@ export type SendResult = { accepted: true; openSessionId?: string; openParentSes
 /** Fetch rejects with a TypeError when no response arrived: offline, DNS, a dropped connection. */
 export function classifySendError(error: unknown, clientMessageId?: string): SendFailure {
   if (error instanceof AttachmentUploadError) return { kind: 'upload', fileName: error.fileName, ...(error.detail ? { detail: error.detail } : {}) }
-  if (error instanceof MessageSendError) return { kind: 'rejected', status: error.status, ...(error.detail ? { detail: error.detail } : {}) }
+  if (error instanceof MessageSendError) return { kind: 'rejected', status: error.status, ...(error.code ? { code: error.code } : {}), ...(error.detail ? { detail: error.detail } : {}) }
   const detail = error instanceof Error ? error.message : undefined
   return { kind: 'network', ...(detail ? { detail } : {}), ...(clientMessageId ? { clientMessageId } : {}) }
 }

@@ -2,6 +2,7 @@
 // The authenticated session payload names the account; this module keeps it for the WebUI.
 import { API_BASE_PATH } from './config'
 import { clearBrowserAuth, setSigningOut } from './browserAuth'
+import { clearPendingQueues } from './pendingStore'
 import { releaseModelsDraft } from './management/modelsDraft'
 import { disconnectPush } from './pushDevice'
 
@@ -67,6 +68,7 @@ export async function signOutAccount(): Promise<boolean> {
   }
   // The next account on this browser starts with an empty log.
   await window.foxwarmLog?.clear(true)
+  await clearPendingQueues().catch(() => {})
   clearBrowserAuth()
   // Sign-out already asked before revoking access; don't prompt again on the redirect.
   releaseModelsDraft()

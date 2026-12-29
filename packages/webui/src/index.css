@@ -492,6 +492,12 @@ html.dark {
   pointer-events: none;
 }
 
+/* Keep scrolled text out of the gap between pending messages and the editor. */
+.foxwarm-chat-composer-inner:has(> [data-pending-messages]) {
+  background: var(--foxwarm-color-canvas);
+  border-radius: var(--foxwarm-radius-medium-px);
+}
+
 .foxwarm-chat-md-label,
 .foxwarm-chat-lg-label,
 .foxwarm-chat-sm-up { display: none; }

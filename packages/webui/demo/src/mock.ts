@@ -302,6 +302,9 @@ export function createDemoServer(snapshot: DemoSnapshot) {
 
   function answerPost(url: URL, body: Json, rawBody: string): Response {
     const path = url.pathname.slice(apiBase.length)
+    // Opening a composer asks for the current Session scope. Only the actual send is a write.
+    const scope = /^\/sessions\/(.+)\/message-scope$/.exec(path)
+    if (scope && known.has(decodeURIComponent(scope[1]))) return json({ sendScope: `demo:${scope[1]}`, serverTime: Date.now() })
     if (path === '/session-list/by-id') {
       const ids: string[] = Array.isArray(body?.ids) ? body.ids : []
       return json({ version: 1, revision: snapshot.revision, results: ids.map(id => snapshot.byId[id] ?? { requestedId: id, resolution: { kind: 'missing' }, session: null }) })

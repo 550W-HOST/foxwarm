@@ -22,6 +22,8 @@ import { buildReferencedAttachmentParts } from '../attachmentRefs'
 import { MessageSendError, createPreviewImages, isImageInput, postReferencedMessage, toLegacyUploadedFiles, uploadReferencedFiles } from '../attachmentSend'
 import { findOwnAuthor } from './ownMessage'
 import { classifySendError, type SendResult } from '../sendFailure'
+import type { ComposerMessage } from '../pendingQueue'
+import { clearPendingQueues } from '../pendingStore'
 import { notifyAgentsChanged } from '../agentTransfers'
 import { createLatestRequestGate } from '../modelOptionsLoader'
 import { SESSION_STATE_UNAVAILABLE, webUiRealtime, type WebUiRealtimeMessage } from '../realtime'
@@ -1049,6 +1051,7 @@ export function useChatConversationSync(sessionId: string, webUiIdentityMode: bo
           }
           setSessionMissing(true)
           forgetSessionSends(sessionId)
+          void clearPendingQueues([sessionId]).catch(() => {})
           setToolCallActivity(undefined)
           setSessionBusy(false)
           setSessionQueueLength(0)
@@ -1331,8 +1334,8 @@ export function useChatConversationSync(sessionId: string, webUiIdentityMode: bo
     }
   }, [clearPendingControl, sessionId, sessionMissing])
 
-  const sendMessage = useCallback(async ({ text, attachments, delivery = 'now', clientMessageId: givenClientMessageId }: { text: string; attachments: Array<{ ref: string; file: File }>; delivery?: SendDelivery; clientMessageId?: string }): Promise<SendResult> => {
-    if (sessionMissing || (!text.trim() && attachments.length === 0) || loading) return { accepted: false }
+  const sendMessage = useCallback(async ({ text, attachments, delivery = 'now', clientMessageId: givenClientMessageId, sendScope, attempt, signal }: ComposerMessage): Promise<SendResult> => {
+    if (sessionMissing || (!text.trim() && attachments.length === 0) || (loading && !sendScope)) return { accepted: false }
     if (!webUiIdentityMode && !isMember() && attachments.length === 0 && getSessionControlAction(text)) return { accepted: await sendSessionCommand(text.trim()) }
 
     setControlFeedback(null)
@@ -1344,12 +1347,13 @@ export function useChatConversationSync(sessionId: string, webUiIdentityMode: bo
     const sendTimestamp = Date.now()
     const clientMessageId = givenClientMessageId || newClientMessageId()
 
+    const request: typeof fetch = signal ? (url, init) => fetch(url, { ...init, signal }) : fetch
     const parts: any[] = []
     let messageText = userMessage
     let requestText = userMessage
     let uploadedFiles
     try {
-      uploadedFiles = await uploadReferencedFiles(files, `${API_BASE_PATH}/upload`, fetch, webUiIdentityMode || isMember() ? sessionId : undefined)
+      uploadedFiles = await uploadReferencedFiles(files, `${API_BASE_PATH}/upload`, request, webUiIdentityMode || isMember() ? sessionId : undefined)
     } catch (err) {
       console.error('File upload failed:', err)
       setLoading(false)
@@ -1405,8 +1409,9 @@ export function useChatConversationSync(sessionId: string, webUiIdentityMode: bo
           parts,
           uploadedFiles: toLegacyUploadedFiles(uploadedFiles),
           ...(!isSlashCommand ? { clientMessageId } : {}),
+          ...(sendScope ? { sendScope, attempt } : {}),
           ...(held ? { delivery } : {}),
-      }) as { openSessionId?: unknown; openParentSessionId?: unknown; openAgentId?: unknown } | null
+      }, request) as { openSessionId?: unknown; openParentSessionId?: unknown; openAgentId?: unknown } | null
       if (isSlashCommand && typeof posted?.openSessionId === 'string')
         opened = {
           openSessionId: posted.openSessionId,
@@ -1444,7 +1449,7 @@ export function useChatConversationSync(sessionId: string, webUiIdentityMode: bo
             && getClientMessageId(message) === clientMessageId
           ))
           // A frozen Agent explains itself in the timeline; other failures show at the composer.
-          return frozen ? [...withoutPreview, createLocalSessionNotice(t('chat.send.notSent'), t('chat.send.draftKept'), t('agentCreation.frozen'))] : withoutPreview
+          return frozen && !sendScope ? [...withoutPreview, createLocalSessionNotice(t('chat.send.notSent'), t('chat.send.draftKept'), t('agentCreation.frozen'))] : withoutPreview
       })
       setLoading(false)
       return { accepted: false, ...(frozen ? {} : { failure: classifySendError(e, isSlashCommand ? undefined : clientMessageId) }) }

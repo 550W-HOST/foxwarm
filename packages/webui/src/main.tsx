@@ -4,6 +4,7 @@ import { capturePushArrival } from './pushArrival'
 import { PersonalNotifications } from './components/PersonalNotifications'
 import { discardSignInLinks, renewAuthenticatedBrowserCookie, watchBrowserLogin } from './browserAuth'
 import { accountLoginId, setAccountLogin } from './accountLogin'
+import { setPendingOwner } from './pendingStore'
 import { webUiRealtime } from './realtime'
 import { Component, lazy, StrictMode, Suspense, useEffect, useState, type ReactNode } from 'react'
 import { createRoot } from 'react-dom/client'
@@ -100,6 +101,7 @@ function AuthenticatedWebUiRoot() {
     }).then(data => {
       if (!active) return
       discardSignInLinks()
+      setPendingOwner(data)
       if (data?.role !== 'admin') setScopedChatDefault(data?.sendKeyDefault)
       // Whose browser log this is: what another account left is dropped.
       if (typeof data?.role === 'string') window.foxwarmLog?.setOwner(`${data.role}:${data.accountId ?? data.identityId ?? ''}`)

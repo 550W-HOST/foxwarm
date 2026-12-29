@@ -127,19 +127,7 @@ test('attachment refs are never handed out twice, also after loading a saved dra
   assert.equal(next.ref, 'attachment2')
 })
 
-test('a send in flight is saved with its ID until it is answered', () => {
-  const pending = session => values.get('composer_pending_v1_' + session)
-  const ok = beginSubmission('s-pending', text('hello'), 'id-ok')
-  assert.equal(JSON.parse(pending('s-pending')).clientMessageId, 'id-ok')
-  finishSubmission('s-pending', ok, { accepted: true })
-  assert.equal(pending('s-pending'), undefined)
-  const failed = beginSubmission('s-pending', text('again'), 'id-failed')
-  finishSubmission('s-pending', failed, network('id-failed'))
-  assert.equal(pending('s-pending'), undefined, 'the restored draft holds it now')
-  assert.equal(saved('s-pending'), 'again')
-})
-
-test('after a reload, a saved send in flight is dropped if it arrived and restored if not', () => {
+test('a legacy saved send is dropped if it arrived and restored if not', () => {
   const pendingKey = session => 'composer_pending_v1_' + session
   const store = (session, id, value) => values.set(pendingKey(session), JSON.stringify({ clientMessageId: id, draft: makePlainComposerDraft(value) }))
   store('s-arrived', 'id-arrived', 'hello')
@@ -163,15 +151,6 @@ test('after a reload, a saved send in flight is dropped if it arrived and restor
   values.set(pendingKey('s-bad'), '{"clientMessageId":"x","draft":{"version":1,"segments":[{"type":"nope"}]}}')
   recoverPendingSend('s-bad', () => false)
   assert.equal(getSessionSendState('s-bad').failure, null, 'a malformed record is ignored')
-})
-
-test('a request aborted by the page going away is left for the next load', () => {
-  const submission = beginSubmission('s-unload', text('bye'), 'id-unload')
-  window.dispatchEvent(new Event('pagehide'))
-  finishSubmission('s-unload', submission, network('id-unload'))
-  window.dispatchEvent(new Event('pageshow'))
-  assert.equal(saved('s-unload'), '', 'not put back by the page that is going away')
-  assert.equal(JSON.parse(values.get('composer_pending_v1_s-unload')).clientMessageId, 'id-unload')
 })
 
 test('a prefill goes in front of the draft: the mounted composer\'s, or the saved one', () => {

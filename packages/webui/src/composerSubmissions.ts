@@ -5,19 +5,10 @@ import type { SendFailure, SendResult } from './sendFailure'
 import { BEFORE_UPDATE_RELOAD } from './updateReload'
 
 /**
- * Sends of the composer, per Session and outside any one Chat, so a Chat mounted again (switching
- * Sessions in a pane) still sees a send in flight and its failure.
- *
- * Sending takes the submitted content out of the draft at once and keeps it here with its Files.
- * Success needs nothing more. A failure puts it back in front of whatever the draft holds then.
- * A send that got no response is remembered until its message shows up in the loaded history:
- * then the notice goes, and the restored content leaves the draft if the draft still starts with
- * it. A new send, an emptied draft or a deleted Session ends that record.
- *
- * A send in flight is also saved with its client ID (`composer_pending_v1_<session>`), since its
- * content is in no draft: after a page reload, Chat recovers it once history has loaded. If the
- * message is among the loaded rows it arrived; otherwise it goes back into the draft as a send
- * that may not have gone out.
+ * Known commands stay on the immediate path. Their failure restores the command to the
+ * draft, even across Chat remounts. Ordinary messages use pendingQueue instead.
+ * An older page's composer_pending_v1 record has no server receipt. Read it once after
+ * history loads; a later matching row can still confirm it without changing newer typing.
  */
 export interface SubmittedContent {
   draft: ComposerDraft
@@ -93,10 +84,9 @@ export function useSessionSendState(sessionId: string): SessionSendState {
  * Starts a send of `content`, which the caller then takes out of the draft. Returns null while
  * another send of this Session is in flight. A new send ends the record of an earlier failure.
  */
-export function beginSubmission(sessionId: string, content: SubmittedContent, clientMessageId?: string): SubmittedContent | null {
+export function beginSubmission(sessionId: string, content: SubmittedContent): SubmittedContent | null {
   let value = sessions.get(sessionId)
   if (value?.inFlight) return null
-  if (clientMessageId) savePending(sessionId, clientMessageId, content.draft)
   if (!value) sessions.set(sessionId, value = { inFlight: null, failed: null })
   value.inFlight = content
   value.failed = null
@@ -107,8 +97,6 @@ export function beginSubmission(sessionId: string, content: SubmittedContent, cl
 export function finishSubmission(sessionId: string, content: SubmittedContent, result: SendResult) {
   const value = sessions.get(sessionId)
   if (!value || value.inFlight !== content) return
-  // A page going away aborts its requests: the saved send is settled after the next load.
-  if (!result.accepted && pageHidden) return
   value.inFlight = null
   if (result.accepted) { clearPending(sessionId); changed(sessionId); return }
   const failure = result.failure ?? null
@@ -143,14 +131,6 @@ export function recoverPendingSend(sessionId: string, isLoaded: (clientMessageId
 }
 
 const PENDING_PREFIX = 'composer_pending_v1_'
-
-function savePending(sessionId: string, clientMessageId: string, draft: ComposerDraft) {
-  try {
-    localStorage.setItem(PENDING_PREFIX + sessionId, JSON.stringify({ clientMessageId, draft }))
-  } catch (error) {
-    console.error('Failed to save the message being sent:', error)
-  }
-}
 
 export function pendingConfirmationId(sessionId: string) {
   return sessions.get(sessionId)?.failed?.clientMessageId ?? loadPending(sessionId)?.clientMessageId
@@ -261,12 +241,8 @@ function removeFromStoredDraft(sessionId: string, content: SubmittedContent) {
   }
 }
 
-let pageHidden = false
-
 // A send in flight holds content that is in no draft: an update reload would lose it.
 if (typeof window !== 'undefined') {
-  window.addEventListener('pagehide', () => { pageHidden = true })
-  window.addEventListener('pageshow', () => { pageHidden = false })
   window.addEventListener(BEFORE_UPDATE_RELOAD, event => {
     if ([...sessions.values()].some(value => value.inFlight)) event.preventDefault()
   })
