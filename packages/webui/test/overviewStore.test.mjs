@@ -116,6 +116,25 @@ test('a backlog of failures yields space to work and waits without inflating Nod
   assert.equal(nodeViews(store, 1_000).nodes[0].active, 1)
 })
 
+test('ordinary waits yield to running Sessions at both display limits', async () => {
+  const { OverviewStore, sessionGroups } = await load()
+  const visible = sessions => {
+    const store = new OverviewStore()
+    store.apply(snapshot({ sessions, inFlight: { models: [], tools: [], asks: [] } }), 1_000)
+    return sessionGroups(store, 1_000).agents.flatMap(group => group.rows.map(view => view.row.id))
+  }
+  const work = { id: 'work', agent: 'z', active: true, state: 'running-tool' }
+  const waits = (agent, count) => Array.from({ length: count }, (_, i) => ({ id: `${agent}/${i}`, agent, active: true, state: 'waiting' }))
+  assert.ok(visible([...waits('z', 6), work]).includes('work'))
+  assert.ok(visible([...'abcdef'].flatMap(agent => waits(agent, 5)).concat(work)).includes('work'))
+  assert.deepEqual(visible([
+    { ...work, id: 'failure', state: 'llm-failed' },
+    ...waits('z', 1), work,
+    { ...work, id: 'question', state: 'waiting', hasOpenQuestion: true },
+    { ...work, id: 'approval', awaitingApproval: true },
+  ]), ['approval', 'question', 'work', 'z/0', 'failure'])
+})
+
 test('rows are capped per Agent and overall; quiet Agents share one line', async () => {
   const { OverviewStore, sessionGroups, AGENT_ROW_LIMIT, TOTAL_ROW_LIMIT } = await load()
   const store = new OverviewStore()

@@ -17,6 +17,7 @@ export type OverviewRow = {
   state?: string
   /** The turn is held for a tool approval; a background script's approval doesn't hold it. */
   awaitingApproval?: boolean
+  hasOpenQuestion?: boolean
   since?: number
   queue?: number
   compacting?: boolean
@@ -183,6 +184,7 @@ function readRow(value: any): OverviewRow | null {
     node: text(value.node),
     state: text(value.state),
     awaitingApproval: value.awaitingApproval === true || undefined,
+    hasOpenQuestion: value.hasOpenQuestion === true || undefined,
     since: number(value.since),
     queue: number(value.queue),
     compacting: value.compacting === true || undefined,
@@ -663,7 +665,12 @@ export function activityTone(activity: RowActivity): RowTone {
   }
 }
 
-const PRIORITY: Record<RowTone, number> = { ask: 0, wait: 1, model: 2, tool: 2, input: 3, err: 4, idle: 5 }
+const PRIORITY: Record<RowTone, number> = { ask: 0, model: 2, tool: 2, input: 2, wait: 3, err: 4, idle: 5 }
+function rowPriority({ row, tone }: RowView) {
+  if (tone === 'ask' || (row.active && row.awaitingApproval)) return 0
+  if (row.active && row.hasOpenQuestion) return 1
+  return PRIORITY[tone]
+}
 
 export function rowActivity(store: OverviewStore, row: OverviewRow, now: number): { activity: RowActivity; since?: number } {
   const id = row.id
@@ -718,8 +725,8 @@ export function sessionGroups(store: OverviewStore, now: number, expanded: Reado
   // Allocate the global budget before grouping for display: failures in an earlier Agent
   // must not hide running or waiting Sessions in a later one.
   const prioritized = [...byAgent.values()].flatMap(views =>
-    views.sort((a, b) => PRIORITY[a.tone] - PRIORITY[b.tone] || a.row.id.localeCompare(b.row.id)).slice(0, AGENT_ROW_LIMIT))
-  const selected = new Set(prioritized.sort((a, b) => PRIORITY[a.tone] - PRIORITY[b.tone]).slice(0, TOTAL_ROW_LIMIT))
+    views.sort((a, b) => rowPriority(a) - rowPriority(b) || a.row.id.localeCompare(b.row.id)).slice(0, AGENT_ROW_LIMIT))
+  const selected = new Set(prioritized.sort((a, b) => rowPriority(a) - rowPriority(b)).slice(0, TOTAL_ROW_LIMIT))
   for (const agent of [...byAgent.keys()].sort((a, b) => a.localeCompare(b))) {
     const views = byAgent.get(agent)!
     const active = views.filter(view => view.row.active && view.row.state !== 'llm-failed' && !isWaiting(view)).length

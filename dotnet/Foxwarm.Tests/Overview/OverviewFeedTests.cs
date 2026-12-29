@@ -20,6 +20,7 @@ public sealed class OverviewFeedTests
         Assert.True(projected["active"]!.GetValue<bool>());
         Assert.Equal(state, projected["state"]!.GetValue<string>());
         Assert.Equal(approval, projected["awaitingApproval"]?.GetValue<bool>() ?? false);
+        Assert.Equal(row["meta"]!["questions"] is not null && !approval, projected["hasOpenQuestion"]?.GetValue<bool>() ?? false);
     }
 
     private static OverviewSources Sources(

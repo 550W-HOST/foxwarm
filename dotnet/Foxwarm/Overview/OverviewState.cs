@@ -493,6 +493,8 @@ internal sealed class OverviewState
         if (runtime is null)
             return projected;
         projected["state"] = SessionWait.Text(runtime["state"]) ?? "idle";
+        if (SessionCatalog.Number(questions?["open"]) > (SessionCatalog.Number(questions?["approvals"]) ?? 0))
+            projected["hasOpenQuestion"] = true;
         // The turn itself is held; a background script's approval holds nothing.
         if (
             SessionCatalog.Flag(runtime["awaitingApproval"])
