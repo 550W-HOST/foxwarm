@@ -23,6 +23,8 @@ before(async () => {
     import { flushSync } from 'react-dom'
     import { MarkdownContent } from './src/components/AssistantMarkdown'
     import Chat from './src/components/Chat'
+    import { storeChatViewportState } from './src/chatViewportState'
+    import { prepareChatHistory } from './src/preparedChatHistory'
     import { initializeThemeRuntime, setThemeSelection } from './src/theme'
     import { activityRow, appendConversationRows, conversationKey, conversationLatestPage, conversationResponse, conversationSuffix, conversationTail, createConversationStore, detailMessage, imageRow, textRow, userRow } from './test/conversationFixture.mjs'
     initializeThemeRuntime()
@@ -61,6 +63,21 @@ before(async () => {
     window.conversation = createConversationStore(displayRows, { details: displayDetails, version: 1, latestSeq: LAST })
     const card = { role: 'model', parts: [{ text: '[CTX-BLOCK B#1] ' + 'Summary of the start. '.repeat(20) }], __meta: { timestamp: 1765000000000, contextBlock: { id: 1, level: 1, sourceKind: 'message', sourceStart: 1, sourceEnd: 300, rawStartSeq: 1, rawEndSeq: 300 } } }
     const active = [card, ...all.slice(300)]
+    if (params.has('dense')) {
+      // Ten consecutive calls per turn leave fewer than 500px above the
+      // viewport at the end of the newest hundred source messages.
+      for (let i = 306; i < LAST; i++) {
+        const n = (i - 306) % 22
+        const source = n === 0 ? 0 : n === 21 ? 5 : n % 2 ? 1 : 2
+        const parts = structuredClone(all[source].parts)
+        if (n === 21) parts[0].text = 'Done.'
+        if (source === 1) parts[1].functionCall.id = 'dense-' + i
+        if (source === 2) parts[0].functionResponse.tool_use_id = 'dense-' + (i - 1)
+        active[i - 299] = { ...all[source], parts, __meta: all[i].__meta }
+      }
+    }
+    const acp = params.has('acp')
+    if (params.has('restore')) storeChatViewportState(id, { kind: 'anchor', messageKey: 'seq-local-601', offsetPx: -5 }, acp ? 'continuous' : 'active')
     const session = { id, busy: live, runtimeState: { state: live ? 'streaming' : 'idle', busy: live, queueLength: 0 }, queueLength: 0, messageCount: active.length, latestMessageSeq: LAST, historyVersion: 1 }
     const tail = () => conversationTail({ ...session }, { isEmpty: all.length === 0, latestUserInputAt: all.findLast(message => message.role === 'user')?.__meta.timestamp ?? null })
     const turns = all.filter(message => message.role === 'user').map(message => ({ seq: message.__meta.seq, timestamp: message.__meta.timestamp, kind: 'user', preview: 'Question' }))
@@ -85,8 +102,19 @@ before(async () => {
         if (url.searchParams.has('before')) { window.pages += 1; await new Promise(resolve => setTimeout(resolve, pageDelay)) }
         return conversationResponse(url, window.conversation, tail)
       }
+      if (url.pathname.endsWith('/history/continuous') && acp) {
+        await new Promise(resolve => (window.release ??= []).push(resolve))
+        const before = Number(url.searchParams.get('beforeSeq'))
+        const start = before ? before - 101 : Number(url.searchParams.get('afterSeq'))
+        return Response.json({ messages: all.slice(start, start + 100), firstSeq: start + 1, lastSeq: start + 100, latestSeq: LAST, historyVersion: 1, hasMore: true })
+      }
       if (url.pathname.endsWith('/history')) {
         window.rawReads += 1
+        if (params.has('restore')) {
+          const prefix = url.searchParams.has('prefixLength')
+          if (prefix) await new Promise(resolve => (window.release ??= []).push(resolve))
+          return Response.json({ session, messages: prefix ? active.slice(0, -100) : active.slice(-100), historyVersion: 1, latestSeq: LAST, nextMessageSeq: LAST + 1, windowedHistory: acp, hasEarlier: true, prefixLength: acp ? 0 : active.length - 100 })
+        }
         return Response.json({ session, messages: active, queuedMessages: [], queueLength: 0, historyVersion: 1, latestSeq: all.length, nextMessageSeq: all.length + 1, historyComplete: true })
       }
       if (url.pathname.endsWith('/models')) return Response.json({ models: [] })
@@ -233,7 +261,8 @@ before(async () => {
       }
     } else {
       window.show = view => root.render(<Chat historyMode={view === 'conversation' ? 'continuous' : 'active'} sessionId={id} canonicalSessionId={id} sessionDisplayName="Chat scroll fixture" timelineView={view} />)
-      window.show(view)
+      if (params.has('restore')) prepareChatHistory(id, new AbortController().signal).then(() => window.show(view))
+      else window.show(view)
     }
   `
   const bundle = await build({ stdin: { contents: source, resolveDir: webui, sourcefile: 'chat-scroll-fixture.tsx', loader: 'tsx' }, bundle: true, format: 'iife', platform: 'browser', target: 'chrome120', write: false, define: { 'process.env.NODE_ENV': JSON.stringify('test') }, logLevel: 'silent' })
@@ -380,24 +409,73 @@ test('on a phone the scroll-to-top button shows only while the reader heads up',
 
 const firstMounted = page => page.evaluate(() => { const first = document.querySelector('[data-chat-message-anchor-key^="seq-"]'); return first ? Number(first.dataset.chatMessageAnchorKey.split('-').at(-1)) : 0 })
 
+test('a tool-dense grouped opening follows the next question and reply without a scroll gesture', async () => {
+  const page = await browser.newPage()
+  await page.setViewport({ width: 1300, height: 800 })
+  await page.goto(`${fixtureUrl}/?dense&images=none&view=grouped`)
+  await page.evaluate(() => window.ready())
+  await pause(350)
+  assert.equal(await page.$('[data-chat-scroll-button="bottom"]'), null)
+  await page.evaluate(() => {
+    for (const [seq, role, text] of [[901, 'user', 'Another question'], [902, 'model', 'Here is the next reply. '.repeat(60)]]) {
+      window.socket.emit({ type: 'message', sessionId: 'fixture/chat-scroll', message: { role, parts: [{ text }], __meta: { seq, timestamp: Date.now() } } })
+    }
+  })
+  const reply = '[data-chat-message-anchor-key="seq-local-902"]'
+  await page.waitForSelector(reply, { timeout: 4000 })
+  await pause(250)
+  assert.ok(await page.$eval(reply, row => {
+    const s = row.closest('.foxwarm-chat-messages')
+    return s.scrollHeight - s.scrollTop - s.clientHeight <= 1 && row.getBoundingClientRect().bottom <= document.querySelector('.foxwarm-chat-composer').getBoundingClientRect().top
+  }))
+  await page.close()
+})
+
+for (const acp of [true, false]) test(`a ${acp ? 'windowed ACP' : 'local'} reader waits for the saved row outside the opening tail`, async () => {
+  const page = await browser.newPage()
+  await page.setViewport({ width: 1100, height: 800 })
+  await page.goto(`${fixtureUrl}/?restore&images=none&view=grouped${acp ? '&acp' : ''}`)
+  await page.waitForFunction(n => window.release?.length === n, { timeout: 5000 }, acp ? 2 : 1)
+  await pause(250)
+  if (acp) assert.ok(await page.$eval('[data-continuous-history]', header => {
+    const s = header.closest('.foxwarm-chat-messages').getBoundingClientRect(), r = header.getBoundingClientRect()
+    return header.textContent.includes('Loading') && r.bottom > s.top && r.top < s.bottom
+  }), 'the loading message is in the viewport while the saved page is in flight')
+  await page.evaluate(() => window.release.forEach(resolve => resolve()))
+  await page.waitForFunction(() => {
+    const row = document.querySelector('[data-chat-message-anchor-key="seq-local-601"]')
+    return row && Math.abs(row.getBoundingClientRect().top - row.closest('.foxwarm-chat-messages').getBoundingClientRect().top + 5) <= 1
+  }, { timeout: 5000 })
+  await page.close()
+})
+
 test('switching technical views retains the question the reader is on', async () => {
   const page = await browser.newPage()
   await page.setViewport({ width: 1100, height: 800 })
-  await page.goto(`${fixtureUrl}/?images=none&view=detailed`)
+  await page.goto(`${fixtureUrl}/?images=none&view=grouped`)
   await page.evaluate(() => window.ready())
-  const position = () => page.$eval('[data-chat-message-anchor-key="seq-local-889"]', row => row.getBoundingClientRect().top - row.closest('.foxwarm-chat-messages').getBoundingClientRect().top)
-  await page.$eval('.foxwarm-chat-messages', s => {
-    s.dispatchEvent(new WheelEvent('wheel', { deltaY: -300, bubbles: true }))
-    s.scrollTop += s.querySelector('[data-chat-message-anchor-key="seq-local-889"]').getBoundingClientRect().top - s.getBoundingClientRect().top + 4
-  })
+  await page.mouse.move(500, 400)
+  for (let i = 0; i < 18; i++) {
+    await page.mouse.wheel({ deltaY: -900 })
+    await pause(70)
+  }
+  await pause(500)
+  const question = await page.$eval('.foxwarm-chat-messages', s => [...s.querySelectorAll('[data-chat-message-anchor-key]')].find(row => row.textContent.includes('Question') && row.getBoundingClientRect().top > s.getBoundingClientRect().top)?.dataset.chatMessageAnchorKey)
+  assert.ok(Number(question?.split('-').at(-1)) < 800, `reached ${question}`)
+  const position = () => page.$eval(`[data-chat-message-anchor-key="${question}"]`, row => row.getBoundingClientRect().top - row.closest('.foxwarm-chat-messages').getBoundingClientRect().top)
+  await page.$eval('.foxwarm-chat-messages', (s, key) => {
+    s.scrollTop += s.querySelector(`[data-chat-message-anchor-key="${key}"]`).getBoundingClientRect().top - s.getBoundingClientRect().top + 4
+  }, question)
   await pause(300)
   const before = await position()
   assert.ok(Math.abs(before + 4) <= 2, `question starts at ${before}`)
-  await page.evaluate(() => window.show('grouped'))
-  await page.waitForSelector('[data-tool-group]')
-  await pause(300)
-  const after = await position()
-  assert.ok(Math.abs(after - before) <= 2, `question moved from ${before} to ${after}`)
+  for (const view of ['detailed', 'grouped']) {
+    await page.evaluate(view => window.show(view), view)
+    await page.waitForFunction(grouped => !!document.querySelector('[data-tool-group]') === grouped, {}, view === 'grouped')
+    await pause(300)
+    const after = await position()
+    assert.ok(Math.abs(after - before) <= 2, `${view}: question moved from ${before} to ${after}`)
+  }
   await page.close()
 })
 

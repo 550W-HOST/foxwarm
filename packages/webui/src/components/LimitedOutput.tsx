@@ -195,8 +195,7 @@ export function LimitedText({ text, match, slot, keepEnd = false, inset = 0, wra
     lastColumns = columns
     const next = { columns, phone: isPhone() }
     if (next.columns === layout.columns && next.phone === layout.phone) return
-    if (resized && limited) chat?.settleResize()
-    const view = resized && limited ? chat?.view() : null, area = element.getBoundingClientRect()
+    const view = resized && limited ? chat?.settleResize() : null, area = element.getBoundingClientRect()
     if (!view || area.top >= view.top || !body.current) { setLayout(next); return }
     // Another width keeps other rows at the end. A row that shows before and after stays in place;
     // above the view, the output's end does.

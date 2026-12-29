@@ -155,6 +155,8 @@ export const TIMELINE_WINDOW_START = ''
 export type TimelineRenderWindow = { readonly key: string | null; readonly before: number; readonly after?: number }
 
 export type TimelineRenderWindowState = {
+  /** A collapsed item owns navigation to its hidden sources. */
+  groupAnchor?: (key: string) => string | undefined
   /** Derived items above and below the mounted window. */
   hiddenBefore: number
   hiddenAfter: number
@@ -1818,6 +1820,13 @@ const SessionTimeline = memo(function SessionTimeline({ sessionId, messages, onE
       hiddenAfter: groupedRows.length ? groupedRows.length - 1 - windowEnd : 0,
       mounted: groupedRows.length ? windowEnd - windowStart + 1 : 0,
       firstKey: windowFirstKey,
+      groupAnchor: key => {
+        const index = itemSources?.keys.get(key)
+        if (!itemSources || index === undefined) return
+        const item = itemSources.ranges.findIndex(range => range.first <= index && index <= range.last)
+        if (item < windowStart || item > windowEnd) return
+        return groupedRows[item]?.rows[0].anchorKey
+      },
     }
   })
 

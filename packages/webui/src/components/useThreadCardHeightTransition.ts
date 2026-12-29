@@ -1,5 +1,7 @@
 import { createContext, useCallback, useContext, useLayoutEffect, useRef, type RefObject } from 'react'
 
+type ReadingView = { top: number; bottom: number; scrolls: number }
+
 /** Chat owns viewport follow; cards only report the measured height change. */
 export const ThreadCardHeightContext = createContext<{
   settleDetails: () => void
@@ -7,10 +9,10 @@ export const ThreadCardHeightContext = createContext<{
   begin: (card: HTMLElement, startHeight: number, targetHeight: number) => void
   /** The part of the page where the conversation can be read: below its top, above the composer.
    * `scrolls` changes whenever the reader scrolls. */
-  view: () => { top: number; bottom: number; scrolls: number } | null
-  /** Puts the line being read back after a resize that its own observer may not have handled yet. */
-  settleResize: () => void
-  /** Scrolls by what a change just moved the line being read, before it is painted. */
+  view: () => ReadingView | null
+  /** Settle a pending resize and report the reading area only when detached. */
+  settleResize: () => ReadingView | null
+  /** Absorbs a change above the reading line in the virtual spacer before paint. */
   moveView: (distance: number) => void
   /** Text that Find may have marked was rendered anew. */
   outputChanged: () => void

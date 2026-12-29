@@ -224,9 +224,10 @@ const fieldMountIndex = (field: SearchField): number => field.groupKey && ['call
   ? Math.min(field.sourceIndex, field.groupStartIndex ?? field.sourceIndex) : field.sourceIndex
 
 // Capture immediately before React mutates the old history DOM, not when a request starts.
-class HistoryCommit extends Component<{ revision: unknown; beforeCommit: () => void; children: ReactNode }> {
-  getSnapshotBeforeUpdate(previous: Readonly<{ revision: unknown }>) {
-    if (previous.revision !== this.props.revision) this.props.beforeCommit()
+class HistoryCommit extends Component<{ revision: unknown; view: TimelineView; beforeCommit: (switching?: boolean) => void; children: ReactNode }> {
+  getSnapshotBeforeUpdate(previous: HistoryCommit['props']) {
+    if (previous.view !== this.props.view && previous.view !== 'conversation' && this.props.view !== 'conversation') previous.beforeCommit(true)
+    else if (previous.revision !== this.props.revision) this.props.beforeCommit()
     return null
   }
   componentDidUpdate() {}
@@ -408,7 +409,11 @@ const Chat = memo(function Chat({ sessionId, searchShortcutActive = true, canoni
   }, [activeMessages, watchesNode, tail])
   // Plain presentation: after an interruption, one action asks for what is done so far, as an ordinary message.
   const askForResults = useCallback(() => { void handleSend({ text: t('status.plain.askForResultsMessage'), attachments: [] }) }, [handleSend, t])
-  const messages = historyMode === 'continuous' ? continuousMessages : activeMessages
+  // The bootstrap tail is not the page around the saved ACP anchor. Showing
+  // it would put the loading action above or below an unrelated scroll range.
+  const waitingForPage = windowedHistory && !continuousHistoryReady && initialContinuousAnchorSeq !== undefined && !archivePage.error
+  const messages = useMemo(() => waitingForPage ? [] : historyMode === 'continuous' ? continuousMessages : activeMessages,
+    [waitingForPage, historyMode, continuousMessages, activeMessages])
   useEffect(() => {
     if (!onLatestUserInput) return
     let latest = tail?.controls.latestUserInputAt ?? 0
@@ -426,10 +431,10 @@ const Chat = memo(function Chat({ sessionId, searchShortcutActive = true, canoni
   const tailRowCount = Math.max(historyWindowSize, continuousTail.sessionId === viewportSessionId ? continuousTail.count : 0)
   tailRowCountRef.current = tailRowCount
   const [continuousProtectedRange, setContinuousProtectedRange] = useState<ProtectedHistoryRange | null>(null)
-  // The window belongs to one Session and history mode; a change mounts the newest items in
-  // the same render, before any restore reads the new timeline.
-  const timelineWindowOwner = `${viewportSessionId}\n${historyMode}`
-  const space = useMemo(() => new ChatTimelineSpace(), [timelineWindowOwner, timelineView])
+  // A grouped item can span many detailed rows. Rebuild the item window for
+  // the new view and restore its source anchor, never the previous item count.
+  const timelineWindowOwner = `${viewportSessionId}\n${historyMode}\n${timelineView}`
+  const space = useMemo(() => new ChatTimelineSpace(), [timelineWindowOwner])
   useLayoutEffect(() => () => space.dispose(), [space])
   const timelineWindowOwnerRef = useRef(timelineWindowOwner)
   timelineWindowOwnerRef.current = timelineWindowOwner
@@ -866,8 +871,13 @@ const Chat = memo(function Chat({ sessionId, searchShortcutActive = true, canoni
     // A window that ends before the latest row has no bottom to rejoin; active history always
     // reaches it unless the render window ends earlier.
     // Clamping or recycling a window at the end is not a request to follow.
-    if (userIntent === 'none' && !shouldAutoScrollRef.current && (!towardEndRef.current || !isReaderScrolling() || !container || container.scrollTop <= lastNativeScrollTopRef.current)) {
-      return { following: false, pendingUserLeave: pendingUserLeaveBottomRef.current }
+    if (userIntent === 'none' && !shouldAutoScrollRef.current) {
+      if (!towardEndRef.current || !isReaderScrolling() || !container || container.scrollTop <= lastNativeScrollTopRef.current) {
+        return { following: false, pendingUserLeave: pendingUserLeaveBottomRef.current }
+      }
+      // The downward gesture has now moved the native position. It supersedes
+      // a pending leave even if it reached the end in a single frame.
+      userIntent = 'toward-bottom'
     }
     const distanceFromBottom = continuousWindowAtLatestRef.current && container
       ? container.scrollHeight - container.scrollTop - container.clientHeight
@@ -1023,9 +1033,8 @@ const Chat = memo(function Chat({ sessionId, searchShortcutActive = true, canoni
     if (!container || !anchor) return false
     const offset = anchor.getBoundingClientRect().top - container.getBoundingClientRect().top
     const mounted = timelineWindowStateRef.current
-    if (offset < state.offsetPx - 2 && container.scrollTop <= 0.5 && mounted.hiddenBefore) extendTimelineWindow('earlier')
-    else if (offset > state.offsetPx + 2 && container.scrollHeight - container.scrollTop - container.clientHeight <= 0.5 && mounted.hiddenAfter) extendTimelineWindow('later')
-    else return false
+    if (!mounted.hiddenAfter || offset <= state.offsetPx + 2 || container.scrollHeight - container.scrollTop - container.clientHeight > 0.5) return false
+    extendTimelineWindow('later')
     return true
   }, [extendTimelineWindow])
 
@@ -1133,7 +1142,11 @@ const Chat = memo(function Chat({ sessionId, searchShortcutActive = true, canoni
     forgetReadingPlace()
     captureCurrentViewportState()
   }, [captureCurrentViewportState, forgetReadingPlace, leaveBottomFollow, space])
-  const settleCardResize = useCallback(() => { restoreHeldViewport(); keepReaderInPlace() }, [keepReaderInPlace, restoreHeldViewport])
+  const settleCardResize = useCallback(() => {
+    restoreHeldViewport()
+    keepReaderInPlace()
+    return shouldAutoScrollRef.current ? null : conversationView()
+  }, [conversationView, keepReaderInPlace, restoreHeldViewport])
   const [outputRevision, setOutputRevision] = useState(0)
   const outputChanged = useCallback(() => setOutputRevision(revision => revision + 1), [])
 
@@ -1248,7 +1261,12 @@ const Chat = memo(function Chat({ sessionId, searchShortcutActive = true, canoni
   const handleContextScrollbarNavigate = useCallback((anchorKey: string, fraction: number) => jump({
     index: messages.findIndex(message => getMessageViewportAnchorKey(message) === anchorKey), rows: 'all', direct: true,
     place: Math.max(0, Math.min(1, fraction)),
-    find: timeline => timeline.querySelector(`[${CONTEXT_SCROLLBAR_ANCHOR_ATTRIBUTE}="${CSS.escape(anchorKey)}"]`),
+    find: timeline => {
+      const exact = timeline.querySelector(`[${CONTEXT_SCROLLBAR_ANCHOR_ATTRIBUTE}="${CSS.escape(anchorKey)}"]`)
+      if (exact) return exact
+      const group = timelineWindowStateRef.current.groupAnchor?.(anchorKey)
+      return group ? timeline.querySelector(`[${CONTEXT_SCROLLBAR_ANCHOR_ATTRIBUTE}="${CSS.escape(group)}"]`) : null
+    },
   }), [jump, messages])
 
   const turnLoadTimerRef = useRef<number | null>(null)
@@ -1269,7 +1287,7 @@ const Chat = memo(function Chat({ sessionId, searchShortcutActive = true, canoni
     return start && end ? { start, end } : null
   }
 
-  const captureHistoryCommit = useCallback(() => {
+  const captureHistoryCommit = useCallback((switching = false) => {
     if (shouldAutoScrollRef.current || pendingViewportRestoreRef.current || pendingScrollToTrueTopRef.current || jumpRef.current) return
     const container = messagesContainerRef.current
     const timeline = committedTimelineRef.current
@@ -1277,6 +1295,18 @@ const Chat = memo(function Chat({ sessionId, searchShortcutActive = true, canoni
     // A draft's text and work share DOM identities across the commit, even
     // though their archive anchors are assigned or move to the leading activity.
     const viewport = container.getBoundingClientRect()
+    if (switching) {
+      // Keep a visible question or reply whose height and identity are shared
+      // by both views. A tool at the top may vanish inside a collapsed group.
+      for (const row of timeline.querySelectorAll<HTMLElement>(CHAT_MESSAGE_ANCHOR_SELECTOR)) {
+        const rect = row.getBoundingClientRect()
+        if (rect.bottom <= viewport.top || rect.top >= viewport.bottom) continue
+        if (!row.querySelector('.foxwarm-user-message-bubble, .foxwarm-assistant-message-card')) continue
+        storeChatViewportState(viewportSessionId, { kind: 'anchor', messageKey: row.dataset.chatMessageAnchorKey!, offsetPx: rect.top - viewport.top }, historyMode)
+        return
+      }
+      return
+    }
     const reply = Array.from(timeline.querySelectorAll<HTMLElement>('[data-conversation-body], [data-live-activity]')).find(element => {
       const rect = element.getBoundingClientRect()
       return rect.bottom > viewport.top && (rect.top <= viewport.top || element.hasAttribute('data-live-activity') && rect.top < viewport.bottom)
@@ -1287,7 +1317,7 @@ const Chat = memo(function Chat({ sessionId, searchShortcutActive = true, canoni
       readingPlaceRef.current = [{ element: reply, y, row: true }, ...readingPlaceRef.current ?? []]
     }
     space.hold()
-  }, [readCurrentViewportState, space])
+  }, [readCurrentViewportState, space, viewportSessionId, historyMode])
 
   // Returns the messages in view, which the page about to load must leave in place.
   const showContinuousWindow = useCallback((key: string): ReaderRange | null => {
@@ -1373,7 +1403,7 @@ const Chat = memo(function Chat({ sessionId, searchShortcutActive = true, canoni
         ? scrollTop < lastNativeScrollTopRef.current ? 'earlier' : scrollTop > lastNativeScrollTopRef.current ? 'later' : null
         : null)
 
-      if (pointerScrollInteractionRef.current && distanceFromBottom > CHAT_BOTTOM_FOLLOW_REJOIN_THRESHOLD_PX) {
+      if (pointerScrollInteractionRef.current && scrollTop < lastNativeScrollTopRef.current && distanceFromBottom > CHAT_BOTTOM_FOLLOW_REJOIN_THRESHOLD_PX) {
         leaveBottomFollow()
       }
 
@@ -1404,11 +1434,10 @@ const Chat = memo(function Chat({ sessionId, searchShortcutActive = true, canoni
       // Loaded items outside the mounted window are mounted before the window moves. An
       // earlier Archive page is still requested in the same buffer; it mounts whole on arrival.
       const mountEarlier = mounted.hiddenBefore > 0 && before < HISTORY_PRELOAD_DISTANCE_PX && !archiveLoadingRef.current
-      if (historyMode === 'active' && before < HISTORY_PRELOAD_DISTANCE_PX && !showFullTimeline && messages.length > DEFAULT_VISIBLE_TIMELINE_MESSAGES) {
+      if (historyMode === 'active' && !shouldAutoScrollRef.current && before < HISTORY_PRELOAD_DISTANCE_PX && !showFullTimeline && messages.length > DEFAULT_VISIBLE_TIMELINE_MESSAGES) {
         // A single scrollbar jump can cross both the render buffer and the
         // source slice. No further scroll event is guaranteed at the edge.
         pendingContentResizeRef.current = null
-        setBottomFollow(false)
         setShowFullTimeline(true)
         extendTimelineWindow('earlier')
         return
@@ -1420,7 +1449,6 @@ const Chat = memo(function Chat({ sessionId, searchShortcutActive = true, canoni
       if (earlierContinuous || laterContinuous) {
         // This reading navigation supersedes an older host-resize correction.
         pendingContentResizeRef.current = null
-        setBottomFollow(false)
         continuousPagingIntentRef.current = null
         if (edgeDistance >= HISTORY_PRELOAD_DISTANCE_PX) pagesAheadRef.current += 1
         if (earlierContinuous) {
@@ -1519,7 +1547,7 @@ const Chat = memo(function Chat({ sessionId, searchShortcutActive = true, canoni
         if (target instanceof HTMLElement && target.tagName === 'BUTTON' && (event.key === ' ' || event.defaultPrevented || !container.contains(target))) {
           return
         }
-        if (space && event.key === 'Home' && !event.defaultPrevented && target instanceof Node && container.contains(target)) {
+        if (event.key === 'Home' && !event.defaultPrevented && target instanceof Node && container.contains(target)) {
           event.preventDefault()
           scrollToTop()
           continuousPagingIntentRef.current = 'earlier'
@@ -1733,9 +1761,8 @@ const Chat = memo(function Chat({ sessionId, searchShortcutActive = true, canoni
   const loadingLatest = archivePage.loading && archivePage.direction === 'latest'
   useEffect(() => {
     if (historyMode !== 'continuous' || !archivePage.hasLater || loadingLatest) return
-    setBottomFollow(false)
     setContinuousWindowKey(previous => previous ?? (messages.length ? getMessageStableKey(messages[continuousWindowStart], 0) : null))
-  }, [archivePage.hasLater, continuousWindowStart, historyMode, loadingLatest, messages, setBottomFollow])
+  }, [archivePage.hasLater, continuousWindowStart, historyMode, loadingLatest, messages])
 
   const searchFields = useMemo(() => searchOpen ? projectSessionSearchFields(messages, timelineView, { showInterAgentMessages, showCommentary }) : [], [timelineView, messages, searchOpen, showInterAgentMessages, showCommentary])
   const localSearchQuery = findWholeSession ? searchQuery.trim() : searchQuery
@@ -1787,7 +1814,8 @@ const Chat = memo(function Chat({ sessionId, searchShortcutActive = true, canoni
     if (!content) return
     const mounted = timelineWindowStateRef.current
     const positioning = shouldAutoScrollRef.current || !!jumpRef.current || !!pendingViewportRestoreRef.current || pendingScrollToTrueTopRef.current
-    space.layout(content, !!(mounted.hiddenBefore || (historyMode === 'continuous' ? archivePage.hasEarlier || continuousWindowStart : hiddenMessageCount)), !displayingLatest, positioning, mounted.mounted)
+    const earlier = mounted.hiddenBefore || (historyMode === 'continuous' ? archivePage.hasEarlier || continuousWindowStart : hiddenMessageCount)
+    space.layout(content, !!earlier, !displayingLatest, positioning, mounted.mounted)
     if (!positioning) keepReaderInPlace()
     if (!positioning || space.needsFirstReserve) checkSpace()
   })
@@ -2054,7 +2082,7 @@ const Chat = memo(function Chat({ sessionId, searchShortcutActive = true, canoni
     readerScrollUntilRef.current = 0
     pendingViewportRestoreRef.current = { state, interactionVersion: userInteractionVersionRef.current }
     setBottomFollow(state.kind === 'bottom')
-  }, [dropJump, historyMode, viewportSessionId, setBottomFollow])
+  }, [dropJump, historyMode, viewportSessionId, setBottomFollow, timelineView])
 
   useLayoutEffect(() => {
     const held = openingViewportHeldRef.current
@@ -2094,8 +2122,7 @@ const Chat = memo(function Chat({ sessionId, searchShortcutActive = true, canoni
     }
 
     if (applyViewportState(pending.state)) {
-      // An anchor without enough mounted rows above or below to reach its offset
-      // mounts another piece and restores again.
+      // Mount another piece if the saved offset needs more rows below it.
       if (pending.state.kind === 'anchor' && extendTimelineForAnchor(pending.state)) return
       pendingViewportRestoreRef.current = null
       return
@@ -2121,19 +2148,24 @@ const Chat = memo(function Chat({ sessionId, searchShortcutActive = true, canoni
       // A loaded anchor outside the mounted window mounts the rows around it.
       const anchorMounted = !!committedTimelineRef.current && Array.from(committedTimelineRef.current.querySelectorAll<HTMLElement>(CHAT_MESSAGE_ANCHOR_SELECTOR))
         .some(element => element.getAttribute('data-chat-message-anchor-key') === messageKey)
+      const group = timelineWindowStateRef.current.groupAnchor?.(messageKey)
+      if (group && group !== messageKey && applyViewportState({ ...pending.state, messageKey: group })) {
+        pendingViewportRestoreRef.current = null
+        return
+      }
       if (anchored && !anchorMounted && timelineWindow.key !== getMessageStableKey(anchored, 0)) {
         showTimelineAround(anchored, true)
         return
       }
     }
 
-    // Prepared rows mount before the Workbench assigns its first pane rectangle.
-    // Do not mistake that unavailable viewport for a missing saved anchor.
-    if (!isContentLayoutReady() || (historyMode === 'continuous' ? !archivePage.loaded || !continuousHistoryReady : !historyLoaded)) return
+    // A prepared tail can precede both the pane rectangle and the saved
+    // source. Wait for the local prefix or the ACP page before giving up.
+    if (!isContentLayoutReady() || (historyMode === 'continuous' ? !archivePage.loaded || !continuousHistoryReady : !isFullHistoryLoaded && !earlierHistoryError)) return
     const fallbackState: ChatViewportState = { kind: 'bottom' }
     pendingViewportRestoreRef.current = null
     applyViewportState(fallbackState)
-  }, [applyViewportState, extendTimelineForAnchor, historyLoaded, isContentLayoutReady, messages, showFullTimeline, showTimelineAround, timelineMessages, timelineWindow, viewportSessionId, historyMode, archivePage.loaded, continuousHistoryReady, continuousWindowStart, visibleMessages])
+  }, [applyViewportState, extendTimelineForAnchor, isFullHistoryLoaded, earlierHistoryError, isContentLayoutReady, messages, showFullTimeline, showTimelineAround, timelineMessages, timelineWindow, viewportSessionId, historyMode, archivePage.loaded, continuousHistoryReady, continuousWindowStart, visibleMessages])
 
   // Carries on with a jump in each commit from the one it asked for: lands, mounts a loaded
   // message, loads the pages around an unloaded one, or gives up.
@@ -2999,7 +3031,7 @@ const Chat = memo(function Chat({ sessionId, searchShortcutActive = true, canoni
                 })
               }}>{archivePage.error ? t('common.retry') : t('chat.history.loadEarlier')}</button>}
             </div>}
-            <HistoryCommit revision={historyRevision} beforeCommit={captureHistoryCommit}>
+            <HistoryCommit revision={historyRevision} view={timelineView} beforeCommit={captureHistoryCommit}>
             <div ref={committedTimelineRef} data-chat-timeline="committed" className="min-w-0 max-w-full">
               <ThreadCardHeightContext.Provider value={cardHeightContext}>
                 <OpenModelSettingsContext.Provider value={noControls ? null : onOpenModelSettings ?? null}>
