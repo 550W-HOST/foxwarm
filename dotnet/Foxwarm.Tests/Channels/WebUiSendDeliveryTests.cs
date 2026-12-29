@@ -11,10 +11,10 @@ namespace Foxwarm.Tests;
 [Trait("Backend", "neutral")]
 public sealed class WebUiSendDeliveryTests
 {
-    [Fact]
-    public async Task Messages_choose_delivery_and_queued_messages_can_be_changed_or_removed()
+    private static async Task WithChat(Func<SessionManager, SessionOwner, HttpClient, HttpClient, Task> test, TempDirectory? existing = null)
     {
-        using var temp = new TempDirectory();
+        using var fresh = existing is null ? new TempDirectory() : null;
+        var temp = existing ?? fresh!;
         var data = Path.Combine(temp.Path, "data");
         Directory.CreateDirectory(Path.Combine(data, "state"));
         var app = ConfigurationYaml.Parse(
@@ -49,7 +49,7 @@ public sealed class WebUiSendDeliveryTests
             config.Models
         );
         await manager.LoadMainHostAsync();
-        var chat = await manager.CreateNamedAsync("main", "chat", null, null);
+        var chat = await manager.GetExistingAsync("chat") ?? await manager.CreateNamedAsync("main", "chat", null, null);
         chat.Registry.TriggerOverride = _ => Task.CompletedTask;
         await using var terminals = new Foxwarm.Terminal.TerminalRegistry(data, default);
         var server = new HttpServer(
@@ -75,6 +75,120 @@ public sealed class WebUiSendDeliveryTests
         using var alice = new HttpClient { BaseAddress = new Uri(server.App.Urls.Single()) };
         alice.DefaultRequestHeaders.Authorization = new("Bearer", "synthetic-alice");
         try
+        {
+            await test(manager, chat, admin, alice);
+        }
+        finally
+        {
+            await server.App.StopAsync();
+            await server.App.DisposeAsync();
+            await manager.ShutdownAsync();
+        }
+    }
+
+    private const string Message = "/api/sessions/chat/message";
+
+    private static async Task<string> Scope(HttpClient client)
+    {
+        using var response = await client.PostAsync(Message + "-scope", null);
+        Assert.True(response.IsSuccessStatusCode, await response.Content.ReadAsStringAsync());
+        return (await response.Content.ReadFromJsonAsync<JsonObject>())!["sendScope"]!.GetValue<string>();
+    }
+
+    private static async Task<bool> Close(HttpClient client, string sendScope, string clientMessageId, int attempt)
+    {
+        using var response = await client.PostAsJsonAsync(Message + "-close", new { sendScope, clientMessageId, attempt });
+        Assert.True(response.IsSuccessStatusCode, await response.Content.ReadAsStringAsync());
+        return (await response.Content.ReadFromJsonAsync<JsonObject>())!["accepted"]!.GetValue<bool>();
+    }
+
+    private static string NewId(int days = 0) => $"{DateTimeOffset.UtcNow.AddDays(days).ToUnixTimeMilliseconds()}-{Guid.NewGuid():N}";
+
+    [Fact]
+    public Task Closing_an_attempt_fences_late_posts_and_does_not_disclose_other_senders() =>
+        WithChat(async (_, chat, admin, alice) =>
+        {
+            var sendScope = await Scope(admin);
+            var other = await Scope(alice);
+            var clientMessageId = NewId();
+            Task<HttpResponseMessage> Send(int attempt) => admin.PostAsJsonAsync(Message, new { sendScope, clientMessageId, attempt, text = "note" });
+            Assert.False(await Close(admin, sendScope, clientMessageId, 1));
+            Assert.False(await Close(admin, sendScope, clientMessageId, 1));
+            Assert.Equal(HttpStatusCode.Conflict, (await Send(1)).StatusCode);
+            Assert.Empty(chat.Entry.Snapshot().Queue);
+            var triggers = 0;
+            chat.Registry.TriggerOverride = _ => { Interlocked.Increment(ref triggers); return Task.CompletedTask; };
+            foreach (var response in await Task.WhenAll(Send(2), Send(2), Send(3)))
+                Assert.Equal(HttpStatusCode.Accepted, response.StatusCode);
+            Assert.Single(chat.Entry.Snapshot().Queue);
+            Assert.Equal(1, triggers);
+            Assert.True(await Close(admin, sendScope, clientMessageId, 1));
+            Assert.Equal(HttpStatusCode.Conflict, (await alice.PostAsJsonAsync(Message + "-close", new { sendScope, clientMessageId, attempt = 1 })).StatusCode);
+            Assert.False(await Close(alice, other, clientMessageId, 1));
+            Assert.Equal(HttpStatusCode.Accepted, (await alice.PostAsJsonAsync(Message, new { sendScope = other, clientMessageId, attempt = 2, text = "other input" })).StatusCode);
+            Assert.Equal(2, chat.Entry.Snapshot().Queue.Count);
+            Assert.Equal(HttpStatusCode.BadRequest, (await admin.PostAsJsonAsync(Message, new { sendScope, clientMessageId, attempt = 1, text = "/stop" })).StatusCode);
+            foreach (var id in new[] { NewId(-8), NewId(1) })
+                Assert.Equal(HttpStatusCode.Conflict, (await admin.PostAsJsonAsync(Message, new { sendScope, clientMessageId = id, attempt = 1, text = "outside window" })).StatusCode);
+        });
+
+    [Fact]
+    public Task A_replay_succeeds_after_the_scoped_upload_has_been_consumed() =>
+        WithChat(async (_, chat, _, alice) =>
+        {
+            using var form = new MultipartFormDataContent { { new StringContent("note"), "file", "note.txt" } };
+            using var upload = await alice.PostAsync("/api/upload?sessionId=chat", form);
+            upload.EnsureSuccessStatusCode();
+            var file = await upload.Content.ReadFromJsonAsync<JsonObject>();
+            var body = new { sendScope = await Scope(alice), attempt = 1, clientMessageId = NewId(), uploadedFiles = new[] { file } };
+            for (var i = 0; i < 2; i++)
+            {
+                using var response = await alice.PostAsJsonAsync(Message, body);
+                Assert.Equal(HttpStatusCode.Accepted, response.StatusCode);
+                Assert.Single(chat.Entry.Snapshot().Queue);
+            }
+        });
+
+    [Fact]
+    public async Task Receipts_outlive_queue_removal_and_restart_but_do_not_follow_a_reused_name()
+    {
+        using var temp = new TempDirectory();
+        var clientMessageId = NewId();
+        var closed = NewId();
+        var sendScope = "";
+        Task<HttpResponseMessage> Send(HttpClient client, string id) => client.PostAsJsonAsync(Message,
+            new { sendScope, clientMessageId = id, text = "note", attempt = 1, delivery = "no-wake" });
+        await WithChat(async (_, chat, admin, _) =>
+        {
+            sendScope = await Scope(admin);
+            Assert.Equal(HttpStatusCode.Accepted, (await Send(admin, clientMessageId)).StatusCode);
+            (await admin.DeleteAsync($"/api/sessions/chat/queue/{clientMessageId}")).EnsureSuccessStatusCode();
+            Assert.False(await Close(admin, sendScope, closed, 1));
+            Assert.Empty(chat.Entry.Snapshot().Queue);
+        }, temp);
+        await WithChat(async (manager, chat, admin, _) =>
+        {
+            Assert.Equal(sendScope, await Scope(admin));
+            Assert.True(await Close(admin, sendScope, clientMessageId, 1));
+            Assert.Equal(HttpStatusCode.Accepted, (await Send(admin, clientMessageId)).StatusCode);
+            Assert.Equal(HttpStatusCode.Conflict, (await Send(admin, closed)).StatusCode);
+            Assert.Empty(chat.Entry.Snapshot().Queue);
+            await manager.DeleteAsync(chat.Id);
+            Assert.Equal(HttpStatusCode.NotFound, (await Send(admin, clientMessageId)).StatusCode);
+        }, temp);
+        // A deleted ID remains reserved in its original archive. Use a fresh authority
+        // at the same browser route to exercise the independent Session lifetime.
+        await WithChat(async (_, replacement, admin, _) =>
+        {
+            Assert.NotEqual(sendScope, await Scope(admin));
+            Assert.Equal(HttpStatusCode.Conflict, (await Send(admin, clientMessageId)).StatusCode);
+            Assert.Empty(replacement.Entry.Snapshot().Queue);
+        });
+    }
+
+    [Fact]
+    public Task Messages_choose_delivery_and_queued_messages_can_be_changed_or_removed() =>
+        WithChat(async (_, chat, admin, alice) =>
         {
             await chat.Entry.SaveLane.StartWaitAsync(
                 new JsonObject
@@ -169,12 +283,5 @@ public sealed class WebUiSendDeliveryTests
                 var body = await gone.Content.ReadFromJsonAsync<JsonObject>();
                 Assert.Equal("QUEUED_MESSAGE_GONE", SessionWait.Text(body!["code"]));
             }
-        }
-        finally
-        {
-            await server.App.StopAsync();
-            await server.App.DisposeAsync();
-            await manager.ShutdownAsync();
-        }
-    }
+        });
 }

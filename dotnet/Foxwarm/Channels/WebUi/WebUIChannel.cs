@@ -310,6 +310,7 @@ internal sealed partial class WebUIChannel(
         RegisterQuestionRoutes(app);
         RegisterSimpleModeRoutes(app);
         RegisterApprovalRoutes(app);
+        RegisterWebSendRoutes(app);
         app.MapPost(
             "/api/sessions/{id}/message",
             async (string id, HttpRequest request) =>
@@ -337,6 +338,8 @@ internal sealed partial class WebUIChannel(
                                 or "uploadedFiles"
                                 or "filePaths"
                                 or "clientMessageId"
+                                or "sendScope"
+                                or "attempt"
                                 or "controlRequestId"
                                 or "delivery"
                             )
@@ -458,6 +461,13 @@ internal sealed partial class WebUIChannel(
                             statusCode: 403
                         );
                 }
+                WebSend? send = null;
+                if (input.ContainsKey("sendScope") || input.ContainsKey("attempt"))
+                {
+                    send = ReadWebSend(request, input);
+                    if (send is null || controlId is not null || MessageRouter.IsKnownCommand(text, allowMention: true))
+                        return Results.BadRequest(new JsonObject { ["error"] = "Invalid ordinary message attempt." });
+                }
                 IReadOnlyList<JsonObject> savedFiles = [];
                 try
                 {
@@ -480,6 +490,19 @@ internal sealed partial class WebUIChannel(
                             );
                         canonical = owner.Id;
                         ingressOwner = owner;
+                        // Reject stale scopes before attaching the channel or preparing files.
+                        // A previous admission may already have consumed the upload.
+                        if (send is not null)
+                        {
+                            var prior = owner.Entry.WithState(state => send.Read(state.Meta));
+                            if (prior >= send.Attempt)
+                                throw new WebSendConflict("attempt_closed");
+                            if (prior == 0)
+                            {
+                                await owner.Registry.Ingress.CloseWebSendAsync(owner.Id, send, () => scoped?.Require(owner.Id));
+                                return Results.Json(new JsonObject { ["accepted"] = true }, statusCode: 202);
+                            }
+                        }
                     }
                     if (hasUploads && MessageRouter.IsKnownCommand(text, allowMention: true))
                         return Results.BadRequest(
@@ -532,11 +555,16 @@ internal sealed partial class WebUIChannel(
                             receivedAt,
                             WebUiAccess.Author(request)
                         ),
-                        hasUploads || scoped is not null ? ingressOwner : null,
+                        hasUploads || scoped is not null || send is not null ? ingressOwner : null,
                         scoped is null ? null : () => scoped.Require(ingressOwner!.Id),
-                        delivery
+                        delivery,
+                        send
                     );
                     return Results.Json(JsonData.WebNode(result.Value), statusCode: result.Status);
+                }
+                catch (WebSendConflict conflict)
+                {
+                    return SendConflict(conflict);
                 }
                 catch (WebUiAccessException)
                 {

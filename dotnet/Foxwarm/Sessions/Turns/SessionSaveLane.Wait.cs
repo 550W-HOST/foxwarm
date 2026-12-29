@@ -145,7 +145,8 @@ public sealed partial class SessionSaveLane
         Action? beforeAdmission = null,
         ReceiptSlot? receiptSlot = null,
         Func<IReadOnlyList<QueueItem>, QueueItem, QueueItem?>? shape = null,
-        StrongBox<bool>? deliveredNow = null
+        StrongBox<bool>? deliveredNow = null,
+        WebSend? webSend = null
     )
     {
         var slot = receiptSlot ?? ExternalEventReceipts;
@@ -157,6 +158,18 @@ public sealed partial class SessionSaveLane
         await EnqueueOperationAsync(async () =>
         {
             using var admission = entry.AdmitMutation();
+            if (webSend is not null)
+            {
+                beforeAdmission?.Invoke();
+                var prior = entry.WithState(state => webSend.Read(state.Meta));
+                if (prior == 0)
+                {
+                    admitted = await ConfirmWebSendAsync(webSend, beforeAdmission);
+                    return;
+                }
+                if (prior >= webSend.Attempt)
+                    throw new WebSendConflict("attempt_closed");
+            }
             item = RedactQueueItem(item);
             if (store is ISessionAuthority persistent)
             {
@@ -186,6 +199,7 @@ public sealed partial class SessionSaveLane
             {
                 var snapshot = state.Snapshot();
                 var meta = (JsonObject)snapshot.Meta.DeepClone();
+                webSend?.Stage(meta, 0);
                 if (receipt is not null)
                 {
                     var prior = SessionWait.Strings(meta[slot.Key]);
@@ -254,6 +268,8 @@ public sealed partial class SessionSaveLane
             void Publish(SessionState state)
             {
                 PublishMeta(state.Meta, prepared.Snapshot.Meta);
+                if (webSend is not null)
+                    state.Meta[WebSend.Receipts] = prepared.Snapshot.Meta[WebSend.Receipts]!.DeepClone();
                 if (prepared.Items.Any(FastThreadRun.ImmediateInput))
                     state.HumanInputVersion++;
                 // A turn that went idle while this strict save ran released only the input it saw.
@@ -311,11 +327,15 @@ public sealed partial class SessionSaveLane
                             !durableReceipts.Contains(value, StringComparer.Ordinal)
                         );
                     }
+                    if (webSend is not null)
+                        unsyncedWebSends.Add(webSend.Key);
                     entry.WithState(Publish);
                     entry.InvokeQueuedCommitted(entry.Snapshot());
                     throw;
                 }
                 entry.WithState(Publish);
+                if (webSend is not null)
+                    unsyncedWebSends.Remove(webSend.Key);
                 if (receipt is not null)
                     uncertainExternalReceipts.Remove(receipt);
             }

@@ -82,6 +82,19 @@ public sealed class SessionIngress
             delivery: delivery
         );
 
+    internal Task<bool> EnqueueWebSendAsync(
+        string sessionId, QueueItem item, WebSend send, Action? check, QueueDelivery delivery
+    ) => EnqueueCoreAsync(sessionId, item,
+        (entry, admitted) => entry.SaveLane.AdmitWebSendAsync(admitted, send, check), delivery: delivery);
+
+    internal async Task<bool> CloseWebSendAsync(string sessionId, WebSend send, Action check)
+    {
+        var entry = registry.GetRequired(sessionId);
+        var result = await entry.SaveLane.CloseWebSendAsync(send, check);
+        if (result.Trigger) TriggerIfRunnable(sessionId, entry);
+        return result.Accepted;
+    }
+
     internal Task EnqueueExternalAsync(string sessionId, QueueItem item, Action beforeAdmission) =>
         EnqueueCoreAsync(
             sessionId,
@@ -135,13 +148,14 @@ public sealed class SessionIngress
         item = WithDelivery(item, delivery, trigger);
         var entry = registry.GetRequired(sessionId);
         var admitted = await admit(entry, item).ConfigureAwait(false);
-        if (
-            admitted
-            && !entry.WithState(state => state.Busy || state.Stopping)
-            && registry.HasRunnableWork(entry)
-        )
-            registry.Trigger(sessionId);
+        if (admitted) TriggerIfRunnable(sessionId, entry);
         return admitted;
+    }
+
+    private void TriggerIfRunnable(string sessionId, SessionEntry entry)
+    {
+        if (!entry.WithState(state => state.Busy || state.Stopping) && registry.HasRunnableWork(entry))
+            registry.Trigger(sessionId);
     }
 
     /// <summary>

@@ -131,15 +131,18 @@ internal sealed class SessionRuntime(SessionManager manager)
         await owner.Registry.Ingress.EnqueueAsync(owner.Id, item, delivery);
     }
 
-    internal async Task SubmitAndRunAsync(
+    internal async Task<bool> SubmitAndRunAsync(
         SessionOwner owner,
         QueueItem item,
         Action? beforeAdmission = null,
-        QueueDelivery delivery = QueueDelivery.Now
+        QueueDelivery delivery = QueueDelivery.Now,
+        WebSend? send = null
     )
     {
         await manager.WaitForIdentityMutationAsync(owner.Id);
         manager.RequireFileIngressOwner(owner);
+        if (send is not null)
+            return await owner.Registry.Ingress.EnqueueWebSendAsync(owner.Id, item, send, beforeAdmission, delivery);
         if (beforeAdmission is null)
             await owner.Registry.Ingress.EnqueueAsync(owner.Id, item, delivery);
         else
@@ -149,6 +152,7 @@ internal sealed class SessionRuntime(SessionManager manager)
                 beforeAdmission,
                 delivery
             );
+        return true;
     }
 
     internal async Task SubmitChannelAsync(SessionOwner owner, QueueItem item, bool polled = false, string? receipt = null, Action? beforeAdmission = null)

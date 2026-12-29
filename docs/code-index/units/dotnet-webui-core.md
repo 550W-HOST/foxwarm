@@ -1,6 +1,6 @@
 # Unit: WebUI channel registration and shared DTO contract
 
-Files: `dotnet/Foxwarm/Channels/WebUi/WebUIChannel.cs`, `dotnet/Foxwarm/Channels/WebUi/WebUIChannel.Nodes.cs`, `dotnet/Foxwarm/Channels/WebUi/WebUIChannel.Execs.cs`, `dotnet/Foxwarm/Channels/WebUi/WebUiContract.cs`
+Files: `dotnet/Foxwarm/Channels/WebUi/WebUIChannel.cs`, `dotnet/Foxwarm/Channels/WebUi/WebUIChannel.WebSend.cs`, `dotnet/Foxwarm/Channels/WebUi/WebUIChannel.Nodes.cs`, `dotnet/Foxwarm/Channels/WebUi/WebUIChannel.Execs.cs`, `dotnet/Foxwarm/Channels/WebUi/WebUiContract.cs`
 
 ## Purpose
 
@@ -55,6 +55,12 @@ Optional `controlRequestId` is a nonempty string of at most 128 UTF-16 units, va
 Scoped responses omit the prompt snapshot and use role-safe Session/list DTOs. The shared live identity, default-administrator routes, text-only ingress and post-await/admission boundaries are canonical in [shared access](./dotnet-access-identities.md).
 
 Administrator `GET /api/sessions/{id}/state` and per-Session SSE use the same owner `BuildDto` and `WebUiContract.Event` projections as WebUI, not the internal diagnostic `State()` shape. SSE registers before sending `connected` and its initial state. Live commits deliver model text, tool results and terminal channel errors in `type: message` envelopes. Diagnostic-only request-progress is not a public event; ordinary model-stream events remain unchanged. Keepalives recheck scoped authority; disconnect, deletion and host stop release the owner subscription. Administrator access remains full, while scoped identities retain the existing per-Session stream allowlist and cannot read the administrator state/debug routes. SSE has no durable replay.
+
+## Retryable ordinary input
+
+Under `/api/sessions/{id}`, POST `message-scope` returns the authenticated sender's `sendScope` for this Session instance and `serverTime` in Unix milliseconds. POST `message` opts into [strict admission](./session-save-lane-wait.md#d-webui-send-receipt) with `sendScope`, a positive integer `attempt` starting at 1 and a stable `clientMessageId` (13 decimal Unix milliseconds, a hyphen and 32 lowercase hexadecimal digits). A replay of an accepted input returns 202 even if an earlier request consumed its upload. File preparation itself can leave saved files behind. Commands and correlated controls cannot opt in.
+
+POST `message-close` with those three fields returns `{accepted:true}` or durably closes the attempt and returns `{accepted:false}`. A missing response leaves the outcome unknown. A closed POST, changed scope or invalid time window yields 409 (`attempt_closed`, `send_scope_changed`, `send_expired`). Only the authenticated sender can resolve their own attempt. Both endpoints use the selected tenant's exact owner and the same input freeze as admission. HTTP coverage: `WebUiSendDeliveryTests`.
 
 ## Conversation request metadata
 
