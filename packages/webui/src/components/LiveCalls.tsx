@@ -10,6 +10,7 @@ import { useLiveCall, type CallState } from '../useLiveCall'
 import { ConfirmDialog } from './ConfirmDialog'
 import BottomSheet from './BottomSheet'
 import { tooltip } from '../tooltip'
+import { writeVoiceMode } from '../voiceMode'
 
 type Status = { enabled: boolean; service: string; model: string }
 type Entry = {
@@ -105,7 +106,7 @@ export function LiveCallPanel({ focused, open, title }: { focused?: string | nul
   }, [expanded])
   const dialog = panel?.pending && entry?.status?.enabled && <ConfirmDialog tone="default" title={t('composer.live.start', { session: title(panel.pending) })}
     body={t('composer.live.consent', { service: entry.status.service, model: entry.status.model })}
-    confirmLabel={t('composer.live.dial')} onConfirm={() => panel.engine.dial(panel.pending)} onClose={() => panel.request('')} />
+    confirmLabel={t('composer.live.dial')} onConfirm={() => { writeVoiceMode('call'); panel.engine.dial(panel.pending) }} onClose={() => panel.request('')} />
   if (!call || !engine || !entry) return <>{dialog}</>
   const { controls, dismiss } = engine
   const { phase, session, source } = call

@@ -1,0 +1,245 @@
+// The phone's composer and Session menu against a real Main: context usage and the execution Node
+// live in the menu, dictation and calls share one button, and the model name keeps its room when
+// the row is crowded.
+// Voice services, Nodes and media devices are synthetic. All data is fictional.
+import test, { before, after } from 'node:test'
+import assert from 'node:assert/strict'
+import { once } from 'node:events'
+import { createServer } from 'node:http'
+import { writeFile } from 'node:fs/promises'
+import { join } from 'node:path'
+import { createHostFixture, sleep, until } from './mainHostFixture.mjs'
+import { waitForWebUiReady } from './webuiReadiness.mjs'
+import { screenshotDir } from './screenshots.mjs'
+import { WebSocket } from 'ws'
+
+const shots = screenshotDir(import.meta.url)
+const host = await createHostFixture('mobile-composer', {})
+const errors = []
+const MODEL = 'claude-opus-5-6'
+const composer = '.foxwarm-chat-composer-form', voice = '[data-composer-voice]', menuButton = '[data-mobile-chat-header] button[aria-haspopup="dialog"]'
+let page, sessionId, held
+let services = { asr: true, live: true }
+// Real Node connections without tools behind them.
+const sockets = new Map(), tokens = new Map()
+async function online(id) {
+  if (!tokens.has(id)) tokens.set(id, (await host.api('POST', '/api/nodes/onboarding/create', { fallbackUrl: host.origin, nodeId: id })).body.authToken)
+  const socket = new WebSocket(`${host.origin.replace(/^http/, 'ws')}/node_ws?id=${id}&auth=${tokens.get(id)}`)
+  sockets.set(id, socket)
+  await once(socket, 'open')
+  socket.send(JSON.stringify({ type: 'node_register', nodeType: 'cli-node', nodeProtocol: { min: 1, max: 3 }, capabilities: { tools: [{ name: 'exec', description: 'Run.', parameters: { type: 'object', properties: {} } }], services: {}, features: { remoteExecBackgroundRegistration: true, externalExecOwner: true } } }))
+  await listed(id, true)
+}
+async function offline(id) { sockets.get(id).close(); await listed(id, false) }
+const listed = (id, state) => until(async () => (await host.api('GET', '/api/nodes')).body.nodes.find(node => node.id === id)?.online === state, `${id} ${state ? 'online' : 'offline'}`)
+const model = createServer(async (request, response) => {
+  let raw = ''; for await (const chunk of request) raw += chunk
+  response.writeHead(200, { 'content-type': 'text/event-stream' })
+  const last = JSON.parse(raw).input?.filter(row => row.role === 'user').at(-1)
+  if (JSON.stringify(last ?? '').includes('持续核对')) { held = response; return }
+  response.end('data: ' + JSON.stringify({ type: 'response.completed', response: { output: [{ type: 'message', role: 'assistant', content: [{ type: 'output_text', text: '对账脚本已经改好，全部测试通过。' }] }], usage: { input_tokens: 116700, output_tokens: 40 } } }) + '\n\n')
+})
+model.listen(0, '127.0.0.1'); await once(model, 'listening')
+
+const route = path => `/api/sessions/${encodeURIComponent(sessionId)}${path}`
+const shot = async name => { if (shots) { await sleep(300); await page.screenshot({ path: join(shots, name + '.png'), captureBeyondViewport: false }) } }
+const visible = selector => page.waitForSelector(selector, { visible: true })
+const gone = selector => page.waitForSelector(selector, { hidden: true })
+const phone = (height = 844) => page.setViewport({ width: 390, height, deviceScaleFactor: 2, isMobile: true, hasTouch: true })
+const desktop = () => page.setViewport({ width: 1280, height: 860, deviceScaleFactor: 1, isMobile: false, hasTouch: false })
+async function load({ locale = 'en', theme = 'light' } = {}) {
+  await page.emulateMediaFeatures([{ name: 'prefers-color-scheme', value: theme }])
+  await page.evaluate(locale => localStorage.setItem('foxwarm_locale_v1', locale), locale)
+  await page.reload({ waitUntil: 'domcontentloaded' }); await waitForWebUiReady(page)
+  await page.evaluate(id => window.foxwarmTest.switchToSession(id), sessionId)
+  await visible(composer)
+}
+const openMenu = async () => { await page.tap(menuButton); await visible('[data-session-ui-settings-menu]') }
+const backdrop = async () => { await page.touchscreen.tap(195, 20); await gone('[data-bottom-sheet]') }
+async function hold(selector) {
+  const box = await (await page.$(selector)).boundingBox()
+  const touch = await page.touchscreen.touchStart(box.x + box.width / 2, box.y + box.height / 2)
+  await sleep(650); await touch.end()
+}
+/** The toolbar's controls left to right, and how much of the model name shows. */
+const toolbar = () => page.$eval(composer, form => {
+  const rect = node => node.getBoundingClientRect()
+  const name = form.querySelector('[data-model-trigger-name]'), effort = form.querySelector('[data-model-trigger-effort]')
+  const trigger = rect(form.querySelector('.foxwarm-model-selector-trigger'))
+  const controls = [...form.querySelectorAll('button')].filter(node => rect(node).width).map(rect)
+  return { name: rect(name).width, full: name.scrollWidth, effort: rect(effort).top < trigger.bottom && rect(effort).right <= trigger.right + 1,
+    overlap: controls.some((box, index) => index && box.left < controls[index - 1].right - 1) }
+})
+
+before(async () => {
+  await writeFile(host.modelPath, JSON.stringify({ default: 'local/' + MODEL, defaultEffort: 'medium',
+    providers: { local: { providerType: 'openai-responses', baseUrl: `http://127.0.0.1:${model.address().port}`, models: [MODEL] } } }))
+  await host.start()
+  sessionId = (await host.api('POST', '/api/sessions', { agentId: 'main', sessionId: 'ledger' })).body.sessionId
+  assert.equal((await host.api('POST', route('/message'), { text: '修好跨月退款重复入账的问题。' })).status, 202)
+  await until(async () => { const history = (await host.api('GET', route('/history'))).body; return !history.session.busy && history.messages.length > 1 }, 'first turn')
+  for (const id of ['archive', 'build-1', 'laptop']) await online(id)
+  await offline('archive')
+  page = await host.openApp()
+  page.on('pageerror', error => errors.push(error.message))
+  await page.evaluateOnNewDocument(() => {
+    const track = { stop() {}, enabled: true, kind: 'audio' }
+    navigator.mediaDevices.getUserMedia = async () => { window.captured = (window.captured || 0) + 1; return window.holdMicrophone ? new Promise(() => {}) : { getAudioTracks: () => [track], getTracks: () => [track] } }
+    const Native = window.WebSocket
+    class Live {
+      static OPEN = 1
+      readyState = 1
+      constructor() { setTimeout(() => this.onmessage?.({ data: JSON.stringify({ type: 'ready' }) }), 50) }
+      send(raw) {
+        const { type } = JSON.parse(raw)
+        if (type === 'hangup') setTimeout(() => this.onmessage?.({ data: JSON.stringify({ type: 'closed' }) }), 20)
+        if (type === 'offer') setTimeout(() => { window.rtc.connectionState = 'connected'; window.rtc.onconnectionstatechange() }, 50)
+      }
+      close() {}
+    }
+    window.WebSocket = new Proxy(Native, { construct: (target, args) => /\/live(\?|$)/.test(args[0]) ? new Live() : new target(...args) })
+    window.RTCPeerConnection = class {
+      connectionState = 'new'; iceGatheringState = 'complete'; localDescription = { sdp: 'a=candidate:1' }
+      constructor() { window.rtc = this }
+      addTrack() {} addTransceiver() { return { currentDirection: 'inactive', sender: {} } } createDataChannel() { return {} }
+      async createOffer() { return {} } async setLocalDescription() {} async setRemoteDescription() {} close() {}
+    }
+  })
+  await page.setRequestInterception(true)
+  page.on('request', request => {
+    const url = new URL(request.url()), json = value => request.respond({ contentType: 'application/json', body: JSON.stringify(value) })
+    if (url.pathname.endsWith('/api/asr/status')) return json({ configured: services.asr, available: services.asr })
+    if (url.pathname.endsWith('/api/live/status')) return json({ enabled: services.live, service: 'voice.example', model: 'live' })
+    return request.continue()
+  })
+  await phone(); await load()
+})
+after(async () => {
+  try { held?.end(); model.close(); for (const socket of sockets.values()) socket.close(); if (page) await host.stop() } finally { await host.cleanup() }
+  assert.deepEqual(errors, [])
+})
+
+test('the phone menu shows context usage in every view and opens the desktop breakdown in place', async () => {
+  const readings = []
+  for (const view of ['conversation', 'grouped', 'detailed']) {
+    await openMenu()
+    await page.tap(`[data-session-ui-settings-menu] [data-timeline-view="${view}"]`)
+    await page.waitForFunction(() => /\d+%/.test(document.querySelector('[data-session-context-usage]')?.innerText ?? ''))
+    const row = await page.$eval('[data-session-context-usage]', node => [node.innerText.replace(/\s+/g, ' ').trim(), node.getAttribute('aria-expanded'), node.offsetHeight])
+    assert.match(row[0], /^Context usage \d+%$/); assert.equal(row[1], 'false'); assert(row[2] >= 44)
+    readings.push(row[0])
+    await page.tap('[data-session-context-usage]')
+    const details = await page.$eval('[data-session-context-details]', node => ({ text: node.innerText, swatch: node.querySelector('.foxwarm-context-scrollbar-legend-swatch').offsetWidth, bar: node.querySelector('.foxwarm-context-scrollbar-usage-bar').offsetHeight }))
+    assert.match(details.text, /116\.7K of/); assert.match(details.text, /user prompts/)
+    assert(details.swatch > 0 && details.bar > 0, 'the breakdown keeps its marks outside the desktop overview')
+    if (view === 'conversation') await shot('menu-usage-en')
+    await backdrop()
+  }
+  assert.equal(new Set(readings).size, 1, readings.join())
+  assert.equal(await page.$('[data-mobile-chat-header] [data-session-context-usage]'), null)
+})
+
+test('the phone chooses the execution Node from the menu, and only warns beside the composer', async () => {
+  assert.equal(await page.$('.foxwarm-node-picker-trigger'), null)
+  await openMenu()
+  assert.match(await page.$eval('[data-session-action="node"]', node => node.innerText.replace(/\s+/g, ' ')), /^Execution node master/)
+  await shot('menu-en')
+  await page.tap('[data-session-action="node"]')
+  await visible('[data-bottom-sheet] [data-node-option="laptop"]')
+  assert.equal(await page.$('[data-session-ui-settings-menu]'), null)
+  await shot('node-sheet-en')
+  await backdrop()
+  assert.equal(await page.evaluate(selector => document.activeElement === document.querySelector(selector), menuButton), true)
+
+  await openMenu(); await page.tap('[data-session-action="node"]')
+  await visible('[data-node-option="laptop"]'); await page.tap('[data-node-option="laptop"]')
+  await gone('[data-bottom-sheet]')
+  await until(async () => (await host.api('GET', route('/history'))).body.session.currentNode === 'laptop', 'the Session on laptop')
+  await sleep(500)
+  assert.equal(await page.$('.foxwarm-node-picker-trigger'), null, 'a working Node takes no room')
+  await offline('laptop')
+  await visible('.foxwarm-node-picker-trigger[data-node-status="problem"]')
+  assert.deepEqual(await page.$eval('.foxwarm-node-picker-trigger', node => [node.getAttribute('aria-label'), node.innerText.trim()]), ['Execution node: laptop · Offline', ''])
+  await shot('node-offline-en')
+  await page.tap('.foxwarm-node-picker-trigger'); await visible('[data-bottom-sheet] [data-node-option="laptop"]')
+  await page.tap('[data-node-option="master"]'); await gone('[data-bottom-sheet]')
+  await gone('.foxwarm-node-picker-trigger')
+  await online('laptop')
+})
+
+test('one voice button dictates or calls, and only a confirmed call is remembered', async () => {
+  const label = () => page.$eval(voice, node => node.getAttribute('aria-label'))
+  assert.equal(await label(), 'Start recording')
+  assert.equal(await page.$('[data-composer-voice-menu]'), null)
+  assert(await page.$('[data-composer-voice-mark]'))
+  await hold(voice)
+  await visible('[data-context-menu-sheet] [data-context-menu-key="call"]')
+  assert.equal(await page.evaluate(() => window.captured), undefined, 'the press that opens the menu does not record')
+  assert.deepEqual(await page.$$eval('[data-context-menu-sheet] [role="menuitemradio"]', rows => rows.map(row => [row.innerText.trim(), row.getAttribute('aria-checked')])), [['Voice input', 'true'], ['Live call…', 'false']])
+  await shot('voice-menu-en')
+  await page.tap('[data-context-menu-key="call"]')
+  await visible('[data-confirm-dialog]')
+  await page.keyboard.press('Escape'); await gone('[data-confirm-dialog]')
+  assert.equal(await label(), 'Start recording', 'a canceled call changes nothing')
+
+  await hold(voice); await page.tap('[data-context-menu-key="call"]')
+  await visible('[data-confirm-dialog]'); await page.click('[data-confirm-dialog-confirm]')
+  await page.waitForFunction(selector => document.querySelector(selector)?.getAttribute('aria-label') === 'On call' || document.querySelector(selector)?.disabled, {}, voice)
+  await visible('[data-live-state="connected"]')
+  await shot('voice-call-en')
+  await page.click('[data-live-hangup]'); await visible('[data-live-state="ended"]')
+  await page.waitForSelector(voice + ':not([disabled])')
+  assert.equal(await label(), 'Live call')
+
+  // The menu switches without a long press.
+  await openMenu()
+  await page.$eval('[data-session-ui-advanced]', node => { node.open = true })
+  await page.tap('[data-session-ui-voice] [data-voice-mode="dictation"]')
+  await backdrop()
+  assert.equal(await label(), 'Start recording')
+
+  services = { asr: false, live: true }; await load()
+  await visible(voice + '[data-live-dial]')
+  assert.equal(await page.$('[data-composer-voice-mark]'), null)
+  await openMenu(); assert.equal(await page.$('[data-session-ui-voice]'), null); await backdrop()
+  services = { asr: true, live: true }; await load(); await visible('[data-composer-voice-mark]')
+})
+
+test('a crowded phone toolbar drops the effort before the model name', async () => {
+  services = { asr: false, live: false }; await load({ locale: 'zh-CN' })
+  const roomy = await toolbar()
+  assert(roomy.effort && roomy.name >= roomy.full - 1 && !roomy.overlap, JSON.stringify(roomy))
+  services = { asr: true, live: true }; await load(); await visible('[data-composer-voice-mark]')
+  await host.api('POST', route('/message'), { text: '持续核对 12 月的流水。' })
+  await visible('[data-composer-action="stop"]')
+  await page.tap('.cm-content'); await page.keyboard.type('把上线时间改到周四，'); await phone(508)
+  await visible('[data-composer-side-stop]')
+  const crowded = await toolbar()
+  assert(!crowded.effort && crowded.name >= 60 && crowded.name < crowded.full && !crowded.overlap, JSON.stringify(crowded))
+  assert.match(await page.$eval('.foxwarm-model-selector-trigger', node => node.textContent), /opus-5-6.*Medium/, 'the effort stays in the accessible name')
+  await shot('crowded-en')
+  await page.tap('.foxwarm-model-selector-trigger'); await visible('[data-model-selector-popup] input[type="range"], [data-model-selector-popup] [role="slider"]')
+  await page.keyboard.press('Escape'); await gone('[data-model-selector-popup]')
+  for (const [locale, theme] of [['zh-CN', 'light'], ['zh-CN', 'dark']]) {
+    await load({ locale, theme }); await visible('[data-composer-side-stop]'); await shot(`crowded-${locale}-${theme}`)
+    if (shots) {
+      await phone(); await openMenu(); await page.tap('[data-session-context-usage]'); await shot(`menu-usage-${locale}-${theme}`)
+      await page.tap('[data-session-action="node"]'); await visible('[data-bottom-sheet] [data-node-option="laptop"]'); await shot(`node-sheet-${locale}-${theme}`); await backdrop()
+      await hold(voice); await visible('[data-context-menu-sheet]'); await shot(`voice-menu-${locale}-${theme}`); await page.keyboard.press('Escape'); await phone(508)
+    }
+  }
+  await phone(); await load()
+})
+
+test('the desktop voice button has an arrow', async () => {
+  await desktop(); await load()
+  await visible('[data-composer-voice-menu]')
+  await page.focus('[data-composer-voice-menu]'); await page.keyboard.press('Enter')
+  await visible('[role="menu"] [data-context-menu-key="dictation"]')
+  await page.waitForFunction(() => document.activeElement?.dataset.contextMenuKey === 'dictation')
+  await shot('desktop-voice-menu-en')
+  await page.keyboard.press('Escape'); await gone('[role="menu"]')
+  await page.waitForFunction(() => document.activeElement?.matches('[data-composer-voice-menu]'))
+  assert.equal(await page.$eval('[data-node-picker-name]', node => node.textContent), 'master')
+
+})

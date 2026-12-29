@@ -169,35 +169,3 @@ export function SessionSelectionActions({ selection }: { selection: SessionSelec
     <ArchiveActions selection={selection} className="min-h-11" />
   </div>
 }
-
-const LONG_PRESS_MS = 500
-const LONG_PRESS_SLOP = 10
-
-/**
- * Row handlers for a touch long press. A mouse, a scroll or a press on a button inside never counts.
- * They stay attached while `enabled` is false, to swallow the click that ends the press.
- */
-export function useLongPress(onLongPress: ((id: string) => void) | undefined, enabled: boolean) {
-  const press = useRef<{ timer: number; x: number; y: number } | null>(null)
-  const touch = useRef(false)
-  // The tap that ends a long press isn't a click on the row.
-  const fired = useRef(false)
-  const cancel = () => { if (press.current) window.clearTimeout(press.current.timer); press.current = null }
-  useEffect(() => cancel, [])
-  return (id: string) => onLongPress ? {
-    onPointerDown: (event: React.PointerEvent) => {
-      cancel()
-      fired.current = false
-      touch.current = event.pointerType === 'touch'
-      if (!enabled || !touch.current || (event.target as Element).closest('button')) return
-      press.current = { x: event.clientX, y: event.clientY, timer: window.setTimeout(() => { press.current = null; fired.current = true; onLongPress(id) }, LONG_PRESS_MS) }
-    },
-    onPointerMove: (event: React.PointerEvent) => {
-      if (press.current && Math.hypot(event.clientX - press.current.x, event.clientY - press.current.y) > LONG_PRESS_SLOP) cancel()
-    },
-    onPointerUp: cancel,
-    onPointerCancel: cancel,
-    onContextMenu: (event: React.MouseEvent) => { if (touch.current) event.preventDefault() },
-    onClickCapture: (event: React.MouseEvent) => { if (fired.current) { fired.current = false; event.preventDefault(); event.stopPropagation() } },
-  } : {}
-}

@@ -1,7 +1,7 @@
 # Unit: webui-chat-composer
 
 Files: packages/webui/src/components/ChatComposer.tsx, packages/webui/src/sendDelivery.ts, packages/webui/src/components/InlineComposerEditor.tsx, packages/webui/src/composerEditorModel.ts, packages/webui/src/components/ComposerAttachmentGrid.tsx, packages/webui/src/composerDraft.ts, packages/webui/src/sendFailure.ts, packages/webui/test/mainHostSendFailure.e2e.mjs, packages/webui/src/messageAttachmentDrafts.ts, packages/webui/test/composerDraft.test.mjs, packages/webui/test/slashCommandComplete.test.mjs, packages/webui/test/mainHostComposerCommands.e2e.mjs
-Secondary files: packages/webui/src/imageInputSupport.ts, packages/webui/src/audioInputSupport.ts, packages/webui/src/attachmentRefs.ts, packages/webui/src/attachmentSend.ts, packages/webui/src/components/NodePicker.tsx, packages/webui/test/attachmentSend.test.mjs
+Secondary files: packages/webui/src/imageInputSupport.ts, packages/webui/src/audioInputSupport.ts, packages/webui/src/attachmentRefs.ts, packages/webui/src/attachmentSend.ts, packages/webui/src/components/NodePicker.tsx, packages/webui/src/components/ComposerVoiceButton.tsx, packages/webui/src/voiceMode.ts, packages/webui/src/useLongPress.ts, packages/webui/test/mainHostMobileComposer.e2e.mjs, packages/webui/test/attachmentSend.test.mjs
 Integration files: packages/webui/src/index.css
 
 ## Purpose
@@ -29,6 +29,9 @@ A rich chat composer component for the web UI that handles ordered ordinary text
 | `keepChipsAtomic` | composerEditorModel.ts | Transaction filter widening any edit that partly overlaps a chip to the whole chip; touched chips are dropped |
 | `insertChipsSpec(state, segments, from, to)` | composerEditorModel.ts | Builds one transaction that replaces a range with serialized chips outside existing chips |
 | `NodePicker(props)` | NodePicker.tsx | Session execution-node trigger with remote-placement status, an on-open directory and confirmed selection popup |
+| `ComposerVoiceButton(props)` | ComposerVoiceButton.tsx | The one voice control: dictation, live calls, or the one used last with a menu to switch |
+| `useVoiceMode()` / `writeVoiceMode(mode)` | voiceMode.ts | Browser-local choice between dictation and calls |
+| `useLongPress(handler, enabled)` | useLongPress.ts | Touch long press for rows and buttons; the tap that ends it clicks nothing, including a menu that opened under the finger |
 | `ChatComposer(props)` | ~235–end | Main composer component with all input/send/attachment/audio logic |
 | `handleSend(e)` | ~310 | Form submit handler; sends text + attachments, clears state |
 | `handleCommandKeyDown(e)` | ChatComposer | Keyboard bridge for send-on-enter/mod+enter and plain-draft slash navigation; Enter runs a whole command ([D-composer-slash-enter](#d-composer-slash-enter)) |
@@ -85,7 +88,7 @@ The administrator composer uses the short “Message this session” desktop pla
 
 ## Integration
 
-- [Live calls](./live-calls.md#browser) use a separate phone action for configured administrators in native Sessions. The page-wide call excludes dictation across panes. Neither action submits an existing draft.
+- [Live calls](./live-calls.md#browser) are for configured administrators in native Sessions and share the [voice button](#d-composer-voice-button) with dictation. The page-wide call excludes dictation across panes. Neither action submits an existing draft.
 
 - Consumed by the chat view, receiving session state, model configuration, and callbacks for sending messages, changing models, and streaming microphone transcription.
 - Relies on `chatShared` utilities for slash-command logic; editor height follows its content up to the editor's own 200px scroller and remains bounded by the existing composer measurement owner.
@@ -110,6 +113,12 @@ The administrator composer uses the short “Message this session” desktop pla
 [2026-11-18, user request] A non-master trigger also shows whether its current Node can run tools now. Only a remote placement enables the trigger's initial directory read, visibility-aware 30-second refresh and refresh on popup open. The trigger uses the [page directory](./webui-nodes.md) only after its first successful read and tracks its own read errors. An offline, protocol-incompatible or missing current Node replaces the Server icon with a warning-colored ServerOff icon and appends the status (Offline, Update required, Unavailable) to the tooltip and accessible label. [2026-12-21] It also shows as warning text after the ID; `nodes-changed` rereads the directory. For [editor workspaces](./acp-agent.md), check Session choices on the same cadence. Master is the Main server and never reads the directory. Before the first read and after a failed read the trigger shows no status rather than guessing.
 
 The administrator routes reuse generic topology and Node validation plus exact-owner SessionRuntime settings. A selection that changes the Node clears the cwd, like `/node` and the model's `node select` ([selection](../behaviors/nodes-workspaces-and-permissions.md#selecting-another-node-clears-the-cwd); user, 2026-12-21); it is execution routing only. [2026-11-09] Options may carry a `hint` when the Session's tools can't use that Node ([Node list visibility](./node-list-visibility.md)); the hint is shown like a reason but leaves the option selectable.
+
+[2026-12-29, user decision] On a phone (`useMobileChatViewport`) the toolbar has no Node trigger: the [Session menu](./webui-settings-menu.md) names the Node and opens the choices as a bottom sheet (`openNodePickerRef`). Only a Node that can't run tools appears beside the composer, as the warning icon alone, and opens the same sheet. This replaces the narrow-chat name for remote Nodes on phones; narrow desktop panes keep it.
+
+### D-composer-voice-button
+
+[2026-12-29, user decision] Dictation and live calls were two buttons, and on a phone they pushed the model name out of the toolbar. One button now does what was used last, dictation at first (`foxwarm_voice_mode_v1`, per browser). With only one of them configured it is a plain button. With both, a menu switches: an arrow beside the button on a desktop and in simple mode, a long press on a phone, and also a right click or Arrow Down. The phone's Session menu has the same choice under Advanced, for people who can't or don't long-press. Choosing from the button's menu starts that way at once. A call still opens its confirmation, and only a confirmed call is remembered, so a canceled one never leaves a button that dials. While recording the button is Stop; during a call it is a marked, disabled phone, and the call bar has the controls.
 
 ### D-composer-inline-streaming-transcription
 

@@ -4,6 +4,7 @@ import { createPortal } from 'react-dom'
 import { Check, ChevronDown, GitBranch, Globe, Link2, RefreshCw, Settings, SlidersHorizontal } from 'lucide-react'
 import { t } from '../i18n/core'
 import { useI18n } from '../i18n/react'
+import { useMobileChatViewport } from '../chatPreferences'
 import { useAnchorBox, useMenuDismissal } from './menuPositioning'
 import { filterModelOptions, formatVirtualModelDetail, groupModelOptionsByProvider, resolveModelDisplayName, resolveModelTriggerDisplayName } from './modelFilter'
 import { buildChildModelComposerState, type ChildPolicyChainEntry } from './childModelState'
@@ -216,6 +217,18 @@ type PickerColumn = {
 }
 
 /** Shared trigger and popup. Chat can expand a second column; Setup edits one draft choice. */
+/**
+ * The trigger's content. On a phone the effort and arrow leave together when the whole label
+ * doesn't fit, so the name gets their room; they stay in the accessible name.
+ */
+export function ModelTriggerContent({ phone, name, error, children }: { phone: boolean; name: ReactNode; error?: ReactNode; children: ReactNode }) {
+  if (!phone) return <>{name}{error}{children}</>
+  return <span className="foxwarm-model-trigger-fit">
+    <span className="min-w-0 max-w-full">{name}{error}</span>
+    <span className="shrink-0">{children}</span>
+  </span>
+}
+
 export function ModelPicker({ options, current, child, childConfigured, compact, busy = false, disabled,
   triggerName, triggerEffort, triggerChild, triggerAttributes, error, actions,
 }: {
@@ -235,6 +248,7 @@ export function ModelPicker({ options, current, child, childConfigured, compact,
 }) {
   const { t } = useI18n()
   const [open, setOpen] = useState(false)
+  const phone = useMobileChatViewport() && compact !== undefined
   const [activeScope, setActiveScope] = useState<ModelSelectorScope>('current')
   const [childColumnRequested, setChildColumnRequested] = useState(false)
   const [filterQuery, setFilterQuery] = useState('')
@@ -474,14 +488,15 @@ export function ModelPicker({ options, current, child, childConfigured, compact,
         aria-haspopup="dialog"
         aria-expanded={open}
       >
-        <span className="min-w-0 truncate font-medium text-fw-text-strong" title={current.resolved || triggerName} data-model-trigger-name="true">{triggerName}</span>
+        <ModelTriggerContent phone={phone} name={<span className={`min-w-0 truncate font-medium text-fw-text-strong ${phone ? 'foxwarm-truncate-start' : ''}`} title={current.resolved || triggerName} data-model-trigger-name="true"><bdi>{triggerName}</bdi></span>}
+          error={error && <span className="shrink-0 text-fw-danger" aria-hidden="true">!</span>}>
         {triggerEffort && <>
           <span className="h-3.5 w-px shrink-0 bg-fw-border" aria-hidden="true" />
           <span className="shrink-0 text-fw-text-muted" data-model-trigger-effort="true">{triggerEffort}</span>
         </>}
-        {error && <span className="shrink-0 text-fw-danger" aria-hidden="true">!</span>}
         {triggerChild}
         <ChevronDown aria-hidden="true" className={`h-3.5 w-3.5 shrink-0 transition-transform ${open ? 'rotate-180' : ''}`} />
+        </ModelTriggerContent>
       </button>
 
       {open && createPortal(

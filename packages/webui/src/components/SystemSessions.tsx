@@ -1,5 +1,6 @@
 import { useEffect, useState, type ReactNode } from 'react'
-import { SessionSelectionActions, SessionSelectionBar, useLongPress, type SessionSelection } from './SessionSelection'
+import { SessionSelectionActions, SessionSelectionBar, type SessionSelection } from './SessionSelection'
+import { useLongPress } from '../useLongPress'
 import { SystemSplit, useSystemSplit } from './SystemSplit'
 import { ArchiveRestore, Bot, ChevronRight, CircleDot, ExternalLink, GitFork, ListFilter, Search, Server, Sparkles } from 'lucide-react'
 import type { Session } from './SessionListCore'

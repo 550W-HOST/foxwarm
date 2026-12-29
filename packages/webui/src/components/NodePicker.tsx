@@ -1,17 +1,21 @@
-import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useImperativeHandle, useLayoutEffect, useRef, useState, type Ref } from 'react'
 import { createPortal } from 'react-dom'
 import { Check, Server, ServerOff } from 'lucide-react'
 import { API_BASE_PATH } from '../config'
 import { useNodeDirectory, useSessionNodeProblem } from '../useNodeDirectory'
 import { listenForFocusIntoFrame } from './menuPositioning'
 import { useI18n } from '../i18n/react'
+import BottomSheet from './BottomSheet'
 
 type NodeOption = { id: string; label: string; selectable: boolean; reason: string | null; hint?: string | null }
 
-export default function NodePicker({ sessionId, currentNode = 'master', disabled, compact = false, onChangeNode }: {
+export default function NodePicker({ sessionId, currentNode = 'master', disabled, compact = false, phone = false, openRef, onChangeNode }: {
   sessionId: string
   /** A narrow chat: master shows only its icon; a remote Node keeps its truncated name. */
   compact?: boolean
+  /** The phone layout: the Session menu names the Node and opens the choices, as a sheet; the trigger only appears as a warning. */
+  phone?: boolean
+  openRef?: Ref<() => void>
   // Null is a Session without a Node, which only a runtime without master has.
   currentNode?: string | null
   disabled: boolean
@@ -33,7 +37,7 @@ export default function NodePicker({ sessionId, currentNode = 'master', disabled
   const none = currentNode === null
   const remote = currentNode !== null && currentNode !== 'master'
   // The trigger names the current Node; only master in a narrow chat, and no Node, are icon-only.
-  const named = remote || (currentNode !== null && !compact)
+  const named = !phone && (remote || (currentNode !== null && !compact))
   // Master is the Main server itself; only remote placements need live status.
   const directory = useNodeDirectory({ enabled: remote })
   const { problem, workspaceRead } = useSessionNodeProblem(sessionId, currentNode, directory)
@@ -54,6 +58,16 @@ export default function NodePicker({ sessionId, currentNode = 'master', disabled
       ...(openAbove ? { bottom: window.innerHeight - rect.top + 8 } : { top: rect.bottom + 8 }),
     })
   }, [])
+
+  const show = () => {
+    setNodes([])
+    setLoading(true)
+    setError(null)
+    positionPopup()
+    if (remote) void directory.reload()
+    setOpen(true)
+  }
+  useImperativeHandle(openRef, () => () => { if (!disabled && !saving) show() })
 
   useLayoutEffect(() => {
     if (open) positionPopup()
@@ -101,6 +115,8 @@ export default function NodePicker({ sessionId, currentNode = 'master', disabled
   useEffect(() => {
     if (!open) return
     const outside = (event: MouseEvent) => {
+      // The sheet's backdrop closes it.
+      if (phone) return
       const target = event.target as Node
       if (!buttonRef.current?.contains(target) && !popupRef.current?.contains(target)) setOpen(false)
     }
@@ -123,13 +139,14 @@ export default function NodePicker({ sessionId, currentNode = 'master', disabled
       window.removeEventListener('resize', positionPopup)
       window.removeEventListener('scroll', positionPopup, true)
     }
-  }, [open, positionPopup])
+  }, [open, phone, positionPopup])
 
   useEffect(() => {
+    if (phone) return
     if (open) popupRef.current?.focus({ preventScroll: true })
     else if (wasOpenRef.current) buttonRef.current?.focus({ preventScroll: true })
     wasOpenRef.current = open
-  }, [open])
+  }, [open, phone])
 
   const selectNode = async (nodeId: string) => {
     if (disabled || pendingRef.current || nodeId === currentNode) return
@@ -152,9 +169,39 @@ export default function NodePicker({ sessionId, currentNode = 'master', disabled
     ...nodes, { id: currentNode, label: currentNode, selectable: false, reason: t('common.unavailable') },
   ]
 
-  return (
+  const choices = (
+    <>
+      <div className="shrink-0 border-b border-fw-border px-3 py-2 font-medium">{t('composer.node.title')}</div>
+      {loading && <div className="px-3 py-2 text-fw-text-muted">{t('composer.node.loading')}</div>}
+      {error && <div role="alert" className="px-3 py-2 text-fw-danger">{error}</div>}
+      <div ref={listRef} className="min-h-0 overflow-y-auto">
+        {options.map(node => (
+          <button
+            key={node.id}
+            type="button"
+            data-node-option={node.id}
+            aria-pressed={node.id === currentNode}
+            disabled={disabled || saving || !node.selectable}
+            title={node.reason || node.hint || node.label}
+            onClick={() => void selectNode(node.id)}
+            className={`flex w-full items-center gap-2 px-3 py-2 text-left ${phone ? 'min-h-fw-menu-item' : ''} hover:bg-fw-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-fw-focus-ring disabled:cursor-not-allowed disabled:opacity-50`}
+          >
+            <Check size={14} className={`shrink-0 text-fw-accent ${node.id === currentNode ? '' : 'invisible'}`} aria-hidden="true" />
+            <span className="min-w-0 flex-1">
+              <span className="block truncate">{node.id}</span>
+              {(node.reason || node.hint || node.label !== node.id) && <span className="block truncate text-xs text-fw-text-muted">{node.reason || node.hint || node.label}</span>}
+            </span>
+          </button>
+        ))}
+      </div>
+      {saving && <div role="status" className="shrink-0 px-3 py-2 text-fw-text-muted">{t('composer.node.switching')}</div>}
+    </>
+  )
+
+  // Without a problem the phone shows nothing here: the Session menu has the Node.
+  return (phone && !problem && !open) ? null : (
     <div className={`foxwarm-node-picker-root flex ${named ? 'min-w-10 max-w-[10rem] shrink' : 'shrink-0'}`}>
-      <button
+      {(!phone || problem) && <button
         ref={buttonRef}
         type="button"
         className={`foxwarm-node-picker-trigger foxwarm-touch-target inline-flex h-8 min-w-0 items-center rounded-lg text-[13px] text-fw-text-muted transition hover:bg-fw-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-fw-focus-ring disabled:opacity-50 dark:hover:bg-fw-hover ${named ? 'gap-1.5 px-2.5' : 'foxwarm-touch-target-32 w-8 justify-center'}`}
@@ -164,22 +211,16 @@ export default function NodePicker({ sessionId, currentNode = 'master', disabled
         data-node-status={problem ? 'problem' : undefined}
         aria-haspopup="dialog"
         aria-expanded={open}
-        onClick={() => {
-          if (!open) {
-            setNodes([])
-            setLoading(true)
-            setError(null)
-            positionPopup()
-            if (remote) void directory.reload()
-          }
-          setOpen(value => !value)
-        }}
+        onClick={() => { if (open) setOpen(false); else show() }}
       >
         <TriggerIcon size={14} strokeWidth={2} className={`shrink-0 ${problem ? 'text-fw-warning' : remote ? 'text-fw-accent' : ''}`} aria-hidden="true" />
         {named && <span data-node-picker-name className="truncate">{currentNode}</span>}
-        {problem && <span data-node-picker-status className="shrink-0 font-medium text-fw-warning">{problem}</span>}
-      </button>
-      {open && createPortal(
+        {problem && !phone && <span data-node-picker-status className="shrink-0 font-medium text-fw-warning">{problem}</span>}
+      </button>}
+      {open && phone && <BottomSheet panelRef={popupRef} onClose={() => setOpen(false)} aria-label={t('composer.node.title')} data-node-picker-popup="true">
+        <div className="text-fw-control text-fw-text">{choices}</div>
+      </BottomSheet>}
+      {open && !phone && createPortal(
         <div
           ref={popupRef}
           tabIndex={-1}
@@ -189,30 +230,7 @@ export default function NodePicker({ sessionId, currentNode = 'master', disabled
           style={popupStyle}
           className="z-50 flex flex-col overflow-hidden rounded-lg border border-fw-border bg-fw-surface text-sm text-fw-text shadow-lg outline-none dark:bg-fw-canvas"
         >
-          <div className="shrink-0 border-b border-fw-border px-3 py-2 font-medium">{t('composer.node.title')}</div>
-          {loading && <div className="px-3 py-2 text-fw-text-muted">{t('composer.node.loading')}</div>}
-          {error && <div role="alert" className="px-3 py-2 text-fw-danger">{error}</div>}
-          <div ref={listRef} className="min-h-0 overflow-y-auto">
-            {options.map(node => (
-              <button
-                key={node.id}
-                type="button"
-                data-node-option={node.id}
-                aria-pressed={node.id === currentNode}
-                disabled={disabled || saving || !node.selectable}
-                title={node.reason || node.hint || node.label}
-                onClick={() => void selectNode(node.id)}
-                className="flex w-full items-center gap-2 px-3 py-2 text-left hover:bg-fw-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-fw-focus-ring disabled:cursor-not-allowed disabled:opacity-50"
-              >
-                <Check size={14} className={`shrink-0 text-fw-accent ${node.id === currentNode ? '' : 'invisible'}`} aria-hidden="true" />
-                <span className="min-w-0 flex-1">
-                  <span className="block truncate">{node.id}</span>
-                  {(node.reason || node.hint || node.label !== node.id) && <span className="block truncate text-xs text-fw-text-muted">{node.reason || node.hint || node.label}</span>}
-                </span>
-              </button>
-            ))}
-          </div>
-          {saving && <div role="status" className="shrink-0 px-3 py-2 text-fw-text-muted">{t('composer.node.switching')}</div>}
+          {choices}
         </div>, document.body,
       )}
     </div>

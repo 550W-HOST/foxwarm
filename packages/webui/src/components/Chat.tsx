@@ -32,7 +32,7 @@ import { useSessionFind } from './useSessionFind'
 import { formatCount } from '../i18n/format'
 import ContextScrollbar from './ContextScrollbar'
 import ConversationTurnRail from './ConversationTurnRail'
-import { ActiveContextUsageLabel } from './ContextUsageLabel'
+import { ActiveContextUsageLabel, LoadedContextUsageRow } from './ContextUsageLabel'
 import { useConversationTurns } from '../useConversationTurns'
 import { CONTEXT_SCROLLBAR_SETTINGS_EVENT, TURN_RAIL_SETTINGS_EVENT, readContextScrollbarSettings, readShowTurnRail, readTurnRailRange } from '../contextScrollbarSettings'
 import type { CodeCommitTarget } from '../commitMarker'
@@ -2380,6 +2380,7 @@ const Chat = memo(function Chat({ sessionId, searchShortcutActive = true, canoni
   // Quotes (D-webui-message-quote): the timeline puts them in the composer; a quote, in the draft
   // or in a sent message, leads back to its source like a global search hit.
   const insertQuoteRef = useRef<InsertQuote>(null)
+  const openNodePickerRef = useRef<() => void>(null)
   const agentFrozen = useAgentFrozen(sessionMissing ? null : ownerAgent)
   const canQuote = !readOnly && !sessionMissing && !agentFrozen
   const insertQuote = useCallback<InsertQuote>((reference, text) => insertQuoteRef.current?.(reference, text), [])
@@ -2905,6 +2906,11 @@ const Chat = memo(function Chat({ sessionId, searchShortcutActive = true, canoni
               onFind={trigger => { searchReturnFocusRef.current = trigger; activateSearch() }}
               onOpenCode={memberNode?.target.services['vscode-fs'] ? () => headerLaunch?.onOpenCode(memberNode.target.id, memberNode.cwd) : onOpenCode}
               onOpenTerminal={memberNode?.target.services['vscode-pty'] ? () => headerLaunch?.onOpenTerminal(memberNode.target.id, memberNode.cwd) : onOpenTerminal}
+              contextUsage={!mobileUi ? undefined : conversation
+                ? <ActiveContextUsageLabel row context={tail?.context} compactThreshold={compactThreshold} contextWindow={contextWindow} reportedContext={reportedContext} memorySize={memorySize} />
+                : <LoadedContextUsageRow messages={activeMessages} persistentMemorySnapshot={persistentSnapshotMessage} compactThreshold={compactThreshold} contextWindow={contextWindow} reportedContext={reportedContext} memorySize={memorySize} />}
+              node={mobileUi && !readOnly && !isMember() && !sessionMissing && sessionRecord ? { sessionId, id: sessionRecord.currentNode === undefined ? 'master' : sessionRecord.currentNode, open: () => openNodePickerRef.current?.() } : undefined}
+              dictationAndCalls={asrAvailable && !isExternalRuntime(sessionRecord?.runtime)}
               sendKeyMode={sendKeyMode}
               onSendKeyModeChange={onSendKeyModeChange}
               timelineView={timelineView}
@@ -3193,6 +3199,7 @@ const Chat = memo(function Chat({ sessionId, searchShortcutActive = true, canoni
         onHeightChange={handleComposerHeightChange}
         onSend={sendFromComposer}
         insertQuoteRef={insertQuoteRef}
+        openNodePickerRef={openNodePickerRef}
         onOpenQuote={openQuote}
         sendDeliveryChoices={!webUiIdentityMode && workbench}
         onCreateStreamingTranscriber={handleCreateStreamingTranscriber}

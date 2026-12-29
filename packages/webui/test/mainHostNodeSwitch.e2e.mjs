@@ -46,7 +46,7 @@ const phone = () => page.setViewport({ width: 390, height: 844, deviceScaleFacto
 const shot = async name => { if (shots) { await sleep(300); await page.screenshot({ path: join(shots, name + '.png'), captureBeyondViewport: false }) } }
 const openSession = async (id = sessionId) => {
   await page.evaluate(value => window.foxwarmTest?.switchToSession ? window.foxwarmTest.switchToSession(value) : (location.hash = '#session/' + encodeURIComponent(value)), id)
-  await page.waitForSelector('.foxwarm-node-picker-trigger', { visible: true })
+  await page.waitForSelector('.foxwarm-chat-composer-form', { visible: true })
 }
 const subtitle = () => `[data-chat-session-id="${sessionId}"] [data-session-header-subtitle]`
 

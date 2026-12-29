@@ -1,13 +1,14 @@
 import { isMember } from '../memberAccess'
 import { useLiveEntry } from './LiveCalls'
 import { isExternalRuntime, type ExternalRuntime, type SessionRuntimeKind } from '../agentCreation'
+import ComposerVoiceButton from './ComposerVoiceButton'
 import AcpModelPicker, { type ChangeAcpSelection } from './AcpModelPicker'
 import { BEFORE_UPDATE_RELOAD } from '../updateReload'
 import { useMobileChatViewport } from '../chatPreferences'
 import { memo, useCallback, useEffect, useImperativeHandle, useMemo, useRef, useState } from 'react'
 import type { ReactNode, Ref } from 'react'
 import type { QuoteReference } from '../messageQuote'
-import { ArrowUp, BellOff, ChevronUp, Hourglass, Mic, Paperclip, Phone, Plus, Square } from 'lucide-react'
+import { ArrowUp, BellOff, ChevronUp, Hourglass, Paperclip, Plus, Square } from 'lucide-react'
 import { API_BASE_PATH } from '../config'
 import { loadPageOnce } from '../modelOptionsLoader'
 import {
@@ -116,6 +117,8 @@ interface ChatComposerProps {
   onSend: (payload: { text: string; attachments: Array<{ ref: string; file: File }>; delivery?: SendDelivery; clientMessageId?: string }) => Promise<SendResult>
   /** Receives the function that puts a quote at the draft's caret and moves the focus there. */
   insertQuoteRef?: Ref<InsertQuote>
+  /** Opens the Node choices from the phone's Session menu. */
+  openNodePickerRef?: Ref<() => void>
   /** Shows the message or summary a quote in the draft came from. */
   onOpenQuote?: (reference: QuoteReference) => void
   /** Offers the delivery choices (without waking, when idle) beside Send. */
@@ -185,6 +188,7 @@ const ChatComposer = memo(function ChatComposer({
   answersQuestion = false,
   onSend,
   insertQuoteRef,
+  openNodePickerRef,
   onOpenQuote,
   sendDeliveryChoices = false,
   onCreateStreamingTranscriber,
@@ -1178,25 +1182,14 @@ const ChatComposer = memo(function ChatComposer({
               >
                 <Plus size={18} aria-hidden="true" />
               </button>
-              {asrAvailable && (
-                <button
-                  type="button"
-                  onClick={() => void handleRecordToggle()}
-                  disabled={transcribingAudio || live?.active}
-                  className={`foxwarm-touch-target foxwarm-touch-target-32 inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-full transition disabled:cursor-not-allowed ${isRecordingAudio ? 'bg-fw-danger-surface text-fw-danger hover:bg-fw-danger-surface-strong dark:bg-fw-danger-surface-strong/40 dark:text-fw-danger dark:hover:bg-fw-danger-surface-strong/60' : 'text-fw-text hover:bg-fw-hover hover:text-fw-text-strong dark:hover:bg-fw-hover dark:hover:text-fw-text-inverse'} ${transcribingAudio ? 'bg-fw-accent-surface text-fw-accent dark:bg-fw-accent-surface-strong/40 dark:text-fw-accent' : ''}`}
-                  data-tooltip
-                  aria-label={transcribingAudio ? t('composer.recording.finalizing') : isRecordingAudio ? t('composer.recording.stop') : t('composer.recording.start')}
-                >
-                  {isRecordingAudio ? <Square size={13} className="shrink-0" /> : <Mic size={13} className="shrink-0" />}
-                </button>
-              )}
-              {live?.status?.enabled && !webUiIdentityMode && !isExternalRuntime(sessionRuntime) && !live.active && (
-                <button type="button" data-live-dial disabled={unavailable || live.recording || recordingLocked}
-                  onClick={() => live.request(sessionId)} data-tooltip aria-label={t('composer.live.dial')}
-                  className="foxwarm-touch-target foxwarm-touch-target-32 inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-full text-fw-text-muted hover:bg-fw-hover hover:text-fw-text disabled:opacity-50">
-                  <Phone size={16} />
-                </button>
-              )}
+              <ComposerVoiceButton
+                dictation={asrAvailable ? { recording: isRecordingAudio, finalizing: transcribingAudio, toggle: () => void handleRecordToggle() } : undefined}
+                call={live?.status?.enabled && !webUiIdentityMode && !isExternalRuntime(sessionRuntime)
+                  ? { active: live.active, blocked: live.recording || recordingLocked, dial: () => live.request(sessionId) } : undefined}
+                // On a phone a long press or the Session menu switches; simple mode has no such menu.
+                arrow={!mobileUi || simple}
+                disabled={unavailable}
+              />
             </div>
             {!webUiIdentityMode && !simple && isExternalRuntime(sessionRuntime) && <AcpModelPicker
               key={sessionId}
@@ -1240,6 +1233,8 @@ const ChatComposer = memo(function ChatComposer({
               currentNode={currentNode}
               disabled={sessionMissing}
               compact={compactNodePicker}
+              phone={mobileUi}
+              openRef={openNodePickerRef}
               onChangeNode={onChangeNode}
             />}
           </div>

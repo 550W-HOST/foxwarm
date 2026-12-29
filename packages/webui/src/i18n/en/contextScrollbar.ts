@@ -17,6 +17,7 @@ export default {
   'contextScrollbar.showMinimap': 'Show minimap',
   'contextScrollbar.label': 'Context overview',
   'contextScrollbar.scrollbar': 'Context overview scrollbar',
+  'contextScrollbar.usage': 'Context usage',
   'contextScrollbar.usageButton': 'Context usage {percent}%, show details',
   'contextScrollbar.usageButtonUnknown': 'Context usage unknown, show details',
   'contextScrollbar.usedOfCapacity': '{used} of {capacity} used',
