@@ -137,6 +137,89 @@ public sealed class ConversationActivityTests
     private static string? TextValue(JsonNode? node) =>
         node is JsonValue value && value.TryGetValue<string>(out var text) ? text : null;
 
+    private static JsonObject Task(long seq, double at) =>
+        Row("user", seq, At(at), new JsonObject
+        {
+            ["system"] = "<foxwarm-message type=\"task\" event=\"assigned\">\nPlease check\n</foxwarm-message>",
+        });
+
+    private static JsonObject Request(long seq, double from, double to) =>
+        WithMeta(Row("model", seq, At(to), CallPart($"c{seq}", "exec")),
+            new() { ["llmRequestId"] = $"r{seq}", ["llmRequestTiming"] = Timing(from, to) });
+
+    private static JsonObject Result(long seq, long call, double from, double to) =>
+        Row("tool", seq, At(to), ResponsePart($"c{call}", "exec", new() { ["output"] = "ok" },
+            new() { ["executionTiming"] = Timing(from, to) }));
+
+    private static JsonObject[] Activities(IReadOnlyList<JsonObject> history, ConversationTimingContext? timing = null) =>
+        [.. Wire(history, timing: timing).Select(row => row["activity"]).OfType<JsonObject>()];
+
+    // The ten-minute cut ends the first activity where the request that answers its last input starts.
+    [Theory]
+    [InlineData(new[] { 700d }, 700.05, true)]
+    [InlineData(new[] { 700d, 700d }, 700.05, true)]
+    // Nothing started between two separate deliveries.
+    [InlineData(new[] { 690d, 700d }, 700.05, false)]
+    public void An_input_answered_by_the_request_after_a_display_cut_is_processed(double[] inputs, double next, bool complete)
+    {
+        List<JsonObject> history =
+        [
+            Row("user", 1, At(0), TextPart("Go")), Request(2, 0, 100), Result(3, 2, 100, 600),
+            .. inputs.Select((at, index) => Task(4 + index, at)),
+            Request(8, next, 720), Result(9, 8, 720, 730),
+            WithMeta(Row("model", 10, At(740), TextPart("Done")),
+                new() { ["llmRequestId"] = "r10", ["llmRequestTiming"] = Timing(730, 740) }),
+        ];
+        var activities = Activities(history);
+        Assert.Equal(2, activities.Length);
+        Assert.Equal(complete, Flag(activities[0]["complete"]));
+        Assert.Equal(complete, Flag(activities[0]["workedShown"]));
+        Assert.Equal(600_000d, NumberValue(activities[0]["workedMs"]), 3);
+        Assert.Equal((next - 600) * Second, NumberValue(activities[0]["waitedMs"]), 3);
+        Assert.True(Flag(activities[1]["complete"]));
+    }
+
+    [Theory]
+    [InlineData(20d, 20d, true)]
+    [InlineData(20d, 25d, false)]
+    public void Inputs_delivered_together_share_the_processing_after_them(double first, double second, bool complete)
+    {
+        List<JsonObject> history =
+        [
+            Row("user", 1, At(0), TextPart("Go")), Request(2, 0, 5), Result(3, 2, 5, 10),
+            Task(4, first), Task(5, second), Request(6, 30, 40), Result(7, 6, 40, 50),
+            WithMeta(Row("model", 8, At(60), TextPart("Done")),
+                new() { ["llmRequestId"] = "r8", ["llmRequestTiming"] = Timing(50, 60) }),
+        ];
+        Assert.Equal(complete, Flag(Assert.Single(Activities(history))["complete"]));
+
+        // Never answered: the reply ends the activity without another start.
+        history.RemoveRange(5, 2);
+        history[^1] = Row("model", 8, At(60), TextPart("Done"));
+        Assert.False(Flag(Assert.Single(Activities(history))["complete"]));
+    }
+
+    [Theory]
+    [InlineData("requesting-model", true)]
+    [InlineData("waiting", false)]
+    public void The_running_activity_needs_a_start_after_inputs_delivered_together(string state, bool complete)
+    {
+        List<JsonObject> history =
+        [
+            Row("user", 1, At(0), TextPart("Go")), Request(2, 0, 5), Result(3, 2, 5, 10), Task(4, 20), Task(5, 20),
+        ];
+        var busy = state != "waiting";
+        var activity = Assert.Single(Activities(history, new()
+        {
+            RuntimeState = new() { ["state"] = state, ["busy"] = busy, ["queueLength"] = 0, ["since"] = At(20.05) },
+            BusyStartedAt = busy ? At(20.05) : null,
+            Now = At(30),
+        }));
+        Assert.True(Flag(activity["dynamic"]));
+        Assert.Equal(complete, Flag(activity["complete"]));
+        Assert.Equal(complete ? "worked" : "elapsed", TextValue(activity["runningField"]));
+    }
+
     [Fact]
     public void Running_turn_lists_its_approval_wait_apart_from_its_work_during_and_after_the_wait()
     {

@@ -138,9 +138,12 @@ internal static partial class ConversationTiming
         return found >= 0 && merged[found].Start <= value;
     }
 
-    private static bool HasStartBetween(double[] starts, ConversationWorkInterval? live, double time, double next)
+    // `through` counts a start at `next` itself.
+    private static bool HasStartBetween(
+        double[] starts, ConversationWorkInterval? live, double time, double next, bool through)
     {
-        if (live is ConversationWorkInterval span && span.Start >= time && span.Start < next) return true;
+        bool Before(double start) => through ? start <= next : start < next;
+        if (live is ConversationWorkInterval span && span.Start >= time && Before(span.Start)) return true;
         var low = 0;
         var high = starts.Length;
         while (low < high)
@@ -149,7 +152,7 @@ internal static partial class ConversationTiming
             if (starts[mid] < time) low = mid + 1;
             else high = mid;
         }
-        return low < starts.Length && starts[low] < next;
+        return low < starts.Length && Before(starts[low]);
     }
 
     private static (double Busy, double Waiting, double TailGap) Measure(
@@ -375,7 +378,7 @@ internal static partial class ConversationTiming
         var info = new SegmentInfo(messages, requests, responses, lastModelCall, merged, starts);
 
         var pending = new List<int>();
-        void Close(RightBoundary right, bool isDynamic)
+        void Close(RightBoundary right, bool isDynamic, bool atRequest = false)
         {
             if (pending.Count == 0) return;
             var timedIndex = pending.FirstOrDefault(index =>
@@ -470,9 +473,14 @@ internal static partial class ConversationTiming
                 {
                     var time = timestamps[inputs[at]];
                     if (time is not double inputTime) { complete = false; continue; }
-                    var nextTime = (at + 1 < inputs.Count ? timestamps[inputs[at + 1]] : null) ?? endValue;
+                    // Inputs delivered together share a clock and the processing after them.
+                    var next = at + 1;
+                    while (next < inputs.Count && timestamps[inputs[next]] == inputTime) next++;
+                    var following = next < inputs.Count ? timestamps[inputs[next]] : null;
+                    // A display cut ends at the start of a request, which can answer the last input before it.
                     if (!Covers(info.Merged, live, inputTime)
-                        && !HasStartBetween(info.Starts, live, inputTime, nextTime))
+                        && !HasStartBetween(info.Starts, live, inputTime, following ?? endValue,
+                            atRequest && next == inputs.Count))
                         complete = false;
                 }
 
@@ -513,7 +521,7 @@ internal static partial class ConversationTiming
                 if (first < 0)
                     foreach (var message in row.Messages)
                         if (SourceIndex(message) is var located && located >= 0) { first = located; break; }
-                Close(new(splitAt, first - 1), false);
+                Close(new(splitAt, first - 1), false, atRequest: true);
                 left = new(splitAt, first);
             }
             if (row.Activity is not null)
