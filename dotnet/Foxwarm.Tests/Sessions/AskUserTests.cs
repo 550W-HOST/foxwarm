@@ -1,5 +1,6 @@
 using System.Text;
 using System.Text.Json.Nodes;
+using Microsoft.AspNetCore.Builder;
 using Foxwarm.Channels;
 using Foxwarm.Models;
 using Foxwarm.Sessions;
@@ -213,6 +214,16 @@ public sealed class AskUserTests
             Assert.Equal(tools.Access.ModeName, direct.Response["mode"]!.ToString());
         }
         tools.ChangeAccess(_ => new(DesktopControl.DesktopMode.Selected));
+        foreach (var blocked in new[] { DesktopControl.DesktopUnavailable.Locked, DesktopControl.DesktopUnavailable.ScreenRecordingRequired })
+        {
+            driver.State = blocked;
+            var failure = await Assert.ThrowsAsync<Code.CodeServiceException>(() =>
+                f.Manager.RequestDesktopAccessAsync(f.Owner, args, "call", 1, default));
+            Assert.Equal(blocked == DesktopControl.DesktopUnavailable.Locked ? "desktop_locked" : "screen_recording_required", failure.Code);
+            Assert.Empty(SessionQuestions.Records(f.Owner.Entry.Snapshot().Meta));
+        }
+        driver.State = DesktopControl.DesktopUnavailable.AccessibilityRequired;
+        Assert.Equal(0, driver.WindowListCalls);
         var asked = await f.Manager.RequestDesktopAccessAsync(f.Owner, args, "call", 1, default);
         var id = Assert.IsType<string>(asked.WaitQuestionId);
         await f.Manager.DeclareWaitAsync(f.Owner, new JsonObject { ["waitQuestionIds"] = new JsonArray(id) });
@@ -279,6 +290,75 @@ public sealed class AskUserTests
             new[] { id },
             SessionWait.Strings(message.OpenFields?["questionAnswer"]?["questionIds"])
         );
+    }
+
+    private static Task<Harness> DesktopFailureHarness(string node, bool viaCtl = false)
+    {
+        var args = new JsonObject { ["node"] = node, ["reason"] = "Open the editor" };
+        var access = viaCtl ? Call("access", "ctl", new JsonObject
+        {
+            ["command"] = "tool call builtin:desktop_request_access --args @a",
+            ["values"] = new JsonObject { ["a"] = args },
+        }) : Call("access", "desktop_request_access", args);
+        return Harness.Create(2, (_, i) => Task.FromResult(i == 0
+            ? new JsonArray(Call("sibling", "run_script", new JsonObject { ["code"] = "return 'sibling-result'" }), access)
+            : new JsonArray(Call("finish", "wait", new JsonObject { ["waitForInput"] = true }))));
+    }
+
+    private static void CheckDesktopFailure(Harness h, string error)
+    {
+        Assert.Empty(SessionQuestions.Records(h.Meta));
+        var outputs = h.Requests[1]["input"]!.AsArray().OfType<JsonObject>()
+            .Where(item => item["type"]?.ToString() == "function_call_output")
+            .ToDictionary(item => item["call_id"]!.ToString(), item => item["output"]!.ToString());
+        Assert.Contains(error, outputs["access"]);
+        Assert.Contains("sibling-result", outputs["sibling"]);
+    }
+
+    [Theory]
+    [InlineData("offline", false, "Node is offline")]
+    [InlineData("offline", true, "Node is offline")]
+    [InlineData("master", false, "not supported")]
+    public async Task Desktop_service_failure_returns_both_tool_results(string node, bool viaCtl, string error)
+    {
+        await using var h = await DesktopFailureHarness(node, viaCtl);
+        if (node == "offline")
+            h.F.Manager.Nodes.Registry.Create(node);
+        await h.UserText("start");
+        await h.Process();
+        CheckDesktopFailure(h, error);
+    }
+
+    [Fact]
+    public async Task Desktop_timeout_is_a_tool_failure_in_the_next_model_request()
+    {
+        await using var h = await DesktopFailureHarness("slow");
+        var hub = h.F.Manager.Nodes;
+        var credential = hub.Registry.Create("slow");
+        var builder = WebApplication.CreateBuilder();
+        await using var app = builder.Build();
+        app.UseWebSockets();
+        app.Map("/node_ws", hub.HandleAsync);
+        app.Urls.Add("http://127.0.0.1:0");
+        await app.StartAsync();
+        using var socket = new System.Net.WebSockets.ClientWebSocket();
+        await socket.ConnectAsync(new Uri(app.Urls.Single().Replace("http", "ws") + $"/node_ws?id=slow&auth={credential["authToken"]}"), default);
+        await NodeFileTransferTests.Fixture.Send(socket, JsonNode.Parse("""
+            {"type":"node_register","nodeType":"desktop","nodeProtocol":{"min":1,"max":3},
+             "capabilities":{"tools":[{"name":"read"}],"features":{},"services":{"desktop-sharing":1}}}
+            """)!.AsObject());
+        Assert.Equal("registered", (await NodeFileTransferTests.Fixture.Read(socket))["type"]!.ToString());
+        await h.UserText("start");
+        var turn = h.Process();
+        var request = await NodeFileTransferTests.Fixture.Read(socket);
+        Assert.Equal("mode", request["operation"]!.ToString());
+        await NodeFileTransferTests.Fixture.Send(socket, new JsonObject
+        {
+            ["type"] = "node_service_error", ["requestId"] = request["requestId"]!.DeepClone(),
+            ["error"] = new JsonObject { ["statusCode"] = 504, ["code"] = "NodeTimeout", ["message"] = "Node service request timed out." },
+        });
+        await turn;
+        CheckDesktopFailure(h, "timed out");
     }
 
     [Fact]

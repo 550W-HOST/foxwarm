@@ -9,7 +9,7 @@ internal sealed partial class DesktopTools
     internal const string SharingService = "desktop-sharing";
 
     // Only the management service uses these operations. The request tool needs
-    // just the mode; it never receives the picker or the retained grants.
+    // just the mode and picker readiness; it never receives titles or grants.
     internal async Task<JsonObject> SharingServiceRequest(string operation, JsonObject args, CancellationToken token)
     {
         try { return await ManageSharing(operation, args, token); }
@@ -37,7 +37,12 @@ internal sealed partial class DesktopTools
         };
 
         if (operation == "mode")
-            return new JsonObject { ["mode"] = Access.ModeName };
+        {
+            var current = Access;
+            if (current.Mode == DesktopMode.Selected)
+                Ready();
+            return new JsonObject { ["mode"] = current.ModeName };
+        }
         if (operation == "stop")
         {
             var id = Required(args["id"]);

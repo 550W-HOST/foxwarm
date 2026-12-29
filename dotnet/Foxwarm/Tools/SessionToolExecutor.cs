@@ -1694,6 +1694,10 @@ internal sealed partial class SessionToolExecutor(
             }
             return asked.Response;
         }
+        catch (Code.CodeServiceException error) when (desktop)
+        {
+            return ToolFailure.Result(error.Message, error.Code);
+        }
         catch (Exception error)
             when (error is InvalidDataException or InvalidOperationException or IOException)
         {
