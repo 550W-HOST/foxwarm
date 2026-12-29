@@ -122,6 +122,15 @@ try {
   const openFrom = async (from, selector) => {
     const next = new Promise(done => browser.once('targetcreated', async target => done(await target.page())))
     await from.bringToFront()
+    // After a load the page around it is still filling in; a click on a moving element misses it.
+    await from.waitForFunction(selector => {
+      const { left, top } = document.querySelector(selector).getBoundingClientRect()
+      const at = `${left},${top}`
+      const seen = window.__settled
+      if (seen?.at === at) return performance.now() - seen.since > 300
+      window.__settled = { at, since: performance.now() }
+      return false
+    }, {}, selector)
     await from.click(selector)
     return next
   }
@@ -148,9 +157,10 @@ try {
   await page.bringToFront()
   await page.reload({ waitUntil: 'load' })
   await page.waitForSelector(`${panelPorts} [data-page-port]`, { timeout: 30000 })
-  await page.click(`${panelPorts} [data-page-ports-others]`)
+  // The sections above are still filling in and move this one.
+  await page.$eval(`${panelPorts} [data-page-ports-others]`, button => button.click())
   await page.type(`${panelPorts} [data-page-port-form] input`, '70000')
-  await page.click(`${panelPorts} [data-page-port-form] button`)
+  await page.keyboard.press('Enter')
   await page.waitForFunction(selector => document.querySelector(`${selector} [role="alert"]`)?.textContent === 'Enter a port from 1 to 65535.', {}, panelPorts)
 
   // A phone opens the list from the Session menu. Each look is captured when screenshots are on.

@@ -114,8 +114,10 @@ test('a page on the machine’s own address is recognised with its port, path an
   assert.deepEqual(parseLocalPage('http://127.0.0.1:8080'), { port: 8080, path: '/', hash: '' })
   assert.deepEqual(parseLocalPage('http://0.0.0.0:3000/'), { port: 3000, path: '/', hash: '' })
   assert.deepEqual(parseLocalPage('http://[::1]:4000/a'), { port: 4000, path: '/a', hash: '' })
+  assert.deepEqual(parseLocalPage('http://localhost:3000/a%20b'), { port: 3000, path: '/a%20b', hash: '' })
   assert.deepEqual(parseLocalPage('http://localhost/'), { port: 80, path: '/', hash: '' })
-  for (const href of ['https://localhost:5173/', 'http://localhost.example:5173/', 'http://192.168.1.5:5173/', 'http://u:p@localhost:5173/', 'http://localhost:5173//evil.example', 'localhost:5173', '/docs', 'http://localhost:0/', ''])
+  for (const href of ['https://localhost:5173/', 'http://localhost.example:5173/', 'http://192.168.1.5:5173/', 'http://u:p@localhost:5173/', 'http://localhost:5173//evil.example', 'localhost:5173', '/docs', 'http://localhost:0/', '',
+    'http://localhost:3000/ (example)', 'http://localhost:3000/ and http://localhost:3001/'])
     assert.equal(parseLocalPage(href), null, href)
 })
 

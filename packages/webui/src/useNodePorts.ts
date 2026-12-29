@@ -50,7 +50,12 @@ export function useNodePorts(nodeId: string, { enabled = true, revision = 0, ini
     const existing = data?.previews.find(preview => preview.port === port)
     setOpening(port)
     void openNodePreview(target, nodeId, port, existing)
-      .then(() => { if (mounted.current && !existing) void reload() })
+      .then(preview => {
+        if (!mounted.current || existing || !data) return
+        const next = { ...data, previews: [...data.previews.filter(own => own.id !== preview.id), preview] }
+        setData(next)
+        onDataRef.current?.(next)
+      })
       .catch(failure => { if (mounted.current) setError(previewErrorKey(failure, 'previews.openFailed')) })
       .finally(() => { if (mounted.current) setOpening(null) })
   }
