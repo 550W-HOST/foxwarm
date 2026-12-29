@@ -24,10 +24,24 @@ test('the WebUI still shows the catalog entries the Desktop qualifications read'
   for (const key of Object.values(webUiKeys)) assert(webUiSource.includes(`'${key}'`), `No component uses ${key}`)
 })
 
-for (const [directory, shell] of [['dotnet/Foxwarm.Desktop', windowsShell], ['dotnet/Foxwarm.Desktop.Mac', macShell]]) {
-  test(`${directory} still has the text its Desktop qualification reads`, () => {
-    const native = sources(directory, /\/(?:bin|obj)\//)
-    for (const text of Object.values(shell)) assert(native.includes(`"${text}"`), `No source in ${directory} has "${text}"`)
+// Check the files that render the labels. Open and Exit also occur as IPC names.
+const tray = 'dotnet/Foxwarm.Desktop/DesktopNative.cs'
+const sharing = 'dotnet/Foxwarm.NodePrimitives/Desktop/DesktopSharingText.cs'
+for (const [platform, shell, files] of [
+  ['Windows', windowsShell, {
+    trayOpen: tray, traySwitchInstance: tray, trayExit: tray,
+    trayDesktopControl: sharing, trayEntireDesktop: sharing,
+  }],
+  ['macOS', macShell, {
+    starting: 'dotnet/Foxwarm.Desktop.Mac/DesktopWindow.cs',
+    quit: 'dotnet/Foxwarm.Desktop.Mac/DesktopApplication.Shortcuts.cs',
+  }],
+]) {
+  test(`${platform} still has the text its Desktop qualification reads`, () => {
+    for (const [key, text] of Object.entries(shell)) {
+      assert(files[key], `No source specified for ${platform} ${key}`)
+      assert(read(files[key]).includes(`"${text}"`), `${files[key]} has no "${text}"`)
+    }
   })
 }
 
