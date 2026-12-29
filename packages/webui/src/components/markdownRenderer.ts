@@ -5,6 +5,7 @@ import { Marked, Tokenizer } from 'marked'
 import type { Token, Tokens, TokenizerAndRendererExtension } from 'marked'
 import { prepareWebSearchCitations, type CitationLexeme, type CitationRenderOptions } from './webSearchCitations'
 import { inlineCodeFileHref } from '../inlineCodePaths'
+import { parseLocalPage } from '../localPages'
 import { getLocale, t } from '../i18n/core'
 
 type MathToken = Tokens.Generic & {
@@ -405,11 +406,11 @@ const renderMarkdownTokens = (tokens: Token[], sanitizer: HtmlSanitizer, wrapTab
       }
     }
     // Inline code that names a file (`src/cart.js:18`) links to it when it resolves exactly;
-    // anything else, and fenced code, stays code.
+    // so does a page address on the Session's Node. Anything else, and fenced code, stays code.
     const renderCodespan = renderer.codespan
     renderer.codespan = function (token) {
       const code = renderCodespan.call(this, token)
-      const href = linkDepth === 0 ? inlineCodeFileHref(token.text) : null
+      const href = linkDepth === 0 ? parseLocalPage(token.text) ? token.text : inlineCodeFileHref(token.text) : null
       const resolved = href ? fileLink?.(href) : null
       return resolved ? anchor(resolved, code) : code
     }

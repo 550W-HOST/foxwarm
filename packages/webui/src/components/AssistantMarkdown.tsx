@@ -1,7 +1,8 @@
-import { memo, useCallback, useContext, useLayoutEffect, useMemo, useRef } from 'react'
+import { memo, useCallback, useContext, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import ArtifactView from '../artifacts/ArtifactView'
 import type { CodeLinkBase } from '../codeFileLinks'
 import { handleMarkdownLinkClick } from './chatShared'
+import { pageLinkRenderer, handlePageLinkClick } from './pageLinks'
 import { codeFileLinkRenderer, handleRenderedCodeLinkClick, type CodeLinkActivate } from './CodeFileLink'
 import MarkdownHtmlSegment from './MarkdownHtmlSegment'
 import { configureMarkdownImages, renderCachedAssistantMarkdownSegments, type MarkdownRenderSegment } from './markdownRenderer'
@@ -10,6 +11,9 @@ import { decorateCodeBlocks, handleCodeCopyClick } from './markdownCodeBlocks'
 import SpecialBlock, { MermaidDiagram } from './SpecialBlock'
 import type { CitationRenderOptions } from './webSearchCitations'
 import { useMasterNodeOffered } from '../masterNode'
+import type { PlainMessageKey } from '../i18n'
+import { useI18n } from '../i18n/react'
+import { usePreviewNode } from '../useNodeDirectory'
 import { parseSearchReference } from '../globalSearch'
 import { decorateReferences, REFERENCE_ATTRIBUTE, ReferenceLinksContext } from './referenceLinks'
 
@@ -24,18 +28,25 @@ export function MessageMarkdownSurface(props: React.HTMLAttributes<HTMLDivElemen
 /**
  * Assistant Markdown: the sanitized renderer with math, Mermaid, artifacts and Code file links.
  * With `onCodeLink`, file links resolve against `linkBase` and open the file-link menu.
+ * A page address on `linkBase`'s Node opens that Node's preview where it has previews.
  * With `references`, message and Task references link where the Chat can open them.
  */
 export const MarkdownContent = memo(function MarkdownContent({ text, artifactSessionId, streaming, citations, linkBase, onCodeLink, rendered, references }: { text: string; rendered?: readonly MarkdownRenderSegment[]; artifactSessionId?: string; streaming?: boolean; citations?: CitationRenderOptions | false; linkBase?: CodeLinkBase; onCodeLink?: CodeLinkActivate; references?: boolean }) {
   // File links need the app's Code handler; without one, links keep their ordinary rendering.
   const fileLinks = !!onCodeLink
   const masterOffered = useMasterNodeOffered()
+  const previewNode = usePreviewNode(linkBase?.nodeId)
+  const { t } = useI18n()
+  const [previewError, setPreviewError] = useState<PlainMessageKey | null>(null)
   const offered = useContext(ReferenceLinksContext)
   const links = references ? offered : null
   // A revisit reuses this browser context's sanitized output for the same complete inputs.
   const segments = useMemo(() => rendered ?? renderCachedAssistantMarkdownSegments(text, { enabled: !!artifactSessionId, streaming }, citations,
-    fileLinks ? { key: JSON.stringify([linkBase ?? null, masterOffered]), render: codeFileLinkRenderer(linkBase, masterOffered) } : undefined,
-    links ? { key: links.key, decorate: (renderer, inLink) => decorateReferences(renderer, inLink, links.accepts, false) } : undefined), [rendered, text, artifactSessionId, streaming, citations, fileLinks, linkBase, masterOffered, links?.key])
+    fileLinks || previewNode ? {
+      key: JSON.stringify([fileLinks, linkBase ?? null, masterOffered, previewNode?.id, previewNode?.displayName]),
+      render: pageLinkRenderer(previewNode, fileLinks ? codeFileLinkRenderer(linkBase, masterOffered) : undefined),
+    } : undefined,
+    links ? { key: links.key, decorate: (renderer, inLink) => decorateReferences(renderer, inLink, links.accepts, false) } : undefined), [rendered, text, artifactSessionId, streaming, citations, fileLinks, linkBase, masterOffered, previewNode, links?.key])
   const handleClick = useCallback((event: React.MouseEvent<HTMLDivElement>) => {
     if (handleCodeCopyClick(event)) return
     const written = links && (event.target as Element).closest(`a[${REFERENCE_ATTRIBUTE}]`)?.getAttribute(REFERENCE_ATTRIBUTE)
@@ -46,6 +57,7 @@ export const MarkdownContent = memo(function MarkdownContent({ text, artifactSes
       links!.open(reference)
       return
     }
+    if (handlePageLinkClick(event, setPreviewError)) return
     if (!handleRenderedCodeLinkClick(event, onCodeLink)) handleMarkdownLinkClick(event)
   }, [onCodeLink, links])
   // Code blocks get their bar each time their HTML is set; a streaming reply isn't highlighted yet.
@@ -75,6 +87,7 @@ export const MarkdownContent = memo(function MarkdownContent({ text, artifactSes
           </div>
         )
       })}
+      {previewError && <p role="alert" className="text-fw-small text-fw-danger">{t(previewError)}</p>}
     </div>
   )
 })

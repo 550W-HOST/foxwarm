@@ -1,6 +1,7 @@
 // What a Session's panel showed last, kept for this page only: a Chat tab unmounts when it is
 // hidden, so its panel comes back with the same lists and scroll position and reads again behind them.
 import type { BriefDocument, BriefStamp } from './sessionBrief'
+import type { NodePorts } from './nodePreviews'
 import type { FileLimits, SessionFiles, SessionTasks } from './sessionPanelData'
 import type { LaterPages } from './sessionPanelPaging'
 import type { TopicSubtree } from './simpleTopic'
@@ -13,6 +14,7 @@ export interface SessionPanelMemory {
   files?: { key: string; files: SessionFiles }
   briefStamp?: BriefStamp
   brief?: BriefDocument
+  ports?: { node: string; data: NodePorts }
   /** Items each list shows, by list. */
   shown: Record<string, number>
   /** How many files each Files group asks for, by scope. */

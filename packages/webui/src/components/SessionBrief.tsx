@@ -5,6 +5,7 @@ import { useI18n } from '../i18n/react'
 import { formatAge } from '../i18n/format'
 import { formatReference, parseSearchReference } from '../globalSearch'
 import { useMasterNodeOffered } from '../masterNode'
+import { usePreviewNode } from '../useNodeDirectory'
 import { useSessionPanelPreference } from '../sessionPanel'
 import { hasBrief, useBriefBaseline, useBriefDocument, type BriefDocument, type BriefStamp } from '../sessionBrief'
 import type { CodeCommitTarget } from '../commitMarker'
@@ -13,6 +14,7 @@ import { copyTextToClipboard } from './chatShared'
 import ContextMenu from './ContextMenu'
 import BottomSheet from './BottomSheet'
 import { MarkdownContent } from './AssistantMarkdown'
+import { pageLinkRenderer } from './pageLinks'
 import { codeFileLinkRenderer, type OpenCodeFileHandler } from './CodeFileLink'
 import { useCodeLinkMenu } from './CodeLinkMenu'
 import { formatFileSize } from './FileViewerDialog'
@@ -72,6 +74,7 @@ export function BriefBody({ id, brief, compact, currentNode, cwd, onOpenTask, on
   const [overflow, setOverflow] = useState(false)
   const { activate, element } = useCodeLinkMenu(onOpenCodeFile)
   const master = useMasterNodeOffered()
+  const previewNode = usePreviewNode(currentNode || 'master')
   const [below, setBelow] = useState(0)
   const { baseline, clear } = useBriefBaseline(id, brief)
   const text = brief.text ?? ''
@@ -79,9 +82,10 @@ export function BriefBody({ id, brief, compact, currentNode, cwd, onOpenTask, on
   const { parts, changes } = useMemo(() => {
     const nodeId = currentNode || 'master'
     const base = { nodeId, cwd: cwd || (nodeId === 'master' ? brief.masterCwd : undefined) }
-    const links = activate ? codeFileLinkRenderer(base, master) : undefined
+    const files = activate ? codeFileLinkRenderer(base, master) : undefined
+    const links = files || previewNode ? pageLinkRenderer(previewNode, files) : undefined
     return renderBrief(text, baseline, references, links)
-  }, [text, baseline, master, currentNode, cwd, brief.masterCwd, !!activate, references])
+  }, [text, baseline, master, currentNode, cwd, brief.masterCwd, previewNode, !!activate, references])
   useLayoutEffect(() => {
     const body = box.current
     if (!compact || !body) return

@@ -2,7 +2,7 @@
 // the conversation. Its sections show the requests waiting on the user across the Session's
 // subtree, its brief, its child Sessions, its Tasks and the files it changed or sent.
 import { memo, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
-import { BookText, ChevronDown, ChevronRight, FileText, Maximize2, MessageCircleQuestion, Send, Server } from 'lucide-react'
+import { BookText, ChevronDown, ChevronRight, FileText, Maximize2, MessageCircleQuestion, RefreshCw, Send, Server } from 'lucide-react'
 import { useApprovalDock } from './ApprovalRuleForm'
 import { QuestionDockView, type DockItem } from './QuestionCard'
 import { topicDockItems } from './SimpleTopicPanel'
@@ -13,10 +13,13 @@ import { resolveDetailedRowStatus } from '../sessionListFields'
 import { SESSION_PANEL_SHOWN, SESSION_PANEL_STEP, isActiveChild, sessionPanelChildRows, useSessionPanelPreference, type SessionPanelSection } from '../sessionPanel'
 import { sessionPanelMemory, type SessionPanelMemory } from '../sessionPanelMemory'
 import { requestSessionDock } from '../sessionDockRequests'
-import { normalizeNodeId } from '../nodeTargets'
+import { normalizeNodeId, type WebUiNodeTarget } from '../nodeTargets'
 import { TaskStatusBadge } from './StatusBadge'
 import WaitReasonText from './WaitReasonText'
 import { CodeFileLink, type OpenCodeFileHandler } from './CodeFileLink'
+import { NodePagePorts } from './NodePagePorts'
+import { useNodePorts } from '../useNodePorts'
+import { usePreviewNode } from '../useNodeDirectory'
 import { useCodeLinkMenu } from './CodeLinkMenu'
 import { useLaterPages } from '../sessionPanelPaging'
 import { FILES_MAX, panelPath, useSessionFiles, useSessionTasks, type PanelFile, type PanelFileGroup, type PanelFileGroupName, type PanelTask } from '../sessionPanelData'
@@ -316,6 +319,22 @@ function BriefSection({ id, stamp, memory, open, ...actions }: BriefActions & { 
   </Section>
 }
 
+function PreviewSection({ node, revision, memory }: { node: WebUiNodeTarget; revision: number; memory: SessionPanelMemory }) {
+  const { t } = useI18n()
+  const [preference] = useSessionPanelPreference()
+  const ports = useNodePorts(node.id, {
+    enabled: preference.collapsed.previews !== true, revision,
+    initial: memory.ports?.node === node.id ? memory.ports.data : null,
+    onData: data => { memory.ports = { node: node.id, data } },
+  })
+  return <Section id="previews" title={t('previews.webPages')} count={null} action={<>
+    <span className="inline-flex min-w-0 max-w-[9rem] items-center gap-1 text-fw-small text-fw-text-muted" title={node.displayName}><Server size={12} aria-hidden="true" className="shrink-0" /><span className="truncate">{node.displayName}</span></span>
+    <button type="button" onClick={() => void ports.reload()} disabled={ports.loading} aria-label={t('previews.refresh')} data-tooltip={t('common.refresh')} className="ml-1 inline-flex h-7 w-7 items-center justify-center rounded-fw-sm text-fw-text-muted hover:bg-fw-hover hover:text-fw-text-strong"><RefreshCw size={13} aria-hidden="true" className={ports.loading ? 'animate-spin' : ''} /></button>
+  </>}>
+    <NodePagePorts ports={ports} />
+  </Section>
+}
+
 export interface SessionPanelProps {
   /** The Session's brief, null for none; undefined until its Chat knows. */
   brief?: BriefStamp | null
@@ -387,6 +406,9 @@ function SessionPanel({ sessionId, title, currentNode, agent, brief: currentBrie
   const { state: tasks, busy: tasksBusy, loadMore: moreTasks } = useSessionTasks(sessionId, turnsEnded, SESSION_PANEL_SHOWN, remembered)
   const { state: files, more: moreFiles } = useSessionFiles(sessionId, preference.filesTree, filesChange, remembered)
 
+  // The Session's Node is unknown until its brief is; a Session without a recorded Node runs on master.
+  const previewNode = usePreviewNode(currentBrief === undefined ? remembered.ports?.node : currentNode === undefined ? 'master' : currentNode)
+
   const openChild = (session: SubtreeSession) => {
     const next = { ...memory, opened: { ...memory.opened, [session.id]: session.lastMessageTime ?? Date.now() } }
     setMemory(next)
@@ -415,6 +437,7 @@ function SessionPanel({ sessionId, title, currentNode, agent, brief: currentBrie
         )}
         {brief && <BriefSection id={sessionId} stamp={brief} memory={remembered} open={actions.openPane} currentNode={currentNode} cwd={cwd} onOpenCodeCommit={onOpenCodeCommit} onOpenCodeFile={onOpenCodeFile} onOpenTask={onOpenTask}
           onOpenMessage={onOpenMessage && ((id, seq, ref) => { onOpenMessage(id, seq, ref); if (id === sessionId) onRevealChat() })} />}
+        {previewNode && <PreviewSection key={previewNode.id} node={previewNode} revision={turnsEnded} memory={remembered} />}
         <Section id="children" title={t('sessionPanel.children')} count={subtree ? subtree.total : 0}>
           {subtree ? <ChildRows subtree={subtree} memory={remembered} onOpen={openChild} /> : muted(t('common.loading'))}
         </Section>

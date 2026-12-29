@@ -14,8 +14,8 @@ export const SESSION_PANEL_MIN_CONVERSATION_WIDTH = 640
 /** The strip of the conversation a floating panel leaves uncovered. */
 export const SESSION_PANEL_PEEK = 48
 
-export type SessionPanelSection = 'requests' | 'brief' | 'children' | 'tasks' | 'files'
-const SECTIONS: readonly SessionPanelSection[] = ['requests', 'brief', 'children', 'tasks', 'files']
+export type SessionPanelSection = 'requests' | 'brief' | 'previews' | 'children' | 'tasks' | 'files'
+const SECTIONS: readonly SessionPanelSection[] = ['requests', 'brief', 'previews', 'children', 'tasks', 'files']
 
 export interface SessionPanelPreference {
   open: boolean

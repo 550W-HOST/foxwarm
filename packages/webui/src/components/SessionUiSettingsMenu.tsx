@@ -1,13 +1,14 @@
 import { isMember } from '../memberAccess'
 import type { TimelineView } from '../chatPreferences'
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
-import { ChevronRight, Code2, Menu, MoreVertical, NotebookText, Search, Server, ServerOff, Share2, SquareTerminal } from 'lucide-react'
+import { ChevronRight, Code2, Globe, Menu, MoreVertical, NotebookText, Search, Server, ServerOff, Share2, SquareTerminal } from 'lucide-react'
 import { useAccountSpace } from '../cloudSpace'
 import MemberAccessDialog, { type Notice, type SharedSession } from './MemberAccessDialog'
 import { CONTEXT_SCROLLBAR_SETTINGS_EVENT, TURN_RAIL_SETTINGS_EVENT, readContextScrollbarSettings, readShowTurnRail, readTurnRailRange, writeContextScrollbarSettings, writeShowTurnRail, writeTurnRailRange } from '../contextScrollbarSettings'
 import { MENU_VIEWPORT_GUTTER, clampAnchoredMenuHorizontally, listenForFocusIntoFrame, readHorizontalViewportBounds } from './menuPositioning'
 import { modifierKeyLabel } from '../sendKey'
 import BottomSheet from './BottomSheet'
+import { NodePagePortsSheet } from './NodePagePorts'
 import SegmentedControl from './SegmentedControl'
 import TimelineViewSwitch from './TimelineViewSwitch'
 import { listenForUserNavigation } from '../appNavigation'
@@ -15,7 +16,7 @@ import { useBelowTabStrip } from './WorkbenchPaneContext'
 import { useI18n } from '../i18n/react'
 import { workbenchShortcutLabel } from '../workbenchShortcuts'
 import { usePrimaryPointerCoarse } from '../pointerQueries'
-import { useNodeDirectory, useSessionNodeProblem } from '../useNodeDirectory'
+import { useNodeDirectory, usePreviewNode, useSessionNodeProblem } from '../useNodeDirectory'
 import { useVoiceMode, writeVoiceMode } from '../voiceMode'
 import { useLiveEntry } from './LiveCalls'
 import { useToolCardTitleMode, writeToolCardTitleMode } from '../toolCardTitles'
@@ -149,6 +150,9 @@ export default function SessionUiSettingsMenu({
   const [open, setOpen] = useState(false)
   const canShare = useAccountSpace() && !isMember() && !!session
   const [sharing, setSharing] = useState(false)
+  // A phone has no Session panel; the menu opens its web previews.
+  const previewNode = usePreviewNode(mobile ? node?.id : null)
+  const [showingPorts, setShowingPorts] = useState(false)
   const [shared, setShared] = useState<Notice | null>(null)
   useEffect(() => {
     if (!shared) return
@@ -279,6 +283,7 @@ export default function SessionUiSettingsMenu({
               {key: 'find', label: t('chat.header.find'), icon: Search, action: () => onFind(triggerRef.current)},
               {key: 'share', label: t('members.share.action'), icon: Share2, action: canShare ? () => setSharing(true) : undefined},
               {key: 'code', label: 'Code', icon: Code2, action: mobile ? onOpenCode : undefined},
+              {key: 'previews', label: t('previews.webPages'), icon: Globe, action: previewNode ? () => setShowingPorts(true) : undefined},
               {key: 'terminal', label: t('chat.header.terminal'), icon: SquareTerminal, action: mobile ? onOpenTerminal : undefined},
             ].filter(item => item.action).map(({key, label, icon: Icon, action}) => <button key={key} data-session-action={key} type="button" onClick={() => {setOpen(false); action?.()}}
               className="fw-panel-row flex min-h-fw-menu-item w-full items-center gap-3 px-3 text-left text-fw-control text-fw-text"><Icon size={16} />{label}
@@ -409,6 +414,7 @@ export default function SessionUiSettingsMenu({
         {mobile ? <MoreVertical size={20} /> : <Menu size={20} />}
         {mobile && briefUnread && <span data-session-menu-brief-dot aria-hidden="true" className="pointer-events-none absolute right-2 top-2 h-2 w-2 rounded-full border border-fw-surface bg-fw-accent" />}
       </button>
+      {showingPorts && previewNode && <NodePagePortsSheet key={previewNode.id} node={previewNode} onClose={() => setShowingPorts(false)} />}
       {sharing && session && <MemberAccessDialog key={session.id} session={session} onClose={() => setSharing(false)} onSaved={done => { setSharing(false); setShared(done) }} />}
       {shared && !open && <p role="status" className="fw-popover absolute right-0 z-50 mt-2 w-64 break-words p-3 text-fw-control text-fw-text">
         {shared.kind === 'sent' ? t('members.invite.sent', { name: shared.name }) : t('members.share.done', { name: shared.name })}

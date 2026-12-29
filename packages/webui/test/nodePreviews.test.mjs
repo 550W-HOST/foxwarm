@@ -11,6 +11,7 @@ async function loadModule(relativePath, pathname = '/base/') {
 }
 
 const previews = await loadModule('../src/nodePreviews.ts')
+const { parseLocalPage } = await loadModule('../src/localPages.ts')
 
 test('preview-enter accepts a preview hostname and a single-slash local path', () => {
   assert.deepEqual(previews.parsePreviewEnterQuery('?host=abc123--acme.preview.cloud.example&path=%2Fapp%3Fx%3D1'), { host: 'abc123--acme.preview.cloud.example', path: '/app?x=1' })
@@ -106,4 +107,28 @@ test('the preview-enter document shares the WebUI API base and continues sign-in
   assert.equal(auth.browserAuthPath(), '/base/')
   globalThis.location = { pathname: '/base/', search: '?ignored=1' }
   assert.equal(auth.signedInDestination(), './')
+})
+
+test('a page on the machine’s own address is recognised with its port, path and fragment', () => {
+  assert.deepEqual(parseLocalPage('http://localhost:5173/pricing?plan=team#faq'), { port: 5173, path: '/pricing?plan=team', hash: '#faq' })
+  assert.deepEqual(parseLocalPage('http://127.0.0.1:8080'), { port: 8080, path: '/', hash: '' })
+  assert.deepEqual(parseLocalPage('http://0.0.0.0:3000/'), { port: 3000, path: '/', hash: '' })
+  assert.deepEqual(parseLocalPage('http://[::1]:4000/a'), { port: 4000, path: '/a', hash: '' })
+  assert.deepEqual(parseLocalPage('http://localhost/'), { port: 80, path: '/', hash: '' })
+  for (const href of ['https://localhost:5173/', 'http://localhost.example:5173/', 'http://192.168.1.5:5173/', 'http://u:p@localhost:5173/', 'http://localhost:5173//evil.example', 'localhost:5173', '/docs', 'http://localhost:0/', ''])
+    assert.equal(parseLocalPage(href), null, href)
+})
+
+test('likely web pages lead with previewed ports; known services and the overflow are other ports', () => {
+  const port = (number, processName) => ({ port: number, family: 'ipv4', ...(processName ? { processName } : {}) })
+  const preview = number => ({ id: `p${number}`, node: 'box', port: number, url: 'http://x.preview.test/' })
+  const group = (ports, previewed, shown = 5, discoverySupported = true) => {
+    const { pages, others } = previews.groupNodePorts({ ports, previews: previewed.map(preview), discoverySupported }, shown)
+    return [pages.map(item => item.port), others.map(item => item.port)]
+  }
+  assert.deepEqual(group([port(22, 'sshd'), port(3000, 'node'), port(5432), port(8000, 'python3'), port(15432, 'postgres')], [8000]), [[8000, 3000], [22, 5432, 15432]])
+  assert.deepEqual(group([port(3000), port(3001), port(3002)], [3002], 2), [[3002, 3000], [3001]])
+  // A stopped page isn't listed where the Node lists its ports, and is all that is known elsewhere.
+  assert.deepEqual(group([port(3000)], [4000]), [[3000], []])
+  assert.deepEqual(group([], [4000], 5, false), [[4000], []])
 })
