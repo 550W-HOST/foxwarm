@@ -295,7 +295,7 @@ export default function AgentCreationMenu({
     setLoading(true)
     try {
       if (mode === 'agent') {
-        const request = agentCreationRequest(agentId, agentSettings, agentChoices, t('agentCreation.templates.unanswered'))
+        const request = agentCreationRequest(agentId, agentSettings, agentChoices)
         await onCreateAgent(request)
         if (request.editRules) onShowAgent(request.agentId, 'rules')
       } else {

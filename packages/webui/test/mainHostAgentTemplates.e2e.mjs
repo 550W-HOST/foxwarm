@@ -91,6 +91,19 @@ test('an unchecked schedule creates no timer, and a taken ID gets the next numbe
   assert.equal((await timers()).length, 1)
 })
 
+test('an optional question left empty leaves no unfinished line', async () => {
+  await choose('code-review')
+  await press('[data-agent-template-use]')
+  await visible('[data-agent-template-answer]')
+  const memory = () => page.$eval('[data-agent-template-memory]', input => input.value)
+  assert.doesNotMatch(await memory(), /special attention|\{\{/)
+  await page.type('[data-agent-template-answer]', 'refunds')
+  assert.match(await memory(), /^- Pay special attention to: refunds$/m)
+  await page.keyboard.press('Escape')
+  await press('[data-confirm-dialog-confirm]')
+  await page.waitForSelector('form[role="dialog"]', { hidden: true })
+})
+
 test('a shared template is offered after the built-in ones, and a broken one says why', async () => {
   await choose('shared:topic-watch')
   assert.equal(await page.$$eval('[data-agent-template]', rows => rows.at(-1).dataset.agentTemplate), 'shared:topic-watch')

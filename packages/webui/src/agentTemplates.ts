@@ -100,9 +100,12 @@ export function readSharedAgentTemplates(entries: ReadonlyArray<{ id: string; fi
   return result
 }
 
-/** The memory with the answer to the template's question in place; `unanswered` stands for an optional one left empty. */
-export const templateMemory = (template: AgentTemplate, answer: string, unanswered: string) =>
-  template.field ? template.memory.replaceAll(`{{${template.field.id}}}`, answer.trim() || (template.field.required ? '' : unanswered)) : template.memory
+/** The memory with the answer to the template's question in place. An optional one left empty takes its whole line out. */
+export function templateMemory({ field, memory }: AgentTemplate, answer: string) {
+  if (!field) return memory
+  const placeholder = `{{${field.id}}}`, value = answer.trim()
+  return value || field.required ? memory.replaceAll(placeholder, () => value) : memory.split('\n').filter(line => !line.includes(placeholder)).join('\n')
+}
 
 /** Whether the default model searches the web itself; null when the configuration doesn't tell. */
 export function defaultModelSearchesWeb(rawYaml: string, defaultModel: string | null | undefined): boolean | null {

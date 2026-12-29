@@ -98,7 +98,6 @@ export default {
   'agentCreation.templates.addNode': 'Add node',
   'agentCreation.templates.addChannel': 'Add channel',
   'agentCreation.templates.openModels': 'Open Models',
-  'agentCreation.templates.unanswered': 'none',
   'agentCreation.templates.shared': 'Shared in this installation',
   'agentCreation.templates.invalid': 'Can’t use template {id}: {reason}',
   'agentCreation.templates.timer': 'Check automatically: {schedule}',

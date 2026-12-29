@@ -60,13 +60,13 @@ export function unfinishedCreationChoice(settings: AgentSettingsDraft, choices: 
   return chosenRules(choices.permissions) === null ? 'permissions' : null
 }
 
-export function agentCreationRequest(agentId: string, settings: AgentSettingsDraft, choices: AgentCreationChoices, unanswered = ''): AgentCreationRequest {
+export function agentCreationRequest(agentId: string, settings: AgentSettingsDraft, choices: AgentCreationChoices): AgentCreationRequest {
   const { template } = choices
   return {
     agentId: agentId.trim(),
     settings: agentSettingsChanges({ ...settings, inheritAgent: choices.memory === 'share' ? settings.inheritAgent : '' }),
     ...(choices.memory === 'copy' ? { copyMemoryFrom: choices.copyMemoryFrom } : {}),
-    ...(choices.memory === 'template' && template ? { initialMemory: template.memory ?? templateMemory(template.source, template.answer, unanswered) } : {}),
+    ...(choices.memory === 'template' && template ? { initialMemory: template.memory ?? templateMemory(template.source, template.answer) } : {}),
     ...(template ? { firstMessage: template.source.firstMessage } : {}),
     ...(template?.timer && template.source.timer ? { timer: { cron: template.source.timer.cron, message: template.source.timerMessage! } } : {}),
     copySkills: choices.copySkills,
@@ -264,7 +264,7 @@ export default function AgentSettingsFields({ value, onChange, creation, agentId
             { value: 'copy', label: t('agentCreation.memory.copy') },
             { value: 'share', label: t('agentCreation.memory.share') },
           ]} />
-          {memory === 'template' && template ? <textarea data-agent-template-memory aria-label={t('agentCreation.settings.memory')} value={template.memory ?? templateMemory(template.source, template.answer, t('agentCreation.templates.unanswered'))} disabled={disabled}
+          {memory === 'template' && template ? <textarea data-agent-template-memory aria-label={t('agentCreation.settings.memory')} value={template.memory ?? templateMemory(template.source, template.answer)} disabled={disabled}
             onChange={event => setTemplate({ memory: event.target.value })} rows={6} className="fw-field resize-y py-1.5 text-fw-small leading-relaxed" style={{ height: 'auto' }} /> : null}
           {memory === 'copy' ? <Select data-agent-memory-copy aria-label={t('agentCreation.memory.copySource')} value={creation.value.copyMemoryFrom} disabled={disabled} className="fw-field" searchable={others.length > 8}
             placeholder={t('agentCreation.chooseAgent')} onChange={copyMemoryFrom => choose({ copyMemoryFrom })} options={agentOptions(others)} />
