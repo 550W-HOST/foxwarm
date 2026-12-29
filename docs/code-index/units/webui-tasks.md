@@ -62,11 +62,15 @@ The [Management Center](./webui-management.md) owns the section's slots, tab pla
 
 [User decision, 2026-12-29] **Needs your answer.** An unfinished Task whose owner has an open question or pending approval carries that mark, in the words of the Sessions list's section, beside its unchanged status. Such Tasks come first, and the count above the list filters them. The [Session panel](./webui-session-panel.md) marks its Task rows from its subtree read. Only the owner's own requests count: a child's are marked on the child's Task. Several unfinished Tasks of one owner are all marked, since a question belongs to a Session and names no Task. The details answer it in place with the shared `QuestionDockView`, through the Session's own question and approval routes; no Task state is added.
 
-[User decision, 2026-12-29] **What a completed Task left.** Its details lead with the result and hide the owner form. Then come unfinished subtasks, **Delivered**, and **Changed during the task**; an empty group is absent.
+- Members answer here as they already can in Chat, for the Sessions in their scope.
+- `GET /api/tasks/waiting` starts from the Sessions with open requests and returns their unfinished Tasks (at most 200), so one older than its status window is still listed and counted. It is read with the list; a question that arrives later marks only Tasks already loaded until the list is refreshed.
+- The page has no Task subscription. The details' Task is read again when its owner's questions change and before an answer is sent. If the owner changed or the Task ended, nothing is sent and the page says so. What the details read also replaces the Task's list row. In the Session panel, an owner outside the subtree has no mark.
 
-- Delivered has the commits that `<foxwarm-commit />` markers in the result name, and the files actually sent. A bare hash stays text, and the `task` tool's description says nothing about markers.
-- Changed files are not called a delivery: the Sessions may have worked on something else too. They follow the [turn files](./webui-turn-files.md) rules (file tools only, code folded, a sent file not repeated).
-- `GET /api/tasks/{id}/files` reads both from the activity index (`ActivityIndex.PeriodFiles`) for the last owner and its descendants, from `ownerAssignedAt` (creation when absent) to completion, at most 100 files of each kind. It is for administrators, like every file list; members see the rest of the Task.
+[User decision, 2026-12-29] **What a completed Task left.** Its details lead with the result and hide the owner form. Then come unfinished subtasks, **Delivered**, **Sent during the task** and **Changed during the task**; an empty group is absent.
+
+- Delivered has only the commits that `<foxwarm-commit />` markers in the result name. A bare hash stays text, and the `task` tool's description says nothing about markers.
+- Sent and changed files are not called a delivery: the Sessions may have worked on something else too. Changed files follow the [turn files](./webui-turn-files.md) rules (file tools only, code folded, a sent file not repeated).
+- `GET /api/tasks/{id}/files` reads both from the activity index (`ActivityIndex.PeriodFiles`) for the last owner and its descendants, from `ownerAssignedAt` (creation when absent) to completion, at most 100 files of each kind, each saying for itself that it has more. The database groups the calls by the files they name before the limit, so a file changed thousands of times hides no other; the existing per-Session file indexes serve it. It is for administrators, like every file list; members see the rest of the Task.
 
 ### D-webui-tasks-navigation
 

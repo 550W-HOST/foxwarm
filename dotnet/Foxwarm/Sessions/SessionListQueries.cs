@@ -112,13 +112,11 @@ internal sealed partial class SessionListQueries
     internal async Task<JsonArray> ProjectionRowsAsync(string[] ids) => Array(await PresentAsync(ids));
 
     /// <summary>Sessions with open questions, most recent first, for the Sidebar.</summary>
-    public async Task<JsonArray> QuestionSessionsAsync(int limit)
-    {
-        var ids = visible is not null
-            ? visible.Values.Where(row => row.Waiting).OrderByDescending(row => row.Activity).Take(limit).Select(row => row.Id).ToArray()
-            : await Catalog.QueryAsync(() => Catalog.QuestionRows(limit).Select(Id).ToArray());
-        return await ProjectionRowsAsync(ids);
-    }
+    public async Task<JsonArray> QuestionSessionsAsync(int limit) => await ProjectionRowsAsync(await QuestionIdsAsync(limit));
+
+    internal async Task<string[]> QuestionIdsAsync(int limit) => visible is not null
+        ? visible.Values.Where(row => row.Waiting).OrderByDescending(row => row.Activity).Take(limit).Select(row => row.Id).ToArray()
+        : await Catalog.QueryAsync(() => Catalog.QuestionRows(limit).Select(Id).ToArray());
 
     private static JsonArray Array(IEnumerable<JsonObject> rows) =>
         new(rows.Select(row => (JsonNode?)row).ToArray());

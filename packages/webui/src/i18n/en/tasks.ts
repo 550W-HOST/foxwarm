@@ -78,6 +78,8 @@ export default {
   'tasks.children.unfinished': 'Unfinished subtasks',
   'tasks.children.more': '{count} more child tasks',
   'tasks.delivery.title': 'Delivered',
+  'tasks.sent.title': 'Sent during the task',
+  'tasks.files.latest': 'Latest {count} only',
   'tasks.changed.title': 'Changed during the task',
   'tasks.changed.failed': 'Couldn’t load the files.',
   'tasks.notes.title': 'Notes',
@@ -102,5 +104,6 @@ export default {
   'tasks.error.title': 'Enter a task title.',
   'tasks.error.create': 'Unable to create task.',
   'tasks.error.comment': 'Unable to save comment.',
+  'tasks.error.ownerChanged': 'The task has changed. Your answer wasn’t sent.',
   'tasks.error.owner': 'Unable to change owner.',
 } as const

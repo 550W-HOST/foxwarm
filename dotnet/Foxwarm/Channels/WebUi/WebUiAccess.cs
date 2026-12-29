@@ -244,7 +244,7 @@ internal sealed class WebUiAccess(SessionRuntime runtime, AccessConfiguration co
         {
             ("GET", "/api/session-list/sidebar" or "/api/session-list/search" or "/api/session-list/architecture" or "/api/session-list/archived"
                 or "/api/session-list/topics" or "/api/session-list/seen" or "/api/session-list/descendants/{id}" or "/api/sessions/{id}/subtree"
-                or "/api/sessions/{id}/node-access" or "/api/history/status" or "/api/history/search" or "/api/history/window" or "/api/tasks" or "/api/tasks/{id}" or "/api/models") => true,
+                or "/api/sessions/{id}/node-access" or "/api/history/status" or "/api/history/search" or "/api/history/window" or "/api/tasks" or "/api/tasks/waiting" or "/api/tasks/{id}" or "/api/models") => true,
             ("POST", "/api/push/{operation}" or "/api/session-list/by-id" or "/api/session-list/seen" or "/api/session-list/children" or "/api/session-list/group-pages"
                 or "/api/session-list/descendant-activity" or "/api/sessions" or "/api/sessions/{id}/children"
                 or "/api/sessions/{id}/fork" or "/api/sessions/{id}/name" or "/api/sessions/{id}/stop"

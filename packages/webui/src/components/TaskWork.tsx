@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { makeApiUrl } from '../config'
 import type { SendKeyMode } from '../chatPreferences'
 import { splitCommitMarkers, type CodeCommitTarget } from '../commitMarker'
@@ -10,18 +10,25 @@ import type { TurnFile } from '../turnFiles'
 import { useApprovalDock } from './ApprovalRuleForm'
 import type { OpenCodeCommitHandler } from './CommitMarkerCard'
 import type { OpenCodeFileHandler } from './CodeFileLink'
-import { QuestionDockView, ownDockItems } from './QuestionCard'
+import { QuestionDockView, ownDockItems, type DockItem } from './QuestionCard'
 import { BriefCommit } from './SessionBrief'
 import { TurnFileList } from './TurnFilesLine'
 
 /** How the page around the Tasks opens code, and its send key. */
 export interface TaskActions { onOpenCodeFile?: OpenCodeFileHandler; onOpenCodeCommit?: OpenCodeCommitHandler; sendKeyMode?: SendKeyMode }
 
-/** The open questions and approvals of a Task's owner, answered in place. */
-export function TaskQuestions({ session, isMobile, sendKeyMode }: { session: TaskSession; isMobile: boolean; sendKeyMode?: SendKeyMode }) {
+/** The open questions and approvals of a Task's owner, answered in place. `beforeAnswer` rejects to send nothing. */
+export function TaskQuestions({ session, beforeAnswer, isMobile, sendKeyMode }: { session: TaskSession; beforeAnswer: () => Promise<void>; isMobile: boolean; sendKeyMode?: SendKeyMode }) {
   const questions = useSessionQuestions(session.id, session.questions)
   const feedback = useApprovalDock(session.id, 'panel')
-  const items = useMemo(() => ownDockItems(questions).map(item => ({ ...item, ownerLabel: session.name || session.id })), [questions, session.name, session.id])
+  const check = useRef(beforeAnswer)
+  check.current = beforeAnswer
+  const items = useMemo(() => ownDockItems(questions).map((item): DockItem => {
+    const ownerLabel = session.name || session.id
+    return item.kind === 'question'
+      ? { ...item, ownerLabel, submit: item.submit && (async body => { await check.current(); await item.submit!(body) }) }
+      : { ...item, ownerLabel, decide: item.decide && (async body => { await check.current(); return item.decide!(body) }) }
+  }), [questions, session.name, session.id])
   return <div data-task-questions className="mb-4">
     {feedback.notice}
     {items.length > 0 && <QuestionDockView approvalDock={feedback} items={items} resetKey={session.id} isMobile={isMobile} sendKeyMode={sendKeyMode} uncapped />}
@@ -37,9 +44,9 @@ export function splitTaskResult(result: string | null): { text: string; commits:
   }
 }
 
-type PeriodFiles = { sent: TurnFile[]; changed: TurnFile[]; more: boolean }
+type PeriodFiles = { sent: TurnFile[]; sentMore: boolean; changed: TurnFile[]; changedMore: boolean }
 
-/** What a completed Task delivered, and the files its Sessions changed while they worked on it. */
+/** The commits a completed Task's result names, and the files its Sessions sent and changed while they worked on it. */
 export function TaskDelivery({ taskId, commits, isMobile, onOpenCodeFile, onOpenCodeCommit }: { taskId: string; commits: CodeCommitTarget[]; isMobile: boolean } & TaskActions) {
   const { t } = useI18n()
   const [files, setFiles] = useState<PeriodFiles | null>(null)
@@ -58,16 +65,19 @@ export function TaskDelivery({ taskId, commits, isMobile, onOpenCodeFile, onOpen
   }, [taskId])
   const list = { isMobile, onOpenCodeFile }
   return <>
-    {(commits.length > 0 || !!files?.sent.length) && <section data-task-delivery className="mt-5">
+    {commits.length > 0 && <section data-task-delivery className="mt-5">
       <h4 className="mb-1 text-sm font-semibold">{t('tasks.delivery.title')}</h4>
-      {!!files?.sent.length && <div className="-mx-2"><TurnFileList key={taskId} files={files.sent} plain {...list} /></div>}
-      {commits.length > 0 && <ul className="m-0 list-none p-0">{commits.map((target, index) => <li key={index} className="flex min-h-7 min-w-0 items-center gap-2 text-xs">
+      <ul className="m-0 list-none p-0">{commits.map((target, index) => <li key={index} className="flex min-h-7 min-w-0 items-center gap-2 text-xs">
         <BriefCommit target={target} onOpen={onOpenCodeCommit} /><span className="min-w-0 truncate text-fw-text-subtle" title={target.path}>{target.path.split('/').filter(Boolean).pop()}</span>
-      </li>)}</ul>}
+      </li>)}</ul>
+    </section>}
+    {!!files?.sent.length && <section data-task-sent className="mt-5">
+      <h4 className="mb-1 text-sm font-semibold">{t('tasks.sent.title')}</h4>
+      <div className="-mx-2"><TurnFileList key={taskId} files={files.sent} plain note={files.sentMore ? t('tasks.files.latest', { count: files.sent.length }) : undefined} {...list} /></div>
     </section>}
     {!!files?.changed.length && <section data-task-changed className="mt-5">
       <h4 className="mb-1 text-sm font-semibold">{t('tasks.changed.title')}</h4>
-      <div className="-mx-2"><TurnFileList key={taskId} files={files.changed} note={files.more ? t('timeline.changed.noteLatest', { count: files.changed.length }) : t('timeline.changed.note')} {...list} /></div>
+      <div className="-mx-2"><TurnFileList key={taskId} files={files.changed} note={files.changedMore ? t('timeline.changed.noteLatest', { count: files.changed.length }) : t('timeline.changed.note')} {...list} /></div>
     </section>}
     {failed && <p role="alert" className="mt-5 text-xs text-fw-text-muted">{t('tasks.changed.failed')}</p>}
   </>

@@ -861,6 +861,16 @@ internal sealed class TaskStore : IDisposable
         return result;
     });
 
+    /// <summary>The unfinished Tasks any of these Sessions owns, as a list shows them.</summary>
+    internal Task<List<JsonObject>> UnfinishedOwnedAsync(IReadOnlyList<string> owners, TaskWorkScope? work, int limit) => Gated(false, db =>
+    {
+        var references = owners.SelectMany(References).Distinct(StringComparer.Ordinal).ToArray();
+        var result = db.List(new(null, references, true, work?.Ids), limit).Select(CanonicalReferences).ToList();
+        foreach (var row in result)
+            work?.Project(db, row);
+        return result;
+    });
+
     internal bool HasOpenOwnedTasks(string[] sessions)
     {
         if (!rows.Exists)

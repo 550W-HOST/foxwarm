@@ -15,11 +15,12 @@ import { useI18n } from '../i18n/react'
 import './TasksView.css'
 import { copyTextToClipboard } from './chatShared'
 import { listenForFocusIntoFrame } from './menuPositioning'
-import { taskNeedsAnswer, useTaskSessions } from '../taskSessions'
+import { mergeTaskLists, taskNeedsAnswer, useTaskSessions } from '../taskSessions'
 import { TaskDelivery, TaskQuestions, splitTaskResult, type TaskActions } from './TaskWork'
 
 const STATUSES = ['open', 'active', 'completed', 'cancelled'] as const
 type TaskStatus = typeof STATUSES[number]
+const UNFINISHED: ReadonlySet<TaskStatus> = new Set(['open', 'active'])
 const LIST_LIMIT = 50
 const TASK_SCOPES = ['work', 'all', 'history'] as const
 const TASK_SCOPE_LABELS = { work: 'tasks.scope.work', all: 'tasks.scope.all', history: 'tasks.scope.history' } as const
@@ -297,15 +298,17 @@ export default function TasksView({ phone, active, onOpenSession: navigateToSess
     setError('')
     // The API's unfiltered list includes only unfinished tasks. Read each
     // status explicitly so both views also include bounded terminal tasks.
+    const waiting = readTasks<Pick<TaskList, 'tasks'>>(makeApiUrl('/tasks/waiting'), controller.signal)
     void Promise.all(STATUSES.map(status => {
       const url = makeApiUrl('/tasks')
       url.searchParams.set('status', status)
       url.searchParams.set('limit', String(LIST_LIMIT))
       return readTasks<TaskList>(url, controller.signal)
-    })).then(windows => {
+    })).then(async windows => {
+      const list = mergeTaskLists(Object.fromEntries(STATUSES.map((status, index) => [status, windows[index]])), (await waiting).tasks)
       if (controller.signal.aborted) return
-      setTasks(windows.flatMap(window => window.tasks).sort((a, b) => b.updatedAt - a.updatedAt || a.id.localeCompare(b.id)))
-      setOmittedByStatus(Object.fromEntries(STATUSES.map((status, index) => [status, windows[index].omitted])) as Record<typeof STATUSES[number], number>)
+      setTasks(list.tasks.sort((a, b) => b.updatedAt - a.updatedAt || a.id.localeCompare(b.id)))
+      setOmittedByStatus(list.omitted as Record<typeof STATUSES[number], number>)
       window.dispatchEvent(new CustomEvent('foxwarm-task-counts', { detail: { open: windows[0].total, active: windows[1].total } }))
     }).catch(cause => {
       if (!controller.signal.aborted) setError(cause instanceof Error ? cause.message : t('tasks.error.load'))
@@ -315,6 +318,13 @@ export default function TasksView({ phone, active, onOpenSession: navigateToSess
     return () => controller.abort()
   }, [refresh])
 
+  // The list isn't told of changes made elsewhere; what the details read is shown in its row too.
+  const showDetails = (next: TaskDetails) => {
+    setDetails(next)
+    setTasks(current => current.map(task => task.id !== next.task.id ? task
+      : Object.fromEntries(Object.keys(task).map(key => [key, next.task[key as keyof TaskSummary] ?? null])) as TaskSummary))
+  }
+
   useEffect(() => {
     if (!selectedId) return
     const controller = new AbortController()
@@ -322,7 +332,7 @@ export default function TasksView({ phone, active, onOpenSession: navigateToSess
     setDetailsLoading(true)
     setDetailsError('')
     void readTasks<TaskDetails>(makeApiUrl(`/tasks/${encodeURIComponent(selectedId)}`), controller.signal).then(next => {
-      if (!controller.signal.aborted) setDetails(next)
+      if (!controller.signal.aborted) showDetails(next)
     }).catch(cause => {
       if (!controller.signal.aborted) setDetailsError(cause instanceof Error ? cause.message : t('tasks.error.loadDetails'))
     }).finally(() => {
@@ -330,6 +340,32 @@ export default function TasksView({ phone, active, onOpenSession: navigateToSess
     })
     return () => controller.abort()
   }, [selectedId, refresh])
+
+  // Questions follow the owner the details were read with, so that owner is confirmed whenever they
+  // change and before an answer is sent.
+  const selectedNow = useRef(selectedId)
+  selectedNow.current = selectedId
+  const confirmOwner = async (shown: TaskSummary) => {
+    const next = await readTasks<TaskDetails>(makeApiUrl(`/tasks/${encodeURIComponent(shown.id)}`), new AbortController().signal)
+    if (selectedNow.current === shown.id) showDetails(next)
+    return next.task.ownerSessionId === shown.ownerSessionId && UNFINISHED.has(next.task.status)
+  }
+  const ownerQuestions = shownTask?.ownerSessionId && UNFINISHED.has(shownTask.status) ? taskSessions[shownTask.ownerSessionId]?.questions : undefined
+  const asked = shownTask && ownerQuestions !== undefined ? `${shownTask.id}\n${shownTask.ownerSessionId}\n${ownerQuestions?.revision ?? ''}\n${ownerQuestions?.open ?? 0}` : ''
+  const confirmedFor = useRef('')
+  useEffect(() => {
+    if (!asked || !shownTask) return
+    const [task, ownerId] = asked.split('\n')
+    const changed = confirmedFor.current.startsWith(`${task}\n${ownerId}\n`) && confirmedFor.current !== asked
+    confirmedFor.current = asked
+    if (changed) void confirmOwner(shownTask).catch(() => { /* Confirmed again before an answer is sent. */ })
+  }, [asked])
+  const beforeAnswer = async (shown: TaskSummary) => {
+    setTaskWarning('')
+    if (await confirmOwner(shown)) return
+    setTaskWarning(t('tasks.error.ownerChanged'))
+    throw new Error(t('tasks.error.ownerChanged'))
+  }
 
   useEffect(() => {
     setOwnerDraft(details?.task.ownerSessionId || null)
@@ -445,7 +481,7 @@ export default function TasksView({ phone, active, onOpenSession: navigateToSess
         : details && <>
           <span className="flex flex-wrap items-center gap-2"><TaskStatusBadge status={details.task.status} />{needsAnswer && <NeedsAnswerBadge />}</span><h4 className="tasks-detail-title">{details.task.title}</h4>
           <p className="mb-4 break-all text-xs text-fw-text-muted">{details.task.id}</p>
-          {owner && !finished && <TaskQuestions key={owner.id} session={owner} isMobile={phone} sendKeyMode={actions?.sendKeyMode} />}
+          {owner && !finished && <TaskQuestions key={owner.id} session={owner} beforeAnswer={() => beforeAnswer(details.task)} isMobile={phone} sendKeyMode={actions?.sendKeyMode} />}
           {!finished && <div className="mb-4 flex flex-wrap gap-2">
             <button type="button" data-task-complete className="fw-button min-h-11 md:min-h-0" onClick={() => setClosing({ task: details.task, action: 'complete' })}>{t('tasks.complete.open')}</button>
             <button type="button" data-task-cancel className="fw-button min-h-11 md:min-h-0" onClick={() => setClosing({ task: details.task, action: 'cancel' })}>{t('tasks.cancel.open')}</button>

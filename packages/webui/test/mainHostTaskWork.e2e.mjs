@@ -36,7 +36,7 @@ const fixture = await createHostFixture('task-work')
 let page
 try {
   await writeFile(fixture.modelPath, `default: local/wire\nproviders:\n  local:\n    providerType: openai-responses\n    baseUrl: http://127.0.0.1:${model.address().port}\n    apiKey: synthetic\n    models: [wire]\n`)
-  await appendFile(join(fixture.data, 'state/config.yaml'), 'access:\n  identities:\n    member: {token: synthetic-member, surfaces: {webui: {role: member, agents: [main]}}}\n')
+  await appendFile(join(fixture.data, 'state/config.yaml'), 'access:\n  identities:\n    member: {token: synthetic-member, surfaces: {webui: {role: member, agents: [main]}}}\n    outsider: {token: synthetic-outsider, surfaces: {webui: {role: member, agents: [elsewhere]}}}\n')
   await fixture.start()
   const api = async (method, path, body) => {
     const response = await fixture.api(method, path, body)
@@ -150,7 +150,7 @@ try {
   assert.equal(await page.$('[data-task-owner-save]'), null)
   assert.match(await page.$eval('[data-task-open-children]', node => node.textContent), /Translate the release notes/)
   const files = section => page.$$eval(`${section} [data-turn-file]`, rows => rows.map(row => row.dataset.turnFile.split('/').slice(-2).join('/')))
-  assert.deepEqual(await files('[data-task-delivery]'), ['docs/release.md'])
+  assert.deepEqual([await files('[data-task-delivery]'), await files('[data-task-sent]')], [[], ['docs/release.md']])
   assert.match(await page.$eval('[data-task-delivery]', node => node.textContent), /a1b2c3d4e5f6.*website/)
   // The sent file isn't repeated; the child's is there, what was written before isn't, code is folded.
   assert.deepEqual((await files('[data-task-changed]')).sort(), ['docs/faq.md', 'docs/upgrade.md'])
@@ -162,6 +162,48 @@ try {
   // A member of the same Agent reads the Task, not its files.
   const asMember = path => fetch(fixture.origin + path, { headers: { authorization: 'Bearer synthetic-member' } }).then(response => response.status)
   assert.deepEqual([await asMember(`/api/tasks/${done.id}`), await asMember(`/api/tasks/${done.id}/files`)], [200, 403])
+  // The Task that waits is found behind more than a window of newer ones.
+  await page.keyboard.press('Escape')
+  await page.waitForFunction(() => !document.querySelector('[data-file-viewer-rendered]'))
+  const ask = async id => { await api('POST', `/api/sessions/${encodeURIComponent(id)}/message`, { text: 'ASK-COLOUR' }); await until(async () => (await api('GET', `/api/sessions/${encodeURIComponent(id)}/questions`)).questions.some(item => item.status === 'open'), `a question in ${id}`) }
+  const openQuestion = async id => (await api('GET', `/api/sessions/${encodeURIComponent(id)}/questions`)).questions.find(item => item.status === 'open')
+  const assign = (item, ownerSessionId) => api('POST', `/api/tasks/${item.id}/assign`, { ownerSessionId, notifySession: false })
+  const billing = await session('billing', 'Billing page')
+  const [first, second] = [await task('Oldest of all', billing), await task('Second oldest', billing)]
+  for (let index = 0; index < 51; index++) await task(`Later ${index}`, notes)
+  await ask(billing)
+  await click('[data-task-scope="work"]')
+  await click('button[aria-label="Refresh tasks"], button[aria-label="Refresh"]')
+  await page.waitForSelector(`[data-task-row="${first.id}"] [data-task-needs-answer]`)
+  assert.deepEqual((await rows()).slice(0, 2).sort(), [first.id, second.id].sort())
+  assert.match(await page.$eval('[data-task-answer-filter]', node => node.textContent), /2$/)
+
+  // A member finds those of the Sessions in its scope the same way.
+  const waitingFor = token => fetch(`${fixture.origin}/api/tasks/waiting`, { headers: { authorization: `Bearer ${token}` } }).then(response => response.json()).then(body => body.tasks.length)
+  assert.deepEqual([await waitingFor('synthetic-member'), await waitingFor('synthetic-outsider')], [2, 0])
+
+  // Another client gives the open Task to someone else. The answer isn't sent for it, and the row follows.
+  const owner = item => page.$eval(`[data-task-row="${item.id}"]`, row => row.textContent)
+  await open(first)
+  await page.waitForFunction(() => document.querySelector('[data-task-questions]')?.textContent.includes('Deep blue'))
+  await assign(first, notes)
+  assert.match(await owner(first), /Billing page/)
+  await page.evaluate(() => [...document.querySelectorAll('[data-task-questions] button, [data-task-questions] label, [data-task-questions] [role="radio"]')].find(node => node.textContent.includes('Deep blue')).click())
+  await page.evaluate(() => [...document.querySelectorAll('[data-task-questions] button')].find(node => /^(Submit|Send)/.test(node.textContent.trim())).click())
+  await page.waitForSelector(`[data-task-row="${first.id}"] [data-task-needs-answer]`, { hidden: true })
+  assert.match(await owner(first), /Release notes/)
+  assert.ok(await openQuestion(billing))
+  assert.match(await page.$eval('[data-task-warning="header"]', node => node.textContent), /wasn’t sent/)
+  assert.match(await page.$eval('[data-task-answer-filter]', node => node.textContent), /1$/)
+
+  // The other one's owner is read again when the questions change.
+  await open(second)
+  await page.waitForFunction(() => document.querySelector('[data-task-questions]')?.textContent.includes('Deep blue'))
+  await assign(second, notes)
+  const question = await openQuestion(billing)
+  await api('POST', `/api/sessions/${encodeURIComponent(billing)}/questions/${question.id}/answer`, { skip: true })
+  await page.waitForFunction(id => document.querySelector(`[data-task-row="${id}"]`).textContent.includes('Release notes'), {}, second.id)
+  assert.equal(await page.$('[data-task-answer-filter]'), null)
   console.log('Task work browser test passed.')
 } catch (error) {
   if (shots) await page?.screenshot({ path: join(shots, 'failure.png'), captureBeyondViewport: false }).catch(() => {})

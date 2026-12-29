@@ -254,7 +254,7 @@ public sealed class ActivityIndexTests
         var changed = Assert.Single(period["changed"]!.AsArray())!.AsObject();
         Assert.Equal(paths[1], (string?)changed["path"]);
         Assert.True((bool)changed["created"]!);
-        Assert.False((bool)period["more"]!);
+        Assert.False((bool)period["sentMore"]! || (bool)period["changedMore"]!);
         var early = f.Manager.Activity.PeriodFiles([f.Owner.Id], 1000, 1000);
         Assert.Equal(2, early["sent"]!.AsArray().Count);
         Assert.Empty(early["changed"]!.AsArray());

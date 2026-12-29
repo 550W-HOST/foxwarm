@@ -1,6 +1,7 @@
 using System.Text.Json.Nodes;
 using Foxwarm.Channels.WebUi;
 using Foxwarm.Tools;
+using Microsoft.Data.Sqlite;
 
 namespace Foxwarm.Sessions;
 
@@ -64,24 +65,55 @@ internal sealed partial class ActivityIndex
     };
 
     /// <summary>
-    /// What some Sessions sent and changed through file tools in a period, newest first:
-    /// <c>{sent: [...], changed: [...], more}</c> with the items of <see cref="TurnFiles"/>.
+    /// What some Sessions sent and changed through file tools in a period, newest first and at most
+    /// <see cref="MaxTurnFiles"/> each: <c>{sent, sentMore, changed, changedMore}</c> with the items
+    /// of <see cref="TurnFiles"/>. The database leaves one row for all calls that name the same files,
+    /// so one file changed thousands of times doesn't hide the others.
     /// </summary>
     internal JsonObject PeriodFiles(IReadOnlyCollection<string> sessions, long from, long until)
     {
-        var groups = Files(sessions, ArchiveToolEffects.FileGroups.ToDictionary(group => group.Name, _ => new FileRead(MaxTurnFiles)),
-            (from, until), created: true);
-        JsonObject[] Items(string group) => groups[group]!["items"]!.AsArray().Select(item => item!.DeepClone().AsObject()).ToArray();
-        var sent = Items("sent");
-        var changed = NotSent(Items("changed"), Items("memory"), sent, "lastAt");
-        foreach (var file in sent)
+        using var connection = hosted is null && File.Exists(path) ? OpenRead() : null;
+        if (connection is not null && !ArchiveToolEffects.TableExists(connection, null, ArchiveToolEffects.Table))
+            sessions = [];
+        var groups = ArchiveToolEffects.FileGroups.ToDictionary(group => group.Name, group =>
+        {
+            var files = new OrderedDictionary<string, JsonObject>(StringComparer.Ordinal);
+            void Take(System.Data.Common.DbDataReader reader) => Add(files, group.Name, reader, created: true);
+            if (hosted is not null)
+                hosted.ReadPeriodFiles(sessions, group.Tools, from, until, Take);
+            else if (connection is not null)
+                ReadPeriodFiles(connection, sessions, group, from, until, Take);
+            return files.Values;
+        });
+        var changed = NotSent(groups["changed"], groups["memory"], groups["sent"], "lastAt");
+        foreach (var file in groups["sent"])
             Strip(file);
+        static JsonArray Newest(IEnumerable<JsonObject> files) => new(files.Take(MaxTurnFiles).ToArray<JsonNode?>());
         return new JsonObject
         {
-            ["sent"] = new JsonArray(sent),
-            ["changed"] = new JsonArray(changed.Take(MaxTurnFiles).ToArray<JsonNode?>()),
-            ["more"] = changed.Length > MaxTurnFiles || groups.Any(group => group.Value is JsonObject read && SessionCatalog.Flag(read["more"])),
+            ["sent"] = Newest(groups["sent"]),
+            ["sentMore"] = groups["sent"].Count > MaxTurnFiles,
+            ["changed"] = Newest(changed),
+            ["changedMore"] = changed.Length > MaxTurnFiles,
         };
+    }
+
+    private static void ReadPeriodFiles(SqliteConnection connection, IReadOnlyCollection<string> sessions,
+        ArchiveToolEffects.FileGroup group, long from, long until, Action<System.Data.Common.DbDataReader> take)
+    {
+        using var command = connection.CreateCommand();
+        command.CommandText = $"""
+            SELECT max(session_id),max(seq),max(started_at),'',node,refs,agent
+            FROM json_each($sessions) s CROSS JOIN {ArchiveToolEffects.Table} INDEXED BY {FileIndex(connection, group)}
+            WHERE session_id=s.value AND {group.Predicate} AND started_at BETWEEN $from AND $until
+            GROUP BY node,agent,refs ORDER BY 3 DESC,2 DESC
+            """;
+        command.Parameters.AddWithValue("$sessions", new JsonArray(sessions.Select(id => (JsonNode?)id).ToArray()).ToJsonString());
+        command.Parameters.AddWithValue("$from", from);
+        command.Parameters.AddWithValue("$until", until);
+        using var reader = command.ExecuteReader();
+        while (reader.Read())
+            take(reader);
     }
 
     private static JsonObject[] NotSent(IEnumerable<JsonObject> changed, IEnumerable<JsonObject> memory, IEnumerable<JsonObject> sent, string order)

@@ -79,6 +79,8 @@ const zh: Translation<typeof en> = {
   'tasks.children.unfinished': '没结束的子任务',
   'tasks.children.more': '还有 {count} 个子任务',
   'tasks.delivery.title': '交付',
+  'tasks.sent.title': '期间发出的文件',
+  'tasks.files.latest': '只列出最近 {count} 个',
   'tasks.changed.title': '期间改过的文件',
   'tasks.changed.failed': '无法加载文件。',
   'tasks.notes.title': '备注',
@@ -103,6 +105,7 @@ const zh: Translation<typeof en> = {
   'tasks.error.title': '请输入任务标题。',
   'tasks.error.create': '无法创建任务。',
   'tasks.error.comment': '无法保存评论。',
+  'tasks.error.ownerChanged': '任务已有变化，回答没有提交。',
   'tasks.error.owner': '无法更改负责人。',
 }
 

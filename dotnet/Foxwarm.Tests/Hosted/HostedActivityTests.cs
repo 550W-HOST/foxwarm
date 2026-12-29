@@ -70,14 +70,11 @@ public sealed class HostedActivityTests
         // Every batch continues where the last one ended: all rows once, in order.
         Assert.Equal(2000, rows.Count);
         Assert.Equal(rows.Distinct().OrderByDescending(row => row.At).ThenByDescending(row => row.Session, StringComparer.Ordinal).ThenByDescending(row => row.Part).ThenByDescending(row => row.Sub), rows);
-        // Rows started by a time, its own included.
-        var until = new List<long>();
-        archive.ReadFileEffects([Fixture.SessionId, other], group.Tools, reader =>
-        {
-            until.Add(reader.GetInt64(2));
-            return true;
-        }, 100);
-        Assert.Equal(rows.Where(row => row.At <= 100).Select(row => row.At), until);
+        // A period leaves one row for all calls that name the same files, with the latest time.
+        var period = new List<(long At, string Refs)>();
+        archive.ReadPeriodFiles([Fixture.SessionId, other, "none"], group.Tools, 10, 100, reader => period.Add((reader.GetInt64(2), reader.GetString(5))));
+        Assert.Equal([(100L, "{\"paths\":[\"/f\"]}")], period);
+        archive.ReadPeriodFiles([other], group.Tools, 200, 900, _ => Assert.Fail("outside the period"));
         // One Session's rows in a sequence range, for a Conversation page.
         var turn = new List<long>();
         archive.ReadTurnEffects(Fixture.SessionId, 2, 2, ["edit"], reader => turn.Add(reader.GetInt64(1)));

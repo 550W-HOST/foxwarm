@@ -6,6 +6,8 @@ namespace Foxwarm.Channels.WebUi;
 
 internal sealed partial class WebUIChannel
 {
+    private const int WaitingTaskLimit = 200;
+
     private static IResult TaskErrorResult(TaskError error) =>
         Results.Json(
             new JsonObject { ["code"] = error.Code, ["error"] = error.Message },
@@ -131,6 +133,28 @@ internal sealed partial class WebUIChannel
                         new JsonObject { ["action"] = "get", ["taskId"] = id }, null,
                         work: await TaskScopeAsync(request));
                     return Results.Ok(JsonData.WebNode(result));
+                }
+                catch (TaskError error)
+                {
+                    return TaskErrorResult(error);
+                }
+                catch
+                {
+                    return TaskUnavailable();
+                }
+            }
+        );
+
+        // The unfinished Tasks whose owner has an open question or approval, however old they are.
+        app.MapGet(
+            "/api/tasks/waiting",
+            async (HttpRequest request) =>
+            {
+                try
+                {
+                    var owners = await (await ListViewAsync(request)).QuestionIdsAsync(WaitingTaskLimit);
+                    return Results.Ok(JsonData.WebNode(
+                        await sessions.Tasks.UnfinishedOwnedAsync(owners, await TaskScopeAsync(request), WaitingTaskLimit)));
                 }
                 catch (TaskError error)
                 {

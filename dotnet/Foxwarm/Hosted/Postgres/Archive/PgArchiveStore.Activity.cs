@@ -105,13 +105,12 @@ internal sealed partial class PgArchiveStore : IActivityStore
         ORDER BY k.started_at DESC,k.seq DESC,k.session_id DESC,k.part DESC,k.sub DESC
         """;
 
-    public void ReadFileEffects(IReadOnlyCollection<string> sessions, string[] tools, Func<System.Data.Common.DbDataReader, bool> take, long? until = null) =>
+    public void ReadFileEffects(IReadOnlyCollection<string> sessions, string[] tools, Func<System.Data.Common.DbDataReader, bool> take) =>
         database.Read(tx =>
         {
             var group = ArchiveToolEffects.FileGroups.Single(group => group.Tools.SequenceEqual(tools));
             var ids = sessions.ToArray();
-            // The last of the rows started after `until`, so the first batch begins below it.
-            object?[]? after = until is { } last ? [last + 1, 0L, "", 0, 0] : null;
+            object?[]? after = null;
             // Batches double from a few rows, which answer the usual read.
             for (var batch = 8; ; batch = Math.Min(batch * 2, 512))
             {
@@ -128,6 +127,20 @@ internal sealed partial class PgArchiveStore : IActivityStore
                 if (read < batch)
                     return 0;
             }
+        });
+
+    public void ReadPeriodFiles(IReadOnlyCollection<string> sessions, string[] tools, long from, long until, Action<System.Data.Common.DbDataReader> take) =>
+        database.Read(tx =>
+        {
+            using var command = tx.Command($"""
+                SELECT max(session_id),max(seq),max(started_at),'',node,refs,agent FROM archive_tool_effects
+                WHERE session_id=ANY($1) AND {ArchiveToolEffects.FilePredicate(tools)} AND started_at BETWEEN $2 AND $3
+                GROUP BY node,agent,refs ORDER BY 3 DESC,2 DESC
+                """, [sessions.ToArray(), from, until]);
+            using var reader = command.ExecuteReader();
+            while (reader.Read())
+                take(reader);
+            return 0;
         });
 
     public void ReadTurnEffects(string session, long first, long last, string[] tools, Action<System.Data.Common.DbDataReader> take) =>

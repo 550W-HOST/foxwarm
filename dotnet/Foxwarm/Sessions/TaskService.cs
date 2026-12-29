@@ -723,6 +723,25 @@ internal sealed class TaskService : IDisposable
             At("completedAt") ?? At("cancelledAt") ?? DateTimeOffset.UtcNow.ToUnixTimeMilliseconds());
     }
 
+    private async Task AddAgentsAsync(IEnumerable<JsonObject> tasks)
+    {
+        foreach (var item in tasks)
+        {
+            item["createdByAgent"] = await resolveSessionAgent(Text(item["createdBySessionId"]) ?? "");
+            item["ownerAgent"] = item["ownerSessionId"] is null
+                ? null
+                : await resolveSessionAgent(Text(item["ownerSessionId"]) ?? "");
+        }
+    }
+
+    /// <summary>List rows of the unfinished Tasks these Sessions own.</summary>
+    internal async Task<JsonObject> UnfinishedOwnedAsync(IReadOnlyList<string> owners, TaskWorkScope? work, int limit)
+    {
+        var tasks = await store.UnfinishedOwnedAsync(owners, work, limit);
+        await AddAgentsAsync(tasks);
+        return new JsonObject { ["tasks"] = new JsonArray(tasks.ToArray<JsonNode?>()) };
+    }
+
     internal async Task<JsonObject> ExecuteForWebUiAsync(
         JsonObject args,
         string? targetSessionId,
@@ -745,15 +764,7 @@ internal sealed class TaskService : IDisposable
                 )
             ).Payload;
             if (action == "list" && payload["tasks"] is JsonArray tasks)
-                foreach (var item in tasks.OfType<JsonObject>())
-                {
-                    item["createdByAgent"] = await resolveSessionAgent(
-                        Text(item["createdBySessionId"]) ?? ""
-                    );
-                    item["ownerAgent"] = item["ownerSessionId"] is null
-                        ? null
-                        : await resolveSessionAgent(Text(item["ownerSessionId"]) ?? "");
-                }
+                await AddAgentsAsync(tasks.OfType<JsonObject>());
             return payload;
         }
         var target = targetSessionId;

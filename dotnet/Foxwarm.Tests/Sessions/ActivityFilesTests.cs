@@ -130,6 +130,36 @@ public sealed class ActivityFilesTests
     }
 
     [Fact]
+    public async Task A_period_lists_every_file_however_often_one_was_changed()
+    {
+        using var temp = new TempDirectory();
+        var data = Path.Combine(temp.Path, "data");
+        Directory.CreateDirectory(Path.Combine(data, "state"));
+        await using var manager = new SessionManager(data, temp.Path, Options, HostModels.ForTest(Options));
+        await manager.LoadAsync();
+        await manager.CreateNamedAsync("main", "files-period", null, null);
+        void Add(string session, string tool, int from, int to, string refs) => Execute(manager,
+            $"WITH RECURSIVE n(i) AS (SELECT {from} UNION ALL SELECT i+1 FROM n WHERE i<{to}) "
+                + $"INSERT INTO {ArchiveToolEffects.Table}(session_id,seq,part,sub,agent,started_at,origin,tool,outcome,refs) "
+                + $"SELECT '{session}',i,0,0,'main',i,'model','{tool}','ok',{refs} FROM n");
+        Add("s1", "write", 1, 1, "'{\"paths\":[\"/before\"]}'");
+        Add("s1", "write", 2, 2, "'{\"paths\":[\"/hot\"],\"created\":true}'");
+        Add("s2", "write", 3, 3, "'{\"paths\":[\"/early\"]}'");
+        Add("s1", "edit", 4, 25_000, "'{\"paths\":[\"/hot\"]}'");
+        Add("s1", "edit", 25_001, 25_001, "'{\"paths\":[\"/after\"]}'");
+        var hot = manager.Activity.PeriodFiles(["s1", "s2"], 2, 25_000);
+        Assert.Equal(["/hot", "/early"], hot["changed"]!.AsArray().Select(file => (string)file!["path"]!));
+        Assert.True((bool)hot["changed"]![0]!["created"]!);
+        Assert.False((bool)hot["changedMore"]!);
+        // Each kind says for itself that it has more.
+        Add("s2", "send_file", 30_001, 30_101, "json_object('sent',json_object('name','f'||i,'path','/sent/'||i,'node','master'))");
+        var sent = manager.Activity.PeriodFiles(["s1", "s2"], 2, 40_000);
+        Assert.Equal(100, sent["sent"]!.AsArray().Count);
+        Assert.Equal("/sent/30101", (string?)sent["sent"]![0]!["path"]);
+        Assert.Equal((true, false), ((bool)sent["sentMore"]!, (bool)sent["changedMore"]!));
+    }
+
+    [Fact]
     public async Task Files_lists_changed_memory_files_per_session_or_subtree()
     {
         if (!LocalExecManager.IsSupported || OperatingSystem.IsWindows())

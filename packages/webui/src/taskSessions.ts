@@ -53,6 +53,17 @@ export function useTaskSessions(ids: readonly string[], live: readonly string[])
   return sessions
 }
 
+/** The newest Tasks of each status and those waiting for the user, which may be older, as one list; `omitted` no longer counts the latter. */
+export function mergeTaskLists<T extends { id: string; status: string }>(windows: Readonly<Record<string, { tasks: readonly T[]; omitted: number }>>, waiting: readonly T[]): { tasks: T[]; omitted: Record<string, number> } {
+  const listed = Object.values(windows).flatMap(window => window.tasks)
+  const ids = new Set(listed.map(task => task.id))
+  const older = waiting.filter(task => !ids.has(task.id))
+  return {
+    tasks: [...listed, ...older],
+    omitted: Object.fromEntries(Object.entries(windows).map(([status, window]) => [status, Math.max(0, window.omitted - older.filter(task => task.status === status).length)])),
+  }
+}
+
 /** Whether a Task waits for the user: it is unfinished and its owner has an open question or approval. */
 export const taskNeedsAnswer = (task: { status: string; ownerSessionId?: string | null }, sessions: Readonly<Record<string, Pick<TaskSession, 'questions'>>>): boolean =>
   (task.status === 'open' || task.status === 'active') && !!task.ownerSessionId && (sessions[task.ownerSessionId]?.questions?.open ?? 0) > 0

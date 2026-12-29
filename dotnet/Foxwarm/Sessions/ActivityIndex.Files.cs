@@ -62,13 +62,11 @@ internal sealed partial class ActivityIndex
     /// <paramref name="reads"/> sets a group's read, by name; the others hold
     /// <see cref="DefaultFiles"/>. Each group reads the scope's rows of its own tools from the
     /// newest back and stops once it has its files and one more, or at its row budget, so older
-    /// history is not read. A <paramref name="period"/> limits the read to calls started in it.
+    /// history is not read.
     /// </summary>
     internal JsonObject Files(
         IReadOnlyCollection<string> sessions,
-        IReadOnlyDictionary<string, FileRead>? reads = null,
-        (long From, long Until)? period = null,
-        bool created = false
+        IReadOnlyDictionary<string, FileRead>? reads = null
     )
     {
         var result = new JsonObject();
@@ -88,21 +86,19 @@ internal sealed partial class ActivityIndex
             var capped = false;
             bool Take(System.Data.Common.DbDataReader reader)
             {
-                if (period is { } span && reader.GetInt64(2) < span.From)
-                    return false;
                 if (rows >= budget && (files.Count >= read.Needed || rows >= budget * FileRowsStretch))
                 {
                     capped = true;
                     return false;
                 }
                 rows++;
-                Add(files, group.Name, reader, created);
+                Add(files, group.Name, reader);
                 return files.Count <= read.Limit;
             }
             if (hosted is not null)
-                hosted.ReadFileEffects(sessions, group.Tools, Take, period?.Until);
+                hosted.ReadFileEffects(sessions, group.Tools, Take);
             else if (connection is not null)
-                ReadFileEffects(connection, sessions, group, Take, period?.Until);
+                ReadFileEffects(connection, sessions, group, Take);
             FileRowsRead?.Invoke(group.Name, rows);
             result[group.Name] = new JsonObject
             {
@@ -122,15 +118,10 @@ internal sealed partial class ActivityIndex
         SqliteConnection connection,
         IReadOnlyCollection<string> sessions,
         ArchiveToolEffects.FileGroup group,
-        Func<System.Data.Common.DbDataReader, bool> take,
-        long? until
+        Func<System.Data.Common.DbDataReader, bool> take
     )
     {
-        // An upgraded installation builds the index after start; until then the primary key
-        // finds the Session's rows.
-        var index = HasIndex(connection, group.Index)
-            ? group.Index
-            : $"sqlite_autoindex_{ArchiveToolEffects.Table}_1";
+        var index = FileIndex(connection, group);
         var cursors = new List<SqliteCommand>();
         var newest = new PriorityQueue<SqliteDataReader, (long At, long Seq, string Session)>(
             Comparer<(long At, long Seq, string Session)>.Create(
@@ -159,9 +150,7 @@ internal sealed partial class ActivityIndex
                 cursors.Add(command);
                 command.CommandText =
                     $"SELECT rowid,started_at,seq FROM {ArchiveToolEffects.Table} INDEXED BY {index} "
-                    + $"WHERE session_id=$session AND {group.Predicate}{(until is null ? "" : " AND started_at<=$until")} ORDER BY started_at DESC,seq DESC,part DESC,sub DESC";
-                if (until is { } last)
-                    command.Parameters.AddWithValue("$until", last);
+                    + $"WHERE session_id=$session AND {group.Predicate} ORDER BY started_at DESC,seq DESC,part DESC,sub DESC";
                 command.Parameters.AddWithValue("$session", session);
                 Queue(command.ExecuteReader(), session);
             }
@@ -181,6 +170,11 @@ internal sealed partial class ActivityIndex
                 command.Dispose();
         }
     }
+
+    // An upgraded installation builds the group's index after start; until then the primary key
+    // finds the Session's rows.
+    private static string FileIndex(SqliteConnection connection, ArchiveToolEffects.FileGroup group) =>
+        HasIndex(connection, group.Index) ? group.Index : $"sqlite_autoindex_{ArchiveToolEffects.Table}_1";
 
     private static bool HasIndex(SqliteConnection connection, string name)
     {
