@@ -152,18 +152,66 @@ public sealed class WebPushTests
     }
 
     [Fact]
+    public async Task Tokens_are_reused_only_for_the_same_origin_and_signing_key()
+    {
+        var gateway = new Gateway();
+        using var sender = new WebPushSender(null, EgressPolicy.Unguarded, gateway);
+        var keys = WebPushSender.GenerateKeys();
+        var device = Subscription(keys);
+        async Task<string> Send()
+        {
+            Assert.Equal(HttpStatusCode.Created, await sender.SendAsync(keys, device, new() { ["tag"] = "test" }, default));
+            return gateway.Authorization!;
+        }
+        var original = await Send();
+        device["endpoint"] = "https://web.push.apple.com/another";
+        Assert.Equal(original, await Send());
+        device["endpoint"] = "https://fcm.googleapis.com/another";
+        var fcm = await Send();
+        Assert.NotEqual(original, fcm);
+        keys = WebPushSender.GenerateKeys();
+        Assert.NotEqual(fcm.Split(',')[0], (await Send()).Split(',')[0]);
+    }
+
+    [Fact]
+    public async Task A_real_turn_reports_only_the_committed_web_sender()
+    {
+        var chat = new FakeChatService();
+        var registry = new SessionRegistry(new InMemorySessionAuthorityStore(), chat) { TriggerOverride = _ => Task.CompletedTask };
+        var entry = registry.Add("s");
+        var results = new List<(long At, string[] Viewers)>();
+        registry.OnResult = (at, viewers) => results.Add((at, viewers));
+        async Task Send(JsonObject? sender)
+        {
+            chat.EnqueuePlan(_ => Task.FromResult("Done"));
+            await registry.Ingress.EnqueueAsync("s", new QueueItem(QueueItemType.User, [new JsonObject { ["text"] = "Check" }],
+                OpenFields: InputSender.With(new(), sender, null)));
+            await registry.Runner.ProcessQueueAsync("s");
+        }
+        await Send(InputSender.Account("sam", true));
+        Assert.Equal(["account:sam"], Assert.Single(results).Viewers);
+        Assert.Equal(results[0].At, (long)entry.Snapshot().Meta["lastResultAt"]!);
+        await Send(null);
+        Assert.Single(results);
+    }
+
+    [Fact]
     public async Task New_requests_coalesce_after_excluding_seen_and_resolved_items_and_clicks_follow_current_state()
     {
         await using var f = await ActivityIndexTests.Fixture.Create();
         using var secrets = new InstanceSecrets(f.Temp.Path);
         var store = new WebPushStore(new FileStateDocuments(f.Temp.Path).Open(StateDocumentName.WebPush), secrets);
         var gateway = new Gateway();
-        using var sender = new WebPushSender(new Uri("https://example.org"), EgressPolicy.Unguarded, gateway);
+        using var sender = new WebPushSender(null, EgressPolicy.Unguarded, gateway);
         using var access = new WebUiAccess(new SessionRuntime(f.Manager), new AccessConfiguration(new()));
         var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var push = new WebPush(store, sender, "instance", null, default) { Delay = (_, _) => release.Task };
         push.Connect(access);
         await Call(push, "subscribe", Subscription(store.Prepare()));
+        var stale = Subscription(store.Read()!);
+        stale["endpoint"] = "https://web.push.apple.com/old";
+        await Call(new WebPush(store, sender, "old-key", null, default), "subscribe", stale);
+        Assert.Equal(2, store.Read()!["devices"]!.AsObject().Count);
 
         async Task<string> Ask() => (await f.Manager.AskUserAsync(f.Owner,
             new() { ["questions"] = new JsonArray(new JsonObject { ["question"] = "Which one?" }) }, null)).WaitQuestionId!;
@@ -175,6 +223,8 @@ public sealed class WebPushTests
         var second = await Ask();
         release.SetResult();
         await gateway.Received.Task.WaitAsync(TimeSpan.FromSeconds(15));
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+        while (store.Read()!["devices"]!.AsObject().Count != 1) await Task.Delay(10, timeout.Token);
         var device = store.Read()!["devices"]!.AsObject().Single().Value!;
         var target = Assert.Single(device["targets"]!.AsObject());
         Assert.Equal([first, second], target.Value!["events"]!.AsArray().Select(e => (string)e!));

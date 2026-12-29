@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using System.Net;
 using System.Security.Cryptography;
 using System.Text.Json.Nodes;
@@ -14,6 +15,23 @@ internal sealed class WebPushSender : IDisposable
     private readonly HttpClient http;
     private readonly PushServiceClient client;
     private readonly Lazy<Task<string?>> subject;
+    private readonly Lock tokenGate = new();
+    private TokenCache? tokens;
+    private TokenCache Tokens(string publicKey)
+    {
+        lock (tokenGate)
+            return tokens?.Key == publicKey ? tokens : tokens = new(publicKey);
+    }
+
+    // One sender per installation generation. A reset can replace the signing key.
+    private sealed class TokenCache(string key) : IVapidTokenCache
+    {
+        internal string Key => key;
+        private readonly ConcurrentDictionary<string, (DateTimeOffset Until, string Token)> cache = new();
+        public void Put(string audience, DateTimeOffset expiration, string token) => cache[audience] = (expiration, token);
+        public string? Get(string audience) => cache.TryGetValue(audience, out var entry)
+            && entry.Until > DateTimeOffset.UtcNow.AddMinutes(5) ? entry.Token : null;
+    }
 
     private static async Task<string?> ContactAsync(Uri? origin, EgressPolicy policy)
     {
@@ -106,6 +124,7 @@ internal sealed class WebPushSender : IDisposable
             using var authentication = new VapidAuthentication((string)keys["publicKey"]!, (string)keys["privateKey"]!)
             {
                 Subject = await subject.Value.WaitAsync(timeout.Token),
+                TokenCache = Tokens((string)keys["publicKey"]!),
             };
             var subscription = new PushSubscription
             {

@@ -117,10 +117,18 @@ public sealed class TenantAccountsTests
             Assert.Contains("sender=\"Administrator\"", (string)SessionBoundary.ChannelInput([], "webui", author: author)[0]["system"]!);
         }
         app.Write(tx => tx.Execute("UPDATE tenant_login_tokens SET last_used_at=now()-interval '2 hours'"));
+        var idle = Activity();
+        Assert.Equal("account:" + first, (await accounts.PushPrincipalAsync(AccountSecrets.Hash(token), default))?.Viewer);
+        Assert.Equal(idle, Activity());
         using (var login = await accounts.AuthenticateAsync(context)) Assert.NotNull(login);
         Assert.True(Activity() >= creation);
         app.Write(tx => tx.Execute("UPDATE tenant_login_tokens SET last_used_at=now()-interval '91 days'"));
+        Assert.Null(await accounts.PushPrincipalAsync(AccountSecrets.Hash(token), default));
         Assert.Null(await accounts.AuthenticateAsync(context));
+        app.Write(tx => tx.Execute("UPDATE tenant_login_tokens SET last_used_at=now()"));
+        Assert.NotNull(await accounts.PushPrincipalAsync(AccountSecrets.Hash(token), default));
+        app.Write(tx => tx.Execute("DELETE FROM tenant_login_tokens WHERE digest=$1", AccountSecrets.Hash(token)));
+        Assert.Null(await accounts.PushPrincipalAsync(AccountSecrets.Hash(token), default));
         Task<string> Remove(Guid account) => app.WriteAsync(async (tx, ct) =>
         {
             await using var command = tx.Command("SELECT foxwarm_remove_member($1)", account);

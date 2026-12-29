@@ -115,13 +115,18 @@ internal sealed partial class WebPush(
                 || Preferences(body) is not { } preferences) return Results.BadRequest();
             var endpoint = Text(body["endpoint"]);
             var deviceId = Guid.NewGuid().ToString("N");
+            var conflict = "deviceLimit";
             var saved = store.Change(next =>
             {
                 var all = next["devices"]!.AsObject();
                 var existing = all.FirstOrDefault(pair => Text(pair.Value?["endpoint"]) == endpoint);
                 if (existing.Value is not null)
                 {
-                    if (Text(existing.Value["viewer"]) != viewer || Text(existing.Value["auth"]) != Text(body["auth"])) return false;
+                    if (Text(existing.Value["viewer"]) != viewer || Text(existing.Value["auth"]) != Text(body["auth"]))
+                    {
+                        conflict = "deviceInUse";
+                        return false;
+                    }
                     deviceId = existing.Key;
                 }
                 else if (all.Count(pair => Text(pair.Value?["viewer"]) == viewer) >= 12) return false;
@@ -135,7 +140,7 @@ internal sealed partial class WebPush(
                 };
                 return true;
             });
-            return saved ? Results.Ok(new JsonObject { ["id"] = deviceId }) : Results.Conflict();
+            return saved ? Results.Ok(new JsonObject { ["id"] = deviceId }) : Error(409, conflict);
         }
         if (operation == "resolve") return await ResolveAsync(principal, body, request.HttpContext.RequestAborted);
         if (!local) return Results.NotFound();

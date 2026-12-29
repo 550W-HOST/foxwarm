@@ -142,7 +142,8 @@ internal sealed partial class TenantAccounts(TenantDb db, Uri origin, string slu
 
     // Unattended notifications never extend a login or provision a pending membership.
     internal Task<BrowserPrincipal?> PushPrincipalAsync(byte[] digest, CancellationToken token) =>
-        db.ReadAsync<BrowserPrincipal?>(async (tx, ct) =>
+        // foxwarm_work_access locks membership FOR KEY SHARE, even without touching last_used_at.
+        db.WriteAsync<BrowserPrincipal?>(async (tx, ct) =>
         {
             await using var command = tx.Command($"""
                 SELECT account_id,m.role,m.sessions,m.agents
