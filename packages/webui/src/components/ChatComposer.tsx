@@ -1183,9 +1183,10 @@ const ChatComposer = memo(function ChatComposer({
                 <Plus size={18} aria-hidden="true" />
               </button>
               <ComposerVoiceButton
+                inCall={!!live?.active}
                 dictation={asrAvailable ? { recording: isRecordingAudio, finalizing: transcribingAudio, toggle: () => void handleRecordToggle() } : undefined}
                 call={live?.status?.enabled && !webUiIdentityMode && !isExternalRuntime(sessionRuntime)
-                  ? { active: live.active, blocked: live.recording || recordingLocked, dial: () => live.request(sessionId) } : undefined}
+                  ? { blocked: live.recording || recordingLocked, dial: () => live.request(sessionId) } : undefined}
                 // On a phone a long press or the Session menu switches; simple mode has no such menu.
                 arrow={!mobileUi || simple}
                 disabled={unavailable}

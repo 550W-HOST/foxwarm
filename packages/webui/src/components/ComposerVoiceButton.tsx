@@ -10,10 +10,11 @@ import { useVoiceMode, writeVoiceMode, type VoiceMode } from '../voiceMode'
  * last plus a menu to switch. The menu opens from the arrow beside it, a touch long press, a
  * right click or Arrow Down. Choosing a way starts it; a call still asks for confirmation.
  */
-export default function ComposerVoiceButton({ dictation, call, arrow, disabled }: {
+export default function ComposerVoiceButton({ inCall, dictation, call, arrow, disabled }: {
+  /** A call anywhere on this page holds the microphone, also where this Session can't place one. */
+  inCall: boolean
   dictation?: { recording: boolean; finalizing: boolean; toggle: () => void }
-  /** `active` is a call anywhere on this page; it holds the microphone. */
-  call?: { active: boolean; blocked: boolean; dial: () => void }
+  call?: { blocked: boolean; dial: () => void }
   /** Shows the arrow; without it the button carries a corner mark. */
   arrow: boolean
   /** The Session can't take input. Recording can still be stopped. */
@@ -25,14 +26,13 @@ export default function ComposerVoiceButton({ dictation, call, arrow, disabled }
   const arrowRef = useRef<HTMLButtonElement>(null)
   const [menu, setMenu] = useState<'pointer' | 'keyboard' | null>(null)
   const capturing = !!dictation && (dictation.recording || dictation.finalizing)
-  const inCall = !!call?.active
   const both = !!dictation && !!call
   const switchable = both && !disabled && !capturing && !inCall
   const mode: VoiceMode = !dictation ? 'call' : !call ? 'dictation' : inCall ? 'call' : capturing ? 'dictation' : chosen
   const longPress = useLongPress(both ? () => setMenu('pointer') : undefined, switchable)
   if (!dictation && !call) return null
 
-  const label = mode === 'call' ? t(inCall ? 'composer.live.connected' : 'composer.live.dial')
+  const label = inCall ? t('composer.live.connected') : mode === 'call' ? t('composer.live.dial')
     : t(dictation!.finalizing ? 'composer.recording.finalizing' : dictation!.recording ? 'composer.recording.stop' : 'composer.recording.start')
   const tone = mode === 'call' && inCall || dictation?.finalizing ? 'bg-fw-accent-surface text-fw-accent'
     : dictation?.recording ? 'bg-fw-danger-surface text-fw-danger hover:bg-fw-danger-surface-strong'

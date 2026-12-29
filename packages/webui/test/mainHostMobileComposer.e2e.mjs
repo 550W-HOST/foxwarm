@@ -6,8 +6,9 @@ import test, { before, after } from 'node:test'
 import assert from 'node:assert/strict'
 import { once } from 'node:events'
 import { createServer } from 'node:http'
-import { writeFile } from 'node:fs/promises'
+import { readFile, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
+import { fileURLToPath } from 'node:url'
 import { createHostFixture, sleep, until } from './mainHostFixture.mjs'
 import { waitForWebUiReady } from './webuiReadiness.mjs'
 import { screenshotDir } from './screenshots.mjs'
@@ -75,7 +76,12 @@ const order = selector => page.$$eval(selector, rows => rows.map(row => row.data
 before(async () => {
   await writeFile(host.modelPath, JSON.stringify({ default: 'local/' + MODEL, defaultEffort: 'medium',
     providers: { local: { providerType: 'openai-responses', baseUrl: `http://127.0.0.1:${model.address().port}`, models: [MODEL] } } }))
+  const config = join(host.data, 'state/config.yaml'), launcher = join(host.root, 'launcher')
+  const quote = word => "'" + word.replaceAll("'", "'\\''") + "'"
+  await writeFile(launcher, `#!/bin/sh\nexec ${quote(process.execPath)} ${quote(fileURLToPath(new URL('./fixtures/acp-agent.mjs', import.meta.url)))}\n`, { mode: 0o700 })
+  await writeFile(config, (await readFile(config, 'utf8')) + `acpRuntimes:\n  peer:\n    profile: antigravity\n    executable: ${JSON.stringify(launcher)}\n`)
   await host.start()
+  assert.equal((await host.api('POST', '/api/sessions', { agentId: 'main', sessionId: 'peer', runtime: 'peer' })).status, 200)
   sessionId = (await host.api('POST', '/api/sessions', { agentId: 'main', sessionId: 'ledger' })).body.sessionId
   assert.equal((await host.api('POST', route('/message'), { text: '修好跨月退款重复入账的问题。' })).status, 202)
   await until(async () => { const history = (await host.api('GET', route('/history'))).body; return !history.session.busy && history.messages.length > 1 }, 'first turn')
@@ -84,6 +90,7 @@ before(async () => {
   page = await host.openApp()
   page.on('pageerror', error => errors.push(error.message))
   await page.evaluateOnNewDocument(() => {
+    window.connectCall = () => { window.rtc.connectionState = 'connected'; window.rtc.onconnectionstatechange() }
     const track = { stop() {}, enabled: true, kind: 'audio' }
     navigator.mediaDevices.getUserMedia = async () => { window.captured = (window.captured || 0) + 1; return window.holdMicrophone ? new Promise(() => {}) : { getAudioTracks: () => [track], getTracks: () => [track] } }
     const Native = window.WebSocket
@@ -94,7 +101,7 @@ before(async () => {
       send(raw) {
         const { type } = JSON.parse(raw)
         if (type === 'hangup') setTimeout(() => this.onmessage?.({ data: JSON.stringify({ type: 'closed' }) }), 20)
-        if (type === 'offer') setTimeout(() => { window.rtc.connectionState = 'connected'; window.rtc.onconnectionstatechange() }, 50)
+        if (type === 'offer') setTimeout(() => { if (!window.holdCall) window.connectCall() }, 50)
       }
       close() {}
     }
@@ -208,6 +215,49 @@ test('one voice button dictates or calls, and only a confirmed call is remembere
   assert.equal(await page.$('[data-composer-voice-mark]'), null)
   await openMenu(); assert.equal(await page.$('[data-session-ui-voice]'), null); await backdrop()
   services = { asr: true, live: true }; await load(); await visible('[data-composer-voice-mark]')
+})
+
+test('a call keeps the microphone from Sessions that cannot place one, until it ends', async () => {
+  const peer = '[data-chat-session-id="peer"] ' + voice, native = `[data-chat-session-id="${sessionId}"] ${voice}`
+  const reading = selector => page.$eval(selector, node => [node.getAttribute('aria-label'), node.disabled])
+  const dial = async () => {
+    await page.click(`[data-chat-session-id="${sessionId}"] [data-composer-voice-menu]`); await visible('[data-context-menu-key="call"]'); await page.click('[data-context-menu-key="call"]')
+    await visible('[data-confirm-dialog]'); await page.click('[data-confirm-dialog-confirm]')
+  }
+  await desktop()
+  // Both Sessions side by side.
+  const pane = (id, tab) => ({ id, kind: 'pane', tabIds: [tab], activeTabId: tab, collapsed: false })
+  const stored = await page.evaluate(() => Object.fromEntries(Object.entries(localStorage)))
+  const [key] = Object.entries(stored).find(([, value]) => value.includes('"tabsById"'))
+  await page.evaluate((key, state, tab) => {
+    localStorage.setItem(key, JSON.stringify({ state, version: 1 })); history.replaceState(null, '', '#tab/' + encodeURIComponent(tab))
+  }, key, { version: 4, focusedPaneId: 'left', recentPaneIds: ['left'],
+    tabsById: Object.fromEntries([sessionId, 'peer'].map(id => [`chat:${id}`, { id: `chat:${id}`, type: 'chat', sessionId: id, title: id }])),
+    root: { id: 'root', kind: 'split', direction: 'row', sizes: [50, 50], children: [pane('left', `chat:${sessionId}`), pane('right', 'chat:peer')] } }, `chat:${sessionId}`)
+  await page.reload({ waitUntil: 'domcontentloaded' }); await waitForWebUiReady(page)
+  await visible(native); await visible(peer)
+  assert.deepEqual(await reading(peer), ['Start recording', false])
+  await page.evaluate(() => { window.holdCall = true })
+  await dial()
+  await visible('[data-live-state="connecting"]')
+  assert.deepEqual([await reading(native), await reading(peer)], [['On call', true], ['On call', true]])
+  await page.evaluate(() => window.connectCall()); await visible('[data-live-state="connected"]')
+  assert.deepEqual([await reading(native), await reading(peer)], [['On call', true], ['On call', true]])
+  await page.click('[data-live-hangup]'); await visible('[data-live-state="ended"]')
+  await page.waitForSelector(peer + ':not([disabled])')
+  assert.deepEqual(await reading(peer), ['Start recording', false])
+
+  // Switching to the other Session in one pane, as on a phone.
+  await phone(); await load()
+  await page.tap(voice); await visible('[data-confirm-dialog]'); await page.click('[data-confirm-dialog-confirm]')
+  await visible('[data-live-state="connected"]')
+  const captured = await page.evaluate(() => window.captured)
+  await page.evaluate(() => window.foxwarmTest.switchToSession('peer')); await visible(peer)
+  assert.deepEqual(await reading(peer), ['On call', true])
+  await page.touchscreen.tap(...await page.$eval(peer, node => { const box = node.getBoundingClientRect(); return [box.x + 16, box.y + 16] }))
+  assert.equal(await page.evaluate(() => window.captured), captured, 'the microphone is not opened again')
+  await page.click('[data-live-hangup]'); await page.waitForSelector(peer + ':not([disabled])')
+  await page.evaluate(() => localStorage.removeItem('foxwarm_voice_mode_v1')); await load()
 })
 
 test('a crowded phone toolbar drops the effort before the model name', async () => {

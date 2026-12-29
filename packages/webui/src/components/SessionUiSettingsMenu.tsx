@@ -160,7 +160,8 @@ export default function SessionUiSettingsMenu({
   const [turnRailRange, setTurnRailRange] = useState(readTurnRailRange)
   const toolCardTitles = useToolCardTitleMode()
   const voiceMode = useVoiceMode()
-  const switchesVoice = dictationAndCalls && !!useLiveEntry()?.status?.enabled
+  const live = useLiveEntry()
+  const switchesVoice = dictationAndCalls && !!live?.status?.enabled
   const touch = usePrimaryPointerCoarse()
   const [menuOffset, setMenuOffset] = useState(0)
   const [menuPositioned, setMenuPositioned] = useState(false)
