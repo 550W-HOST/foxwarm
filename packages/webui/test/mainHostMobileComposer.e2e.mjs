@@ -2,7 +2,7 @@
 // live in the menu, dictation and calls share one button, and the model name keeps its room when
 // the row is crowded. The Node picker and the Sidebar's Nodes menu list online Nodes first.
 // Voice services, Nodes and media devices are synthetic. All data is fictional.
-import test, { before, after } from 'node:test'
+import test, { before, beforeEach, after } from 'node:test'
 import assert from 'node:assert/strict'
 import { once } from 'node:events'
 import { createServer } from 'node:http'
@@ -57,10 +57,11 @@ async function load({ locale = 'en', theme = 'light' } = {}) {
 }
 const openMenu = async () => { await page.tap(menuButton); await visible('[data-session-ui-settings-menu]') }
 const backdrop = async () => { await page.touchscreen.tap(195, 20); await gone('[data-bottom-sheet]') }
+/** Touches `selector` until the long press has opened the voice menu. */
 async function hold(selector) {
   const box = await (await page.$(selector)).boundingBox()
   const touch = await page.touchscreen.touchStart(box.x + box.width / 2, box.y + box.height / 2)
-  await sleep(650); await touch.end()
+  await visible('[data-context-menu-sheet] [data-context-menu-key="call"]'); await touch.end()
 }
 /** The toolbar's controls left to right, and how much of the model name shows. */
 const toolbar = () => page.$eval(composer, form => {
@@ -90,9 +91,10 @@ before(async () => {
   page = await host.openApp()
   page.on('pageerror', error => errors.push(error.message))
   await page.evaluateOnNewDocument(() => {
+    if (!navigator.mediaDevices) return // about:blank between tests
     window.connectCall = () => { window.rtc.connectionState = 'connected'; window.rtc.onconnectionstatechange() }
     const track = { stop() {}, enabled: true, kind: 'audio' }
-    navigator.mediaDevices.getUserMedia = async () => { window.captured = (window.captured || 0) + 1; return window.holdMicrophone ? new Promise(() => {}) : { getAudioTracks: () => [track], getTracks: () => [track] } }
+    navigator.mediaDevices.getUserMedia = async () => { window.captured = (window.captured || 0) + 1; return { getAudioTracks: () => [track], getTracks: () => [track] } }
     const Native = window.WebSocket
     class Live {
       static OPEN = 1
@@ -101,7 +103,8 @@ before(async () => {
       send(raw) {
         const { type } = JSON.parse(raw)
         if (type === 'hangup') setTimeout(() => this.onmessage?.({ data: JSON.stringify({ type: 'closed' }) }), 20)
-        if (type === 'offer') setTimeout(() => { if (!window.holdCall) window.connectCall() }, 50)
+        // By now the page listens to its peer connection; "connecting" shows well before that.
+        if (type === 'offer') { window.offered = true; if (!window.holdCall) setTimeout(window.connectCall, 50) }
       }
       close() {}
     }
@@ -120,7 +123,20 @@ before(async () => {
     if (url.pathname.endsWith('/api/live/status')) return json({ enabled: services.live, service: 'voice.example', model: 'live' })
     return request.continue()
   })
-  await phone(); await load()
+})
+// Every test starts from the same place, also after one that stopped halfway.
+beforeEach(async () => {
+  services = { asr: true, live: true }
+  for (const id of ['build-1', 'laptop']) if (sockets.get(id).readyState !== WebSocket.OPEN) await online(id)
+  if (sockets.get('archive').readyState === WebSocket.OPEN) await offline('archive')
+  if ((await host.api('GET', route('/history'))).body.session.currentNode !== 'master') assert.equal((await host.api('POST', route('/node'), { nodeId: 'master' })).status, 200)
+  // Cleared while no page is open, so nothing the last one saves on leaving comes back.
+  await page.goto('about:blank')
+  const cdp = await page.createCDPSession()
+  await cdp.send('Storage.clearDataForOrigin', { origin: host.origin, storageTypes: 'local_storage' }); await cdp.detach()
+  await phone()
+  await page.goto(host.origin, { waitUntil: 'domcontentloaded' }); await waitForWebUiReady(page)
+  await load(); await visible('[data-composer-voice-mark]')
 })
 after(async () => {
   try { held?.end(); model.close(); for (const socket of sockets.values()) socket.close(); if (page) await host.stop() } finally { await host.cleanup() }
@@ -136,7 +152,7 @@ test('the phone menu shows context usage in every view and opens the desktop bre
     const row = await page.$eval('[data-session-context-usage]', node => [node.innerText.replace(/\s+/g, ' ').trim(), node.getAttribute('aria-expanded'), node.offsetHeight])
     assert.match(row[0], /^Context usage \d+%$/); assert.equal(row[1], 'false'); assert(row[2] >= 44)
     readings.push(row[0])
-    await page.tap('[data-session-context-usage]')
+    await page.tap('[data-session-context-usage]'); await visible('[data-session-context-details]')
     const details = await page.$eval('[data-session-context-details]', node => ({ text: node.innerText, swatch: node.querySelector('.foxwarm-context-scrollbar-legend-swatch').offsetWidth, bar: node.querySelector('.foxwarm-context-scrollbar-usage-bar').offsetHeight }))
     assert.match(details.text, /116\.7K of/); assert.match(details.text, /user prompts/)
     assert(details.swatch > 0 && details.bar > 0, 'the breakdown keeps its marks outside the desktop overview')
@@ -160,7 +176,7 @@ test('the phone chooses the execution Node from the menu, online Nodes first, an
   assert.notEqual(await page.evaluate(() => document.activeElement.tagName), 'INPUT', 'no keyboard is raised')
   await shot('node-sheet-en')
   await backdrop()
-  assert.equal(await page.evaluate(selector => document.activeElement === document.querySelector(selector), menuButton), true)
+  await page.waitForFunction(selector => document.activeElement === document.querySelector(selector), {}, menuButton)
 
   await openMenu(); await page.tap('[data-session-action="node"]')
   await visible('[data-node-option="laptop"]'); await page.tap('[data-node-option="laptop"]')
@@ -185,7 +201,6 @@ test('one voice button dictates or calls, and only a confirmed call is remembere
   assert.equal(await page.$('[data-composer-voice-menu]'), null)
   assert(await page.$('[data-composer-voice-mark]'))
   await hold(voice)
-  await visible('[data-context-menu-sheet] [data-context-menu-key="call"]')
   assert.equal(await page.evaluate(() => window.captured), undefined, 'the press that opens the menu does not record')
   assert.deepEqual(await page.$$eval('[data-context-menu-sheet] [role="menuitemradio"]', rows => rows.map(row => [row.innerText.trim(), row.getAttribute('aria-checked')])), [['Voice input', 'true'], ['Live call…', 'false']])
   await shot('voice-menu-en')
@@ -224,24 +239,23 @@ test('a call keeps the microphone from Sessions that cannot place one, until it 
     await page.click(`[data-chat-session-id="${sessionId}"] [data-composer-voice-menu]`); await visible('[data-context-menu-key="call"]'); await page.click('[data-context-menu-key="call"]')
     await visible('[data-confirm-dialog]'); await page.click('[data-confirm-dialog-confirm]')
   }
-  await desktop()
+  await desktop(); await load()
   // Both Sessions side by side.
   const pane = (id, tab) => ({ id, kind: 'pane', tabIds: [tab], activeTabId: tab, collapsed: false })
-  const stored = await page.evaluate(() => Object.fromEntries(Object.entries(localStorage)))
-  const [key] = Object.entries(stored).find(([, value]) => value.includes('"tabsById"'))
+  const key = await (await page.waitForFunction(() => Object.keys(localStorage).find(key => localStorage.getItem(key).includes('"tabsById"')))).jsonValue()
   await page.evaluate((key, state, tab) => {
     localStorage.setItem(key, JSON.stringify({ state, version: 1 })); history.replaceState(null, '', '#tab/' + encodeURIComponent(tab))
   }, key, { version: 4, focusedPaneId: 'left', recentPaneIds: ['left'],
     tabsById: Object.fromEntries([sessionId, 'peer'].map(id => [`chat:${id}`, { id: `chat:${id}`, type: 'chat', sessionId: id, title: id }])),
     root: { id: 'root', kind: 'split', direction: 'row', sizes: [50, 50], children: [pane('left', `chat:${sessionId}`), pane('right', 'chat:peer')] } }, `chat:${sessionId}`)
   await page.reload({ waitUntil: 'domcontentloaded' }); await waitForWebUiReady(page)
-  await visible(native); await visible(peer)
+  await visible(native); await visible(peer); await visible(`[data-chat-session-id="${sessionId}"] [data-composer-voice-menu]:not([disabled])`)
   assert.deepEqual(await reading(peer), ['Start recording', false])
   await page.evaluate(() => { window.holdCall = true })
   await dial()
   await visible('[data-live-state="connecting"]')
   assert.deepEqual([await reading(native), await reading(peer)], [['On call', true], ['On call', true]])
-  await page.evaluate(() => window.connectCall()); await visible('[data-live-state="connected"]')
+  await page.waitForFunction(() => window.offered); await page.evaluate(() => window.connectCall()); await visible('[data-live-state="connected"]')
   assert.deepEqual([await reading(native), await reading(peer)], [['On call', true], ['On call', true]])
   await page.click('[data-live-hangup]'); await visible('[data-live-state="ended"]')
   await page.waitForSelector(peer + ':not([disabled])')
@@ -249,7 +263,7 @@ test('a call keeps the microphone from Sessions that cannot place one, until it 
 
   // Switching to the other Session in one pane, as on a phone.
   await phone(); await load()
-  await page.tap(voice); await visible('[data-confirm-dialog]'); await page.click('[data-confirm-dialog-confirm]')
+  await visible(voice + '[data-live-dial]'); await page.tap(voice); await visible('[data-confirm-dialog]'); await page.click('[data-confirm-dialog-confirm]')
   await visible('[data-live-state="connected"]')
   const captured = await page.evaluate(() => window.captured)
   await page.evaluate(() => window.foxwarmTest.switchToSession('peer')); await visible(peer)
@@ -257,17 +271,19 @@ test('a call keeps the microphone from Sessions that cannot place one, until it 
   await page.touchscreen.tap(...await page.$eval(peer, node => { const box = node.getBoundingClientRect(); return [box.x + 16, box.y + 16] }))
   assert.equal(await page.evaluate(() => window.captured), captured, 'the microphone is not opened again')
   await page.click('[data-live-hangup]'); await page.waitForSelector(peer + ':not([disabled])')
-  await page.evaluate(() => localStorage.removeItem('foxwarm_voice_mode_v1')); await load()
 })
 
 test('a crowded phone toolbar drops the effort before the model name', async () => {
   services = { asr: false, live: false }; await load({ locale: 'zh-CN' })
+  await visible('[data-model-trigger-effort]')
   const roomy = await toolbar()
   assert(roomy.effort && roomy.name >= roomy.full - 1 && !roomy.overlap, JSON.stringify(roomy))
   services = { asr: true, live: true }; await load(); await visible('[data-composer-voice-mark]')
   await host.api('POST', route('/message'), { text: '持续核对 12 月的流水。' })
   await visible('[data-composer-action="stop"]')
-  await page.tap('.cm-content'); await page.keyboard.type('把上线时间改到周四，'); await phone(508)
+  await page.tap('.cm-content'); await page.waitForFunction(() => document.activeElement?.matches('.cm-content')); await page.keyboard.type('把上线时间改到周四，')
+  await page.waitForFunction(() => Object.values(localStorage).some(value => value.includes('把上线时间改到周四'))) // The reloads below bring it back.
+  await phone(508)
   await visible('[data-composer-side-stop]')
   const crowded = await toolbar()
   assert(!crowded.effort && crowded.name >= 60 && crowded.name < crowded.full && !crowded.overlap, JSON.stringify(crowded))
@@ -280,15 +296,14 @@ test('a crowded phone toolbar drops the effort before the model name', async () 
     if (shots) {
       await phone(); await openMenu(); await page.tap('[data-session-context-usage]'); await shot(`menu-usage-${locale}-${theme}`)
       await page.tap('[data-session-action="node"]'); await visible('[data-bottom-sheet] [data-node-option="laptop"]'); await shot(`node-sheet-${locale}-${theme}`); await backdrop()
-      await hold(voice); await visible('[data-context-menu-sheet]'); await shot(`voice-menu-${locale}-${theme}`); await page.keyboard.press('Escape'); await phone(508)
+      await hold(voice); await shot(`voice-menu-${locale}-${theme}`); await page.keyboard.press('Escape'); await phone(508)
     }
   }
-  await phone(); await load()
 })
 
 test('the desktop voice button has an arrow, and both Node menus keep their rows still while open', async () => {
   await desktop(); await load()
-  await visible('[data-composer-voice-menu]')
+  await visible('[data-composer-voice-menu]:not([disabled])')
   await page.focus('[data-composer-voice-menu]'); await page.keyboard.press('Enter')
   await visible('[role="menu"] [data-context-menu-key="dictation"]')
   await page.waitForFunction(() => document.activeElement?.dataset.contextMenuKey === 'dictation')
@@ -300,7 +315,7 @@ test('the desktop voice button has an arrow, and both Node menus keep their rows
   await page.click('.foxwarm-node-picker-trigger'); await visible('[data-node-option="laptop"]')
   assert.deepEqual(await order('[data-node-option]'), ['master', 'build-1', 'laptop', 'archive'])
   await page.waitForFunction(() => document.activeElement?.matches('[data-node-picker-popup] [data-nodes-filter]'))
-  await page.keyboard.press('ArrowDown'); assert.equal(await page.evaluate(() => document.activeElement.dataset.nodeOption), 'master')
+  await page.keyboard.press('ArrowDown'); await page.waitForFunction(() => document.activeElement?.dataset.nodeOption === 'master')
   await shot('desktop-node-picker-en')
   await page.type('[data-node-picker-popup] [data-nodes-filter]', 'build')
   assert.deepEqual(await order('[data-node-option]'), ['build-1'])
