@@ -494,14 +494,12 @@ internal sealed partial class WebUIChannel(
                         // A previous admission may already have consumed the upload.
                         if (send is not null)
                         {
+                            scoped?.Require(owner.Id);
                             var prior = owner.Entry.WithState(state => send.Read(state.Meta));
                             if (prior >= send.Attempt)
                                 throw new WebSendConflict("attempt_closed");
                             if (prior == 0)
-                            {
-                                await owner.Registry.Ingress.CloseWebSendAsync(owner.Id, send, () => scoped?.Require(owner.Id));
                                 return Results.Json(new JsonObject { ["accepted"] = true }, statusCode: 202);
-                            }
                         }
                     }
                     if (hasUploads && MessageRouter.IsKnownCommand(text, allowMention: true))
@@ -565,6 +563,17 @@ internal sealed partial class WebUIChannel(
                 catch (WebSendConflict conflict)
                 {
                     return SendConflict(conflict);
+                }
+                catch (Exception error) when (send is not null && (error is UploadAccessException
+                    or UploadPreparationException { InnerException: UploadAccessException or StagedUploadUnavailableException }))
+                {
+                    // Missing and other senders' files must be indistinguishable.
+                    return Results.BadRequest(new JsonObject
+                    {
+                        ["code"] = "upload_unavailable",
+                        ["error"] = "Upload the attachment again.",
+                        ["savedFiles"] = JsonData.WebNode((error as UploadPreparationException)?.SavedFiles ?? savedFiles),
+                    });
                 }
                 catch (WebUiAccessException)
                 {

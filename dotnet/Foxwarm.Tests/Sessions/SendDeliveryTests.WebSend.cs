@@ -16,7 +16,7 @@ public sealed partial class SendDeliveryTests
         rig.Store.Hold("s");
         var post = Post();
         await rig.Store.WaitForCommitAsync("s").WaitAsync(TimeSpan.FromSeconds(5));
-        var close = rig.Registry.Ingress.CloseWebSendAsync("s", send, () => { });
+        var close = rig.Entry.SaveLane.CloseWebSendAsync(send, () => { });
         Assert.False(close.IsCompleted);
         Assert.Empty(rig.Entry.Snapshot().Queue);
         Assert.Equal(0, rig.Triggers);
@@ -32,7 +32,7 @@ public sealed partial class SendDeliveryTests
     }
 
     [Fact]
-    public async Task Failed_strict_sends_and_closes_are_confirmed_before_reporting_a_receipt()
+    public async Task Precommit_errors_leave_no_receipt_but_postcommit_errors_still_run_the_message_once()
     {
         var rig = new Rig();
         var ingress = rig.Registry.Ingress;
@@ -40,7 +40,7 @@ public sealed partial class SendDeliveryTests
         var id = $"{DateTimeOffset.UtcNow.ToUnixTimeMilliseconds()}-{Guid.NewGuid():N}";
         var send = new WebSend(instance + ":sender", "sender", id, 1);
         Task<bool> Post() => ingress.EnqueueWebSendAsync("s", Input(id), send, null, QueueDelivery.Now);
-        Task<bool> Close() => ingress.CloseWebSendAsync("s", send, () => { });
+        Task<bool> Close() => rig.Entry.SaveLane.CloseWebSendAsync(send, () => { });
 
         rig.Store.Fail("s", new IOException(), SaveKind.Strict);
         await Assert.ThrowsAsync<IOException>(Post);
@@ -48,22 +48,20 @@ public sealed partial class SendDeliveryTests
         Assert.Empty(rig.Entry.Snapshot().Queue);
         Assert.Equal(0, rig.Triggers);
         rig.Store.Fail("s", new AuthorityCommittedException("sync", new IOException()), SaveKind.Strict);
-        await Assert.ThrowsAsync<AuthorityCommittedException>(Close);
-        await Assert.ThrowsAsync<AuthorityCommittedException>(Close);
-        rig.Store.ClearFailure("s", SaveKind.Strict);
+        Assert.False(await Close());
         Assert.False(await Close());
         await Assert.ThrowsAsync<WebSendConflict>(Post);
 
         send = send with { Attempt = 2 };
-        rig.Store.Fail("s", new AuthorityCommittedException("sync", new IOException()), SaveKind.Strict);
-        await Assert.ThrowsAsync<AuthorityCommittedException>(Post);
+        Assert.True(await Post());
+        Assert.Equal(1, rig.Triggers);
         Assert.Single(rig.Entry.Snapshot().Queue);
-        await Assert.ThrowsAsync<AuthorityCommittedException>(Close);
-        Assert.Equal(0, rig.Triggers);
-        rig.Store.ClearFailure("s", SaveKind.Strict);
         Assert.True(await Close());
         Assert.False(await Post());
-        Assert.Single(rig.Entry.Snapshot().Queue);
+        rig.Store.ClearFailure("s", SaveKind.Strict);
+        await rig.Run();
+        Assert.True(Rig.Contains(Assert.Single(rig.Chat.Calls), id));
+        Assert.Empty(rig.Entry.Snapshot().Queue);
         Assert.Equal(1, rig.Triggers);
     }
 }

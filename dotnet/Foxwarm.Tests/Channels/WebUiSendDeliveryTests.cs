@@ -132,21 +132,48 @@ public sealed class WebUiSendDeliveryTests
                 Assert.Equal(HttpStatusCode.Conflict, (await admin.PostAsJsonAsync(Message, new { sendScope, clientMessageId = id, attempt = 1, text = "outside window" })).StatusCode);
         });
 
-    [Fact]
-    public Task A_replay_succeeds_after_the_scoped_upload_has_been_consumed() =>
-        WithChat(async (_, chat, _, alice) =>
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public Task A_replay_succeeds_but_another_send_needs_a_fresh_upload(bool scoped) =>
+        WithChat(async (_, chat, admin, alice) =>
         {
+            var client = scoped ? alice : admin;
             using var form = new MultipartFormDataContent { { new StringContent("note"), "file", "note.txt" } };
-            using var upload = await alice.PostAsync("/api/upload?sessionId=chat", form);
+            using var upload = await client.PostAsync(scoped ? "/api/upload?sessionId=chat" : "/api/upload", form);
             upload.EnsureSuccessStatusCode();
             var file = await upload.Content.ReadFromJsonAsync<JsonObject>();
-            var body = new { sendScope = await Scope(alice), attempt = 1, clientMessageId = NewId(), uploadedFiles = new[] { file } };
+            var body = new { sendScope = await Scope(client), attempt = 1, clientMessageId = NewId(), uploadedFiles = new[] { file } };
             for (var i = 0; i < 2; i++)
             {
-                using var response = await alice.PostAsJsonAsync(Message, body);
+                using var response = await client.PostAsJsonAsync(Message, body);
                 Assert.Equal(HttpStatusCode.Accepted, response.StatusCode);
                 Assert.Single(chat.Entry.Snapshot().Queue);
             }
+            var next = NewId();
+            Assert.False(await Close(client, body.sendScope, next, 1));
+            using var retry = await client.PostAsJsonAsync(Message, body with { attempt = 2, clientMessageId = next });
+            Assert.Equal(HttpStatusCode.BadRequest, retry.StatusCode);
+            Assert.Equal("upload_unavailable", (await retry.Content.ReadFromJsonAsync<JsonObject>())!["code"]!.GetValue<string>());
+        });
+
+    [Fact]
+    public Task A_frozen_agent_still_confirms_previous_admission() =>
+        WithChat(async (manager, chat, admin, _) =>
+        {
+            var body = new { sendScope = await Scope(admin), attempt = 1, clientMessageId = NewId(), text = "note" };
+            Assert.Equal(HttpStatusCode.Accepted, (await admin.PostAsJsonAsync(Message, body)).StatusCode);
+            await manager.AgentCatalog.SetTransferFreezeAsync("main", new()
+            {
+                ["frozenAt"] = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds(),
+                ["jobId"] = Guid.NewGuid().ToString(),
+            });
+            Assert.Equal(body.sendScope, await Scope(admin));
+            Assert.True(await Close(admin, body.sendScope, body.clientMessageId, 1));
+            Assert.Equal(HttpStatusCode.Accepted, (await admin.PostAsJsonAsync(Message, body)).StatusCode);
+            using var fresh = await admin.PostAsJsonAsync(Message, body with { clientMessageId = NewId() });
+            Assert.Equal("agent_frozen", (await fresh.Content.ReadFromJsonAsync<JsonObject>())!["code"]!.GetValue<string>());
+            Assert.Single(chat.Entry.Snapshot().Queue);
         });
 
     [Fact]

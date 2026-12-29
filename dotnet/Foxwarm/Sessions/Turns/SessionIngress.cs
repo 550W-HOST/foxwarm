@@ -87,14 +87,6 @@ public sealed class SessionIngress
     ) => EnqueueCoreAsync(sessionId, item,
         (entry, admitted) => entry.SaveLane.AdmitWebSendAsync(admitted, send, check), delivery: delivery);
 
-    internal async Task<bool> CloseWebSendAsync(string sessionId, WebSend send, Action check)
-    {
-        var entry = registry.GetRequired(sessionId);
-        var result = await entry.SaveLane.CloseWebSendAsync(send, check);
-        if (result.Trigger) TriggerIfRunnable(sessionId, entry);
-        return result.Accepted;
-    }
-
     internal Task EnqueueExternalAsync(string sessionId, QueueItem item, Action beforeAdmission) =>
         EnqueueCoreAsync(
             sessionId,

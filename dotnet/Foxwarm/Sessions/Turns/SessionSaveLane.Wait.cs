@@ -163,10 +163,7 @@ public sealed partial class SessionSaveLane
                 beforeAdmission?.Invoke();
                 var prior = entry.WithState(state => webSend.Read(state.Meta));
                 if (prior == 0)
-                {
-                    admitted = await ConfirmWebSendAsync(webSend, beforeAdmission);
                     return;
-                }
                 if (prior >= webSend.Attempt)
                     throw new WebSendConflict("attempt_closed");
             }
@@ -317,6 +314,11 @@ public sealed partial class SessionSaveLane
                 {
                     await CommitWaitSnapshotAsync(prepared.Snapshot, beforeAdmission);
                 }
+                catch (AuthorityCommittedException error) when (webSend is not null)
+                {
+                    // The input and its receipt are already authoritative. Publish and wake once.
+                    entry.RecordBestEffortFailure(error);
+                }
                 catch (AuthorityCommittedException)
                 {
                     if (receipt is not null)
@@ -327,15 +329,11 @@ public sealed partial class SessionSaveLane
                             !durableReceipts.Contains(value, StringComparer.Ordinal)
                         );
                     }
-                    if (webSend is not null)
-                        unsyncedWebSends.Add(webSend.Key);
                     entry.WithState(Publish);
                     entry.InvokeQueuedCommitted(entry.Snapshot());
                     throw;
                 }
                 entry.WithState(Publish);
-                if (webSend is not null)
-                    unsyncedWebSends.Remove(webSend.Key);
                 if (receipt is not null)
                     uncertainExternalReceipts.Remove(receipt);
             }

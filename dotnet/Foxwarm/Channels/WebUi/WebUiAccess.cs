@@ -31,8 +31,10 @@ internal sealed record BrowserPrincipal(
         || Role == "member" && (WebUiAccess.WorkRoute(context) || MemberNodeAccess.Route(context));
 }
 
-internal sealed class WebUiAccessException()
+internal class WebUiAccessException()
     : InvalidOperationException("Session access denied.");
+
+internal sealed class UploadAccessException : WebUiAccessException;
 
 internal sealed class WebUiAccess(SessionRuntime runtime, AccessConfiguration configuration)
     : IDisposable
@@ -374,7 +376,7 @@ internal sealed class WebUiAccess(SessionRuntime runtime, AccessConfiguration co
             || Canonical(owner.SessionId) != Canonical(session)
             || !request.Allows(owner.SessionId)
         )
-            throw new WebUiAccessException();
+            throw new UploadAccessException();
     }
 
     internal void ConsumeUpload(string path) => uploads.TryRemove(path, out _);

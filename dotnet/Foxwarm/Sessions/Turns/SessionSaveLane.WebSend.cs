@@ -45,13 +45,14 @@ internal sealed record WebSend(string Scope, string Sender, string Id, int Attem
 
 public sealed partial class SessionSaveLane
 {
-    private readonly HashSet<string> unsyncedWebSends = new(StringComparer.Ordinal);
-
     internal Task<bool> AdmitWebSendAsync(QueueItem item, WebSend send, Action? check) =>
         AdmitWithReceiptAsync(item, null, beforeAdmission: check, webSend: send);
 
     internal async Task<string> WebSendInstanceAsync(Action check)
     {
+        check();
+        if (entry.WithState(state => SessionWait.Text(state.Meta[WebSend.Instance])) is { } existing)
+            return existing;
         using var input = entry.InputAdmission?.Invoke();
         using var mutation = entry.AdmitMutation();
         string? instance = null;
@@ -69,47 +70,31 @@ public sealed partial class SessionSaveLane
         return instance!;
     }
 
-    // A post-rename failure published the input but did not return to ingress. The first
-    // request confirming durability also owes the original runnable-work check.
-    private async Task<bool> ConfirmWebSendAsync(WebSend send, Action? check)
+    internal async Task<bool> CloseWebSendAsync(WebSend send, Action check)
     {
-        if (!unsyncedWebSends.Contains(send.Key)) return false;
-        await CommitWaitSnapshotAsync(entry.SnapshotForPersistence(), check);
-        unsyncedWebSends.Remove(send.Key);
-        return true;
-    }
-
-    internal async Task<(bool Accepted, bool Trigger)> CloseWebSendAsync(WebSend send, Action check)
-    {
+        // Resolving an existing receipt requires only read access, even during transfer.
+        check();
+        var prior = entry.WithState(state => send.Read(state.Meta));
+        if (prior == 0 || prior >= send.Attempt) return prior == 0;
         using var input = entry.InputAdmission?.Invoke();
         using var mutation = entry.AdmitMutation();
-        var result = (Accepted: false, Trigger: false);
         await EnqueueOperationAsync(async () =>
         {
             check();
-            var prior = entry.WithState(state => send.Read(state.Meta));
-            if (prior == 0 || prior >= send.Attempt)
-            {
-                var confirmed = await ConfirmWebSendAsync(send, check);
-                result = (prior == 0, prior == 0 && confirmed);
-                return;
-            }
+            prior = entry.WithState(state => send.Read(state.Meta));
+            if (prior == 0 || prior >= send.Attempt) return;
             var staged = entry.SnapshotForPersistence();
             send.Stage(staged.Meta, send.Attempt);
-            void Publish(SessionState state) => state.Meta[WebSend.Receipts] = staged.Meta[WebSend.Receipts]!.DeepClone();
             try
             {
                 await CommitWaitSnapshotAsync(staged, check);
             }
-            catch (AuthorityCommittedException)
+            catch (AuthorityCommittedException error)
             {
-                entry.WithState(Publish);
-                unsyncedWebSends.Add(send.Key);
-                throw;
+                entry.RecordBestEffortFailure(error);
             }
-            entry.WithState(Publish);
-            unsyncedWebSends.Remove(send.Key);
+            entry.WithState(state => state.Meta[WebSend.Receipts] = staged.Meta[WebSend.Receipts]!.DeepClone());
         });
-        return result;
+        return prior == 0;
     }
 }

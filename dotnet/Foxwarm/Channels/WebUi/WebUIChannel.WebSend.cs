@@ -29,7 +29,7 @@ internal sealed partial class WebUIChannel
     {
         app.MapPost("/api/sessions/{id}/message-scope", async (string id, HttpRequest request) =>
         {
-            using var use = await UseRouteOwnerAsync(request, id, admitMutation: true);
+            using var use = await UseRouteOwnerAsync(request, id);
             if (use is null) return Results.NotFound();
             var owner = use.Owner;
             var instance = await owner.Entry.SaveLane.WebSendInstanceAsync(() => WebUiAccess.Request(request)?.Require(owner.Id));
@@ -46,10 +46,10 @@ internal sealed partial class WebUIChannel
                 if (await JsonNode.ParseAsync(request.Body) is not JsonObject { Count: 3 } body
                     || ReadWebSend(request, body) is not { } send)
                     return Results.BadRequest(new JsonObject { ["error"] = "Invalid message attempt." });
-                using var use = await UseRouteOwnerAsync(request, id, admitMutation: true);
+                using var use = await UseRouteOwnerAsync(request, id);
                 if (use is null) return Results.NotFound();
                 var owner = use.Owner;
-                var accepted = await owner.Registry.Ingress.CloseWebSendAsync(owner.Id, send,
+                var accepted = await owner.Entry.SaveLane.CloseWebSendAsync(send,
                     () => WebUiAccess.Request(request)?.Require(owner.Id));
                 return Results.Ok(new JsonObject { ["accepted"] = accepted });
             }
