@@ -463,10 +463,11 @@ internal sealed partial class WebUIChannel
             async () =>
                 Results.Ok(new JsonObject
                 {
-                    ["templates"] = new JsonArray([.. (await sessions.SkillCatalog.SharedAgentTemplatesAsync()).Select(template =>
+                    ["templates"] = new JsonArray([.. (await sessions.SkillCatalog.AgentTemplatesAsync()).Select(template =>
                         new JsonObject
                         {
                             ["id"] = template.Id,
+                            ["shared"] = template.Shared,
                             ["files"] = new JsonObject(template.Files.Select(file => KeyValuePair.Create(file.Key, (JsonNode?)file.Value))),
                             ["invalidCron"] = InvalidTemplateCron(template.Files.GetValueOrDefault("template.json")),
                         })]),

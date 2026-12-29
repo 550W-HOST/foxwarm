@@ -121,6 +121,8 @@ export default function AgentCreationMenu({
   useEffect(() => {
     if (!mode || !visible || choosing) return
     const timer = window.setTimeout(() => {
+      // Someone already typing in another field keeps the focus; what they type next belongs there.
+      if (document.activeElement?.matches('form[role="dialog"] :is(input, textarea)')) return
       if (mode === 'agent') agentIdInputRef.current?.focus()
       else if (agents.length > 0) createButtonRef.current?.focus()
       else newAgentButtonRef.current?.focus()

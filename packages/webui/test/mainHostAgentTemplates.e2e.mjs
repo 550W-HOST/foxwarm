@@ -95,6 +95,36 @@ test('an unchecked schedule creates no timer, and a taken ID gets the next numbe
   assert.equal((await timers()).length, 1)
 })
 
+test('focus stays in the field being typed in when the form has just opened', async () => {
+  // The form focuses Agent ID on a timer, which a busy page runs late.
+  await page.evaluate(() => { const real = window.setTimeout; window.restoreTimeout = () => { window.setTimeout = real }; window.setTimeout = (run, delay, ...rest) => real(run, delay || 300, ...rest) })
+  await choose('docs-upkeep')
+  await page.evaluate(() => {
+    const seen = new MutationObserver(() => { const field = document.querySelector('[data-agent-default-cwd]'); if (field) { seen.disconnect(); field.focus() } })
+    seen.observe(document.body, { childList: true, subtree: true })
+  })
+  await press('[data-agent-template-use]')
+  await visible('[data-agent-default-cwd]')
+  await new Promise(resolve => setTimeout(resolve, 600))
+  assert.equal(await page.evaluate(() => document.activeElement.hasAttribute('data-agent-default-cwd')), true)
+  await page.evaluate(() => window.restoreTimeout())
+  await page.keyboard.press('Escape')
+  await page.waitForSelector('form[role="dialog"]', { hidden: true })
+})
+
+test('templates that cannot be loaded say so and can be retried', async () => {
+  await page.evaluate(() => { const real = window.fetch; window.fetch = (url, init) => { if (!String(url).includes('/agent-templates')) return real(url, init); window.fetch = real; return Promise.resolve(new Response('{"error":"Templates are unavailable."}', { status: 500 })) } })
+  await page.click('[data-sidebar-nav="management"]')
+  await chooseManagementSection(page, 'agents')
+  await press('[data-management-actions] button[aria-haspopup="dialog"]')
+  await visible('[data-setup-load-error]')
+  await visible('[data-agent-template-blank]')
+  await press('[data-setup-load-retry]')
+  await visible('[data-agent-template="code-review"]')
+  await page.keyboard.press('Escape')
+  await page.waitForSelector('[data-agent-template-chooser]', { hidden: true })
+})
+
 test('an optional question left empty leaves no unfinished line', async () => {
   await choose('code-review')
   await press('[data-agent-template-use]')

@@ -6,7 +6,7 @@ import { readFile } from 'node:fs/promises'
 import { build } from 'esbuild'
 import { fileURLToPath } from 'node:url'
 
-globalThis.window ??= { location: { pathname: '/', origin: 'http://localhost' } }
+globalThis.window ??= { location: { pathname: '/', origin: 'http://localhost' }, addEventListener() {}, removeEventListener() {} }
 
 const source = path => fileURLToPath(new URL(`../src/${path}`, import.meta.url))
 const bundle = await build({

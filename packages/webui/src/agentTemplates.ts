@@ -84,34 +84,25 @@ export function readAgentTemplate(id: string, files: AgentTemplateFiles, locale:
   }
 }
 
-const builtInFiles = import.meta.glob<string>('../../../skills/agent-management/references/agent-templates/*/*', { query: '?raw', import: 'default', eager: true })
+const BUILT_IN_ORDER = ['code-review', 'weekly-check', 'docs-upkeep', 'channel-assistant', 'topic-watch']
 
-export function builtInAgentTemplates(locale: Locale): AgentTemplate[] {
-  const templates = new Map<string, AgentTemplateFiles>()
-  for (const [path, content] of Object.entries(builtInFiles)) {
-    const [id, name] = path.split('/').slice(-2)
-    templates.set(id, { ...templates.get(id), [name]: content })
-  }
-  const order = ['code-review', 'weekly-check', 'docs-upkeep', 'channel-assistant', 'topic-watch']
-  return [...templates].sort(([left], [right]) => order.indexOf(left) - order.indexOf(right)).map(([id, files]) => readAgentTemplate(id, files, locale))
-}
+/** One template as `GET /api/agent-templates` returns it; `invalidCron` is a timer schedule Main refuses. */
+export type AgentTemplateEntry = { id: string; shared: boolean; files: AgentTemplateFiles; invalidCron?: string | null }
+export type AgentTemplates = { builtIn: AgentTemplate[]; shared: AgentTemplate[]; invalid: Array<{ id: string; reason: string }> }
 
-/** One shared template as Main returns it; `invalidCron` is a timer schedule Main refuses. */
-export type SharedAgentTemplateEntry = { id: string; files: AgentTemplateFiles; invalidCron?: string | null }
-export type SharedAgentTemplates = { templates: AgentTemplate[]; invalid: Array<{ id: string; reason: string }> }
-
-/** The installation's own templates, from `agents/@skills/agent-templates/<id>/`. */
-export function readSharedAgentTemplates(entries: readonly SharedAgentTemplateEntry[], locale: Locale): SharedAgentTemplates {
-  const result: SharedAgentTemplates = { templates: [], invalid: [] }
-  for (const { id, files, invalidCron } of entries) {
-    // Its own namespace, so it can share a name with a built-in one.
+export function readAgentTemplates(entries: readonly AgentTemplateEntry[], locale: Locale): AgentTemplates {
+  const result: AgentTemplates = { builtIn: [], shared: [], invalid: [] }
+  for (const { id, shared, files, invalidCron } of entries) {
     try {
       const template = readAgentTemplate(id, files, locale)
       if (invalidCron != null) throw new Error(t('agentCreation.templates.invalid.cron', { cron: invalidCron }))
-      result.templates.push({ ...template, id: `shared:${id}` })
+      // A shared template can have the name of a built-in one.
+      if (shared) result.shared.push({ ...template, id: `shared:${id}` })
+      else result.builtIn.push(template)
     }
     catch (cause) { result.invalid.push({ id, reason: cause instanceof Error ? cause.message : String(cause) }) }
   }
+  result.builtIn.sort((left, right) => BUILT_IN_ORDER.indexOf(left.id) - BUILT_IN_ORDER.indexOf(right.id))
   return result
 }
 

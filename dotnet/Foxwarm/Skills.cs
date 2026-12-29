@@ -41,6 +41,9 @@ internal enum SkillAccess
     Run,
 }
 
+// One New agent template as its files, by name.
+internal sealed record AgentTemplateSource(string Id, bool Shared, IReadOnlyDictionary<string, string> Files);
+
 // Knowledge discovery only: entry documents are loaded on demand, never executable tool registration.
 internal sealed partial class Skills(AgentCatalog agents, string globalRoot, bool masterNode = true, bool githubConnections = false)
 {
@@ -162,23 +165,30 @@ internal sealed partial class Skills(AgentCatalog agents, string globalRoot, boo
     private const string AgentTemplates = "agent-templates";
     private static readonly string[] AgentTemplateFiles = ["template.json", "en.md", "zh-CN.md"];
 
-    // The installation's own New agent templates, in @skills/agent-templates/<id>/. The WebUI
-    // reads them like the built-in ones and says what is wrong with one it can't use.
-    internal async Task<IReadOnlyList<(string Id, IReadOnlyDictionary<string, string> Files)>> SharedAgentTemplatesAsync()
+    // New agent's templates: the built-in ones, files of the bundled agent-management skill, and
+    // the installation's own in @skills/agent-templates/<id>/. The WebUI reads both alike and
+    // says what is wrong with one it can't use.
+    internal async Task<IReadOnlyList<AgentTemplateSource>> AgentTemplatesAsync()
     {
-        var result = new List<(string, IReadOnlyDictionary<string, string>)>();
-        if (SharedRoot() is not { } root)
+        var result = await ReadAgentTemplatesAsync(PhysicalSkillFiles.Instance,
+            Path.Combine(globalRoot, "agent-management", "references", AgentTemplates), shared: false);
+        if (SharedRoot() is { } root)
+            result.AddRange(await ReadAgentTemplatesAsync(root.Files, Path.Combine(root.Directory, AgentTemplates), shared: true));
+        return result;
+    }
+
+    private static async Task<List<AgentTemplateSource>> ReadAgentTemplatesAsync(ISkillFiles source, string directory, bool shared)
+    {
+        var result = new List<AgentTemplateSource>();
+        if (!source.DirectoryExists(directory) || source.IsLink(directory))
             return result;
-        var directory = Path.Combine(root.Directory, AgentTemplates);
-        if (!root.Files.DirectoryExists(directory) || root.Files.IsLink(directory))
-            return result;
-        foreach (var entry in root.Files.Entries(directory).Where(entry => entry is { IsDirectory: true, IsLink: false }).OrderBy(entry => entry.Name, StringComparer.Ordinal))
+        foreach (var entry in source.Entries(directory).Where(entry => entry is { IsDirectory: true, IsLink: false }).OrderBy(entry => entry.Name, StringComparer.Ordinal))
         {
             var files = new Dictionary<string, string>();
             foreach (var name in AgentTemplateFiles)
-                if (Path.Combine(entry.FullPath, name) is var path && root.Files.FileExists(path) && !root.Files.IsLink(path))
-                    files[name] = await root.Files.ReadAllTextAsync(path);
-            result.Add((entry.Name, files));
+                if (Path.Combine(entry.FullPath, name) is var path && source.FileExists(path) && !source.IsLink(path))
+                    files[name] = await source.ReadAllTextAsync(path);
+            result.Add(new(entry.Name, shared, files));
         }
         return result;
     }

@@ -61,6 +61,25 @@ public sealed class WebUiTemplateCreationTests
     }
 
     [Fact]
+    public async Task Built_in_templates_come_from_the_bundled_skill()
+    {
+        using var temp = new TempDirectory();
+        await using var host = await StandaloneTransferTests.Boot(temp.Path);
+        using var client = AgentTransferHttpTests.Client(host);
+        var listed = await client.GetFromJsonAsync<JsonObject>("api/agent-templates");
+        var builtIn = listed!["templates"]!.AsArray().Where(row => !(bool)row!["shared"]!).ToArray();
+        Assert.Equal(
+            ["channel-assistant", "code-review", "docs-upkeep", "topic-watch", "weekly-check"],
+            builtIn.Select(row => (string)row!["id"]!)
+        );
+        Assert.All(builtIn, row =>
+        {
+            Assert.Equal(["en.md", "template.json", "zh-CN.md"], row!["files"]!.AsObject().Select(file => file.Key).Order(StringComparer.Ordinal));
+            Assert.Null(row["invalidCron"]);
+        });
+    }
+
+    [Fact]
     public async Task Shared_templates_name_a_schedule_that_would_be_refused()
     {
         using var temp = new TempDirectory();
@@ -81,7 +100,7 @@ public sealed class WebUiTemplateCreationTests
         var listed = await client.GetFromJsonAsync<JsonObject>("api/agent-templates");
         Assert.Equal(
             [("a-good", null), ("b-bad", "fridays"), ("c-broken", null), ("d-odd", null)],
-            listed!["templates"]!.AsArray().Select(row => ((string)row!["id"]!, (string?)row["invalidCron"]))
+            listed!["templates"]!.AsArray().Where(row => (bool)row!["shared"]!).Select(row => ((string)row!["id"]!, (string?)row["invalidCron"]))
         );
     }
 
