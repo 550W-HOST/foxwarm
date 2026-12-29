@@ -107,6 +107,8 @@ public sealed partial class CloudConnectionTests
     {
         internal readonly HostedTestDatabase Db = database;
         internal readonly Cloudflare Peer = new();
+        internal GitHubMock? GitHub;
+        private static readonly GitHubRegistration App = new(Client.Origin, GitHubMock.ClientId, null, null);
         internal readonly Guid Admin = Guid.NewGuid();
         internal readonly Guid Different = Guid.NewGuid();
         internal readonly string Browser = "fwlogin_" + AccountSecrets.New();
@@ -120,7 +122,7 @@ public sealed partial class CloudConnectionTests
         private TenantAccounts accounts = null!;
         private AccountServer apex = null!;
 
-        internal static async Task<Fixture> OpenAsync()
+        internal static async Task<Fixture> OpenAsync(bool github = false)
         {
             var db = await (await PostgresServer.SharedAsync()).CreateDatabaseAsync();
             var f = new Fixture(db);
@@ -134,7 +136,8 @@ public sealed partial class CloudConnectionTests
             var store = new AccountStore(db.OpenApp(db.AccountsConnectionString), Site);
             foreach (var (cookie, actor) in new[] { (f.SiteCookie, f.Admin), (f.DifferentCookie, f.Different) })
                 await db.ScalarAsync("INSERT INTO account_sessions(digest,account_id) VALUES ($1,$2)", AccountSecrets.Hash(cookie.Split('=')[1]), actor);
-            f.apex = new AccountServer(Site, store, [], cloudflare: Client);
+            if (github) f.GitHub = new();
+            f.apex = new AccountServer(Site, store, [], cloudflare: Client, githubApp: github ? App : null);
             await f.TakeOverAsync("one");
             return f;
         }
@@ -144,7 +147,14 @@ public sealed partial class CloudConnectionTests
             var id = await Db.TenantIdAsync(name);
             Tenant = new TenantDb(Db.OpenApp(), id, await Db.TakeLeaseAsync(id, replica));
             var keys = new HostedKeyRing(Tenant, HostedTestBackend.Kek).OpenOrCreate();
-            Connections = new TenantConnections(Tenant, keys, new(Client, Cloudflare.Secret, new HttpClient(Peer, false)));
+            GitHubClient? github = null;
+            if (GitHub is not null)
+            {
+                var key = System.Security.Cryptography.RSA.Create();
+                key.ImportFromPem(GitHub.PrivateKeyPem);
+                github = new(App, GitHubMock.Secret, key, new HttpClient(GitHub, false));
+            }
+            Connections = new TenantConnections(Tenant, keys, new(Client, Cloudflare.Secret, new HttpClient(Peer, false)), github);
             Owners.Add(Connections);
             accounts = new TenantAccounts(Tenant, Client.Origin, name, 443);
             Tenant.Write(tx =>
@@ -157,7 +167,7 @@ public sealed partial class CloudConnectionTests
         }
 
         internal async Task<Reply> Call(string action, JsonObject? body = null, string? cookie = null, int status = 200,
-            string host = Host, string? login = null)
+            string host = Host, string? login = null, string provider = "cloudflare")
         {
             var context = new DefaultHttpContext { RequestServices = services };
             var request = context.Request;
@@ -165,7 +175,7 @@ public sealed partial class CloudConnectionTests
             request.Scheme = "https";
             request.Host = new HostString(host);
             request.Headers.Origin = "https://" + host;
-            request.Path = (host == Apex ? "/connections/cloudflare/" : "/api/setup/connections/cloudflare/") + action;
+            request.Path = (host == Apex ? "/connections/" : "/api/setup/connections/") + provider + "/" + action;
             request.Headers.Cookie = host == Apex ? cookie ?? SiteCookie : "foxwarm_token=" + (login ?? Browser) + "; " + cookie;
             request.ContentType = "application/json";
             request.Body = new MemoryStream(Encoding.UTF8.GetBytes((body ?? new()).ToJsonString()));
@@ -180,6 +190,7 @@ public sealed partial class CloudConnectionTests
             }
             var text = Encoding.UTF8.GetString(output.ToArray());
             Cloudflare.Safe(text);
+            GitHubMock.Safe(text);
             Assert.True(context.Response.StatusCode == status, $"{action} returned {context.Response.StatusCode}: {text}");
             return new(JsonNode.Parse(text)!.AsObject(), context.Response.Headers.SetCookie.FirstOrDefault()?.Split(';')[0]);
         }
@@ -211,6 +222,7 @@ public sealed partial class CloudConnectionTests
         {
             foreach (var owner in Owners) owner.Dispose();
             Peer.Dispose();
+            GitHub?.Dispose();
             await services.DisposeAsync();
             await Db.DisposeAsync();
         }

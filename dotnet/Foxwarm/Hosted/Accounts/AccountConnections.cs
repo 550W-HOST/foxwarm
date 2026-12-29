@@ -3,11 +3,19 @@ using Foxwarm.Sessions;
 
 namespace Foxwarm.Hosted.Accounts;
 
+internal abstract record ConnectionRegistration(Uri Origin, string ClientId, string Provider)
+{
+    internal string PathPrefix => "/connections/" + Provider;
+    internal string Callback => new Uri(Origin, PathPrefix + "/callback").AbsoluteUri;
+    internal abstract string Identity { get; }
+    internal abstract string Authorize(string state, string challenge);
+}
+
 internal sealed partial class AccountStore
 {
     // The apex can only advance an existing flow, never choose the tenant,
     // administrator, redirect host or PKCE challenge. Recheck all four on return.
-    internal Task<string> AdvanceConnectionAsync(CloudflareRegistration config, Guid account, byte[] digest,
+    internal Task<string> AdvanceConnectionAsync(ConnectionRegistration config, Guid account, byte[] digest,
         string next, string? code, bool callback, CancellationToken token) => database.ClusterAsync(async (tx, ct) =>
     {
         await using var command = tx.Command("""
@@ -18,19 +26,22 @@ internal sealed partial class AccountStore
             WHERE f.digest=$4 AND f.phase=CASE WHEN $3 THEN 'consent' ELSE 'start' END AND f.expires_at>clock_timestamp()
                 AND t.tenant_id=f.tenant_id AND t.state='active' AND h.hostname=f.hostname
                 AND m.account_id=f.account_id AND m.account_id=$5 AND m.role='admin' AND m.authority=f.authority
-                AND f.provider='cloudflare' AND f.registration=$6
+                AND f.provider=$7 AND f.registration=$6
             RETURNING t.name,h.hostname,f.challenge
-            """, AccountSecrets.Hash(next), code, callback, digest, account, config.Identity);
+            """, AccountSecrets.Hash(next), code, callback, digest, account, config.Identity, config.Provider);
         await using var row = await command.ExecuteReaderAsync(ct);
         if (!await row.ReadAsync(ct)) throw new AccountError(400, "invalid_state");
         var target = site.Target(row.GetString(0), row.GetString(1));
-        return callback ? target.AbsoluteUri.TrimEnd('/') + "/#connection=" + next : row.GetString(2);
+        return callback ? target.AbsoluteUri.TrimEnd('/') + (config.Provider == "github" ? "/#github-connection=" : "/#connection=") + next : row.GetString(2);
     }, token);
 }
 
 internal sealed partial class AccountServer
 {
-    private const string ConnectionCookie = "__Host-foxwarm_connection";
+    private ConnectionRegistration? Registration(string provider) => provider switch
+    {
+        "github" => githubApp, "cloudflare" => cloudflare, _ => null,
+    };
 
     // A navigation itself never changes authority. Clear the URL before a
     // first-party POST and do not echo any provider query into the document.
@@ -61,11 +72,12 @@ internal sealed partial class AccountServer
             """, "text/html; charset=utf-8");
     }
 
-    private async Task<IResult> ConnectionAsync(HttpContext context, CloudflareRegistration config, Guid account, bool callback, CancellationToken token)
+    private async Task<IResult> ConnectionAsync(HttpContext context, ConnectionRegistration config, Guid account, bool callback, CancellationToken token)
     {
         var request = context.Request;
         if (!request.HasJsonContentType() || await JsonNode.ParseAsync(request.Body, cancellationToken: token) is not JsonObject body)
             throw new AccountError(400, "invalid_request");
+        var cookieName = config.Provider == "github" ? "__Host-foxwarm_github_connection" : "__Host-foxwarm_connection";
         string url;
         if (!callback)
         {
@@ -73,17 +85,17 @@ internal sealed partial class AccountServer
             var cookie = AccountSecrets.New();
             var state = AccountSecrets.New();
             var challenge = await store.AdvanceConnectionAsync(config, account, AccountSecrets.Hash(ticket), state + cookie, null, false, token);
-            context.Response.Cookies.Append(ConnectionCookie, cookie, Cookie(TimeSpan.FromMinutes(10)));
+            context.Response.Cookies.Append(cookieName, cookie, Cookie(TimeSpan.FromMinutes(10)));
             url = config.Authorize(state, challenge);
         }
         else
         {
-            if (request.Cookies[ConnectionCookie] is not { Length: 43 } cookie
+            if (request.Cookies[cookieName] is not { Length: 43 } cookie
                 || SessionWait.Text(body["state"]) is not { Length: 43 } state) throw new AccountError(400, "invalid_state");
             var code = SessionWait.Text(body["code"]);
             if (body.ContainsKey("error") || code is not { Length: > 0 and <= 4096 } || code.Any(char.IsControl)) code = null;
             url = await store.AdvanceConnectionAsync(config, account, AccountSecrets.Hash(state + cookie), AccountSecrets.New(), code, true, token);
-            context.Response.Cookies.Delete(ConnectionCookie, Cookie(TimeSpan.Zero));
+            context.Response.Cookies.Delete(cookieName, Cookie(TimeSpan.Zero));
         }
         return Json(new JsonObject { ["url"] = url });
     }
