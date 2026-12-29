@@ -641,7 +641,40 @@ for (const [name, back] of [
   await page.close()
 })
 
-test('Conversation keeps its reading position while Detailed follows new messages', async () => {
+test('switching from Conversation to a compacted source and back keeps the original until the reader moves', async () => {
+  const page = await open()
+  await page.focus('.foxwarm-turn-rail-focus')
+  await page.keyboard.press('Home')
+  for (let i = 0; i < 5; i++) await page.keyboard.press('ArrowDown')
+  await page.keyboard.press('Enter')
+  await shown(page, 21)
+  await pause(350)
+  const before = await place(page)
+  assert.ok(before.seq > 1 && before.seq <= 21, JSON.stringify(before))
+  const block = '[data-chat-message-anchor-key="ctx-block-local-1"]'
+  for (const view of ['grouped', 'detailed']) {
+    await page.evaluate(view => window.show(view), view)
+    await page.waitForSelector(block, { timeout: 4000 })
+    await pause(350)
+    assert.ok(await page.$eval(block, element => {
+      const y = element.getBoundingClientRect().top - element.closest('.foxwarm-chat-messages').getBoundingClientRect().top
+      return y >= -1 && y < 200
+    }))
+    if (view === 'detailed') {
+      await page.mouse.wheel({ deltaY: 25 })
+      await pause(350)
+    }
+    await page.evaluate(() => window.show('conversation'))
+    await shown(page, view === 'grouped' ? before.seq : 1)
+    await pause(350)
+    const after = await place(page)
+    if (view === 'grouped') assert.ok(before.seq === after.seq && Math.abs(before.top - after.top) <= 2, JSON.stringify({ before, after }))
+    else assert.equal(after.seq, 1)
+  }
+  await page.close()
+})
+
+test('switching views keeps the same reading line while new messages arrive', async () => {
   const page = await open()
   await scroll(page, -300, at => at.seq <= LAST - 20)
   await pause(400)
@@ -649,11 +682,16 @@ test('Conversation keeps its reading position while Detailed follows new message
   const before = await place(page)
   await page.evaluate(() => window.show('detailed'))
   await pause(300)
-  await atBottom(page)
+  const checkReading = async () => {
+    const current = await place(page)
+    assert.ok(current.seq === before.seq && Math.abs(current.top - before.top) <= 2, JSON.stringify({ before, current }))
+  }
+  await checkReading()
   const rawReads = await page.evaluate(() => window.rawReads)
   assert.ok(rawReads > 0, 'Detailed reads the raw messages when entered')
   await page.evaluate(() => window.commit(470))
-  await atBottom(page)
+  await pause(350)
+  await checkReading()
   assert.equal(await page.evaluate(() => window.rawReads), rawReads, 'commits reach Detailed without another raw snapshot')
   await page.evaluate(() => window.show('conversation'))
   await pause(500)
@@ -922,7 +960,7 @@ test('switching to Detailed right after scrolling down leaves its rows alone, an
   await page.evaluate(() => window.show('detailed'))
   await atBottom(page)
   await pause(600)
-  const detailed = await mounted()
+  assert.ok(await mounted() <= LIMIT, 'the opening Detailed window is bounded')
   const rawReads = await page.evaluate(() => window.rawReads)
   assert.ok(rawReads > 0, 'Detailed reads raw messages')
   await page.evaluate(() => window.show('conversation'))
@@ -946,7 +984,9 @@ test('switching to Detailed right after scrolling down leaves its rows alone, an
     return state
   })(), SCROLLER)
   await pause(800)
-  assert.equal(await mounted(), detailed)
+  assert.ok(await mounted() <= LIMIT, 'the restored Detailed window is bounded')
+  const restored = await place(page)
+  assert.ok(restored.seq === before.seq && Math.abs(restored.top - before.top) <= 2, JSON.stringify({ before, restored }))
   assert.ok(await page.evaluate(() => window.rawReads) > rawReads, 'switching to Detailed reads raw history')
   const detailedRaw = await page.evaluate(() => window.rawReads)
   await page.evaluate(() => window.show('conversation'))

@@ -172,6 +172,48 @@ export function storeChatViewportState(sessionId: string, state: ChatViewportSta
   viewportStateBySession.set(`${sessionId}\0${historyMode}`, state)
 }
 
+/** The old DOM is still intact in HistoryCommit. Prefer a shared question or reply
+ * to a folded tool, but keep a visible detail inside an expanded Activity. */
+export function readViewSwitchAnchor(timeline: HTMLElement, view: { top: number; bottom: number }, toConversation: boolean, messages: Message[]) {
+  let first: ChatViewportState | undefined
+  for (const row of timeline.querySelectorAll<HTMLElement>(CHAT_MESSAGE_ANCHOR_SELECTOR)) {
+    const { top, bottom } = row.getBoundingClientRect()
+    if (bottom <= view.top || top >= view.bottom) continue
+    const messageKey = row.dataset.chatMessageAnchorKey!
+    const state = { kind: 'anchor' as const, messageKey, offsetPx: top - view.top }
+    if (messageKey.startsWith('ctx-block-')) {
+      if (!toConversation) return state
+      const block = messages.find(message => getMessageViewportAnchorKey(message) === messageKey)?.__meta?.contextBlock
+      if (block) return { ...state, messageKey: `seq-local-${block.rawStartSeq}`, offsetPx: 0 }
+    }
+    if (row.hasAttribute('data-timeline-activity')) {
+      for (const detail of row.querySelectorAll<HTMLElement>('[data-detail-seq]')) {
+        const rect = detail.getBoundingClientRect()
+        if (rect.bottom > view.top && rect.top < view.bottom) return { ...state, messageKey: `seq-local-${detail.dataset.detailSeq}`, offsetPx: rect.top - view.top }
+      }
+      first ??= state
+      continue
+    }
+    first ??= state
+    if (row.hasAttribute('data-conversation-body') || row.querySelector('.foxwarm-user-message-bubble, .foxwarm-assistant-message-card')) return state
+  }
+  return first
+}
+
+export function coveringBlockKey(messages: Message[], seq: number) {
+  let size = Infinity, key: string | null = null
+  for (const message of messages) {
+    const block = message.__meta?.contextBlock
+    if (!block || block.sourceSessionId || seq < block.rawStartSeq || seq > block.rawEndSeq) continue
+    const span = block.rawEndSeq - block.rawStartSeq
+    if (span < size) {
+      size = span
+      key = getMessageViewportAnchorKey(message)
+    }
+  }
+  return key
+}
+
 /** Opens a Session positioned at one of its messages. */
 export function openSessionAtSeq(sessionId: string, seq: number | undefined, open: (sessionId: string) => void) {
   if (seq !== undefined && Number.isSafeInteger(seq) && seq > 0) {

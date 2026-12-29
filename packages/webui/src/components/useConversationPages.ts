@@ -23,7 +23,7 @@ export function conversationUrl(sessionId: string, query: string, details = fals
   return `${API_BASE_PATH}/sessions/${encodeURIComponent(sessionId)}/history/conversation${details ? '/details' : ''}?${query}`
 }
 
-export function useConversationPages(sessionId: string, query: string | null, initialSeq: number | undefined,
+export function useConversationPages(sessionId: string, query: string | null, initialSeq: () => number | undefined,
   following: { readonly current: Following }, sync: ReturnType<typeof useChatConversationSync>,
   readerSeq: { readonly current: () => number | undefined }, pendingPrepend: { readonly current: () => ReaderRange | null }) {
   const { messages: active, acceptConversation, historyStateEventVersionRef, conversationFrame, sessionRecord, sessionMissing } = sync
@@ -36,8 +36,6 @@ export function useConversationPages(sessionId: string, query: string | null, in
     query, failedAt: 0, frontier: 0, version: 0 }), [sessionId, query === null, sessionMissing])
   const [published, setPublished] = useState({ owner, page: empty, status: idle })
   const { page, status } = published.owner === owner ? published : { page: empty, status: idle }
-  const initial = useRef(initialSeq)
-  initial.current = initialSeq
   const versionRef = useRef(version)
   versionRef.current = version
   const loadArchivePage = useCallback(async (direction: Direction = 'initial', beforePublish?: (rows: Message[]) => ReaderRange | null | false | void, aroundSeq?: number): Promise<Message[]> => {
@@ -53,7 +51,7 @@ export function useConversationPages(sessionId: string, query: string | null, in
     if (direction === 'around') owner.around = aroundSeq ?? owner.around
     const readerAnchor = () => following.current ? undefined : readerSeq.current()
     const reproject = previous !== empty && (owner.query !== query || versionRef.current !== undefined && versionRef.current > previous.version)
-    let anchor = direction === 'initial' && previous === empty ? initial.current : direction === 'around' ? owner.around : reproject ? readerAnchor() : undefined
+    let anchor = direction === 'initial' && previous === empty ? initialSeq() : direction === 'around' ? owner.around : reproject ? readerAnchor() : undefined
     const started = historyStateEventVersionRef.current
     if (reproject && (direction === 'earlier' || direction === 'later')) direction = 'initial'
     const params = direction === 'earlier' || direction === 'later' ? new URLSearchParams(query) : conversationOpening(sessionId, query, anchor)
@@ -139,7 +137,7 @@ export function useConversationPages(sessionId: string, query: string | null, in
     } finally {
       if (owner.request === pending) owner.request = null
     }
-  }, [owner, query, sessionId, following, readerSeq, pendingPrepend, acceptConversation, historyStateEventVersionRef, sessionMissing])
+  }, [owner, query, sessionId, initialSeq, following, readerSeq, pendingPrepend, acceptConversation, historyStateEventVersionRef, sessionMissing])
 
   useEffect(() => {
     if (query === null || sessionMissing) { setTail(undefined); setTurns([]) }

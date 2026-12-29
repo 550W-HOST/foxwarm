@@ -326,7 +326,10 @@ export function useChatConversationSync(sessionId: string, webUiIdentityMode: bo
   const [persistentMemorySnapshot, setPersistentMemorySnapshot] = useState('')
   const [memorySize, setMemorySize] = useState<MemorySize | null>(null)
   const [historyLoaded, setHistoryLoaded] = useState(!!prepared)
-  const [isFullHistoryLoaded, setIsFullHistoryLoaded] = useState(false)
+  // A view switch renders before the old source's reset effect. A complete
+  // display page cannot establish that a raw anchor is missing, or vice versa.
+  const [loadedSource, setLoadedSource] = useState<'conversation' | 'technical' | null>(null)
+  const isFullHistoryLoaded = loadedSource === (conversation ? 'conversation' : 'technical')
   const [earlierHistoryError, setEarlierHistoryError] = useState(false)
   const lastKnownTimestampRef = useRef<number>(0)
   const pendingSentMessageIdsRef = useRef<Set<string>>(new Set())
@@ -369,7 +372,7 @@ export function useChatConversationSync(sessionId: string, webUiIdentityMode: bo
     archiveRequestRef.current = null
     setArchivePage({ loaded: false, loading: false, error: false, direction: 'initial' })
     setHistoryLoaded(!!prepared)
-    setIsFullHistoryLoaded(prepared?.historyComplete === true)
+    setLoadedSource(prepared?.historyComplete ? 'technical' : null)
     setEarlierHistoryError(false)
     clearStreamingAssistantDraft()
     setToolScriptProgress({})
@@ -422,7 +425,7 @@ export function useChatConversationSync(sessionId: string, webUiIdentityMode: bo
     windowedHistoryRef.current = !!prepared?.windowedHistory
     fullHistoryLoadedRef.current = false
     hasTrustedHistoryFrontierRef.current = false
-    setIsFullHistoryLoaded(false)
+    setLoadedSource(null)
     setHistoryLoaded(!!prepared)
     setEarlierHistoryError(false)
   }, [conversation, prepared, setMessages])
@@ -500,7 +503,7 @@ export function useChatConversationSync(sessionId: string, webUiIdentityMode: bo
     if (!tail) return
     setSessionMissing(false)
     setHistoryLoaded(true)
-    setIsFullHistoryLoaded(true)
+    setLoadedSource('conversation')
     setMemorySize(tail.memorySize ?? null)
     // The display window owns committed input, so local previews cannot look up
     // the viewer's last name and avatar in the technical transcript.
@@ -608,7 +611,7 @@ export function useChatConversationSync(sessionId: string, webUiIdentityMode: bo
         pendingQueueAppendRef.current = null
         atomicRecoveryScheduledRef.current = false
         fullHistoryLoadedRef.current = true
-        setIsFullHistoryLoaded(true)
+        setLoadedSource('technical')
         setHistoryLoaded(true)
         return false
       }
@@ -637,7 +640,7 @@ export function useChatConversationSync(sessionId: string, webUiIdentityMode: bo
         hasTrustedHistoryFrontierRef.current = hasAuthoritativeFrontier
         if (complete) {
           fullHistoryLoadedRef.current = true
-          setIsFullHistoryLoaded(true)
+          setLoadedSource('technical')
           setEarlierHistoryError(false)
         }
       }
@@ -1065,7 +1068,7 @@ export function useChatConversationSync(sessionId: string, webUiIdentityMode: bo
           latestCommittedSeqRef.current = 0
           hasTrustedHistoryFrontierRef.current = false
           fullHistoryLoadedRef.current = true
-          setIsFullHistoryLoaded(true)
+          setLoadedSource(conversation ? 'conversation' : 'technical')
           queuedMessagesRef.current = []
           pendingQueueAppendRef.current = null
           atomicRecoveryScheduledRef.current = false

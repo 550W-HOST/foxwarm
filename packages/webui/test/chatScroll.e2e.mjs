@@ -449,6 +449,40 @@ for (const acp of [true, false]) test(`a ${acp ? 'windowed ACP' : 'local'} reade
   await page.close()
 })
 
+test('switching from an expanded Activity anchors the visible detail rather than the start of the Activity', async () => {
+  const page = await browser.newPage()
+  await page.setViewport({ width: 1100, height: 800 })
+  await page.goto(`${fixtureUrl}/?images=none&view=conversation`)
+  await page.evaluate(() => window.ready())
+  const activity = '[data-chat-message-anchor-key="seq-local-878"]'
+  await page.$eval(activity, row => {
+    const s = row.closest('.foxwarm-chat-messages')
+    s.dispatchEvent(new WheelEvent('wheel', { deltaY: -400, bubbles: true }))
+    s.scrollTop += row.getBoundingClientRect().top - s.getBoundingClientRect().top - 80
+  })
+  await pause(350)
+  await page.$eval(`${activity} [data-activity-toggle="top"]`, button => button.click())
+  const detail = `${activity} [data-detail-seq="880"]`
+  await page.waitForSelector(detail, { timeout: 4000 })
+  await pause(350)
+  await page.$eval(detail, row => {
+    const s = row.closest('.foxwarm-chat-messages')
+    s.dispatchEvent(new WheelEvent('wheel', { deltaY: 200, bubbles: true }))
+    s.scrollTop += row.getBoundingClientRect().top - s.getBoundingClientRect().top + 5
+  })
+  await pause(350)
+  const offset = selector => page.$eval(selector, row => row.getBoundingClientRect().top - row.closest('.foxwarm-chat-messages').getBoundingClientRect().top)
+  const before = await offset(detail)
+  assert.ok(Math.abs(before + 5) < 2, `detail at ${before}`)
+  await page.evaluate(() => window.show('detailed'))
+  const raw = '[data-chat-message-anchor-key="seq-local-880"]'
+  await page.waitForSelector(raw, { timeout: 4000 })
+  await pause(350)
+  const after = await offset(raw)
+  assert.ok(Math.abs(before - after) <= 2, JSON.stringify({ before, after }))
+  await page.close()
+})
+
 test('switching technical views retains the question the reader is on', async () => {
   const page = await browser.newPage()
   await page.setViewport({ width: 1100, height: 800 })
