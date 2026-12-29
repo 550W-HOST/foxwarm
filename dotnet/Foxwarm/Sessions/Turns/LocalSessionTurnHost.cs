@@ -75,7 +75,7 @@ public sealed partial class LocalSessionTurnHost
         var version = entry.MarkBusy(continuing, out var previousLlmFailed);
         if (version == 0)
             return false;
-        entry.TurnInputs.Clear();
+        entry.ClearTurnInputs();
         try
         {
             await entry.SaveLane.SaveStrictAsync().ConfigureAwait(false);
@@ -106,6 +106,12 @@ public sealed partial class LocalSessionTurnHost
             )
             .ConfigureAwait(false);
         NoteInitiator(appended);
+        foreach (var item in items)
+        {
+            var exec = SessionWait.Text(item.OpenFields?["execId"]);
+            if (!item.Withdrawn && (item.SourceSessionId is not null || exec is not null))
+                entry.TurnReports.Add((item.SourceSessionId, exec));
+        }
         entry.InvokeQueuedCommitted(entry.Snapshot(), appended);
         entry.Foreground.Inputs(items, ForegroundEventKind.Committed, appended);
         if (appended.Count > 0)

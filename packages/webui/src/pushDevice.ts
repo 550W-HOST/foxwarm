@@ -11,7 +11,7 @@ interface Snapshot { id: string | null; current: PushPreferences | null; devices
 const subscribers = new Set<() => void>()
 let snapshot: Snapshot = { id: null, current: null, devices: [], failed: false }
 export const pushSnapshot = () => snapshot
-export function activePush() {
+function activePush() {
   const { id, devices, failed, current } = snapshot
   return id && id === localDevice() && !failed && !devices.find(device => device.id === id)?.error
     && Notification.permission === 'granted' ? current : null
@@ -171,8 +171,10 @@ export async function disconnectPush() {
   if (id) await removePush(id).catch(() => forget(id))
 }
 
-export async function coversResult(session: string, result: number) {
+export async function pushCovers(session: string, event: number | 'question') {
   const { id } = snapshot
-  if (!activePush()?.completion) return false
-  return pushRequest<{ covered: boolean }>('covered', { id, session, result: String(result) }).then(r => r.covered, () => false)
+  const current = activePush()
+  if (!current || (event !== 'question' && !current.completion)) return false
+  const target = event === 'question' ? { kind: event } : { result: String(event) }
+  return pushRequest<{ covered: boolean }>('covered', { id, session, ...target }).then(r => r.covered, () => false)
 }

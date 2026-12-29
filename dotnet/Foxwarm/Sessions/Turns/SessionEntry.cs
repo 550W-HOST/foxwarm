@@ -67,6 +67,14 @@ public sealed class SessionEntry
 
     // Input rows the current turn has committed; one busy period can run several turns.
     internal List<JsonObject> TurnInputs { get; } = [];
+    // Queue provenance for the same inputs, never copied to history or the model.
+    internal List<(string? Session, string? Exec)> TurnReports { get; } = [];
+
+    internal void ClearTurnInputs()
+    {
+        TurnInputs.Clear();
+        TurnReports.Clear();
+    }
     internal Func<Exception?, Task>? TurnEnded { get; set; }
     internal Func<Task>? TurnStopped { get; set; }
 

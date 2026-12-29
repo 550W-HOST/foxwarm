@@ -96,8 +96,10 @@ internal sealed partial class WebPush
 
     private bool Covered(JsonObject device, string viewer, JsonObject body)
     {
-        if (device["error"] is not null || (bool?)device["preferences"]?["completion"] != true || Text(body["session"]) is not { } session
-            || Text(body["result"]) is not { } result) return false;
+        if (device["error"] is not null || device["preferences"] is not JsonObject preferences
+            || Text(body["session"]) is not { } session) return false;
+        if (Text(body["kind"]) == "question") return WantsQuestions(preferences, session);
+        if ((bool?)preferences["completion"] != true || Text(body["result"]) is not { } result) return false;
         if (access.Manager.FindCanonical(session) is { } owner)
             lock (gate)
                 if (Current(owner).Any(n => n.Alert.Id == result && n.Alert.Viewers?.Contains(viewer) == true)) return true;
@@ -125,8 +127,11 @@ internal sealed partial class WebPush
 
     private static bool Interested(JsonObject preferences, SessionAlert alert, string session, string viewer) =>
         alert.Kind == "result" ? (bool)preferences["completion"]! && alert.Viewers!.Contains(viewer)
-            : Text(preferences["questions"]) == "all" || Text(preferences["questions"]) == "watched"
-                && preferences["watched"]!.AsArray().Any(id => Text(id) == session);
+            : WantsQuestions(preferences, session);
+
+    private static bool WantsQuestions(JsonObject preferences, string session) =>
+        Text(preferences["questions"]) == "all" || Text(preferences["questions"]) == "watched"
+            && preferences["watched"]!.AsArray().Any(id => Text(id) == session);
 
     private static JsonObject? RequestRecord(SessionState state, string kind, string id) => kind == "approval"
         ? SessionApprovals.Find(state.Meta, id) is { } a && SessionApprovals.Status(a) == "pending" ? a : null

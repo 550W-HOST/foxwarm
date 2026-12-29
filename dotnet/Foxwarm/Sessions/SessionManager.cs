@@ -1183,7 +1183,7 @@ internal sealed partial class SessionManager : IAsyncDisposable
             catch (Exception error) when (error is IOException or InvalidOperationException) { }
             await MaybeRefreshStaleAsync(hosted);
         };
-        registry.HasActiveChildren = () => HasActiveChildrenAsync(hosted);
+        registry.HasOutstandingWork = () => HasOutstandingWorkAsync(hosted);
         registry.OnResult = alert => Alert?.Invoke(hosted, alert);
         registry.OnTurnCompleted = (_, result) =>
         {
@@ -1225,19 +1225,23 @@ internal sealed partial class SessionManager : IAsyncDisposable
         return hosted;
     }
 
-    private async Task<bool> HasActiveChildrenAsync(SessionOwner owner)
+    private async Task<bool> HasOutstandingWorkAsync(SessionOwner owner)
     {
+        // Delivery can race with the command's deregistration or the reporting child's last turn.
+        var reports = owner.Entry.TurnReports;
+        if (RunningExecs(owner).Any(exec => !reports.Any(report => report.Exec == exec.Id))) return true;
         // Use the same live activity and durable waits as the Session panel. No child loads.
         var children = await Catalog.QueryAsync(() => Catalog.IdentityChildren(owner.Id));
         foreach (var row in children)
         {
             if (SessionCatalog.Flag(row["archived"]) || SessionCatalog.Text(row["id"]) is not { } id) continue;
             var current = LocalProjection(id) ?? row;
-            if (SessionCatalog.Flag(current["busy"]) || current["meta"]?["wait"] is not null
+            if (current["meta"]?["wait"] is not null) return true;
+            if (reports.Any(report => report.Session == id)) continue;
+            if (SessionCatalog.Flag(current["busy"])
                 || SessionCatalog.Flag(current["_runtimeState"]?["processing"])
                 || SessionCatalog.Flag(current["_compacting"])
-                || SessionWait.Number(current["queueLength"]) > 0 && !SessionCatalog.Flag(current["passiveQueue"])
-                || SessionWait.Number(current["meta"]?["questions"]?["open"]) > 0) return true;
+                || SessionWait.Number(current["queueLength"]) > 0 && !SessionCatalog.Flag(current["passiveQueue"])) return true;
         }
         return false;
     }

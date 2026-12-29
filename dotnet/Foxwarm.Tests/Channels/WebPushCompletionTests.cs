@@ -69,8 +69,10 @@ public sealed class WebPushCompletionTests
         Assert.Null(restored.Entry.Snapshot().Meta[SessionTurnResult.Recipients]);
     }
 
-    [Fact]
-    public async Task A_busy_child_keeps_the_sender_after_the_parents_first_reply_and_unload()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task The_reporting_child_can_still_be_finishing_when_the_parent_replies(bool stillBusy)
     {
         await using var model = Provider([Output("I delegated")], [Output("All done")]);
         await using var f = await ExternalChannelFixture.CreateAsync(provider: model.BaseUri);
@@ -85,13 +87,67 @@ public sealed class WebPushCompletionTests
             Assert.True(Assert.Single(results).MoreWork);
             f.Manager.IdleReleaseDelay = TimeSpan.Zero;
             f.Manager.ReleaseIdleOwners();
+            if (!stillBusy) await host.ReleaseBusyAsync();
+            var restored = await f.Manager.RequiredAsync(f.Owner.Id);
+            Assert.NotSame(f.Owner, restored);
+            await Turn(restored, Report(helper.Id));
+            Assert.Null(restored.Entry.Snapshot().Meta[SessionTurnResult.Recipients]);
         }
-        finally { await host.ReleaseBusyAsync(); }
-        var restored = await f.Manager.RequiredAsync(f.Owner.Id);
-        Assert.NotSame(f.Owner, restored);
-        await Turn(restored, Report(helper.Id));
+        finally { if (stillBusy) await host.ReleaseBusyAsync(); }
         Assert.Equal([true, false], results.Select(alert => alert.MoreWork));
         Assert.Equal(["instance"], results[1].Viewers!);
+    }
+
+    [Fact]
+    public async Task An_idle_child_with_an_optional_question_does_not_defer_completion()
+    {
+        await using var model = Provider([Output("All done")]);
+        await using var f = await ExternalChannelFixture.CreateAsync(provider: model.BaseUri);
+        var helper = await f.Manager.CreateNamedAsync("main", "helper", null, null, parentSessionId: f.Owner.Id);
+        await f.Manager.AskUserAsync(helper, new()
+        {
+            ["afterAsk"] = "continue", ["questions"] = new JsonArray(new JsonObject { ["question"] = "Any preferences?" }),
+        }, null);
+        Assert.Single(SessionQuestions.Open(helper.Entry.Snapshot().Meta));
+        var results = new List<SessionAlert>();
+        f.Manager.Alert += (_, alert) => results.Add(alert);
+        await Turn(f.Owner, User());
+        Assert.False(Assert.Single(results).MoreWork);
+    }
+
+    [Fact]
+    public async Task A_running_command_defers_completion_until_its_own_report_even_before_deregistration()
+    {
+        await using var model = Provider([Output("Testing")], [Output("Still testing")], [Output("Tests passed")]);
+        await using var f = await ExternalChannelFixture.CreateAsync(provider: model.BaseUri);
+        var claims = f.Manager.Nodes.ExecClaims;
+        var claim = claims.Reserve("worker", f.Owner, "build")!;
+        Assert.True(claims.Activate(claim.Node, f.Owner.Id, claim.ExecId, claim.Grant, f.Owner));
+        var results = new List<SessionAlert>();
+        f.Manager.Alert += (_, alert) => results.Add(alert);
+        await Turn(f.Owner, User());
+        Assert.True(Assert.Single(results).MoreWork);
+        await Turn(f.Owner, Report("helper"));
+        Assert.Single(results);
+        await f.Owner.Entry.SaveLane.CommitBackgroundExecCompletionAsync(claim.ExecId, "Tests passed");
+        await f.Owner.StartProcessing().WaitAsync(TimeSpan.FromSeconds(15));
+        claims.Complete(claim);
+        Assert.Equal([true, false], results.Select(alert => alert.MoreWork));
+        Assert.Equal(["instance"], results[1].Viewers!);
+        Assert.Null(f.Owner.Entry.Snapshot().Meta[SessionTurnResult.Recipients]);
+    }
+
+    [Fact]
+    public async Task A_rename_preserves_waiting_recipients_but_changing_agent_removes_them()
+    {
+        await using var model = Provider(Wait("helper"));
+        await using var f = await ExternalChannelFixture.CreateAsync(provider: model.BaseUri);
+        await f.Manager.CreateNamedAsync("main", "helper", null, null, parentSessionId: f.Owner.Id);
+        await Turn(f.Owner, User());
+        await f.Manager.MoveIdentityAsync(f.Owner, new() { ["newSessionId"] = "renamed" });
+        Assert.NotNull(f.Owner.Entry.Snapshot().Meta[SessionTurnResult.Recipients]);
+        await f.Manager.MoveIdentityAsync(f.Owner, new() { ["newAgentName"] = "destination", ["createAgent"] = true });
+        Assert.Null(f.Owner.Entry.Snapshot().Meta[SessionTurnResult.Recipients]);
     }
 
     [Fact]
@@ -157,11 +213,12 @@ public sealed class WebPushCompletionTests
         await Turn(f.Owner, Report("helper"));
         Assert.Single(SessionQuestions.Open(f.Owner.Entry.Snapshot().Meta));
         var deviceId = Assert.Single(store.Read()!["devices"]!.AsObject()).Key;
-        async Task<bool> Covered()
+        async Task<bool> Covered(bool question = false)
         {
             var response = (IValueHttpResult)await WebPushTests.Call(push, "covered", new()
             {
-                ["id"] = deviceId, ["session"] = f.Owner.Id, ["result"] = f.Owner.Metadata().LastResultAt?.ToString(),
+                ["id"] = deviceId, ["session"] = f.Owner.Id, ["kind"] = question ? "question" : "result",
+                ["result"] = question ? null : f.Owner.Metadata().LastResultAt?.ToString(),
             });
             return (bool)((JsonObject)response.Value!)["covered"]!;
         }
@@ -175,8 +232,10 @@ public sealed class WebPushCompletionTests
         Assert.Equal(f.Owner.Id, (string?)((JsonObject)open.Value!)["session"]);
         Assert.Single(gateway.Bodies);
         Assert.True(await Covered());
+        Assert.True(await Covered(question: true));
         gateway.Status = System.Net.HttpStatusCode.ServiceUnavailable;
         await WebPushTests.Call(push, "test", new() { ["id"] = deviceId });
         Assert.False(await Covered());
+        Assert.False(await Covered(question: true));
     }
 }

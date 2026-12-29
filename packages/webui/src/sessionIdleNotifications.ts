@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { subscribeLocale, t } from './i18n'
-import { activePush, coversResult, localDevice, refreshPush } from './pushDevice'
+import { pushCovers, localDevice, refreshPush } from './pushDevice'
 import { cleanPushNotifications } from './pushNavigation'
 import { getSessionRuntimeStateName, isSessionTurnActive, isRuntimeStateInactiveName, type RuntimeStateSessionLike } from './sessionRuntimeState'
 import { sessionDisplayTitle } from './sessionTitle'
@@ -344,6 +344,8 @@ export function useSessionIdleNotifications(sessions: SessionIdleNotificationSes
   const canonicalVisibleSessionIds = new Set([...visibleSessionIds].map(sessionId => (
     sessions.find(session => session.id === sessionId || session.aliases?.includes(sessionId))?.id || sessionId
   )))
+  const visibleRef = useRef(canonicalVisibleSessionIds)
+  visibleRef.current = canonicalVisibleSessionIds
 
   const updateModes = useCallback((update: (current: SessionIdleNotificationModes) => SessionIdleNotificationModes) => {
     setModes(current => {
@@ -360,13 +362,13 @@ export function useSessionIdleNotifications(sessions: SessionIdleNotificationSes
   useEffect(() => {
     const notifyIdle = async (session: SessionIdleNotificationSession) => {
       const covered = trackerRef.current.completed.has(session.id) && session.lastResultAt
-        && await coversResult(session.id, session.lastResultAt)
+        && await pushCovers(session.id, session.lastResultAt)
       const notification = covered ? null : showSessionIdleNotification(session)
       if (notification) {
         notificationRegistryRef.current?.retain(session.id, notification, canonicalSessionId => {
           return openSessionRef.current?.(canonicalSessionId)
         })
-        if (!isSessionOutOfSight(session.id, canonicalVisibleSessionIds, document.visibilityState)) {
+        if (!isSessionOutOfSight(session.id, visibleRef.current, document.visibilityState)) {
           notificationRegistryRef.current?.closeSession(session.id)
         }
       }
@@ -378,11 +380,15 @@ export function useSessionIdleNotifications(sessions: SessionIdleNotificationSes
       }
     }
     for (const session of trackerRef.current.observe(sessions, modesRef.current)) void notifyIdle(session)
-    for (const session of trackerRef.current.observeQuestions(sessions, modesRef.current, questionModeRef.current)) {
-      if (activePush()) continue
-      if (!isSessionOutOfSight(session.id, canonicalVisibleSessionIds, document.visibilityState)) continue
+    const notifyQuestion = async (session: SessionIdleNotificationSession) => {
+      if (await pushCovers(session.id, 'question')) return
+      if (!isSessionOutOfSight(session.id, visibleRef.current, document.visibilityState)) return
+      if (!sessionsRef.current.find(s => s.id === session.id)?.questions?.open) return
       const notification = showSessionQuestionNotification(session)
       if (notification) notificationRegistryRef.current?.retain(session.id, notification, canonicalSessionId => openSessionRef.current?.(canonicalSessionId))
+    }
+    for (const session of trackerRef.current.observeQuestions(sessions, modesRef.current, questionModeRef.current)) {
+      if (isSessionOutOfSight(session.id, canonicalVisibleSessionIds, document.visibilityState)) void notifyQuestion(session)
     }
   }, [sessions, updateModes, [...canonicalVisibleSessionIds].join('\0')])
 

@@ -328,7 +328,7 @@ public sealed class SessionTurnRunner
                 foreground.Start(turnId, ordinary: batch is not null);
                 // A continued turn keeps the inputs it had.
                 if (batch is not null)
-                    entry.TurnInputs.Clear();
+                    entry.ClearTurnInputs();
                 using var span = registry.Traces?.StartRun(sessionId, turnId);
                 try
                 {
@@ -609,7 +609,7 @@ public sealed class SessionTurnRunner
         var viewers = SessionTurnResult.Viewers(entry.TurnInputs);
         if (viewers.Length == 0 && entry.WithState(s => s.Meta[SessionTurnResult.Recipients] is null)) return;
         bool moreWork;
-        try { moreWork = registry.HasActiveChildren is { } active && await active(); }
+        try { moreWork = registry.HasOutstandingWork is { } active && await active(); }
         catch (Exception) { return; } // A catalog failure must not fail the turn.
         var alert = entry.WithState(state =>
         {
