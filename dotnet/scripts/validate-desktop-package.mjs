@@ -29,7 +29,9 @@ export async function validateDesktopPackage(directory) {
       assert.equal(bytes.readUInt16LE(pe + 4), 0x8664, `Not Windows x64: ${file}`)
       return bytes
     }
-    const release = JSON.parse(await required('release.json'))
+    const json = async file => JSON.parse((await required(file)).toString('utf8'))
+    const sharpVersion = (await json('node_modules/@img/sharp-win32-x64/package.json')).version
+    const release = await json('release.json')
     assert.equal(release.target, 'desktop-win-x64')
     assert.equal(release.native, true, 'The Windows Desktop is a NativeAOT package')
     for (const file of [
@@ -45,7 +47,8 @@ export async function validateDesktopPackage(directory) {
       'packages/artifact-runtime/dist/managedPrepare.js', 'packages/artifact-runtime/dist/reactCompiler.js',
       'packages/artifact-runtime/dist/rasterMetadata.js',
       'node_modules/esbuild/lib/main.js', 'node_modules/esbuild/LICENSE.md',
-      'node_modules/sharp/lib/index.js', 'node_modules/sharp/LICENSE',
+      'node_modules/sharp/dist/index.cjs', 'node_modules/sharp/LICENSE',
+      'node_modules/@img/sharp-win32-x64/index.cjs',
       'node_modules/@img/sharp-win32-x64/LICENSE',
       'packages/webui/node_modules/react/index.js', 'packages/webui/node_modules/react/LICENSE',
       'packages/webui/node_modules/react-dom/client.js', 'packages/webui/node_modules/react-dom/LICENSE',
@@ -74,7 +77,7 @@ export async function validateDesktopPackage(directory) {
       'Microsoft.UI.Xaml.dll', 'Microsoft.WindowsAppRuntime.dll', 'Microsoft.Web.WebView2.Core.dll',
       'e_sqlite3.dll', 'libSkiaSharp.dll', 'lancedb_ffi.dll',
       'node_modules/@esbuild/win32-x64/esbuild.exe',
-      'node_modules/@img/sharp-win32-x64/lib/sharp-win32-x64.node',
+      `node_modules/@img/sharp-win32-x64/lib/sharp-win32-x64-${sharpVersion}.node`,
     ]) await native(file)
     // WebView2's SDK can retain its RID layout or flatten it during publish.
     const files = await readdir(root, { recursive: true })

@@ -300,7 +300,7 @@
     DependsOnTargets="CollectArtifactRuntime"
   >
     <Error
-      Condition="!Exists('$(ArtifactRuntimeOutput)/node_modules/esbuild/lib/main.js') or !Exists('$(ArtifactRuntimeOutput)/node_modules/sharp/lib/index.js') or !Exists('$(ArtifactRuntimeOutput)/packages/webui/node_modules/react-dom/client.js')"
+      Condition="!Exists('$(ArtifactRuntimeOutput)/node_modules/esbuild/lib/main.js') or !Exists('$(ArtifactRuntimeOutput)/node_modules/sharp/dist/index.cjs') or !Exists('$(ArtifactRuntimeOutput)/packages/webui/node_modules/react-dom/client.js')"
       Text="Artifact runtime for $(ArtifactTargetRid) is incomplete. Prepare the installed target-native esbuild/sharp dependencies and fixed WebUI React runtime before complete delivery."
     />
     <ItemGroup>

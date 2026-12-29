@@ -38,12 +38,15 @@ async function validateBundle() {
   assert.equal(await plist('CFBundleShortVersionString'), version)
   const executable = join(app, 'Contents/MacOS', await plist('CFBundleExecutable'))
   assert((await stat(executable)).mode & 0o111, 'The bundle executable is not executable')
+  const sharpLibrary = join(resources, 'node_modules/@img/sharp-darwin-arm64/lib')
+  const sharpNative = (await readdir(sharpLibrary)).find(file => /^sharp-darwin-arm64-.*\.node$/.test(file))
+  assert(sharpNative, `Missing packaged sharp native module: ${sharpLibrary}`)
   for (const file of [
     packName, 'templates/agents/00_SYSTEM.md', 'templates/models.example.yaml',
     'skills/code-index/SKILL.md', 'packages/cli-node/dist/client.bundle.js', 'packages/artifact-runtime/dist/managedPrepare.js',
     'ToolScript/native/monty', 'liblancedb_ffi.dylib', 'libfoxwarm-pty.dylib',
-    'node_modules/esbuild/lib/main.js', 'node_modules/sharp/lib/index.js',
-    'node_modules/@img/sharp-darwin-arm64/lib/sharp-darwin-arm64.node', 'foxwarm-pty-helper',
+    'node_modules/esbuild/lib/main.js', 'node_modules/sharp/dist/index.cjs',
+    'node_modules/@img/sharp-darwin-arm64/index.cjs', `node_modules/@img/sharp-darwin-arm64/lib/${sharpNative}`, 'foxwarm-pty-helper',
     'LICENSE.txt', 'LanceDB-LICENSE.txt', 'SkiaSharp-LICENSE.txt', 'YARP-LICENSE.txt', 'ToolScript/MONTY-LICENSE',
     '../Resources/Foxwarm.icns', '../Resources/Foxwarm-icon-LICENSE.txt',
   ]) assert((await stat(join(resources, file))).size > 0, `Missing or empty bundle file: ${file}`)
