@@ -153,47 +153,101 @@ internal sealed partial class TerminalRouter : IAsyncDisposable
         return result;
     }
 
+    // How long a list waits for a Node. A connected Node answers within a round trip; one that lost
+    // power or its network stays connected until keep-alive ends the connection, about 40 seconds.
+    private static readonly TimeSpan ListPatience = TimeSpan.FromSeconds(2);
+
+    // A Node's answer to one list, or why it gave none.
+    private sealed record NodeListing(List<JsonObject> Rows, CodeServiceException? Failure);
+
     internal async Task<IReadOnlyList<JsonObject>> ListAsync(CancellationToken token, string? node = null)
     {
         var result = node is null or "master" ? local?.List().ToList() ?? [] : new List<JsonObject>();
-        // Listing never starts a Provider channel: only resident Nodes and Provider Nodes whose
-        // channel is already live are asked. Opening Code or a terminal on a Provider Node starts it.
-        foreach (var nodeId in nodes.LiveServiceNodes("vscode-pty"))
-        {
-            if (node is not null && nodeId != node) continue;
-            try
-            {
-                var target = nodes.LiveServiceTarget(nodeId, "vscode-pty", 1);
-                var missing = Owners.KnownIds(nodeId);
-                var response = await nodes.RequestServiceAsync(target, "list", new(), token);
-                if (response["terminals"] is not JsonArray values)
-                    throw new CodeServiceException(
-                        "NodeServiceError",
-                        "Invalid terminal list.",
-                        502
-                    );
-                foreach (var value in values)
-                {
-                    var record = Register(target, value);
-                    missing.Remove(record.Id);
-                    result.Add(record.Describe());
-                }
-                Owners.ForgetMissing(missing);
-            }
-            catch (CodeServiceException) when (!token.IsCancellationRequested)
-            {
-                // Other Nodes and local terminals remain listable; no offline proxy is returned as a live process.
-            }
-        }
+        foreach (var rows in await Task.WhenAll(LiveNodes(node).Select(id => ListPromptlyAsync(id, token))))
+            result.AddRange(rows);
         return result.OrderByDescending(item => SessionWait.Number(item["createdAt"])).ToArray();
     }
 
+    // Listing never starts a Provider channel: only resident Nodes and Provider Nodes whose
+    // channel is already live are asked. Opening Code or a terminal on a Provider Node starts it.
+    private IEnumerable<string> LiveNodes(string? node) =>
+        nodes.LiveServiceNodes("vscode-pty").Where(id => node is null || id == node);
+
+    // A Node that hasn't answered in time keeps the terminals last known on its current connection:
+    // silence doesn't mean they ended. A Node that is offline or fails the request lists none.
+    private async Task<IReadOnlyList<JsonObject>> ListPromptlyAsync(string nodeId, CancellationToken token)
+    {
+        try
+        {
+            return (await ListNodeAsync(nodeId).WaitAsync(ListPatience, token)).Rows;
+        }
+        catch (TimeoutException)
+        {
+            return KnownOn(nodeId);
+        }
+    }
+
+    private JsonObject[] KnownOn(string nodeId)
+    {
+        try
+        {
+            var connection = nodes.LiveServiceTarget(nodeId, "vscode-pty", 1).ConnectionId;
+            return remote.Values.Where(record => record.IsOn(nodeId, connection)).Select(record => record.Describe()).ToArray();
+        }
+        catch (CodeServiceException)
+        {
+            return [];
+        }
+    }
+
+    // Runs to the service deadline whether or not its caller still waits. A late answer still
+    // registers the Node's terminals, and cancelling a send would abort the Node's connection.
+    private async Task<NodeListing> ListNodeAsync(string nodeId)
+    {
+        var rows = new List<JsonObject>();
+        try
+        {
+            var target = nodes.LiveServiceTarget(nodeId, "vscode-pty", 1);
+            var missing = Owners.KnownIds(nodeId);
+            var response = await nodes.RequestServiceAsync(target, "list", new(), lifetime);
+            if (response["terminals"] is not JsonArray values)
+                throw new CodeServiceException(
+                    "NodeServiceError",
+                    "Invalid terminal list.",
+                    502
+                );
+            foreach (var value in values)
+            {
+                var record = Register(target, value);
+                missing.Remove(record.Id);
+                rows.Add(record.Describe());
+            }
+            Owners.ForgetMissing(missing);
+            return new(rows, null);
+        }
+        catch (CodeServiceException error)
+        {
+            // Other Nodes and local terminals remain listable; no offline proxy is returned as a live process.
+            return new(rows, error);
+        }
+    }
+
+    // An unknown ID is asked of every live Node, until one has it. When none has it but a Node gave
+    // no answer, the terminal may be running there, so the lookup fails instead of finding nothing.
     private async Task<RemoteTerminal?> FindAsync(string id, CancellationToken token, string? node)
     {
         if (!remote.TryGetValue(id, out var record))
         {
-            await ListAsync(token, node);
-            record = remote.GetValueOrDefault(id);
+            CodeServiceException? unanswered = null;
+            await foreach (var listing in Task.WhenEach(LiveNodes(node).Select(ListNodeAsync)).WithCancellation(token))
+            {
+                if ((await listing).Failure is { Code: "NodeTimeout" or "NodeUnavailable" } failure)
+                    unanswered = failure;
+                if (remote.TryGetValue(id, out record))
+                    break;
+            }
+            if (record is null && unanswered is not null)
+                throw unanswered;
         }
         return node is null || record?.NodeId == node ? record : null;
     }
