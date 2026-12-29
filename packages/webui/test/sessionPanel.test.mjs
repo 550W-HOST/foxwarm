@@ -9,7 +9,7 @@ async function loadTypeScriptModule(relativePath) {
 
 globalThis.window ??= { location: { pathname: '/', origin: 'http://localhost' }, addEventListener() {}, removeEventListener() {} }
 
-const { sessionPanelChildRows, sessionPanelDocks, parseSessionPanelPreference } = await loadTypeScriptModule('../src/sessionPanel.ts')
+const { sessionPanelChildRows, sessionPanelDocks, isSectionCollapsed, parseSessionPanelPreference } = await loadTypeScriptModule('../src/sessionPanel.ts')
 
 const idle = { runtimeState: { state: 'idle' } }
 const running = { runtimeState: { state: 'requesting-model' } }
@@ -55,6 +55,10 @@ test('the page remembers a bounded number of panels and forgets deleted Sessions
 test('the stored preference is read defensively and the width clamped', () => {
   assert.deepEqual(parseSessionPanelPreference(null), { open: false, width: 340, collapsed: {}, showFinished: false, filesTree: false, briefExpanded: false })
   assert.deepEqual(parseSessionPanelPreference('{"open":true,"width":9999,"collapsed":{"children":true,"brief":true,"files":true,"other":true},"showFinished":true,"filesTree":true,"briefExpanded":true}'), { open: true, width: 480, collapsed: { children: true, brief: true, files: true }, showFinished: true, filesTree: true, briefExpanded: true })
+  // Web previews start collapsed; only having expanded them is remembered.
+  const previews = collapsed => { const preference = parseSessionPanelPreference(JSON.stringify({ collapsed })); return [preference.collapsed, isSectionCollapsed(preference, 'previews'), isSectionCollapsed(preference, 'files')] }
+  assert.deepEqual(previews({}), [{}, true, false])
+  assert.deepEqual(previews({ previews: false, files: false }), [{ previews: false }, false, false])
   assert.equal(parseSessionPanelPreference('not json').open, false)
 })
 

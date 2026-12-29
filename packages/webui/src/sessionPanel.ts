@@ -14,20 +14,24 @@ export const SESSION_PANEL_MIN_CONVERSATION_WIDTH = 640
 /** The strip of the conversation a floating panel leaves uncovered. */
 export const SESSION_PANEL_PEEK = 48
 
-export type SessionPanelSection = 'requests' | 'brief' | 'previews' | 'children' | 'tasks' | 'files'
-const SECTIONS: readonly SessionPanelSection[] = ['requests', 'brief', 'previews', 'children', 'tasks', 'files']
+export type SessionPanelSection = 'requests' | 'brief' | 'children' | 'tasks' | 'files' | 'previews'
+const SECTIONS: readonly SessionPanelSection[] = ['requests', 'brief', 'children', 'tasks', 'files', 'previews']
+/** Collapsed until the user expands it: most Sessions serve no pages. */
+const CLOSED_AT_FIRST: SessionPanelSection = 'previews'
 
 export interface SessionPanelPreference {
   open: boolean
   width: number
-  /** Sections the user collapsed. */
-  collapsed: Partial<Record<SessionPanelSection, true>>
+  /** Sections the user collapsed, and `false` for the expanded one that starts collapsed. */
+  collapsed: Partial<Record<SessionPanelSection, boolean>>
   /** The Child sessions section lists finished work too. */
   showFinished: boolean
   /** The Files section includes the files of child Sessions. */
   filesTree: boolean
   briefExpanded: boolean
 }
+
+export const isSectionCollapsed = (preference: SessionPanelPreference, id: SessionPanelSection) => preference.collapsed[id] ?? id === CLOSED_AT_FIRST
 
 const DEFAULT: SessionPanelPreference = { open: false, width: SESSION_PANEL_DEFAULT_WIDTH, collapsed: {}, showFinished: false, filesTree: false, briefExpanded: false }
 
@@ -39,7 +43,7 @@ export function parseSessionPanelPreference(raw: string | null): SessionPanelPre
     const value = raw ? JSON.parse(raw) : null
     if (!value || typeof value !== 'object' || Array.isArray(value)) return DEFAULT
     const collapsed: SessionPanelPreference['collapsed'] = {}
-    for (const key of SECTIONS) if (value.collapsed?.[key] === true) collapsed[key] = true
+    for (const key of SECTIONS) if (value.collapsed?.[key] === (key !== CLOSED_AT_FIRST)) collapsed[key] = key !== CLOSED_AT_FIRST
     return {
       open: value.open === true,
       width: typeof value.width === 'number' ? clampSessionPanelWidth(value.width) : SESSION_PANEL_DEFAULT_WIDTH,

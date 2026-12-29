@@ -10,7 +10,7 @@ import { StateIcon, progressCardName } from './ProgressCards'
 import { useSessionSubtree } from '../useSessionSubtree'
 import { fetchTopicSubtree, loadCardMemory, progressState, storeCardMemory, type CardMemory, type ProgressState, type SubtreeSession, type TopicSubtree } from '../simpleTopic'
 import { resolveDetailedRowStatus } from '../sessionListFields'
-import { SESSION_PANEL_SHOWN, SESSION_PANEL_STEP, isActiveChild, sessionPanelChildRows, useSessionPanelPreference, type SessionPanelSection } from '../sessionPanel'
+import { isSectionCollapsed, SESSION_PANEL_SHOWN, SESSION_PANEL_STEP, isActiveChild, sessionPanelChildRows, useSessionPanelPreference, type SessionPanelSection } from '../sessionPanel'
 import { sessionPanelMemory, type SessionPanelMemory } from '../sessionPanelMemory'
 import { requestSessionDock } from '../sessionDockRequests'
 import { normalizeNodeId, type WebUiNodeTarget } from '../nodeTargets'
@@ -40,12 +40,12 @@ const sessionName = (session: SubtreeSession | undefined, fallback: string) => s
 function Section({ id, title, count, action, unread, children }: { unread?: boolean; id: SessionPanelSection; title: string; count: number | null; action?: ReactNode; children: ReactNode }) {
   const [preference, update] = useSessionPanelPreference()
   const { t } = useI18n()
-  const collapsed = preference.collapsed[id] === true
+  const collapsed = isSectionCollapsed(preference, id)
   return (
     <section data-session-panel-section={id} className="border-b border-fw-border-muted py-1 last:border-b-0 dark:border-fw-border">
       <div className="flex h-8 items-center pr-2.5">
         <button type="button" aria-expanded={!collapsed}
-          onClick={() => update(current => ({ collapsed: { ...current.collapsed, [id]: collapsed ? undefined : true } }))}
+          onClick={() => update(current => ({ collapsed: { ...current.collapsed, [id]: !collapsed } }))}
           className="flex h-full min-w-0 flex-1 items-center gap-1 pl-2.5 text-left text-[11px] font-semibold uppercase tracking-wide text-fw-text-muted hover:text-fw-text-strong focus:outline-none focus-visible:ring-2 focus-visible:ring-fw-focus-ring/40">
           {collapsed ? <ChevronRight className="h-3.5 w-3.5 shrink-0" aria-hidden="true" /> : <ChevronDown className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />}
           <span className="truncate">{title}</span>
@@ -323,7 +323,7 @@ function PreviewSection({ node, revision, memory }: { node: WebUiNodeTarget; rev
   const { t } = useI18n()
   const [preference] = useSessionPanelPreference()
   const ports = useNodePorts(node.id, {
-    enabled: preference.collapsed.previews !== true, revision,
+    enabled: !isSectionCollapsed(preference, 'previews'), revision,
     initial: memory.ports?.node === node.id ? memory.ports.data : null,
     onData: data => { memory.ports = { node: node.id, data } },
   })
@@ -437,7 +437,6 @@ function SessionPanel({ sessionId, title, currentNode, agent, brief: currentBrie
         )}
         {brief && <BriefSection id={sessionId} stamp={brief} memory={remembered} open={actions.openPane} currentNode={currentNode} cwd={cwd} onOpenCodeCommit={onOpenCodeCommit} onOpenCodeFile={onOpenCodeFile} onOpenTask={onOpenTask}
           onOpenMessage={onOpenMessage && ((id, seq, ref) => { onOpenMessage(id, seq, ref); if (id === sessionId) onRevealChat() })} />}
-        {previewNode && <PreviewSection key={previewNode.id} node={previewNode} revision={turnsEnded} memory={remembered} />}
         <Section id="children" title={t('sessionPanel.children')} count={subtree ? subtree.total : 0}>
           {subtree ? <ChildRows subtree={subtree} memory={remembered} onOpen={openChild} /> : muted(t('common.loading'))}
         </Section>
@@ -451,6 +450,7 @@ function SessionPanel({ sessionId, title, currentNode, agent, brief: currentBrie
           </label>}>
           <FileRows sessionId={sessionId} state={files} onMore={moreFiles} node={normalizeNodeId(currentNode)} agent={agent} tree={preference.filesTree} nameOf={nameOf} onOpenCodeFile={onOpenCodeFile} />
         </Section>
+        {previewNode && <PreviewSection key={previewNode.id} node={previewNode} revision={turnsEnded} memory={remembered} />}
       </div>
     </aside>
   )

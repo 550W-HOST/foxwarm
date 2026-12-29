@@ -133,14 +133,21 @@ try {
   await linked.close()
 
   // The Session panel lists the same Node's pages, the previewed one first.
+  // It is the last section and starts collapsed, reading no ports; expanding it is remembered.
   const panelPorts = '[data-session-panel-section="previews"]'
   await page.bringToFront()
+  await page.waitForSelector(`${panelPorts} [aria-expanded="false"]`)
+  assert.equal(await page.evaluate(() => [...document.querySelectorAll('[data-session-panel-section]')].at(-1).dataset.sessionPanelSection), 'previews')
+  assert.equal(await page.evaluate(() => performance.getEntriesByType('resource').some(entry => /\/ports$/.test(entry.name))), false)
+  await page.click(`${panelPorts} [aria-expanded="false"]`)
   await page.waitForSelector(`${panelPorts} [data-page-port="${appPort}"]`, { timeout: 30000 })
   assert.equal(await page.$eval(`${panelPorts} [data-page-port]`, element => element.dataset.pagePort), String(appPort))
   const fromPanel = await openFrom(page, `${panelPorts} [data-page-port="${appPort}"]`)
   await roundTrip(fromPanel, '/')
   await fromPanel.close()
   await page.bringToFront()
+  await page.reload({ waitUntil: 'load' })
+  await page.waitForSelector(`${panelPorts} [data-page-port]`, { timeout: 30000 })
   await page.click(`${panelPorts} [data-page-ports-others]`)
   await page.type(`${panelPorts} [data-page-port-form] input`, '70000')
   await page.click(`${panelPorts} [data-page-port-form] button`)
