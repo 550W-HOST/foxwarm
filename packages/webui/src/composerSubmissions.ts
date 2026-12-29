@@ -215,7 +215,7 @@ export function registerLiveComposer(sessionId: string, composer: LiveComposer):
 
 /**
  * Puts text in front of a Session's draft: in its mounted composer, or in the saved draft its
- * composer loads when it opens. Management › Timers starts a `/timer` command this way.
+ * composer loads when it opens. Management › Timers starts an example or a `/timer` command this way.
  */
 export function prefillComposer(sessionId: string, text: string) {
   const content: SubmittedContent = { draft: makePlainComposerDraft(text), files: [] }
