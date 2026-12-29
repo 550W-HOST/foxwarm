@@ -6,6 +6,8 @@ export type TimerRunOutcome = 'delivered' | 'failed' | 'completed' | 'paused' | 
 export type TimerRun = {
   at: number
   outcome: TimerRunOutcome
+  /** The Session that got the message; absent on results recorded before it was kept. */
+  sessionId?: string
   runId?: string
   error?: string
 }
@@ -77,6 +79,10 @@ export function timerSummary(timer: TimerRow): string {
   }
   return t('systemTimers.summary.scriptFile', { path: script.filePath || '' }).trim()
 }
+
+/** Whether the timer starts work in one of this Agent's Sessions. */
+export const timerReachesAgent = (timer: TimerRow, agentId: string) =>
+  (timer.newSession && timerAction(timer) === 'message' && timer.agentName || timerOwnerAgent(timer)) === agentId
 
 export function timerTarget(timer: TimerRow): string {
   if (timerAction(timer) === 'toolscript') return t('systemTimers.target.script')

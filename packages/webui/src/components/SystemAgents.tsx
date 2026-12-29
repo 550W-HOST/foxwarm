@@ -17,6 +17,7 @@ import { SystemEmptyDetail, SystemSplit, useSystemSplit } from './SystemSplit'
 import { PromptLayers, RuleLayers, pill, systemHeading, type InstallationPrompt, type OpenInCode } from './SystemAgentLayers'
 import { SessionStateText, sessionShortName } from './SystemSessions'
 import { SkillLayers } from './SystemAgentSkills'
+import AgentAutomaticRuns, { type AutomaticRunTarget } from './AgentAutomaticRuns'
 import AgentSharing from './AgentSharing'
 import SaveBar from './SaveBar'
 import { ConfirmDialog } from './ConfirmDialog'
@@ -292,6 +293,8 @@ export type SystemAgentsProps = {
   onOpenSession: (sessionId: string) => void
   /** Shows the Sessions section filtered to this Agent. */
   onShowAgentSessions: (agentId: string) => void
+  /** Opens the timer, webhook or channel behind an automatic run. */
+  onOpenAutomaticRun: (target: AutomaticRunTarget) => void
   onOpenInCode: OpenInCode
   onCreateInstallationPrompt: () => Promise<void>
   onOpenSetupAuthorization?: () => void
@@ -362,6 +365,7 @@ function AgentInspector({ agent, props }: { agent: AgentRegistryEntry; props: Sy
         {tab === 'overview' ? (
           <div className="space-y-5">
             <section><h3 className={systemHeading}>{t('systemAgents.inspector.sessions')}</h3><div className="mt-1.5"><AgentSessionList sessions={sessions} total={agent.sessionCount} onInspect={props.onInspectSession} onOpen={props.onOpenSession} onShowAll={() => props.onShowAgentSessions(agent.id)} /></div></section>
+            <AgentAutomaticRuns agent={agent} hasMain={!!sessions?.some(session => session.id === `${agent.id}/main`)} onOpenSession={props.onOpenSession} onOpen={props.onOpenAutomaticRun} />
             <section data-agent-access>
               <h3 className={systemHeading}>{t('systemAgents.inspector.access')}</h3>
               <p className="mt-1.5 text-xs leading-5 text-fw-text">

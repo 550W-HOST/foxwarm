@@ -37,6 +37,10 @@ The Secrets tab and `/api/setup/secrets` routes are owned by [secret store, refe
 
 A Session follows the default when it stored no model, or when the draft no longer has the one it stored. Archived Sessions count, because they follow it once used again; external runtimes don't. A timer follows through the Session it runs in or, for one that creates Sessions, through its own saved model. Script timers (`action: toolscript`) don't count: they run their script without a model turn. The counts are one grouped catalog query (`ModelSelectionCounts`) plus batched reads of timer owners, and open no Session. `SetupModelsRoutesTests` and the catalog contract tests cover both stores.
 
+## Bound chat channels
+
+`GET /api/agents/{agentId}/channels` returns `channels: [{channelId, type, running, chats}]`: per registered or remembered channel, how many external chats deliver into this Agent's Sessions. Send-only bindings and the WebUI and terminal are left out. It serves [Automatic runs](./webui-system-agents.md#automatic-runs) and is administrator-only.
+
 ## Skill inspection
 
 The administrator's `GET /api/agents/{agentId}/skills` returns `skills` in [resolution order](./skills.md#shared-skills), with ordinal names within each root, including definitions shadowed by an earlier root. Each row has `name`, `description`, `sourceType`, `sourceAgent`, `runnable`, `access` (`hidden`, `load`, `run`), `overriddenBy` (the winning source or null) and `target` (a Code `{workspace,path}` for the manifest, null for global). The permission preview uses the Agent's default Session identity without creating a Session; dispatch still checks each actual call. `local` and `shared` give the corresponding Code folder targets with `exists`. The administrator creates folders and files through the usual [Code routes](./code-services.md#hosted-agent-files).

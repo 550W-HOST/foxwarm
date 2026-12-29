@@ -169,6 +169,8 @@ export default function SystemView({
     setSearchQuery(''); setNodeFilter(null); setModelFilter(null)
     setStatusFilter(sessionsRequest.status)
   }, [sessionsRequest?.status, sessionsRequest?.nonce])
+  const [timerRequest, setTimerRequest] = useState<{ id: string } | null>(null)
+  const [webhookRequest, setWebhookRequest] = useState<{ id: string } | null>(null)
   const [timersSessionFilter, setTimersSessionFilter] = useState<string | null>(null)
   const showActivity = useCallback((filters: ActivityFilters, period?: 'recent') => {
     setActivityRequest({ filters, period })
@@ -693,6 +695,11 @@ export default function SystemView({
         onInspectSession={showSession}
         onOpenSession={onSelectSession}
         onShowAgentSessions={showAgentSessions}
+        onOpenAutomaticRun={target => {
+          if (target.timerId) setTimerRequest({ id: target.timerId })
+          if (target.webhookId) setWebhookRequest({ id: target.webhookId })
+          setSection(target.section)
+        }}
         onOpenInCode={openAgentMemory}
         onCreateInstallationPrompt={createInstallationPrompt}
         onOpenSetupAuthorization={onOpenSetupAuthorization}
@@ -708,14 +715,14 @@ export default function SystemView({
             <FileCode2 className="h-3.5 w-3.5" aria-hidden="true" /><span className="management-action-label">{t('management.webhooks.editConfig')}</span>
           </button>
         </ManagementSectionActions>
-        <SystemWebhooks phone={phone} onInspectSession={inspectSessionFromSection} onOpenSession={onSelectSession} />
+        <SystemWebhooks phone={phone} request={webhookRequest} onRequestShown={() => setWebhookRequest(null)} onInspectSession={inspectSessionFromSection} onOpenSession={onSelectSession} />
       </>
     ) : section === 'usage' ? (
       <div className="pb-4"><SystemUsage request={usageRequest} onOpenSession={onSelectSession} /></div>
     ) : section === 'activity' ? (
       <div className="pb-4"><SystemActivity request={activityRequest} onOpenSession={onSelectSession} /></div>
     ) : section === 'timers' ? (
-      <SystemTimers phone={phone} sessionFilter={timersSessionFilter} onSessionFilterChange={setTimersSessionFilter} onInspectSession={inspectSessionFromSection} onOpenSession={onSelectSession} />
+      <SystemTimers phone={phone} request={timerRequest} onRequestShown={() => setTimerRequest(null)} sessionFilter={timersSessionFilter} onSessionFilterChange={setTimersSessionFilter} onInspectSession={inspectSessionFromSection} onOpenSession={onSelectSession} />
     ) : (
       <>
         {nodeTargetsError ? <ManagementSectionActions>{renderMetaBadge(t('system.header.nodeStatusUnavailable'), 'warning')}</ManagementSectionActions> : null}

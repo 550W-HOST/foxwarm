@@ -885,6 +885,9 @@ public sealed partial class LocalSessionTurnHost
         // Display-only deliveries a background run made after its hand-off.
         if (item.OpenFields?["sessionMessages"] is JsonArray deliveries)
             meta["sessionMessages"] = deliveries.DeepClone();
+        // Display-only: the timer or webhook whose script sent this message.
+        if (item.OpenFields?["automation"] is JsonObject automation)
+            meta["automation"] = automation.DeepClone();
         // Administrator-only evidence of who sent WebUI input; scoped projections remove it.
         if (item.OpenFields?["sender"] is JsonObject sender)
         {

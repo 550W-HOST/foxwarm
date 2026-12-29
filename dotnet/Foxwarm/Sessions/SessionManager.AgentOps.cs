@@ -636,7 +636,9 @@ internal sealed partial class SessionManager
         string? toolScriptRunId = null,
         Action<SessionDelivery>? delivered = null,
         QueueDelivery delivery = QueueDelivery.Now,
-        StrongBox<bool>? deliveredNow = null
+        StrongBox<bool>? deliveredNow = null,
+        // The timer or webhook whose script sends this, for display only.
+        JsonObject? automation = null
     )
     {
         var targetId = ResolveSessionReference(source, requestedTarget);
@@ -698,7 +700,10 @@ internal sealed partial class SessionManager
                 QueueItemType.Intersession,
                 [new JsonObject { ["system"] = wrapper }],
                 SourceSessionId: source.Id,
-                SourceSessionRelation: relation
+                SourceSessionRelation: relation,
+                OpenFields: selfSend && automation is not null
+                    ? new JsonObject { ["automation"] = automation.DeepClone() }
+                    : null
             ),
             delivery,
             trigger

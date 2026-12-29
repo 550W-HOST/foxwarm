@@ -365,6 +365,37 @@ internal sealed partial class WebUIChannel
             }
         );
         app.MapGet(
+            "/api/sessions/{id}/history/delivery",
+            async (string id, HttpRequest request) =>
+            {
+                var hosted = await FindRouteAsync(request, id);
+                if (hosted is null)
+                    return Results.NotFound(new JsonObject { ["error"] = "Session not found" });
+                if (
+                    !TryReadHistoryQuery(request, [.. WebUiDeliveryLookup.Attributes, "since"], out var query, out var error)
+                    || !TryParseSafe(query.GetValueOrDefault("since"), "since", out var since, out error)
+                )
+                    return Results.BadRequest(new JsonObject { ["error"] = error });
+                var given = WebUiDeliveryLookup.Attributes.Where(query.ContainsKey).ToArray();
+                if (given.Length != 1 || since is null)
+                    return Results.BadRequest(
+                        new JsonObject { ["error"] = "Give since and one of firedAt, deliveryId or runId." }
+                    );
+                return Results.Ok(
+                    new JsonObject
+                    {
+                        ["seq"] = WebUiDeliveryLookup.Find(
+                            hosted.Archive,
+                            given[0],
+                            query[given[0]],
+                            since.Value,
+                            request.HttpContext.RequestAborted
+                        ),
+                    }
+                );
+            }
+        );
+        app.MapGet(
             "/api/sessions/{id}/history/turns",
             async (string id, HttpRequest request) =>
             {

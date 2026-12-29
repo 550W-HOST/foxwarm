@@ -19,7 +19,7 @@ import { useI18n } from '../i18n/react'
 // Deliveries are always in the past; the minute clock can lag a fresh one.
 const formatPast = (at: number, now: number) => formatTimerTime(at, Math.max(now, at + 1))
 
-const OutcomeBadge = ({ delivery }: { delivery?: WebhookDelivery }) => delivery
+export const OutcomeBadge = ({ delivery }: { delivery?: WebhookDelivery }) => delivery
   ? <SystemOutcomeBadge tone={webhookOutcomeTone(delivery.outcome)} title={delivery.error}>{WEBHOOK_OUTCOME_LABELS[delivery.outcome] ? t(WEBHOOK_OUTCOME_LABELS[delivery.outcome]) : delivery.outcome}</SystemOutcomeBadge>
   : <SystemOutcomeBadge tone="muted">{t('systemWebhooks.noDeliveries')}</SystemOutcomeBadge>
 
@@ -172,8 +172,11 @@ function WebhookInspector({ webhook, now, onInspectSession, onOpenSession }: {
   )
 }
 
-export default function SystemWebhooks({ phone, onInspectSession, onOpenSession }: {
+export default function SystemWebhooks({ phone, request, onRequestShown, onInspectSession, onOpenSession }: {
   phone: boolean
+  /** A new value opens this webhook's details. */
+  request?: { id: string } | null
+  onRequestShown?: () => void
   onInspectSession: (sessionId: string) => void
   onOpenSession: (sessionId: string) => void
 }) {
@@ -184,9 +187,13 @@ export default function SystemWebhooks({ phone, onInspectSession, onOpenSession 
   const [selectedId, setSelectedId] = useState<string | null>(null)
   const ordered = useMemo(() => orderWebhooks(webhooks), [webhooks])
   useEffect(() => {
+    if (request) { setSelectedId(request.id); split.open(); onRequestShown?.() }
+  }, [request])
+  useEffect(() => {
+    if (!loaded) return
     if (selectedId && ordered.some(webhook => webhook.id === selectedId)) return
     setSelectedId(ordered[0]?.id || null)
-  }, [ordered, selectedId])
+  }, [ordered, selectedId, loaded])
   const selected = webhooks.find(webhook => webhook.id === selectedId) || null
   const attention = webhooks.filter(webhookNeedsAttention).length
   return (

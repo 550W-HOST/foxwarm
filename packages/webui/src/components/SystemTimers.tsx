@@ -32,6 +32,9 @@ async function timerRequest<T>(path: string, init?: RequestInit): Promise<T> {
   return payload as T
 }
 
+export const updateTimer = (timer: TimerRow, body: Record<string, unknown>) =>
+  timerRequest<{ timer: TimerRow }>(`/timers/${encodeURIComponent(timer.id)}`, { method: 'PATCH', body: JSON.stringify({ sessionId: timer.sessionId, ...body }) }).then(payload => payload.timer)
+
 /** `Time zone: UTC−05:00 · New York`, with the IANA name on hover. */
 function TimeZoneLabel({ zone, className }: { zone: string; className?: string }) {
   const name = useTimeZoneName(zone)
@@ -54,7 +57,7 @@ const timerActionOptions = () => [
 const loadTimers = (sessionId?: string) =>
   timerRequest<{ timers: TimerRow[] }>(`/timers${sessionId ? `?sessionId=${encodeURIComponent(sessionId)}` : ''}`).then(payload => payload.timers || [])
 
-function useTimerList(sessionId?: string) {
+export function useTimerList(sessionId?: string) {
   const load = useCallback(() => loadTimers(sessionId), [sessionId])
   const { rows: timers, setRows: setTimers, loaded, error, reload } = useLiveSystemRows(load, 'timers-changed')
   return { timers, setTimers, loaded, error, reload }
@@ -64,7 +67,7 @@ const ActionIcon = ({ timer }: { timer: TimerRow }) => timerAction(timer) === 't
   ? <Code2 aria-label="ToolScript" className="h-4 w-4 shrink-0 text-fw-special" />
   : <MessageSquare aria-label={t('systemTimers.action.message')} className="h-4 w-4 shrink-0 text-fw-accent" />
 
-function scheduleText(timer: TimerRow, now: number) {
+export function scheduleText(timer: TimerRow, now: number) {
   if (timer.paused) return timer.mode === 'cron' ? t('systemTimers.scheduleText.repeatsPaused', { cron: timer.cron || '' }) : t('systemTimers.scheduleText.oncePaused', { time: timer.at ? formatTimerTime(timer.at, now, timer.timeZone) : '—' })
   if (timer.mode === 'cron') return timer.nextRunAt ? t('systemTimers.scheduleText.repeatsNext', { cron: timer.cron || '', time: formatTimerTime(timer.nextRunAt, now, timer.timeZone) }) : t('systemTimers.scheduleText.repeatsUnscheduled', { cron: timer.cron || '' })
   return timer.at ? t('systemTimers.scheduleText.onceAt', { time: formatTimerTime(timer.at, now, timer.timeZone) }) : t('systemTimers.scheduleText.once')
@@ -76,7 +79,7 @@ function StateBadge({ timer }: { timer: TimerRow }) {
   return state === 'paused' ? <SystemOutcomeBadge tone="warning">{t('systemTimers.state.paused')}</SystemOutcomeBadge> : state === 'scheduled' ? <SystemOutcomeBadge tone="active">{t('systemTimers.state.scheduled')}</SystemOutcomeBadge> : <SystemOutcomeBadge tone="muted">{t('systemTimers.state.notScheduled')}</SystemOutcomeBadge>
 }
 
-function RunBadge({ run }: { run?: TimerRun }) {
+export function RunBadge({ run }: { run?: TimerRun }) {
   useI18n()
   if (!run) return <SystemOutcomeBadge tone="muted">{t('systemTimers.noRuns')}</SystemOutcomeBadge>
   return <SystemOutcomeBadge tone={timerOutcomeTone(run.outcome)} title={run.error}>{TIMER_OUTCOME_LABELS[run.outcome] ? t(TIMER_OUTCOME_LABELS[run.outcome]) : run.outcome}</SystemOutcomeBadge>
@@ -177,8 +180,7 @@ function TimerInspector({ timer, owner, now, onInspectSession, onOpenSession, on
     )
   }
   const update = async (body: Record<string, unknown>) => {
-    const payload = await timerRequest<{ timer: TimerRow }>(`/timers/${encodeURIComponent(timer.id)}`, { method: 'PATCH', body: JSON.stringify({ sessionId: timer.sessionId, ...body }) })
-    onChanged(payload.timer)
+    onChanged(await updateTimer(timer, body))
   }
   const act = async (work: () => Promise<void>) => {
     setBusy(true); setError('')
@@ -350,6 +352,9 @@ function TimerExamples({ onCreate }: { onCreate: (text: string) => void }) {
 
 export interface SystemTimersProps {
   phone: boolean
+  /** A new value opens this timer's details. */
+  request?: { id: string } | null
+  onRequestShown?: () => void
   /** Shows only this Session's timers when set. */
   sessionFilter: string | null
   onSessionFilterChange: (sessionId: string | null) => void
@@ -357,7 +362,7 @@ export interface SystemTimersProps {
   onOpenSession: (sessionId: string) => void
 }
 
-export default function SystemTimers({ phone, sessionFilter: sessionId, onSessionFilterChange, onInspectSession, onOpenSession }: SystemTimersProps) {
+export default function SystemTimers({ phone, request, onRequestShown, sessionFilter: sessionId, onSessionFilterChange, onInspectSession, onOpenSession }: SystemTimersProps) {
   useI18n()
   const split = useSystemSplit(phone)
   const { timers, loaded, error, reload, setTimers } = useTimerList()
@@ -376,12 +381,18 @@ export default function SystemTimers({ phone, sessionFilter: sessionId, onSessio
     setQuery(''); setAgent(null); setAction(null); setState('all')
   }, [sessionId])
 
+  useEffect(() => {
+    if (!request) return
+    clearFilters(); setSelectedId(request.id); split.open(); onRequestShown?.()
+  }, [request])
+
   const agents = useMemo(() => [...new Set(timers.map(timer => timerOwnerAgent(timer, owners[timer.sessionId])))].sort(), [timers, owners])
   const visible = useMemo(() => orderTimers(filterTimers(timers, owners, { query, agent, action, state, sessionId })), [timers, owners, query, agent, action, state, sessionId])
   useEffect(() => {
+    if (!loaded) return
     if (selectedId && visible.some(timer => timer.id === selectedId)) return
     setSelectedId(visible[0]?.id || null)
-  }, [visible, selectedId])
+  }, [visible, selectedId, loaded])
   const selected = timers.find(timer => timer.id === selectedId) || null
   const pausedCount = timers.filter(timer => timer.paused).length
   const failingCount = timers.filter(timer => lastTimerRun(timer)?.outcome === 'failed').length

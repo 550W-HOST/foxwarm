@@ -317,7 +317,7 @@ internal sealed partial class SessionManager
             )
         );
         Overview.InputAdmitted(target.Id, "timer", SessionWait.Text(timer["id"]));
-        return null;
+        return new JsonObject { ["sessionId"] = target.Id };
     }
 
     /// <summary>

@@ -1,6 +1,6 @@
 # Unit: webui-system-agents
 
-Files: packages/webui/src/components/AgentSharing.tsx, packages/webui/src/components/SystemAgents.tsx, packages/webui/src/components/SystemAgentLayers.tsx, packages/webui/src/components/SystemAgentSkills.tsx, packages/webui/src/agentSkills.ts, packages/webui/src/components/AgentSettingsFields.tsx, packages/shared/src/agentRulesSchema.ts, packages/webui/test/agentSkills.test.mjs, packages/webui/test/mainHostAgentSkills.e2e.mjs
+Files: packages/webui/src/components/AgentSharing.tsx, packages/webui/src/components/SystemAgents.tsx, packages/webui/src/components/AgentAutomaticRuns.tsx, packages/webui/src/components/SystemAgentLayers.tsx, packages/webui/src/components/SystemAgentSkills.tsx, packages/webui/src/agentSkills.ts, packages/webui/src/components/AgentSettingsFields.tsx, packages/shared/src/agentRulesSchema.ts, packages/webui/test/agentSkills.test.mjs, packages/webui/test/mainHostAgentSkills.e2e.mjs, packages/webui/test/mainHostAgentAutomaticRuns.e2e.mjs
 Secondary files: packages/webui/src/components/SystemView.tsx, packages/webui/src/yamlConfigSchemas.ts, packages/webui/src/yamlDocumentUris.ts, packages/webui/src/components/FileViewerDialog.tsx, packages/webui/src/components/SetupView.tsx, packages/webui/src/App.tsx, packages/webui/test/configEditor.test.mjs
 
 ## Purpose
@@ -10,6 +10,7 @@ The Agents section of the [System page](./webui-system-view.md): which Agents ex
 ## Key Exports
 
 - `SystemAgents` (`SystemAgents.tsx`) — the section; `creatorTreeOrder` orders the list; `AgentRegistryEntry` is the `GET /api/agents` row.
+- `AgentAutomaticRuns` — Automatic runs on the Overview tab ([below](#automatic-runs)).
 - `PromptLayers`, `FrameworkPromptDialog` (`SystemAgentLayers.tsx`) — the Prompt tab.
 - `SkillLayers` (`SystemAgentSkills.tsx`) — the Skills tab; `groupAgentSkills`, `skillNameProblem`, `skillNameConflict`, `skillTemplate` and `createSkill` (`agentSkills.ts`) are its grouping, name checks and creation through Code's file routes.
 - `RuleLayers`, `RuleList` (`SystemAgentLayers.tsx`) — the Rules tab and its rule rendering.
@@ -31,6 +32,16 @@ Share groups people by effective access: work first, then chat only. Work access
 - **Settings**: the shared Agent settings form ([D-webui-agent-settings-form](#d-webui-agent-settings-form)) with the inheritance chain, summaries of the Agent's skills (View skills) and permissions (View rules, Change permissions…), and a sticky Cancel/Save row (`data-agent-settings-bar`) enabled only for changes. The detail pane (narrow: the page) reserves the measured bar height as scroll padding, including wrapped actions and save errors, plus the phone page's existing bottom inset. A field behind the bar may already be inside the scrollport, so a margin on the field alone can leave it covered. A save disables the form and both buttons (Save reads "Saving…") until the PUT and the following Agent-list reload finish; the draft then resets from the saved Agent. Agent update changes only the display name and description, mutable inheritance and new-session default Node/working-directory metadata; Agent ID is not renamed because it is a durable namespace, permission scope, and archive identity component.
 - The section reuses `AgentCreationMenu` for Agent and Session creation, passing the full registry rows so the picker shows display names, descriptions and start locations as in the Sidebar. Its shared `+` opens New session directly, with Agent tags and a trailing New agent tag in the same modal flow.
 - Agent deletion (Settings tab) requires exact typed Agent-ID confirmation, except for a [temporary Agent](./webui-agent-creation.md#temporary-agents). `main` is immutable; Agents inherited by another Agent and Agents with active Sessions are rejected. Confirmation authorizes destructive removal of idle owned Sessions and any queued work through canonical Session deletion, then removes the self-owned workspace and Agent metadata; durable Session archives and their reserved identities remain.
+
+## Automatic runs
+
+[2026-12-29, user decision] An Agent's Overview lists what starts work in its Sessions without a person, with the latest result, so a user can follow a run back to its source and forward to its conversation.
+
+- Rows come from the existing lists, filtered here: `GET /api/timers` (`timerReachesAgent`: a new-Session timer belongs to the Agent it starts, whoever owns it; any other to its owner's Agent), the Management webhooks list (its target Session) and `GET /api/agents/{id}/channels`. Work handed over by other Agents is not listed; Sessions and Tasks show it.
+- A delivered message opens the message it became ([delivery lookup](./dotnet-webui-history-list.md)), or just the Session when it isn't found. Any other timer or webhook result opens that item in its own section. A paused, failed or finished script has no message to open.
+- Timers pause and resume in place. Webhooks and channels link to their sections.
+- Webhook deliveries live in memory, so without any the row says that nothing arrived since the last restart.
+- **New timer** puts `/timer ` in the Agent's main Session. For an Agent limited to an allowlist (every permission preset leaves timers out) or without a main Session it asks `main` to create one for that Agent. There is no one-click entry for the check an Agent's purpose template suggests: that would persist the template's identity on the Agent for this button alone.
 
 ## Design Decisions
 

@@ -15,7 +15,8 @@ internal sealed partial class SessionManager
         string? toolScriptRunId = null,
         string? modelCallId = null,
         string? scriptRootCallId = null,
-        string? listener = null
+        string? listener = null,
+        JsonObject? automation = null
     )
     {
         var previous = semanticCaller.Value;
@@ -30,7 +31,8 @@ internal sealed partial class SessionManager
                 toolScriptRunId,
                 modelCallId,
                 scriptRootCallId,
-                listener
+                listener,
+                automation
             );
         }
         finally
@@ -47,7 +49,8 @@ internal sealed partial class SessionManager
         string? toolScriptRunId,
         string? modelCallId,
         string? scriptRootCallId,
-        string? listener
+        string? listener,
+        JsonObject? automation
     )
     {
         try
@@ -547,6 +550,7 @@ internal sealed partial class SessionManager
                         requested,
                         RequiredString(args, "message"),
                         toolScriptRunId: toolScriptRunId,
+                        automation: automation,
                         delivered: sessionMessageDelivered,
                         delivery: delivery,
                         deliveredNow: deliveredNow

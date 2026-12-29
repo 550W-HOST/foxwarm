@@ -85,6 +85,27 @@ public sealed class ToolScriptTimerTests
     private static JsonObject Send(string id) =>
         new() { ["sessionId"] = id, ["message"] = "monitor alert" };
 
+    [Fact]
+    public async Task A_timer_script_message_names_its_timer_for_display_only()
+    {
+        await using var f = await ScriptFixture.Create();
+        var receipt = await Register(
+            f,
+            new JsonObject
+            {
+                ["code"] = "return call_tool('send_to_session', args)",
+                ["args"] = Send(f.Owner.Id),
+            }
+        );
+        await Finished(f, receipt);
+        await Until(() => f.Owner.Entry.Snapshot().Queue.Count > 0);
+        var sent = Assert.Single(f.Owner.Entry.Snapshot().Queue);
+        var id = SessionWait.Text(receipt["timer"]!["id"])!;
+        Assert.Equal("timer", SessionWait.Text(sent.OpenFields!["automation"]!["kind"]));
+        Assert.Equal(id, SessionWait.Text(sent.OpenFields["automation"]!["id"]));
+        Assert.DoesNotContain(id, SessionWait.Text(sent.Parts[0]["system"]));
+    }
+
     [Theory]
     [InlineData("run_script", "builtin")]
     [InlineData("read", "node")]

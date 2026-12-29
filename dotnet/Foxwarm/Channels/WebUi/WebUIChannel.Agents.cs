@@ -93,6 +93,42 @@ internal sealed partial class WebUIChannel
                 );
             }
         );
+        // External chats bound to this Agent's Sessions, one row per channel.
+        app.MapGet(
+            "/api/agents/{agentId}/channels",
+            (string agentId) =>
+                !sessions.Agents().Contains(agentId)
+                    ? Results.NotFound()
+                    : Results.Json(
+                        new JsonObject
+                        {
+                            ["channels"] = new JsonArray(
+                                sessions
+                                    .ChannelBindings()
+                                    .Where(pair =>
+                                        SessionWait.Text(pair.Value?["sessionId"]) is { } id
+                                        && SessionIdentity.IsValid(id)
+                                        && SessionIdentity.Agent(id) == agentId
+                                        && SessionWait.Text(pair.Value?["mode"]) != "send-only"
+                                    )
+                                    .GroupBy(pair => pair.Key.Split(':')[0])
+                                    .Where(group => group.Key is not ("webui" or "tui"))
+                                    .OrderBy(group => group.Key, StringComparer.Ordinal)
+                                    .Select(group =>
+                                        (JsonNode)
+                                            new JsonObject
+                                            {
+                                                ["channelId"] = group.Key,
+                                                ["type"] = sessions.ChannelRegistry.Get(group.Key)?.Type,
+                                                ["running"] = sessions.ChannelRegistry.Get(group.Key) is not null,
+                                                ["chats"] = group.Count(),
+                                            }
+                                    )
+                                    .ToArray()
+                            ),
+                        }
+                    )
+        );
         app.MapGet("/api/agents/{agentId}/sharing", async (string agentId) =>
         {
             var agent = (await sessions.SharingAgentsAsync()).OfType<JsonObject>().FirstOrDefault(item => SessionWait.Text(item["id"]) == agentId);
