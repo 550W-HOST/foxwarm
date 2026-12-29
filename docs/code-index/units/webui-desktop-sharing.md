@@ -41,7 +41,7 @@ A request is a [question](./session-questions.md) whose only item carries `deskt
 
 - **`apps[].id` is opaque.** It identifies an app for stopping and for grouping windows (`appId` on listed windows); the UI shows only names. Windows whose app can't be shared are grouped by app name.
 - **Conflicts.** A 409 (the window closed, or the setting changed on the computer) reads everything again and says which it was. 501, 503 and 403 mean an app that can't manage sharing, a computer that is offline and a user who isn't an administrator.
-- **Where the section shows.** On Nodes that declare the `desktop-sharing` service. A connected Windows or macOS Foxwarm Node app without it is told to update; other Nodes show nothing.
+- **Where the section shows.** On Nodes that declare the `desktop-sharing` service. A connected Windows or macOS Foxwarm Node app without it is told to update; other Nodes show nothing. The service isn't listed among the Node's capability tags.
 - With desktop control off or the computer unreachable, only Skip is available.
 - Any `desktop_request_access` call is a question card. One that returned at once says that the entire desktop is already available or that desktop control is off (`mode` in its result).
 - The footer with Skip and Done stays in view under a long list, and every button in the list is at least 44px high on touch screens.

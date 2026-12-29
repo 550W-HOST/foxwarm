@@ -29,7 +29,7 @@ const zh: Translation<typeof en> = {
   'desktopSharing.minimized': '已最小化',
   'desktopSharing.untitled': '无标题窗口',
   'desktopSharing.confirmApp': '共享 {app} 的所有窗口？',
-  'desktopSharing.confirmAppBody': '包括对话框、文件选择框和新窗口，重启后仍然共享。',
+  'desktopSharing.confirmAppBody': '包括它的对话框、文件选择框和新窗口，重启后仍然共享。',
   'desktopSharing.picker': '共享 {node} 上的窗口',
   'desktopSharing.filter': '筛选窗口',
   'desktopSharing.noMatch': '没有匹配的窗口。',

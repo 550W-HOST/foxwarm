@@ -145,7 +145,8 @@ export default function SystemNodes({ nodes, previewSupport = NO_PREVIEWS, loade
   const details = (node: WebUiNodeTarget) => expanded === node.id ? (
     <div className="flex flex-wrap items-center gap-1.5 py-1" data-node-details={node.id}>
       {node.id !== node.displayName ? <span className="break-all font-mono text-fw-small text-fw-text-muted">{node.id}</span> : null}
-      {Object.entries(node.services || {}).map(([name, version]) => <span key={name} className="rounded-fw-tag bg-fw-surface-sunken px-2 py-0.5 font-mono text-fw-caption text-fw-text-muted">{name} v{version}</span>)}
+      {/* Desktop sharing has its own section below. */}
+      {Object.entries(node.services || {}).filter(([name]) => name !== DESKTOP_SHARING_SERVICE).map(([name, version]) => <span key={name} className="rounded-fw-tag bg-fw-surface-sunken px-2 py-0.5 font-mono text-fw-caption text-fw-text-muted">{name} v{version}</span>)}
       {node.lastSeenAt ? <span className="text-fw-small text-fw-text-muted">{t('systemNodes.lastSeenAt', { time: formatEventTime(node.lastSeenAt) })}</span> : null}
       {node.unavailable ? <span className="text-fw-small text-fw-text-muted">{t('nodes.status.notInDirectory')}</span> : null}
       {node.services?.[DESKTOP_SHARING_SERVICE] || node.online && node.launch?.method === 'app' && nodeAppPlatform(node.launch.platform) ? <div className="min-w-0 basis-full"><DesktopSharing key={node.id} nodeId={node.id} nodeName={node.displayName} online={node.online} supported={!!node.services?.[DESKTOP_SHARING_SERVICE]} /></div> : null}

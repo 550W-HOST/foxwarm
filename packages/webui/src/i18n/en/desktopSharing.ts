@@ -29,7 +29,7 @@ export default {
   'desktopSharing.minimized': 'Minimized',
   'desktopSharing.untitled': 'Untitled window',
   'desktopSharing.confirmApp': 'Share all windows of {app}?',
-  'desktopSharing.confirmAppBody': 'This includes dialogs, file pickers and new windows, even after you restart.',
+  'desktopSharing.confirmAppBody': 'This includes its dialogs, file pickers and new windows, and stays shared after a restart.',
   'desktopSharing.picker': 'Share windows on {node}',
   'desktopSharing.filter': 'Filter windows',
   'desktopSharing.noMatch': 'No windows match.',
