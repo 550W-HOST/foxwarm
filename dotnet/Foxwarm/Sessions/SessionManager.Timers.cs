@@ -288,7 +288,8 @@ internal sealed partial class SessionManager
                 "Timer owner lifetime is unavailable.",
                 "timer",
                 SessionWait.Text(timer["id"]),
-                lifetime.Token
+                lifetime.Token,
+                once: string.IsNullOrWhiteSpace(SessionWait.Text(timer["cron"]))
             );
             producerToken.ThrowIfCancellationRequested();
             if (outcome is JsonObject result && result["error"] is not null)
@@ -347,7 +348,8 @@ internal sealed partial class SessionManager
         string unavailable,
         string origin,
         string? originId,
-        CancellationToken shutdown
+        CancellationToken shutdown,
+        bool once = false
     )
     {
         using var input = BeginTransferInput(owner);
@@ -355,7 +357,7 @@ internal sealed partial class SessionManager
         // A webhook handler counted as input when its delivery lane queued it.
         if (origin == "timer")
             Overview.InputAdmitted(owner.Id, "timer", originId);
-        var dispatcher = OwnerScriptExecutor(owner, origin, originId, shutdown: shutdown);
+        var dispatcher = OwnerScriptExecutor(owner, origin, originId, shutdown: shutdown, once: once);
         var outcome = await dispatcher.ExecuteAsync(
             new JsonObject { ["name"] = "run_script", ["args"] = script.DeepClone() },
             shutdown
@@ -395,7 +397,8 @@ internal sealed partial class SessionManager
         string? originId,
         GrantedToolScript? grant = null,
         CancellationToken shutdown = default,
-        ScriptResume? resume = null
+        ScriptResume? resume = null,
+        bool once = false
     ) =>
         new(
             AgentWorkspace(owner.Agent, pendingWrites, owner.Id),
@@ -405,7 +408,8 @@ internal sealed partial class SessionManager
             unattended: true,
             unattendedOrigin: origin,
             unattendedOriginId: originId,
-            grantExecution: grant
+            grantExecution: grant,
+            unattendedOnce: once
         ) { ScriptShutdown = shutdown, ScriptResume = resume };
 
     private async Task<SessionOwner> CreateTimerSessionAsync(JsonObject timer, CancellationToken token)

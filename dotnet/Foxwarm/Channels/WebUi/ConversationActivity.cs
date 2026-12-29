@@ -515,7 +515,8 @@ internal sealed partial class ConversationActivity
                 continue;
             string kind, id;
             string? shown = null;
-            if (automation is not null)
+            // The opening input also carries the Session's own framing before the message.
+            if (automation is not null && tag.TagName == FoxwarmMessageTag && Attr(tag.Attributes, "type") == "toolscript")
                 (kind, id) = (Text(automation["kind"]) ?? "", Text(automation["id"]) ?? "");
             else if (tag.TagName == FoxwarmMessageTag && Attr(tag.Attributes, "type") == "timer")
                 (kind, id) = ("timer", Attr(tag.Attributes, "timerId") ?? "");
@@ -531,7 +532,7 @@ internal sealed partial class ConversationActivity
             shown ??= Whitespace().Replace(TimerClose().Replace(string.Join("\n", text.Split('\n').Skip(1)), ""), " ").Trim();
             var trigger = new JsonObject { ["kind"] = kind, ["id"] = id, ["text"] = shown };
             // A one-time timer is gone once it has fired.
-            if (Attr(tag.Attributes, "mode") == "once")
+            if (Attr(tag.Attributes, "mode") == "once" || automation?["once"]?.GetValue<bool>() == true)
                 trigger["once"] = true;
             return trigger;
         }

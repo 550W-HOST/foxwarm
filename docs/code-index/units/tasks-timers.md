@@ -64,7 +64,7 @@ Tool results (`list_timers`, create/update receipts) show `paused` and only the 
 
 ## Owner-bound ToolScript timers
 
-A message such a script sends to its own Session carries `__meta.automation: {kind: "timer" | "webhook", id}` (`SessionToolExecutor` → `SendAsync`), so the WebUI can name what sent it. It is display-only: the model-visible wrapper still has only the run ID.
+A message such a script sends to its own Session carries `__meta.automation: {kind: "timer" | "webhook", id, once?}` (`SessionToolExecutor` → `SendAsync`), so the WebUI can name what sent it; `once` marks a one-time timer, which no longer exists by then. Other unattended scripts (skill run grants, resumed listeners) carry none. It is display-only: the model-visible wrapper still has only the run ID.
 
 Records without `action` remain message timers. `action: toolscript` stores the complete normal starter specification, normalized by `MainToolScript.NormalizeStartArgs` without file I/O. `TimerArguments.PutAction` shares that parser with ordinary run startup. A supplied `script` replaces the whole specification; changing actions requires the new payload and clears incompatible message/script and new-Session settings. Create resolves the caller's canonical owner; update trims the timer ID before both lookup and ownership checks, including inherited script actions. A permitted message target cannot grant authority to configure code for another Session.
 

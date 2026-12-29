@@ -18,9 +18,22 @@ internal sealed partial class SessionToolExecutor(
     string unattendedOrigin = "timer",
     // The timer or webhook ID, for the activity record of an unattended run.
     string? unattendedOriginId = null,
-    GrantedToolScript? grantExecution = null
+    GrantedToolScript? grantExecution = null,
+    // A one-time timer, which is deleted once it has fired.
+    bool unattendedOnce = false
 ) : ITurnToolExecutor, ITurnToolControl
 {
+    // What the WebUI names as the source of a message this script sends to its own Session.
+    private JsonObject? Automation()
+    {
+        if (!unattended || unattendedOriginId is null || unattendedOrigin is not ("timer" or "webhook"))
+            return null;
+        var automation = new JsonObject { ["kind"] = unattendedOrigin, ["id"] = unattendedOriginId };
+        if (unattendedOnce)
+            automation["once"] = true;
+        return automation;
+    }
+
     private int finishPending;
     private long? foregroundBatch;
     private bool InTurnBatch => foregroundBatch is not null && ExternalRun is null;
@@ -1635,9 +1648,7 @@ internal sealed partial class SessionToolExecutor(
             // that started the script, which is still the last row of the history.
             !unattended && !ScriptDetached ? scriptScope.Value?.RootCallId : null,
             scriptScope.Value?.WaitScope.Listener,
-            unattended && unattendedOriginId is not null
-                ? new JsonObject { ["kind"] = unattendedOrigin, ["id"] = unattendedOriginId }
-                : null
+            Automation()
         );
         if (
             !unattended

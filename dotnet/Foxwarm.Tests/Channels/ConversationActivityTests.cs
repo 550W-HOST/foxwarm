@@ -484,6 +484,13 @@ public sealed class ConversationActivityTests
             "{\"kind\":\"timer\",\"id\":\"disks\",\"text\":\"The disk is almost full.\"}",
             SingleActivity(Wire(new JsonObject[] { scripted, Message("model", TextPart("Clean it.")) }))["trigger"]!.ToJsonString()
         );
+        // As a Session's first input it follows the Session's own framing; a one-time timer says so.
+        scripted["parts"]!.AsArray().Insert(0, new JsonObject { ["system"] = "<foxwarm-system kind=\"session\" currentSessionId=\"ops\" />" });
+        scripted["__meta"]!["automation"]!["once"] = true;
+        Assert.Equal(
+            "{\"kind\":\"timer\",\"id\":\"disks\",\"text\":\"The disk is almost full.\",\"once\":true}",
+            SingleActivity(Wire(new JsonObject[] { scripted, Message("model", TextPart("Clean it.")) }))["trigger"]!.ToJsonString()
+        );
 
         // The turn ended in `wait`; the timer started the next one, which replies directly.
         var waited = Wire(new JsonObject[]

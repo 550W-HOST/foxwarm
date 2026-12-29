@@ -103,6 +103,7 @@ public sealed class ToolScriptTimerTests
         var id = SessionWait.Text(receipt["timer"]!["id"])!;
         Assert.Equal("timer", SessionWait.Text(sent.OpenFields!["automation"]!["kind"]));
         Assert.Equal(id, SessionWait.Text(sent.OpenFields["automation"]!["id"]));
+        Assert.True(sent.OpenFields["automation"]!["once"]!.GetValue<bool>());
         Assert.DoesNotContain(id, SessionWait.Text(sent.Parts[0]["system"]));
     }
 
