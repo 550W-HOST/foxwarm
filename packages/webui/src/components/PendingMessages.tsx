@@ -79,7 +79,20 @@ export default function PendingMessages({ queue, view, hasMessage }: { queue: Qu
   const [deleting, remove] = useState<PendingSend>()
   const [feedback, setFeedback] = useState('')
   const { offline, checking } = view
-  const rows = view.rows.filter(row => row.state !== 'posting' || checking)
+  const posting = view.rows[0]?.state === 'posting' ? view.rows[0].clientMessageId : undefined
+  const [slow, setSlow] = useState<string>()
+  useEffect(() => {
+    if (!posting) return
+    const timer = window.setTimeout(() => setSlow(posting), 800)
+    return () => window.clearTimeout(timer)
+  }, [posting])
+  useEffect(() => {
+    const row = editing ?? deleting
+    if (!row) return
+    queue.pause(row)
+    return () => queue.pause()
+  }, [queue, editing, deleting])
+  const rows = view.rows.filter(row => row.state !== 'posting' || checking || (posting && slow === posting && !hasMessage(posting)))
   const head = rows[0]
   const failure = head?.failure
   const many = rows.length > 1
@@ -101,14 +114,14 @@ export default function PendingMessages({ queue, view, hasMessage }: { queue: Qu
   const entries: ContextMenuEntry[] = []
   if (menu) {
     const { row } = menu
-    if (canEditPending(row)) entries.push({ key: 'edit', label: t('composer.pending.edit'), icon: <Pencil size={16} />, onSelect: () => { queue.pause(row); edit(row) } })
+    if (canEditPending(row)) entries.push({ key: 'edit', label: t('composer.pending.edit'), icon: <Pencil size={16} />, onSelect: () => edit(row) })
     entries.push({ key: 'copy', label: t('common.copy'), icon: <Copy size={16} />, onSelect: async () => {
       try { await copyTextToClipboard(preview(row)); setFeedback(t('common.copied')) }
       catch { setFeedback(t('timeline.copyRejected')) }
       window.setTimeout(() => setFeedback(''), 2000)
     } })
     if (!needsCheck(row)) entries.push({ key: 'delete', label: t('composer.pending.delete'), icon: <Trash2 size={16} />, danger: true,
-      onSelect: () => { queue.pause(row); remove(row) } })
+      onSelect: () => remove(row) })
   }
   return <section data-pending-messages className="mb-2 rounded-fw-md border border-fw-border bg-fw-surface px-2 text-fw-control text-fw-text">
     {(failure?.kind === 'rejected' || failure?.kind === 'upload') && <div role="alert" className="break-words p-2 text-fw-small text-fw-warning">

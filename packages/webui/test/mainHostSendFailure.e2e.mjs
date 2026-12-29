@@ -330,7 +330,7 @@ test('a slow send blocks overtaking, and a lost reply is reconciled before the n
   })
 })
 
-test('lost requests are fenced; editing a pending message does not replace IME or pasted text', async () => {
+test('editing a refused message does not replace IME or pasted text', async () => {
   await withHost('send-held', 'wire', async ({ fixture, page }) => {
     await open(fixture, page, full)
     const posts = []
@@ -347,12 +347,12 @@ test('lost requests are fenced; editing a pending message does not replace IME o
     await page.click(EDITOR)
     const cdp = await page.createCDPSession()
     await cdp.send('Input.imeSetComposition', { text: 'ni', selectionStart: 2, selectionEnd: 2 })
-    await held.abort('internetdisconnected')
+    await held.respond({ status: 413, contentType: 'application/json', body: JSON.stringify({ error: 'Too large.' }) })
     await page.waitForSelector('[data-pending-row="failed"]')
     assert.equal(await composerText(page), 'ni')
     await cdp.send('Input.insertText', { text: '你' })
     await until(async () => await composerText(page) === '你', 'the IME commit')
-    assert.equal((await fixture.api('POST', URL, posts[0])).status, 409)
+    assert.match(await page.$eval('[data-pending-messages] details', detail => detail.textContent), /Too large/)
     await page.click('[data-pending-menu]')
     await page.click('[data-context-menu-key="edit"]')
     await page.waitForSelector('[data-pending-edit] .cm-content')
@@ -443,6 +443,8 @@ test('a stale tab cannot overwrite an edit; a reopened phone sends only the revi
     await other.click('[data-pending-toggle]')
     await startEdit(other)
     await other.keyboard.type('，按模块分组')
+    await other.setOfflineMode(true)
+    await other.waitForFunction(() => !navigator.onLine)
     await other.click('[data-pending-edit] .fw-button-primary')
     await other.waitForSelector('[data-pending-edit]', { hidden: true })
     await page.bringToFront()
@@ -595,6 +597,117 @@ test('losing Session access hides pending text and blocks later sends', async ()
     assert.equal(posts, 1)
     assert.equal(await page.$(PENDING), null)
     assert.doesNotMatch(await page.$eval(CHAT, node => node.innerText), /private first|private second/)
+  })
+})
+
+test('a queued row left on disk when storage breaks replays with its original receipt', async () => {
+  await withHost('send-receipt', 'wire', async ({ fixture, page }) => {
+    await open(fixture, page, full)
+    const posts = []
+    await page.evaluate(() => {
+      const put = IDBObjectStore.prototype.put
+      IDBObjectStore.prototype.put = function (value, ...args) {
+        if (this.name === 'queues' && value.rows.length === 2) this.transaction.addEventListener('complete', () => {
+          const transaction = IDBDatabase.prototype.transaction
+          IDBDatabase.prototype.transaction = function (name, ...rest) {
+            if (name === 'queues') throw new DOMException('Connection lost', 'UnknownError')
+            return transaction.call(this, name, ...rest)
+          }
+          window.storedBoth = true
+        })
+        return put.call(this, value, ...args)
+      }
+    })
+    let held
+    await page.setRequestInterception(true)
+    page.on('request', request => {
+      if (request.url().endsWith(URL)) {
+        posts.push(JSON.parse(request.postData()))
+        if (posts.length === 1) { held = request; return }
+      }
+      void request.continue()
+    })
+    await enqueue(page, 'one'); await enqueue(page, 'two')
+    await page.waitForFunction(() => window.storedBoth)
+    await held.continue()
+    const copies = async () => (await fixture.api('GET', '/api/sessions/main/history')).body.messages.filter(row => row.__meta?.clientMessageId === posts[1]?.clientMessageId && posts[1]).length
+    await until(async () => await copies() === 1, 'memory delivery')
+    await open(fixture, page, full)
+    await page.waitForSelector('[data-pending-retry]')
+    const accepted = page.waitForResponse(response => response.url().endsWith(URL) && response.status() === 202)
+    await page.click('[data-pending-retry]')
+    await accepted
+    assert.equal(posts[2].clientMessageId, posts[1].clientMessageId)
+    assert.equal(await copies(), 1)
+  })
+})
+
+test('a pending Session recovers after a twenty-second Main outage even after switching Chats', async () => {
+  await withHost('send-restart', 'wire', async ({ fixture, page }) => {
+    await open(fixture, page, full)
+    await fixture.api('POST', '/api/sessions', { agentId: 'main', sessionId: 'elsewhere' })
+    await fixture.crash()
+    await enqueue(page, 'resend after restart')
+    await page.waitForSelector('[data-pending-row="uncertain"]')
+    await page.evaluate(() => window.foxwarmTest.switchToSession('elsewhere'))
+    await page.waitForSelector('[data-chat-session-id="elsewhere"]')
+    await sleep(20000)
+    const accepted = page.waitForResponse(response => response.url().endsWith(URL) && response.status() === 202, { timeout: 12000 })
+    await fixture.start()
+    const response = await accepted
+    assert.equal(JSON.parse(response.request().postData()).attempt, 2)
+  })
+})
+
+test('a second tab without Web Locks observes a slow POST without closing it', async () => {
+  await withHost('send-lockless', 'wire', async ({ fixture, page }) => {
+    const noLocks = () => Object.defineProperty(navigator, 'locks', { value: undefined })
+    await page.evaluateOnNewDocument(noLocks)
+    await open(fixture, page, full)
+    const other = await page.browser().newPage()
+    await other.evaluateOnNewDocument(noLocks)
+    await other.goto(fixture.origin, { waitUntil: 'networkidle0' })
+    await waitForWebUiReady(other)
+    await other.evaluate(() => window.foxwarmTest.switchToSession('main'))
+    await other.waitForSelector(EDITOR)
+    await page.bringToFront()
+    let closes = 0, posts = 0
+    for (const tab of [page, other]) tab.on('request', request => { if (request.url().endsWith(URL + '-close')) closes++ })
+    await page.setRequestInterception(true)
+    page.on('request', async request => {
+      if (request.url().endsWith(URL)) { posts++; await sleep(700) }
+      await request.continue()
+    })
+    const accepted = page.waitForResponse(response => response.url().endsWith(URL))
+    await enqueue(page, 'only one')
+    assert.equal((await accepted).status(), 202)
+    assert.deepEqual({ posts, closes }, { posts: 1, closes: 0 })
+    await other.close()
+  })
+})
+
+test('offline save, cancel edit and cancel deletion all preserve ordered automatic delivery', async () => {
+  await withHost('send-edit', 'wire', async ({ fixture, page }) => {
+    await open(fixture, page, full)
+    const posts = []
+    page.on('request', request => { if (request.url().endsWith(URL)) posts.push(JSON.parse(request.postData()).parts[0].text) })
+    await goOffline(page)
+    for (const text of ['one', 'two', 'three']) await enqueue(page, text)
+    await page.click('[data-pending-toggle]')
+    for (const [i, action] of ['edit', 'edit', 'delete'].entries()) {
+      await page.waitForSelector('[data-pending-menu]')
+      await (await page.$$('[data-pending-menu]'))[i].click()
+      await page.click(`[data-context-menu-key="${action}"]`)
+      if (i === 2) await page.click('[data-confirm-dialog-cancel]')
+      else {
+        await page.click('[data-pending-edit] .cm-content')
+        await page.keyboard.press('End'); await page.keyboard.type(' revised')
+        await page.click(`[data-pending-edit] .fw-button-${i === 0 ? 'primary' : 'secondary'}`)
+      }
+    }
+    await goOnline(page)
+    await until(() => posts.length === 3, 'edited queue drained')
+    assert.deepEqual(posts, ['one revised', 'two', 'three'])
   })
 })
 

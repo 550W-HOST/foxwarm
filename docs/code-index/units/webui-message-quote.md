@@ -7,6 +7,8 @@ Secondary files: packages/webui/src/components/Chat.tsx, packages/webui/src/comp
 
 Quotes selected timeline text or the beginning of a message in the composer, with a reference that still names the source after compaction, and renders sent quotes with a way back to it.
 
+The [pending list](./webui-chat.md#d-webui-send-failure) retains quote segments with their references in order. A refused message opens in the separate pending editor with the same chips; retrying serializes the edited segments without disturbing new typing in the main composer.
+
 ## Key exports
 
 - `serializeQuote` / `parseUserTextSegments` — the wire form and the parser of a user's text into ordinary text, pasted blocks and quotes. Every consumer of user text that must tell authored text from enclosed content uses this parser.

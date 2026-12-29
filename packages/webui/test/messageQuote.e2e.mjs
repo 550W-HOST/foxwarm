@@ -80,8 +80,12 @@ before(async () => {
     window.__sent = []
     window.fetch = async (input, init) => {
       const url = String(input)
-      if (init?.method === 'POST' && url.includes('/messages')) { window.__sent.push({ url, body: init.body instanceof FormData ? Object.fromEntries(init.body) : JSON.parse(init.body) }); return window.__fail ? new Response('{}', { status: 500 }) : Response.json({ ok: true, accepted: true }) }
-      if (init?.method === 'POST') { window.__sent.push({ url, body: typeof init.body === 'string' ? JSON.parse(init.body) : null }); return window.__fail ? new Response('{}', { status: 500 }) : Response.json({ ok: true, success: true }) }
+      if (url.endsWith('/message-scope')) return Response.json({ sendScope: session.id, serverTime: Date.now() })
+      if (url.endsWith('/message')) {
+        window.__sent.push(JSON.parse(init.body))
+        return window.__fail ? new Response('{}', { status: 413 }) : Response.json({ accepted: true, sendScope: session.id })
+      }
+      if (init?.method === 'POST') return Response.json({ ok: true, success: true })
       if (url.includes('/history/conversation')) return conversationResponse(url, conversation, conversationTail(session, {}, { queuedMessages }))
       return Response.json(url.includes('/history') ? { session, messages, queuedMessages, queueLength: queuedMessages.length, historyVersion: 1 }
         : url.includes('/models') ? { models: [] }
@@ -336,16 +340,29 @@ test('quotes mix with text as whole chips at the caret, and send in place', asyn
   await page.waitForFunction(selector => document.querySelectorAll(selector).length === 2, {}, CHIP)
   assert.deepEqual(await draft(), mixed)
 
-  // A failed send comes back whole; a good one carries the canonical text.
+  // A refusal keeps the structured draft in the pending list, separate from later typing.
   const wire = 'one<quote msg="140">removing it today refunds</quote> yes<quote msg="142">Done, the seat is removed.</quote> two'
   await page.evaluate(() => { window.__fail = true })
   await page.click('[data-composer-action="send"]')
-  await page.waitForFunction(selector => window.__sent.length === 1 && document.querySelectorAll(selector).length === 2, {}, CHIP)
+  await page.waitForSelector('[data-pending-row="failed"]')
+  assert.equal(await page.$(`form ${CHIP}`), null)
+  await page.click(EDITOR)
+  await page.keyboard.type('next draft')
+  await page.click('[data-pending-menu]')
+  await page.click('[data-context-menu-key="edit"]')
+  await page.waitForSelector(`[data-pending-edit] ${CHIP}`)
+  assert.deepEqual(await page.$$eval(`[data-pending-edit] ${CHIP}`, chips => chips.map(chip => chip.title)), [mixed[1].text, mixed[3].text])
+  await page.click('[data-pending-edit] .cm-content')
+  await page.keyboard.down('Control'); await page.keyboard.press('End'); await page.keyboard.up('Control')
+  await page.keyboard.type('!')
   await page.evaluate(() => { window.__fail = false })
-  await page.click('[data-composer-action="send"]')
+  await page.click('[data-pending-edit] .fw-button-primary')
   await page.waitForFunction(() => window.__sent.length === 2)
-  for (const { body } of await page.evaluate(() => window.__sent)) assert.ok(JSON.stringify(body).includes(JSON.stringify(wire).slice(1, -1)), JSON.stringify(body))
-  await page.waitForFunction(selector => document.querySelectorAll(selector).length === 0, {}, CHIP)
+  const [first, edited] = await page.evaluate(() => window.__sent)
+  assert.equal(first.parts[0].text, wire)
+  assert.equal(edited.parts[0].text, wire + '!')
+  assert.equal(first.clientMessageId, edited.clientMessageId)
+  assert.deepEqual(await draft(), [{ type: 'text', text: 'next draft' }])
 })
 
 test('a quote never replaces text the draft still has selected', async () => {

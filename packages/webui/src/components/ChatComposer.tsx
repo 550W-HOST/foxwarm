@@ -79,7 +79,6 @@ interface ChatComposerProps {
   sessionMissing: boolean
   /** The Agent that owns the Session now (it can differ from an old link's ID after a move); null until known. */
   ownerAgent?: string | null
-  connected: boolean
   hasMessage: (id: string) => boolean
   stopPending?: boolean
   sessionRunning?: boolean
@@ -154,7 +153,6 @@ const ChatComposer = memo(function ChatComposer({
   onChangeNode,
   sessionMissing,
   ownerAgent,
-  connected,
   hasMessage,
   stopPending = false,
   sessionRunning = false,
@@ -213,7 +211,6 @@ const ChatComposer = memo(function ChatComposer({
   useEffect(() => {
     if (!sessionMissing) return queue.attach(message => submit.current(message))
   }, [queue, sessionMissing, submit])
-  useEffect(() => { queue.connect(connected && !sessionMissing && !agentFrozen) }, [queue, connected, sessionMissing, agentFrozen])
   const loadedDraft = useMemo(() => {
     const draft = loadComposerDraft(sessionId)
     // Chips of the saved draft can come back by undo after they are removed: their refs stay taken.

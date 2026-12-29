@@ -5,6 +5,7 @@ import type { SendResult } from './sendFailure'
 import type { SendDelivery } from './sendDelivery'
 import { afterPost, canEditPending, needsCheck, PendingBatch, pendingSend, replacePending, retention, type PendingSend } from './pendingSends'
 import { pendingTransaction, watchPending } from './pendingStore'
+import { webUiRealtime } from './realtime'
 import { BEFORE_UPDATE_RELOAD } from './updateReload'
 
 export interface ComposerMessage {
@@ -20,7 +21,6 @@ type Submit = (message: ComposerMessage) => Promise<SendResult>
 type Change = (rows: PendingSend[]) => boolean
 type View = { rows: PendingSend[]; checking: boolean; offline: boolean; denied: boolean }
 const queues = new Map<string, PendingQueue>()
-const delays = [1000, 3000, 10000, 30000]
 
 export function pendingQueue(sessionId: string) {
   let queue = queues.get(sessionId)
@@ -30,6 +30,9 @@ export function pendingQueue(sessionId: string) {
 
 watchPending(scope => { for (const queue of queues.values()) queue.refresh(scope) })
 if (typeof window !== 'undefined') {
+  webUiRealtime.onConnected = () => {
+    for (const queue of queues.values()) if (queue.snapshot().rows.length) queue.connect(true)
+  }
   for (const event of ['online', 'offline', 'pageshow']) window.addEventListener(event, () => {
     for (const queue of queues.values()) queue.connect(navigator.onLine)
   })
@@ -48,6 +51,9 @@ class PendingQueue {
   private scope = ''
   private clockOffset = 0
   private opening = false
+  private scopeDelay = 5000
+  private scopeTimer?: number
+  private paused?: string
   private submit?: Submit
   private mounted = false
   private running = false
@@ -93,7 +99,12 @@ class PendingQueue {
   }
 
   refresh(scope: string) {
-    if (scope === this.scope) void this.sync().then(() => this.run(true))
+    if (scope !== this.scope) return
+    void this.sync().then(() => {
+      // A peer may still be sending. Only wake our own queued input when it reaches the front.
+      const head = this.view.rows[0]
+      if (head?.state === 'queued' && this.batch.permits(head)) this.run()
+    })
   }
 
   private bind(scope: string) {
@@ -106,6 +117,7 @@ class PendingQueue {
   private async open() {
     if (this.scope || this.opening || this.view.denied || !navigator.onLine) return
     this.opening = true
+    window.clearTimeout(this.scopeTimer)
     try {
       const response = await fetch(this.url + '-scope', { method: 'POST', signal: AbortSignal.timeout(15_000) })
       if (this.denied(response.status)) return
@@ -117,7 +129,10 @@ class PendingQueue {
     } catch { /* The first POST can supply the scope too. */ }
     finally {
       this.opening = false
-      if (!this.scope && !this.view.denied && (this.mounted || this.view.rows.length)) window.setTimeout(() => this.open(), 5000)
+      if (!this.scope && !this.view.denied && (this.mounted || this.view.rows.length)) {
+        this.scopeTimer = window.setTimeout(() => this.open(), this.scopeDelay)
+        this.scopeDelay = Math.min(60000, this.scopeDelay * 2)
+      }
     }
   }
 
@@ -133,7 +148,11 @@ class PendingQueue {
 
   connect(connected: boolean) {
     this.publish({ offline: !navigator.onLine })
-    if (connected && (this.mounted || this.view.rows.length)) { void this.open(); this.run(true) }
+    if (connected && (this.mounted || this.view.rows.length)) {
+      this.failures = 0
+      void this.open()
+      this.run(true)
+    }
   }
 
   attach(submit: Submit) {
@@ -160,13 +179,13 @@ class PendingQueue {
 
   append(content: SubmittedContent, delivery: SendDelivery) {
     if (this.view.denied) return false
-    const row = pendingSend(content.draft, delivery)
+    const row = pendingSend(content.draft, delivery, this.clockOffset)
     this.batch.release(row)
     if (content.files.length) this.files.set(row.id, { edit: row.edit, files: content.files })
     const rows = this.view.rows.filter(item => item.createdAt + retention > Date.now())
     rows.push(row)
     const first = this.submit && navigator.onLine && !this.running && rows.length === 1
-      ? this.batch.claim(rows, row, Date.now() + this.clockOffset) : undefined
+      ? this.batch.claim(rows, row) : undefined
     if (first && !this.scope) first.unbound = true
     this.publish({ rows })
     void this.open()
@@ -175,7 +194,10 @@ class PendingQueue {
     return true
   }
 
-  pause(row: PendingSend) { this.batch.done(row) }
+  pause(row?: PendingSend) {
+    this.paused = row?.id
+    if (!row) this.run()
+  }
 
   async change(row: PendingSend, content: SubmittedContent | null) {
     if (needsCheck(row) || (content && !canEditPending(row))) return false
@@ -189,8 +211,8 @@ class PendingQueue {
         this.files.set(row.id, { edit: next.edit, files: content.files })
         this.publish({})
       }
-      if (next && row.state === 'failed') this.batch.release(next, Date.now())
-      this.run()
+      this.batch.done(row)
+      if (next) this.batch.release(next, Date.now())
     }
     return changed
   }
@@ -223,9 +245,9 @@ class PendingQueue {
           check = false
           continue
         }
-        if (!this.batch.permits(head) || this.missing(head) || !canEditPending(head) || (!this.scope && head.attempt)) return
+        if (head.id === this.paused || !this.batch.permits(head) || this.missing(head) || !canEditPending(head) || (!this.scope && head.attempt)) return
         let claimed: PendingSend | undefined
-        const take = (rows: PendingSend[]) => !!(claimed = this.batch.claim(rows, head, Date.now() + this.clockOffset))
+        const take = (rows: PendingSend[]) => !!(claimed = this.batch.claim(rows, head, this.clockOffset))
         if (!await this.sync(take)) this.local(take)
         if (!claimed || !await this.post(claimed)) return
       }
@@ -242,8 +264,8 @@ class PendingQueue {
   }
 
   private later(row: PendingSend) {
-    const delay = delays[this.failures++]
-    if (delay && this.batch.permits(row)) this.retryTimer = window.setTimeout(() => this.run(true), delay)
+    const delay = Math.min(5000, 1000 + this.failures++ * 2000)
+    if (this.batch.permits(row)) this.retryTimer = window.setTimeout(() => this.run(true), delay)
     return false
   }
 
@@ -259,10 +281,15 @@ class PendingQueue {
     const { failure } = result
     if (failure?.kind === 'rejected' && this.denied(failure.status, failure.code)) return false
     const state = afterPost(result)
+    if (state === 'expired' && row.attempt === 1) {
+      this.batch.done(row)
+      this.update(row, { state: 'failed', clientMessageId: undefined, failure })
+      return false
+    }
     this.update(row, { state, failure, unbound: !sendScope })
     if (state === 'uncertain') {
       const head = this.view.rows[0]
-      if (head?.id === row.id && this.scope && navigator.onLine) return this.check(head)
+      if (head?.id === row.id && this.scope && navigator.onLine && !this.failures) return this.check(head)
       return this.later(row)
     }
     if (failure?.kind === 'network') return this.later(row)
@@ -286,7 +313,9 @@ class PendingQueue {
       this.update(row, data.accepted ? null : { state: 'failed' })
       if (data.accepted) return true
       if (row.unbound) this.batch.done(row)
-      return this.later(row)
+      // The failed POST was fenced. Retry now, but back off if POST alone keeps failing.
+      this.failures = Math.max(1, this.failures)
+      return true
     } catch { return this.later(row) }
     finally { this.publish({ checking: false }) }
   }

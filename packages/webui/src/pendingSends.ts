@@ -25,8 +25,9 @@ export function newPendingId(): string {
   return Array.from(crypto.getRandomValues(new Uint8Array(16)), byte => byte.toString(16).padStart(2, '0')).join('')
 }
 
-export function pendingSend(draft: ComposerDraft, delivery: SendDelivery): PendingSend {
-  return { id: newPendingId(), createdAt: Date.now(), draft, delivery, revision: 0, edit: 0, state: 'queued', attempt: 0 }
+export function pendingSend(draft: ComposerDraft, delivery: SendDelivery, clockOffset = 0): PendingSend {
+  const id = newPendingId(), createdAt = Date.now()
+  return { id, createdAt, clientMessageId: `${createdAt + clockOffset}-${id}`, draft, delivery, revision: 0, edit: 0, state: 'queued', attempt: 0 }
 }
 
 export const needsCheck = (row: PendingSend) => row.state === 'posting' || row.state === 'uncertain'
@@ -68,11 +69,13 @@ export class PendingBatch {
 
   done(row: PendingSend) { this.released.delete(row.id) }
 
-  claim(rows: PendingSend[], expected: PendingSend, serverNow: number) {
+  claim(rows: PendingSend[], expected: PendingSend, clockOffset = 0) {
     const head = rows[0]
     if (!head || head.id !== expected.id || head.revision !== expected.revision || !this.permits(head) || !canEditPending(head)) return
-    const clientMessageId = head.clientMessageId ?? `${serverNow}-${head.id}`
-    replacePending(rows, head, { state: 'posting', failure: undefined, clientMessageId, attempt: head.attempt + 1 })
+    // Only an explicitly expired first POST discards its ID. Earlier queued rows had no ID yet.
+    const clientMessageId = head.clientMessageId ?? `${(head.attempt ? Date.now() : head.createdAt) + clockOffset}-${head.id}`
+    const attempt = head.clientMessageId ? head.attempt + 1 : 1
+    replacePending(rows, head, { state: 'posting', failure: undefined, clientMessageId, attempt })
     return rows[0]
   }
 }

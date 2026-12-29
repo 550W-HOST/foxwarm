@@ -3196,7 +3196,6 @@ const Chat = memo(function Chat({ sessionId, searchShortcutActive = true, canoni
         currentNode={sessionRecord?.currentNode}
         onChangeNode={isMember() ? undefined : updateSessionNode}
         sessionMissing={sessionMissing}
-        connected={connectionState === 'connected'}
         hasMessage={id => contextMessages.some(row => getClientMessageId(row) === id) || !!tail?.confirmedIds.includes(id)}
         stopPending={pendingControl === 'stop' || !!sessionRecord?.runtimeState?.stopping}
         sessionRunning={isSessionTurnActive({runtimeState: sessionRecord?.runtimeState, busy: sessionBusy}) || !!sessionRecord?.runtimeState?.processing}

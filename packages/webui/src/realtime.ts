@@ -54,6 +54,7 @@ const MAX_RECONNECT_DELAY_MS = 30_000
  * physical WebSocket regardless of sidebar, architecture, or split Chat count.
  */
 export class WebUiRealtimeTransport {
+  onConnected?: () => void
   private readonly createSocket: () => WebSocketLike
   private readonly setTimer: (callback: () => void, delayMs: number) => unknown
   private readonly clearTimer: (timer: unknown) => void
@@ -251,7 +252,10 @@ export class WebUiRealtimeTransport {
       // Only an accepted subscription proves the server can serve this union; a socket that opens
       // and then fails initialization keeps backing off.
       this.reconnectDelayMs = INITIAL_RECONNECT_DELAY_MS
-      if (this.status !== 'connected') logConnection('info', 'Live connection established')
+      if (this.status !== 'connected') {
+        logConnection('info', 'Live connection established')
+        this.onConnected?.()
+      }
       this.setStatus('connected')
       for (const subscription of this.listSubscriptions.values()) {
         if (subscription.registeredGeneration === generation) continue

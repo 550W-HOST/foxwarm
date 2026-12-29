@@ -15,6 +15,7 @@ Owns the authenticated page-scoped WebUI WebSocket and the server-side multiplex
 - sends one complete, revisioned `set-subscriptions` snapshot containing the union of desired IDs;
 - preserves requested-to-canonical mappings from `subscriptions-accepted` and filters bounded list deltas back to each logical consumer;
 - reports registration to a new subscriber exactly once per physical socket generation, while reconnect registration reaches every retained subscriber;
+- calls the page's `onConnected` once when the subscription union first reaches connected status. [Pending sends](./webui-chat.md#d-webui-send-failure) use this to recover across all Sessions, including those without a mounted Chat;
 - fences stale socket generations and reconnect timers, uses bounded exponential backoff with jitter, and suspends cleanly across `pagehide`/`pageshow`. The delay returns to its initial value only when a subscription is accepted, not when the socket merely opens, so a server that keeps failing initialization is retried at growing intervals;
 - delivers `error` frames with code `SESSION_STATE_UNAVAILABLE` to the Session subscription named by `sessionId`, or to every Session subscription when the frame names none (the whole subscription union is closing); list and Logs consumers never receive them;
 - derives `/api/webui/stream` through `makeWebSocketUrl`, preserving deployment prefixes and WS/WSS selection.
