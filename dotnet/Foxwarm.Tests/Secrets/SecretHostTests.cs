@@ -3,6 +3,7 @@ using System.Text.Json.Nodes;
 using Foxwarm.Models;
 using Foxwarm.Secrets;
 using Foxwarm.Sessions;
+using Foxwarm.Tools;
 
 namespace Foxwarm.Tests;
 
@@ -174,6 +175,54 @@ public sealed class SecretHostTests
             item => item is { Label: "provider-key", LastSessionId: not null }
         );
         Assert.Contains(secrets.Exposures.List(), item => item.Label == "file-token");
+    }
+
+    [Fact]
+    public async Task Moving_a_literal_keeps_its_line_breaks_and_an_entered_value_is_normalized()
+    {
+        const string literal = "synthetic first line\r\nsynthetic second line\n";
+        using var temp = new TempDirectory();
+        await using var manager = await CreateManager(
+            temp.Path,
+            new Uri("http://127.0.0.1:9/"),
+            new JsonObject { ["apiKey"] = literal }
+        );
+        var owner = await manager.CreateNamedAsync("main", "move", null, null);
+        var file = Path.Combine(manager.AgentDirectory("main"), "key.txt");
+        await File.WriteAllTextAsync(file, literal);
+        Task<JsonObject> Add(JsonObject args) =>
+            manager.AddSecretAsync(
+                owner,
+                new WorkspaceTools(manager.AgentDirectory("main")),
+                "master",
+                null,
+                args,
+                (_, _) => Task.CompletedTask,
+                CancellationToken.None
+            );
+
+        var moved = await Add(
+            new JsonObject
+            {
+                ["name"] = "moved-key",
+                ["fromConfig"] = new JsonArray(
+                    new JsonObject
+                    {
+                        ["target"] = "models",
+                        ["path"] = new JsonArray("providers", "synthetic", "apiKey"),
+                    }
+                ),
+            }
+        );
+        await Add(new JsonObject { ["name"] = "given-key", ["value"] = literal });
+        await Add(new JsonObject { ["name"] = "file-key", ["filePath"] = file });
+
+        Assert.Single(moved["moved"]!.AsArray());
+        var secrets = manager.Secrets!;
+        const string entered = "synthetic first line\nsynthetic second line";
+        Assert.Equal(literal, secrets.Lookup("moved-key"));
+        Assert.Equal(entered, secrets.Lookup("given-key"));
+        Assert.Equal(entered, secrets.Lookup("file-key"));
     }
 
     [Fact]

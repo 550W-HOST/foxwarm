@@ -10,7 +10,7 @@ Agents manage the store add-only: `add_secret` stores a value under a new name f
 
 Masking is accident protection for known values and their common encodings. It does not stop code that deliberately transforms a value, and it does not make a non-isolated master `exec` a security boundary. The guarantees are the write-only store, Main-side resolution and the model-facing restrictions below.
 
-Stored values keep their inner line breaks, as LF whatever was entered. Line breaks before and after a value are not part of it, for every way of adding one, so a consumer that needs a final line break, such as an SSH key file, writes it itself (`printf '%s\n' "$KEY"`).
+An entered value (Setup, a secret question, `add_secret` from a call or a file) keeps its inner line breaks as LF, and line breaks before and after it are dropped. A literal moved from configuration is stored unchanged, because its consumers already receive it that way. So a consumer that needs a final line break, such as an SSH key file, writes it itself (`printf '%s\n' "$KEY"`).
 
 ## References and failure
 
@@ -37,7 +37,7 @@ The redactor masks the store's current values and values retired within 90 days,
 - MCP `args` count only in credential-shaped forms: `Name: value` with a credential-like name, `--name=value`, or `--name value` where the option name is credential-like.
 - Access identity tokens (including webhook verification secrets), the instance token, the Node event capability secret, the Node pairing token and MCP OAuth tokens also feed the redactor without entering the store. Access identity tokens are inbound credentials, not sinks: a reference there is a validation error.
 
-A value with several lines, such as a PEM key or a service account file, is also masked when it appears with CRLF, spaces or nothing between its lines, as its base64 or hex body without the surrounding lines, or only in part. For partial output, each random-looking run of at least 20 characters in a line counts, also in a key whose line breaks are written as `\n` inside JSON. BEGIN and END lines, short lines, paths and ordinary words are not masked on their own, nor is the constant first line of OpenSSH keys. A fragment of a line, and base64 of the value wrapped into lines, are not recognized.
+A value with several lines is also masked whole with CRLF, spaces or nothing between its lines. In a private key (a PEM or OpenSSH block between `BEGIN … PRIVATE KEY` and `END`, also with its line breaks written as `\n` inside JSON), the encoded body counts alone and so does each of its lines of at least 20 characters, except the constant first line of OpenSSH keys. Lines of anything else, such as an `.env` file, a kubeconfig, a certificate or a public key, are not masked on their own: they often hold public text like commits, URLs and paths, and one stored file would then mask that text across the instance and block writing it back. Not recognized: a fragment of a line, a key's last line when it is shorter, and base64 of the value wrapped into lines.
 
 Values shorter than 12 characters are neither masked nor treated as known anywhere, including the master `exec` environment drop.
 

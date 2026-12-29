@@ -111,6 +111,18 @@ try {
   await perform('ask_user', { afterAsk: 'wait', questions: [{ question: 'Deploy key?', secret: { name: names.asked } }] })
   await page.waitForSelector(`${FORM} ${FIELD}`)
   await pasted(`${FORM} ${FIELD}`, keys.asked)
+  // A key file dropped on the field is ignored; elsewhere in the Chat a file becomes an attachment.
+  const dropFile = (selector, name) => page.$eval(selector, (element, name) => {
+    const dataTransfer = new DataTransfer()
+    dataTransfer.items.add(new File(['synthetic file'], name))
+    return ['dragover', 'drop'].map(type => !element.dispatchEvent(new DragEvent(type, { bubbles: true, cancelable: true, dataTransfer })))
+  }, name)
+  const chatHas = text => page.evaluate(text => document.querySelector('.foxwarm-chat-root').textContent.includes(text) || JSON.stringify({ ...localStorage }).includes(text), text)
+  assert.deepEqual(await dropFile(`${FORM} ${FIELD}`, 'dropped-key.p8'), [true, true], 'the browser does not open or insert the file')
+  assert.deepEqual(await dropFile('.foxwarm-chat-root', 'ordinary.txt'), [true, true])
+  await until(() => chatHas('ordinary.txt'), 'the ordinary attachment')
+  assert.equal(await chatHas('dropped-key.p8'), false)
+  assert.equal((await field(`${FORM} ${FIELD}`)).value, keys.asked.pem)
   await page.focus(`${FORM} ${FIELD}`)
   await chord(page, 'Enter')
   await page.waitForSelector(FORM, { hidden: true })

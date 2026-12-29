@@ -34,7 +34,9 @@ internal sealed partial class WebUIChannel
                 return await SecretRouteAsync(async () =>
                 {
                     ToolRegistry.Keys(input, ["value", "description", "createOnly"]);
-                    var value = input["value"] is null ? null : TextField(input, "value");
+                    var value = input["value"] is null
+                        ? null
+                        : SecretStore.NormalizeValue(TextField(input, "value"));
                     var description = input["description"] is null
                         ? null
                         : TextField(input, "description");

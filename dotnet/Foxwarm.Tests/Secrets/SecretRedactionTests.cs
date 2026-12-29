@@ -107,31 +107,66 @@ public sealed class SecretRedactionTests
     }
 
     [Fact]
-    public void Ordinary_lines_of_a_multiline_secret_stay_readable()
+    public void Every_long_line_of_a_key_is_masked_whatever_characters_it_has()
     {
-        var redactor = Redactor(
+        // Synthetic bodies; an RSA key's last line has no digit in a few keys out of a hundred.
+        var last = string.Concat(Enumerable.Repeat("aBcDeFgH", 3));
+        var body = new[] { new string('A', 40) + "synthetic/Line+Number1234", last };
+        var pem =
+            "-----BEGIN RSA PRIVATE KEY-----\nProc-Type: 4,ENCRYPTED\n\n"
+            + string.Join('\n', body)
+            + "\n-----END RSA PRIVATE KEY-----";
+        var redactor = Redactor(("key", pem));
+        Assert.Equal("  5\t[[FW_SECRET:key]]", redactor.Redact("  5\t" + last));
+        Assert.False(redactor.Contains("Proc-Type: 4,ENCRYPTED"));
+
+        // The first line of every unencrypted Ed25519 key in OpenSSH format.
+        const string header =
+            "b3BlbnNzaC1rZXktdjEAAAAABG5vbmUAAAAEbm9uZQAAAAAAAAABAAAAMwAAAAtzc2gtZW";
+        var ssh = Redactor(
             (
-                "settings",
-                "NODE_ENV=production\nLOG_DIR=/usr/local/lib/python3/site-packages\n"
-                    + "SERVICE_NAME=billing-worker-production-2\nAPI_KEY=sk-Synthetic0Value1Abc2Def3\n"
-                    + "b3BlbnNzaC1rZXktdjEAAAAABG5vbmUAAAAEbm9uZQAAAAAAAAABAAAAMwAAAAtzc2gtZW"
+                "ssh",
+                "-----BEGIN OPENSSH PRIVATE KEY-----\n"
+                    + header
+                    + "\n"
+                    + last
+                    + "\n-----END OPENSSH PRIVATE KEY-----"
             )
         );
-        foreach (
-            var line in new[]
-            {
-                "NODE_ENV=production",
-                "LOG_DIR=/usr/local/lib/python3/site-packages",
-                "SERVICE_NAME=billing-worker-production-2",
-                // The first line of every unencrypted Ed25519 key in OpenSSH format.
-                "b3BlbnNzaC1rZXktdjEAAAAABG5vbmUAAAAEbm9uZQAAAAAAAAABAAAAMwAAAAtzc2gtZW",
-            }
-        )
-            Assert.Equal(line, redactor.Redact(line));
-        Assert.Equal(
-            "API_KEY=[[FW_SECRET:settings]]",
-            redactor.Redact("API_KEY=sk-Synthetic0Value1Abc2Def3")
+        Assert.False(ssh.Contains(header));
+        Assert.True(ssh.Contains(last));
+    }
+
+    [Fact]
+    public void Other_multiline_values_are_masked_only_whole()
+    {
+        using var key = RSA.Create(2048);
+        var publicKey = key.ExportSubjectPublicKeyInfoPem();
+        var certificate = publicKey.Replace("PUBLIC KEY", "CERTIFICATE");
+        var commit = Convert.ToHexStringLower(SHA1.HashData("synthetic"u8));
+        var file = string.Join(
+            '\n',
+            "RELEASE_SHA=" + commit,
+            "HOST=git.example.com ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAISynthetic0Public1Key2",
+            "CACHE=https://storage.example.com/builds-v1/Projects2026/files",
+            certificate,
+            publicKey
         );
+        var redactor = Redactor(("settings", file));
+        foreach (var line in file.Split('\n').Append(commit).Append(certificate).Append(publicKey))
+            Assert.Equal(line, redactor.Redact(line));
+        foreach (var separator in new[] { "\n", "\r\n", " ", "" })
+            Assert.Equal(
+                "[[FW_SECRET:settings]]",
+                redactor.Redact(file.Replace("\n", separator))
+            );
+
+        // Backslash-n in a single line is not a line break.
+        const string path = @"C:\work\new\nightly2026BuildOutput1\notes";
+        Assert.False(Redactor(("path", path)).Contains("ightly2026BuildOutput1"));
+
+        // A value stored with a final line break is also recognized without it.
+        Assert.Equal("[[FW_SECRET:t]]", Redactor(("t", Value + "\n")).Redact(Value));
     }
 
     [Fact]

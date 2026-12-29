@@ -186,8 +186,7 @@ internal sealed partial class SecretStore
     )
     {
         ValidateName(name);
-        value = NormalizeValue(value);
-        if (value.Length == 0)
+        if (string.IsNullOrEmpty(value))
             throw new InvalidDataException("A secret value is required.");
         if (value.Contains('\0') || Encoding.UTF8.GetByteCount(value) > MaximumValueBytes)
             throw new InvalidDataException(
@@ -321,8 +320,9 @@ internal sealed partial class SecretStore
         }
     }
 
-    // Line breaks are kept as \n. Those before and after a value are not part of it, whether it was
-    // pasted, sent by a tool or read from a file, so a token copied with its line break still works.
+    // A value as a user or a tool enters it, or as a file holds it: line breaks are \n, and those
+    // before and after are not part of it, so a token copied with its line break still works. A
+    // literal moved from configuration is stored as it is, since its consumers already receive it.
     internal static string NormalizeValue(string value) =>
         value.Replace("\r\n", "\n").Replace('\r', '\n').Trim('\n');
 

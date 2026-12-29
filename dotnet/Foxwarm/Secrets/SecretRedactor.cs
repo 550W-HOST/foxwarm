@@ -10,8 +10,8 @@ internal sealed record KnownSecret(string Label, string Value);
 
 // An immutable matcher for one generation of known values. Matching covers a fixed list
 // of encodings (raw, JSON string escapes, percent-encoding, the stable core of base64 and
-// base64url at each byte alignment, and hex), plus the parts and other line breaks of a
-// value with several lines; it is accident protection, not a guarantee against a process
+// base64url at each byte alignment, and hex), plus the other line breaks of a value
+// with several lines and the lines of a private key; it is accident protection, not a guarantee against a process
 // that deliberately transforms a value.
 internal sealed partial class SecretRedactor
 {
@@ -245,69 +245,57 @@ internal sealed partial class SecretRedactor
         }
     }
 
+    private const int MinimumKeyLineLength = 20;
+
     // The first line of every OpenSSH private key encodes only this format name and the
     // cipher settings, so it is the same in unrelated keys.
     private const string OpenSshHeader = "b3BlbnNzaC1rZXktdjE";
 
-    [GeneratedRegex("[A-Za-z0-9+/_-]{20,}", RegexOptions.CultureInvariant)]
-    private static partial Regex RunPattern();
+    [GeneratedRegex(
+        "-----BEGIN ([A-Z0-9 ]*PRIVATE KEY)-----(.*?)-----END \\1-----",
+        RegexOptions.Singleline | RegexOptions.CultureInvariant
+    )]
+    private static partial Regex PrivateKeyPattern();
+
+    // Line breaks inside a key, also written as \n where the key is part of JSON.
+    [GeneratedRegex(@"\r?\n|(?:\\+r)?\\+n", RegexOptions.CultureInvariant)]
+    private static partial Regex KeyLineBreakPattern();
 
     [GeneratedRegex("^[A-Za-z0-9+/=]+$", RegexOptions.CultureInvariant)]
     private static partial Regex EncodedLinePattern();
 
-    // Ways a value with several lines, such as a PEM key or a service account file, appears
-    // other than whole: with other line breaks or none, its encoded body without the lines
-    // around it, or only some of its lines. A line counts by its long random-looking runs, so
-    // BEGIN and END lines, short lines and ordinary words in it stay readable elsewhere.
+    // Ways a value with several lines appears other than as stored: the whole value with other
+    // line breaks or none and, for each private key in it, the encoded body alone or some of its
+    // lines. Lines of anything else, such as a commit in an .env file or a certificate, are not
+    // secret on their own, and a pattern for them would mask ordinary text everywhere.
     internal static IEnumerable<string> MultilineForms(string value)
     {
-        // Line breaks written as \n, as in a key inside JSON, separate lines too.
-        var lines = value
-            .Replace("\\r\\n", "\n")
-            .Replace("\\n", "\n")
-            .Split('\n')
-            .Select(line => line.Trim())
-            .ToArray();
-        if (lines.Length < 2)
-            yield break;
-        yield return value.Replace("\n", "\r\n");
-        yield return value.Replace("\n", " ");
-        yield return value.Replace("\n", "");
-        foreach (var body in EncodedBodies(lines))
-        foreach (var separator in new[] { "\n", "\r\n", "\\n", "\\r\\n", " ", "" })
-            yield return string.Join(separator, body);
-        foreach (var line in lines)
-        foreach (var run in Runs(line))
-            yield return run;
-    }
-
-    // Consecutive lines of base64 or hex. Joined, they include the short last line.
-    private static IEnumerable<string[]> EncodedBodies(string[] lines)
-    {
-        for (var start = 0; start < lines.Length; start++)
+        var whole = SecretStore.NormalizeValue(value);
+        yield return whole;
+        if (whole.Contains('\n'))
         {
-            var end = start;
-            while (end < lines.Length && EncodedLinePattern().IsMatch(lines[end]))
-                end++;
-            if (end - start > 1 && lines[start..end].Any(line => Runs(line).Any()))
-                yield return lines[start..end];
-            start = end;
+            yield return whole.Replace("\n", "\r\n");
+            yield return whole.Replace("\n", " ");
+            yield return whole.Replace("\n", "");
+        }
+        foreach (Match key in PrivateKeyPattern().Matches(whole))
+        {
+            var lines = KeyLineBreakPattern()
+                .Split(key.Groups[2].Value)
+                .Select(line => line.Trim())
+                .Where(line => EncodedLinePattern().IsMatch(line))
+                .ToArray();
+            // Joined, the lines include a last one that is too short on its own.
+            foreach (var separator in new[] { "\n", "\r\n", "\\n", "\\r\\n", " ", "" })
+                yield return string.Join(separator, lines);
+            foreach (var line in lines)
+                if (
+                    line.Length >= MinimumKeyLineLength
+                    && !(lines.Length > 1 && line.StartsWith(OpenSshHeader, StringComparison.Ordinal))
+                )
+                    yield return line;
         }
     }
-
-    private static IEnumerable<string> Runs(string line) =>
-        RunPattern().Matches(line).Select(match => match.Value).Where(LooksRandom);
-
-    // Mixed case with digits, or letters and digits without the separators of paths and names.
-    private static bool LooksRandom(string run) =>
-        run.Any(char.IsAsciiDigit)
-        && run.Any(char.IsAsciiLetter)
-        && (
-            run.All(char.IsAsciiLetterOrDigit)
-            || (run.Any(char.IsAsciiLetterUpper) && run.Any(char.IsAsciiLetterLower))
-        )
-        && run.Distinct().Count() >= 8
-        && !run.StartsWith(OpenSshHeader, StringComparison.Ordinal);
 
     private static string LowerPercent(string text)
     {

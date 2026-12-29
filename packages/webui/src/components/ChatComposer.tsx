@@ -728,9 +728,10 @@ const ChatComposer = memo(function ChatComposer({
     const chat = rootRef.current?.closest<HTMLElement>('.foxwarm-chat-root')
     if (!chat || unavailable) return
     let timer = 0
-    // The Session panel shows other Sessions too, so it takes no files for this one.
+    // The Session panel shows other Sessions too, so it takes no files for this one. A key file
+    // dropped on a question for a secret must not become an attachment; the page ignores it.
     const files = (event: DragEvent) => !!event.dataTransfer?.types.includes('Files')
-      && !(event.target instanceof Element && event.target.closest('[data-session-panel-frame]'))
+      && !(event.target instanceof Element && event.target.closest('[data-session-panel-frame], [data-question-secret]'))
     const over = (event: DragEvent) => {
       if (!files(event) || recordingLockRef.current) return
       event.preventDefault()
