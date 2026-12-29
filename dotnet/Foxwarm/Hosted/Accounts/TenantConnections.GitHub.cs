@@ -36,7 +36,7 @@ internal sealed partial class TenantConnections
         if (action == "installations") return await InstallationChoicesAsync(grant, token);
         var target = await GitHub.RepositoriesAsync(grant, Number(body["installationId"]), token);
         if (action == "repositories") return new() { ["repositories"] = Repositories(target) };
-        if (body["repositoryIds"] is not JsonArray { Count: > 0 } requested || names.Length == 0) throw InvalidRequest();
+        if (body["repositoryIds"] is not JsonArray { Count: > 0 } requested) throw InvalidRequest();
         var ids = requested.Select(Number).ToHashSet();
         var subset = target.Repositories!.Where(r => ids.Contains(r.Id)).ToArray();
         if (subset.Length != requested.Count) throw new AccountError(409, "github_repository_unavailable");

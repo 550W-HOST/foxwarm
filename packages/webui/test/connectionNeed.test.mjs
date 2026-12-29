@@ -18,6 +18,13 @@ test('the card follows the turn of the latest result and knows whether anything 
   assert.equal(findConnectionNeed([none('a'), list('b', { connections: [{ id: 'c' }] })], true).answered, true)
 })
 
+test('a working fallback to another service replaces a missing connection within the same turn', () => {
+  const github = list('b', { provider: 'github', connections: [{ id: 'g' }] })
+  assert.equal(findConnectionNeed([none('a'), github, said('done')], true), null)
+  assert.equal(findConnectionNeed([{ role: 'tool', parts: [...none('a').parts, ...github.parts] }], true), null)
+  assert.equal(findConnectionNeed([none('a'), user('next'), github], true).answered, true)
+})
+
 test('a window that stops before the latest message offers nothing to continue and never ends the turn early', () => {
   assert.equal(findConnectionNeed([user('publish'), none('a'), said('stopped')], false), null)
   assert.deepEqual(findConnectionNeed([user('publish'), none('a'), said('stopped'), user('later')], false), { provider: 'cloudflare', key: 'connection:a', endIndex: 2, answered: true })

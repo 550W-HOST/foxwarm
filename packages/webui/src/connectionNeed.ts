@@ -51,17 +51,19 @@ export function findConnectionNeed(messages: readonly Message[], atLatest: boole
   const usable = new Set<ConnectionProvider>()
   for (let index = messages.length - 1; index >= 0; index--) {
     const message = messages[index]
-    for (const part of message.parts) {
+    for (let i = message.parts.length - 1; i >= 0; i--) {
+      const part = message.parts[i]
       const result = readResult(part.functionResponse)
       if (!result) continue
       const { provider, repositoryId } = part.functionResponse!.response as { provider: ConnectionProvider; repositoryId?: string }
-      if (result === 'missing') return !ended ? null : {
+      if (result === 'usable') { usable.add(provider); continue }
+      if (!ended || usable.has(provider === 'github' ? 'cloudflare' : 'github')) return null
+      return {
         key: `connection:${part.functionResponse!.tool_use_id ?? index}`, endIndex, provider, answered: answered || usable.has(provider),
         ...(provider === 'github' && typeof repositoryId === 'string' && { repositoryId }),
       }
-      usable.add(provider)
     }
-    if (getTurnKind(message) === 'user') { endIndex = index - 1; ended = answered = true }
+    if (getTurnKind(message) === 'user') { endIndex = index - 1; ended = answered = true; usable.clear() }
   }
   return null
 }

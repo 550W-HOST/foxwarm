@@ -51,6 +51,20 @@ public sealed partial class CloudConnectionTests
     }
 
     [Fact]
+    public async Task GitHubCanBeSavedWithoutGrantingAnyAgentAccess()
+    {
+        await using var f = await Fixture.OpenAsync(github: true);
+        var choice = await GitHubChoice(f);
+        choice["agents"] = new JsonArray();
+        var saved = await f.Call("confirm", choice, provider: "github");
+        Assert.Empty(saved.Data["agents"]!.AsArray());
+        Assert.Empty(f.Connections.Available(Agent, "github")["connections"]!.AsArray());
+        var error = await Assert.ThrowsAsync<AccountError>(() => f.Connections.GitHubAccessAsync(saved.Id, saved.Version, Agent, "9201", "read", default));
+        Assert.Equal("not_allowed", error.Message);
+        Assert.Empty(f.GitHub!.TokenRequests);
+    }
+
+    [Fact]
     public async Task GitHubConfirmationChecksLiveScopeAndOwnershipAndKeepsOnlyTheChosenSubset()
     {
         await using var f = await Fixture.OpenAsync(github: true);

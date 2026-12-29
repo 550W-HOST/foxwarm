@@ -41,6 +41,9 @@ export default function FormDialog({ title, description, submitLabel, hideCancel
     const target = opener.current
     if (target instanceof HTMLElement && target.isConnected) target.focus({ preventScroll: true })
   }, [])
+  useLayoutEffect(() => {
+    if (!busy && error && document.activeElement === document.body) dialog.current?.querySelector<HTMLButtonElement>('[data-form-dialog-submit]')?.focus()
+  }, [busy, error])
   const submit = (event: FormEvent) => {
     event.preventDefault()
     if (submitLabel !== null && !busy && canSubmit) onSubmit()

@@ -32,6 +32,7 @@ export default function ConnectionReturnDialog({ arrival }: { arrival: Connectio
   const { provider } = arrival
   const github = provider === 'github'
   const [selection, setSelection] = useState<RepositorySelection>({ installationId: '', repositoryIds: [] })
+  const [checking, setChecking] = useState(false)
   const accountsId = useId()
   const { connect, connecting } = useConnectService()
   const [open, setOpen] = useState(true)
@@ -131,9 +132,9 @@ export default function ConnectionReturnDialog({ arrival }: { arrival: Connectio
   </FormDialog>
   const several = !!grant && 'accounts' in grant && grant.accounts.length > 1
   return <FormDialog data-connection-return={grant ? 'choose' : 'checking'} title={t(github ? 'connections.github.title' : replaces ? 'connections.return.reconnectTitle' : 'connections.return.title')}
-    submitLabel={github && !selection.repositoryIds.length ? null : t('common.save')} busy={saving} canSubmit={!!data && !starting && !connecting && (github ? !!selection.repositoryIds.length && !!agents.length : !!account)} error={error && t(error)} onSubmit={() => void save()} onClose={close}>
+    submitLabel={github && !selection.repositoryIds.length ? null : t('common.save')} busy={saving} canSubmit={!!data && !starting && !connecting && (github ? !!selection.repositoryIds.length && !checking : !!account)} error={error && t(error)} onSubmit={() => void save()} onClose={close}>
     {!grant ? <p role="status" className="text-fw-control text-fw-text-muted">{t(github ? 'connections.github.checking' : 'connections.return.checking')}</p> : <>
-      {'installations' in grant ? <GitHubSelection grant={grant} value={selection} onChange={next => { setSelection(next); setError(null) }}
+      {'installations' in grant ? (!replaces || data) && <GitHubSelection grant={grant} previous={previous?.provider === 'github' ? previous : undefined} onBusy={setChecking} value={selection} onChange={next => { setSelection(next); setError(null) }}
         onEnd={setEnded} onSwitch={() => void again()} disabled={saving || starting || connecting} /> : <fieldset disabled={saving} aria-describedby={several ? accountsId : undefined}>
         <legend className="text-fw-control font-medium text-fw-text-strong">{t(several ? 'connections.chooseAccount' : 'connections.account')}</legend>
         {several ? <>
@@ -151,7 +152,7 @@ export default function ConnectionReturnDialog({ arrival }: { arrival: Connectio
           </div>
         </> : <p data-connection-account={grant.accounts[0].id} className="mt-1 break-words text-fw-ui text-fw-text">{grant.accounts[0].name}</p>}
       </fieldset>}
-      {(!github || selection.repositoryIds.length > 0) && <ConnectionAgents available={data?.agents ?? []} names={names} value={agents} onChange={setAgents} disabled={saving || !data} previous={previous?.agents} />}
+      {(!github || selection.repositoryIds.length > 0) && <ConnectionAgents available={data?.agents ?? []} names={names} value={agents} onChange={setAgents} disabled={saving || checking || !data} previous={previous?.agents} />}
       {error === 'connections.loadFailed' && <button type="button" className="fw-button fw-button-compact" onClick={() => { setError(null); load().catch(() => setError('connections.loadFailed')) }}>{t('common.retry')}</button>}
       {'accounts' in grant && !grant.refreshable && <p data-connection-expiry className="text-fw-small text-fw-text-muted">{t('connections.endsAt', { time: formatEventTime(new Date(grant.expiresAt)) })}</p>}
       {(!github || selection.repositoryIds.length > 0) && <p className="text-fw-small text-fw-text-muted">{t(github ? 'connections.github.scope' : 'connections.shared')}</p>}

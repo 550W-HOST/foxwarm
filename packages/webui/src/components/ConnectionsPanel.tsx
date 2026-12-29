@@ -3,7 +3,7 @@ import { Cloud, Github, ExternalLink, MoreHorizontal, Pause, Pencil, Play, Plus,
 import { accountLoginId } from '../accountLogin'
 import {
   announceConnections, connectionAccountName as accountName, connectionAgentNames, connectionErrorKey, connectionMoved, connectionsPlace, connectionsRequest, connectsInBrowser, useConnectService, useConnectionsAnnounced,
-  serviceConnections, type CloudConnection,
+  serviceConnections, type CloudConnection, type GitHubRepository,
 } from '../cloudConnections'
 import type { ConnectionProvider } from '../connectionReturn'
 import type { PlainMessageKey } from '../i18n/core'
@@ -33,6 +33,18 @@ const CLOUDFLARE_PROFILE = 'https://dash.cloudflare.com/profile'
 const bannerClass = 'flex flex-wrap items-center gap-x-4 gap-y-2 rounded-fw-md border px-3 py-2 text-fw-control'
 const warningClass = `${bannerClass} border-fw-warning-border bg-fw-warning-surface text-fw-warning`
 const alertClass = `${bannerClass} border-fw-danger-border bg-fw-danger-surface text-fw-danger`
+
+function RepositoryList({ repositories }: { repositories: GitHubRepository[] }) {
+  const { t } = useI18n()
+  const [expanded, setExpanded] = useState(false)
+  const visible = expanded ? repositories : repositories.slice(0, 5)
+  return <p data-github-scope className="break-words text-fw-control text-fw-text">
+    {visible.map(repo => repo.fullName).join(t('connections.listSeparator'))}
+    {repositories.length > 5 && <button type="button" className="ml-2 text-fw-accent hover:underline" aria-expanded={expanded} onClick={() => setExpanded(!expanded)}>
+      {expanded ? t('connections.github.less') : t('connections.github.more', { count: repositories.length - 5 })}
+    </button>}
+  </p>
+}
 
 function EditAgents({ connection, available, names, onClose, onSave }: {
   connection: CloudConnection
@@ -195,7 +207,7 @@ export default function ConnectionsPanel({ refreshRequest = 0, headerActions }: 
                   <StatusBadge tone={STATUS[status].tone}>{t(STATUS[status].label)}</StatusBadge>
                 </div>
                 <p className="text-fw-small text-fw-text-muted">{[github ? 'GitHub' : 'Cloudflare', by].filter(Boolean).join(' · ')}</p>
-                {github && <p data-github-scope className="break-words text-fw-control text-fw-text">{connection.repositories.map(repo => repo.fullName).join(t('connections.listSeparator'))}</p>}
+                {github && <RepositoryList repositories={connection.repositories} />}
                 <p data-connection-uses className="break-words text-fw-control text-fw-text">{agents.length ? t('connections.usedBy', { agents: agents.map(agent => names.get(agent) ?? agent).join(t('connections.listSeparator')) }) : t('connections.usedByNone')}</p>
                 {others.length > 0 && <p data-connection-others className="break-words text-fw-control text-fw-text">{t('connections.alsoReaches', { accounts: others.map(account => account.name).join(t('connections.listSeparator')) })}</p>}
                 {status === 'reconnect' ? <p className="text-fw-control text-fw-warning">{t('connections.reconnectHint')}</p>

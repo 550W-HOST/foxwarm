@@ -89,11 +89,16 @@ function githubApi(request, action) {
   if (!action) return json(request, 200, { canConnect: cloud.canConnect, agents: cloud.agents, connections: cloud.github })
   const body = JSON.parse(request.postData())
   cloud.requests.push([action, body])
-  if (action === 'authorize') return json(request, 200, { url: `${APEX}/connections/github/start#ticket=start` })
+  const failure = cloud.refuse[action]
+  if (failure) { delete cloud.refuse[action]; return json(request, failure[0], { code: failure[1] }) }
+  if (action === 'authorize') {
+    cloud.replaces = body.id ?? null
+    return json(request, 200, { url: `${APEX}/connections/github/start#ticket=start` })
+  }
   if (action === 'complete' || action === 'installations') return json(request, 200, {
-    candidate: uuid(89), login: 'alice', installUrl: 'https://github.com/apps/example/installations/new', installations: cloud.pending ? [] : owners,
+    candidate: uuid(89), replaces: cloud.replaces, login: 'alice', installUrl: 'https://github.com/apps/example/installations/new', installations: cloud.pending ? [] : owners,
   })
-  if (action === 'repositories') return json(request, 200, { repositories: body.installationId === '23' ? repos : [{ id: '33', fullName: 'alice/notes' }] })
+  if (action === 'repositories') return json(request, 200, { repositories: body.installationId === '23' ? cloud.repositories ?? repos : [{ id: '33', fullName: 'alice/notes' }] })
   if (action === 'confirm') cloud.github.push({ id: uuid(90), version: uuid(91), provider: 'github', createdBy: ALICE, status: 'active',
     installation: owners.find(owner => owner.id === body.installationId), agents: body.agents, repositories: repos.filter(repo => body.repositoryIds.includes(repo.id)) })
   if (action === 'disconnect') cloud.github = []
@@ -581,10 +586,11 @@ test('GitHub installation, pending approval and repository selection on desktop 
       await shot(page, `github-install-${variant}`)
       await click(page, '[data-github-recheck]')
       await waitText(page, RETURN, messages[locale].text('connections.github.pending'))
+      assert.ok(await page.$('[data-github-recheck]:focus'))
       await shot(page, `github-pending-${variant}`)
       cloud.pending = false
       await click(page, '[data-github-recheck]')
-      await page.waitForSelector(owner)
+      await page.waitForSelector(`${owner}:focus`)
       await choose('23')
       await toggleMultiSelectOption(page, repositories, '31')
       await closeMultiSelect(page, repositories)
@@ -606,6 +612,49 @@ test('GitHub installation, pending approval and repository selection on desktop 
       await shot(page, `github-connected-${variant}`)
     } finally { await page.close() }
   }
+})
+
+test('GitHub reconnect keeps available choices across retries and reports removed repositories', async () => {
+  const old = [...repos, ...Array.from({ length: 4 }, (_, i) => ({ id: String(40 + i), fullName: `tidepool-labs/project-${i}` }))]
+  reset({ github: [{ id: uuid(10), version: uuid(11), provider: 'github', createdBy: ALICE, status: 'reconnect', installation: owners[0], agents: [], repositories: old }] })
+  const page = await open()
+  const field = '[data-github-repositories]'
+  const checked = () => page.$$eval(`${field} [data-multi-select-remove]`, items => items.length)
+  try {
+    await page.waitForSelector('[data-github-scope] button')
+    assert.ok(!(await text(page, '[data-github-scope]')).includes(old[5].fullName))
+    await click(page, '[data-github-scope] button')
+    await waitText(page, '[data-github-scope]', old[5].fullName)
+    await click(page, '[data-connection-reconnect]')
+    await page.waitForSelector('[data-github-owner]:focus')
+    await waitText(page, '[data-removed-repos]', old[5].fullName)
+    assert.equal(await checked(), 2)
+    cloud.refuse.installations = [502, 'github_unavailable']
+    await click(page, '[data-github-recheck]')
+    await page.waitForSelector(`${RETURN} [role="alert"]`)
+    assert.ok(await page.$('[data-github-recheck]:focus'))
+    assert.equal(await checked(), 2)
+    cloud.refuse.repositories = [502, 'github_unavailable']
+    await click(page, '[data-github-recheck]')
+    await page.waitForSelector('[data-retry-repos]')
+    assert.equal(await checked(), 2)
+    cloud.repositories = [repos[0]]
+    await click(page, '[data-retry-repos]')
+    await waitText(page, '[data-removed-repos]', repos[1].fullName)
+    assert.equal(await checked(), 1)
+    assert.equal(posts('installations').length, 2)
+    assert.equal(posts('repositories').length, 3)
+    await click(page, '[data-github-recheck]')
+    await page.waitForSelector('[data-github-recheck]:focus:not(:disabled)')
+    assert.equal(await checked(), 1)
+    cloud.refuse.confirm = [502, 'github_unavailable']
+    await click(page, `${RETURN} [data-form-dialog-submit]`)
+    await page.waitForSelector(`${RETURN} [role="alert"]`)
+    await page.waitForSelector(`${RETURN} [data-form-dialog-submit]:focus`)
+    await click(page, `${RETURN} [data-form-dialog-submit]`)
+    await page.waitForSelector(RETURN, { hidden: true })
+    assert.deepEqual(posts('confirm').at(-1), { candidate: uuid(89), installationId: '23', repositoryIds: ['31'], agents: [] })
+  } finally { await page.close() }
 })
 
 test('GitHub conversation only continues with the requested repository', async () => {
