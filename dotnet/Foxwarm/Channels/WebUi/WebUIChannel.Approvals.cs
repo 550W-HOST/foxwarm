@@ -90,16 +90,22 @@ internal sealed partial class WebUIChannel
                 if (!MayDecide(request, record))
                     return NotApprover();
                 var args = hosted.ApprovalWaiters.Args(approvalId) ?? record["args"];
-                return Results.Ok(
-                    JsonData.WebNode(
-                        new JsonObject
-                        {
-                            ["sessionId"] = hosted.Id,
-                            ["approval"] = record,
-                            ["args"] = args?.DeepClone(),
-                        }
-                    )
-                );
+                var response = new JsonObject
+                {
+                    ["sessionId"] = hosted.Id,
+                    ["approval"] = record,
+                    ["args"] = args?.DeepClone(),
+                };
+                if (
+                    ApprovalPatch.Describe(
+                        SessionWait.Text(record["tool"]?["source"]),
+                        SessionWait.Text(record["tool"]?["name"]),
+                        args as JsonObject
+                    ) is
+                    { } patch
+                )
+                    response["patch"] = patch;
+                return Results.Ok(JsonData.WebNode(response));
             }
         );
         app.MapPost(

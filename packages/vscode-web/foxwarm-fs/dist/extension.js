@@ -711,7 +711,7 @@ var secretsMatcher = {
 var policyPath = {
   type: "string",
   minLength: 1,
-  pattern: "^(?:[^$]|\\$(?!\\{[^}]+\\})|\\$\\{(?:agent\\.dir|agent\\.memoryDir|workspace)\\})*$"
+  pattern: "^(?:[^$]|\\$(?!\\{[^}]+\\})|\\$\\{(?:agent\\.dir|agent\\.memoryDir|workspace|stateDir)\\})*$"
 };
 var pathMatcher = {
   type: "object",

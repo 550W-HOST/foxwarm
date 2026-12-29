@@ -132,6 +132,7 @@ export default {
   'approvals.file.add': 'Add',
   'approvals.file.update': 'Modify',
   'approvals.file.delete': 'Delete',
+  'approvals.file.unreadable': 'This patch can’t be parsed, so approving it changes nothing.',
   'approvals.file.overwrite': 'Overwrites an existing file',
   'approvals.file.empty': 'The content is empty',
   'approvals.file.contentRef': 'Reuses earlier content, which can’t be shown here',

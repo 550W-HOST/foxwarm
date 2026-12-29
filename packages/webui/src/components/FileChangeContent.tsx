@@ -12,6 +12,7 @@ import { LimitedText, matchAfter, type OutputMatch } from './LimitedOutput'
 import { getLegacyEditLineCounts } from './legacyEditCounts'
 import { SyntaxHighlightedText } from './SyntaxHighlightedText'
 import { useThreadCardOverflowFade } from './useThreadCardOverflowFade'
+import type { ApprovalPatch } from '../sessionApprovals'
 import { useI18n } from '../i18n/react'
 import { t } from '../i18n/core'
 
@@ -106,11 +107,14 @@ export const hasLegacyDiffPayload = (call: FunctionCall): boolean => (
 /** Whether a complete call writes or edits files, as `FileChangeContent` shows it. */
 export const isFileChangeCall = (call: FunctionCall): boolean => call.name === 'write' || isLegacyDiffToolName(call.name) || isPatchCall(call)
 
+const PatchSource = ({ call }: { call: FunctionCall }) => <CallText text={patchText(call)} words className={FILE_TEXT_CLASS} inset={FILE_TEXT_INSET} />
+
 /**
  * The text of a file change. `review` is for a person deciding on it, below a list of what happens to each
- * file: only the texts are shown, and each file of a patch folds by itself.
+ * file: only the texts are shown, and each file of a patch folds by itself. A patch this preview reads
+ * differently from the server is shown as written.
  */
-export function FileChangeContent({ call, diffViewMode, options = {}, match = null, review = false }: { call: FunctionCall; diffViewMode: 'unified' | 'split'; options?: CallDisplayOptions; match?: OutputMatch | null; review?: boolean }) {
+export function FileChangeContent({ call, diffViewMode, options = {}, match = null, review }: { call: FunctionCall; diffViewMode: 'unified' | 'split'; options?: CallDisplayOptions; match?: OutputMatch | null; review?: { patch?: ApprovalPatch } }) {
   if (call.name === 'write') {
     if (review && !call.args.content) return null
     return (
@@ -148,7 +152,10 @@ export function FileChangeContent({ call, diffViewMode, options = {}, match = nu
 
   if (isPatchCall(call)) {
     try {
-      const files = parseApplyPatchPreview(patchText(call)).map((operation, index): DiffItem[] => {
+      const operations = parseApplyPatchPreview(patchText(call))
+      const listed = review?.patch?.files
+      if (review && !(listed?.length === operations.length && operations.every((operation, index) => operation.action === listed[index].action && operation.filePath === listed[index].path))) return <PatchSource call={call} />
+      const files = operations.map((operation, index): DiffItem[] => {
         const path = (prefix: string) => <ToolCodePath prefix={prefix} filePath={operation.filePath} target={resolvedCodePath(options.resolvedPaths, operation.filePath, index)} onOpenCodeFile={call.name !== 'apply_patch_memory' ? options.onOpenCodeFile : undefined} />
         const header = { key: `${index}`, className: 'mt-4', searchText: operation.filePath }
         if (operation.action === 'add') return [
@@ -171,6 +178,7 @@ export function FileChangeContent({ call, diffViewMode, options = {}, match = nu
       return review ? <div className="space-y-3">{files.map((items, index) => items.length > 0 && <LimitedDiffs key={index} slot={`diff-${index}`} diffViewMode={diffViewMode} items={files.length > 1 ? items : items.slice(1)} />)}</div>
         : <LimitedDiffs slot="diff" diffViewMode={diffViewMode} match={match} items={files.flat()} />
     } catch (e) {
+      if (review) return <PatchSource call={call} />
       const error = e instanceof Error ? e.message : String(e)
       return <div className="space-y-2"><div data-search-exclude className="whitespace-pre-wrap break-all">{error}</div><CallText text={String(patchText(call) || formatToolArguments(call.args))} match={match} words className={FILE_TEXT_CLASS} inset={FILE_TEXT_INSET} /></div>
     }

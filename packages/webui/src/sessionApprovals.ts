@@ -40,6 +40,8 @@ export interface RuleOffer {
 
 export type ToolApprovalStatus = 'pending' | 'approved' | 'rejected' | 'expired' | 'cancelled'
 
+export type ApprovalPatch = { files: Array<{ action: 'add' | 'update' | 'delete'; path: string; added: number; removed: number; empty?: true }>; error?: undefined } | { error: string; files?: undefined }
+
 /** A tool call that matched an `ask` rule, as recorded by its Session. */
 export interface ToolApprovalRecord {
   id: string
@@ -60,6 +62,8 @@ export interface ToolApprovalRecord {
   args?: unknown
   argsPreview?: string
   argsTruncated?: true
+  /** What a patch does to each file, as the server's own parser reads it. */
+  patch?: ApprovalPatch
   facts?: {
     connection?: (GitHubApproval & { agent: string }) | { provider: 'cloudflare'; agent: string; project: string; accountName: string; accountId: string }
     paths?: Array<{ arg?: string; raw?: string; resolved?: string; node?: string }>
@@ -300,12 +304,12 @@ export class ApprovalDecisionError extends Error {
   constructor(message: string, readonly status: number, readonly notPending: boolean) { super(message) }
 }
 
-export async function fetchApprovalArgs(sessionId: string, approvalId: string, signal?: AbortSignal): Promise<unknown> {
+export async function fetchApprovalArgs(sessionId: string, approvalId: string, signal?: AbortSignal): Promise<Pick<ToolApprovalRecord, 'args' | 'patch'>> {
   const response = await fetch(`${API_BASE_PATH}/sessions/${encodeURIComponent(sessionId)}/approvals/${encodeURIComponent(approvalId)}`, { signal })
   if (!response.ok) throw new Error(t('approvals.args.loadFailedStatus', { status: response.status }))
   const payload = await response.json()
   if (payload?.args === undefined) throw new Error(t('approvals.args.gone'))
-  return payload.args
+  return { args: payload.args, patch: payload.patch }
 }
 
 export async function submitApprovalDecision(sessionId: string, approvalId: string, body: ApprovalDecisionBody): Promise<boolean> {

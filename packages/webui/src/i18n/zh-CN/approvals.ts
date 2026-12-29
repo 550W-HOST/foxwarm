@@ -134,6 +134,7 @@ const zh: Translation<typeof en> = {
   'approvals.file.add': '新增',
   'approvals.file.update': '修改',
   'approvals.file.delete': '删除',
+  'approvals.file.unreadable': '补丁无法解析，批准后也不会更改任何文件。',
   'approvals.file.overwrite': '会覆盖已有文件',
   'approvals.file.empty': '内容为空',
   'approvals.file.contentRef': '重用之前的内容，这里看不到正文',

@@ -101,12 +101,12 @@ test('a file change is recognised from the pending arguments alone', () => {
 })
 
 test('what a file change does is listed for every file, whatever its text', () => {
-  const effects = (name, args) => approvalFileEffects({ name, args })
-  const added = Array.from({ length: 90 }, (_, index) => `+line ${index}`).join('\n')
-  const patch = effects('edit', { apply_patch: `*** Begin Patch\n*** Add File: new.js\n${added}\n*** Update File: a.js\n@@\n-one\n+two\n+three\n*** Delete File: refunds.js\n*** End Patch` })
-  assert.deepEqual(patch.files.map(({ action, path, added, removed }) => [action, path, added, removed]), [['add', 'new.js', 90, 0], ['update', 'a.js', 2, 1], ['delete', 'refunds.js', undefined, undefined]])
-  // A hunk the preview can't read doesn't hide the deletion after it.
-  assert.deepEqual(effects('edit', { apply_patch: '*** Begin Patch\n*** Update File: a\n*** Delete File: b\n*** End Patch' }).files.map(file => file.action), ['update', 'delete'])
+  const effects = (name, args, patch) => approvalFileEffects({ name, args }, patch)
+  // A patch's files are the server's reading; the text is never read for them here.
+  const listed = [{ action: 'add', path: 'new.js', added: 90, removed: 0 }, { action: 'add', path: 'blank', added: 0, removed: 0, empty: true }, { action: 'update', path: 'a.js', added: 2, removed: 1 }, { action: 'delete', path: 'new  name.txt', added: 0, removed: 0 }]
+  const patch = effects('edit', { apply_patch: '*** Delete File: other' }, { files: listed })
+  assert.deepEqual(patch.files.map(({ action, path, added, removed, notes }) => [action, path, added, removed, notes.length]), [['add', 'new.js', 90, 0, 0], ['add', 'blank', 0, 0, 1], ['update', 'a.js', 2, 1, 0], ['delete', 'new  name.txt', undefined, undefined, 0]])
+  assert.deepEqual(effects('edit', { apply_patch: 'nonsense' }, { error: 'x' }).files, [])
   const notes = (name, args) => effects(name, args).files[0].notes
   assert.deepEqual(notes('write', { filePath: 'a', content: '', overwrite: true, createDirs: true }), ['Overwrites an existing file', 'The content is empty', 'Creates missing folders'])
   assert.deepEqual(notes('write', { filePath: 'a', content: 'x', overwrite: false }), [])

@@ -7,7 +7,7 @@ import test, { after, before } from 'node:test'
 import assert from 'node:assert/strict'
 import { createServer } from 'node:http'
 import { once } from 'node:events'
-import { mkdir, writeFile } from 'node:fs/promises'
+import { access, mkdir, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { chooseManagementSection, createHostFixture, until } from './mainHostFixture.mjs'
 import { functionCall } from './ctlModelCalls.mjs'
@@ -33,6 +33,8 @@ const scripts = {
   long: [functionCall('long', 'write', { filePath: 'rates.js', content: source })],
   large: [functionCall('large', 'write', { filePath: 'generated.js', content: large })],
   deletes: [functionCall('deletes', 'edit', { apply_patch: `*** Begin Patch\n*** Add File: new.js\n${source.replace(/^/gm, '+')}\n*** Delete File: refunds.js\n*** End Patch` })],
+  bigDeletes: [functionCall('bigDeletes', 'edit', { apply_patch: `*** Begin Patch\n*** Add File: big.js\n${large.replace(/^/gm, '+')}\n*** Delete File: spare.js\n*** End Patch` })],
+  bare: [functionCall('bare', 'edit', { apply_patch: '\n  *** Delete File: old  name.txt\n*** Delete File: a\u2028b.txt\n*** Add File: c.txt\n+added' })],
   empty: [functionCall('empty', 'write', { filePath: 'refunds.js', content: '', overwrite: true })],
   replaces: [functionCall('replaces', 'edit', { filePath: 'refunds.js', edits: [{ oldText: 'cents', newText: 'amount', replaceAll: true }, { oldText: 'rewritten', newText: 'changed' }] })],
   many: [
@@ -225,6 +227,24 @@ test('on a phone the buttons stay in view above a long file that folds', async (
   await shoot('phone-patch-delete')
   await decide('[data-approval-decision="reject"]')
   await finished('deletes')
+  // Arguments beyond the record: the list comes with the full arguments.
+  await send('bigDeletes')
+  await visible('[data-approval-file="delete"]')
+  assert.match(await text('[data-approval-file="delete"]'), /spare\.js/)
+  assert.match(await text('[data-approval-file="add"]'), /\+900/)
+  await decide('[data-approval-decision="reject"]')
+  await finished('bigDeletes')
+  // The list is what runs: a patch without its frame, runs of spaces, and a character that can't be seen.
+  for (const name of ['old  name.txt', 'a\u2028b.txt']) await writeFile(join(host.work, name), 'x')
+  await send('bare')
+  await visible('[data-approval-file="add"]')
+  assert.deepEqual(await page.$$eval('[data-approval-file]', rows => rows.map(row => [row.dataset.approvalFile, row.querySelector('[data-approval-path]').innerText])), [['delete', 'old  name.txt'], ['delete', 'aU+2028b.txt'], ['add', 'c.txt']])
+  assert.equal(await page.$('[data-approval-patch-unreadable]'), null)
+  await shoot('phone-patch-exact-paths')
+  await decide()
+  await finished('bare')
+  for (const name of ['old  name.txt', 'a\u2028b.txt']) await assert.rejects(access(join(host.work, name)))
+  await access(join(host.work, 'c.txt'))
   await send('empty')
   await visible('[data-approval-file="write"]')
   assert.equal(await page.$$eval('[data-approval-file-note]', notes => notes.length), 2)

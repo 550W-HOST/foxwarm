@@ -140,7 +140,12 @@ internal sealed partial class SessionManager
             record["runId"] = origin.RunId;
         var args = shown.ToJsonText();
         if (Encoding.UTF8.GetByteCount(args) <= SessionApprovals.MaxArgsBytes)
+        {
             record["args"] = shown.DeepClone();
+            // Longer arguments, and with them this list, are read from the live waiter.
+            if (ApprovalPatch.Describe(resolved.Source, resolved.Name, shown) is { } patch)
+                record["patch"] = patch;
+        }
         else
         {
             // The live waiter keeps the full arguments for approvers while the record is pending.

@@ -3,7 +3,7 @@ import ApprovalActions from './ApprovalActions'
 import ApprovalRuleForm from './ApprovalRuleForm'
 import { ChevronRight, Trash2 } from 'lucide-react'
 import { approvalFileEffects } from '../approvalFileEffects'
-import { FileChangeContent } from './FileChangeContent'
+import { FileChangeContent, isPatchCall } from './FileChangeContent'
 import {
   gitHubAccessLabel,
   ApprovalDecisionError,
@@ -40,7 +40,7 @@ function useNow(active: boolean, intervalMs = 15_000): number {
  */
 function useApprovalArgs(record: ToolApprovalRecord, sessionId: string) {
   const { t } = useI18n()
-  const [full, setFull] = useState<unknown>(undefined)
+  const [full, setFull] = useState<Pick<ToolApprovalRecord, 'args' | 'patch'> | null>(null)
   const [error, setError] = useState<string | null>(null)
   const automatic = !!record.argsTruncated && record.canDecide !== false
   const [loading, setLoading] = useState(automatic)
@@ -52,22 +52,33 @@ function useApprovalArgs(record: ToolApprovalRecord, sessionId: string) {
     finally { setLoading(false) }
   }
   useEffect(() => { if (automatic) void load() }, [automatic, sessionId, record.id])
-  const complete: ToolApprovalRecord = full === undefined ? record : { ...record, args: full, argsTruncated: undefined }
+  const complete: ToolApprovalRecord = full ? { ...record, ...full, argsTruncated: undefined } : record
   return { complete, ready: !complete.argsTruncated, change: approvalFileChange(record.tool, complete.args), loading, waiting: automatic && loading, error, load }
 }
 
 const FILE_ACTIONS = { write: 'approvals.file.write', add: 'approvals.file.add', update: 'approvals.file.update', delete: 'approvals.file.delete' } as const
 
+// Characters that show as nothing or as an ordinary space, and spaces at either end.
+const UNSEEN = /([^\P{Z} ]|\p{Cc}|\p{Cf}|\p{Default_Ignorable_Code_Point}|^ +| +$)/u
+
+/** A path exactly as the call states it: spaces are kept, and characters that can't be seen are named. */
+function ExactPath({ path }: { path: string }) {
+  return <span data-approval-path className="whitespace-pre-wrap">{path.split(UNSEEN).map((part, index) => index % 2
+    ? [...part].map((character, at) => <span key={`${index}-${at}`} className="mx-px rounded-sm border border-current px-0.5 text-[10px] opacity-80">U+{character.codePointAt(0)!.toString(16).toUpperCase().padStart(4, '0')}</span>)
+    : part)}</span>
+}
+
 /** What the change does to each file. Never folded, unlike the text below it. */
-function ApprovalFileList({ effects }: { effects: ReturnType<typeof approvalFileEffects> }) {
+function ApprovalFileList({ effects, unreadable }: { effects: ReturnType<typeof approvalFileEffects>; unreadable: boolean }) {
   const { t } = useI18n()
   return <>
+    {unreadable && <p role="alert" data-approval-patch-unreadable className="mb-2 font-sans text-fw-warning">{t('approvals.file.unreadable')}</p>}
     <ul className="mb-2 space-y-1">
       {effects.files.map((file, index) => <li key={index} data-approval-file={file.action}
         className={`min-w-0 break-words rounded-fw-sm border px-2 py-1.5 [overflow-wrap:anywhere] ${file.action === 'delete' ? 'border-fw-danger-border bg-fw-danger-surface text-fw-danger' : 'border-fw-border-muted text-fw-text'}`}>
         {file.action === 'delete' && <Trash2 size={13} aria-hidden="true" className="mr-1 inline-block align-[-2px]" />}
         <span className="mr-2 font-sans font-semibold">{t(FILE_ACTIONS[file.action])}</span>
-        <span>{file.path}</span>
+        <ExactPath path={file.path} />
         {!!file.added && <span className="ml-2 text-fw-diff-added-text">+{file.added}</span>}
         {!!file.removed && <span className="ml-2 text-fw-diff-removed-text">−{file.removed}</span>}
         {file.notes.map(note => <div key={note} data-approval-file-note className="font-sans text-fw-small font-medium text-fw-warning">{note}</div>)}
@@ -97,7 +108,7 @@ function ApprovalArguments({ loaded, part = 'all' }: { loaded: ReturnType<typeof
   if (!text && !command) return null
   if (change) return (
     <div className="mt-2 min-w-0">
-      <div data-approval-change className="min-w-0 font-mono text-fw-small text-fw-text"><ApprovalFileList effects={approvalFileEffects(change)} /><FileChangeContent call={change} diffViewMode="unified" review /></div>
+      <div data-approval-change className="min-w-0 font-mono text-fw-small text-fw-text"><ApprovalFileList effects={approvalFileEffects(change, complete.patch)} unreadable={isPatchCall(change) && !complete.patch?.files} /><FileChangeContent call={change} diffViewMode="unified" review={{ patch: complete.patch }} /></div>
       <button type="button" data-approval-raw aria-expanded={rawOpen} onClick={() => setRawOpen(value => !value)} className="foxwarm-touch-target mt-1.5 text-fw-small text-fw-text-muted hover:text-fw-text hover:underline">
         {rawOpen ? t('approvals.args.hideRaw') : t('approvals.args.showRaw')}
       </button>
@@ -218,7 +229,7 @@ export function ApprovalDecisionForm({ record, sessionId, onDecide, adding, setA
   const loaded = useApprovalArgs(record, sessionId)
   // The change shows its own file names.
   const changeArgs = loaded.change?.args
-  const summary = changeArgs && (record.summary === changeArgs.filePath || record.summary?.startsWith('*** Begin Patch')) ? '' : record.summary
+  const summary = changeArgs && (record.summary === changeArgs.filePath || /^\s*\*\*\* /.test(record.summary || '')) ? '' : record.summary
   const details = (
     <>
       <div className="flex min-w-0 flex-wrap items-baseline gap-x-2 gap-y-0.5">
