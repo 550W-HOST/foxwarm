@@ -57,6 +57,7 @@ await mkdir(join(host.work, 'memory'), { recursive: true }); await writeFile(joi
 const png = await sharp({ create: { width: 3, height: 2, channels: 4, background: { r: 20, g: 110, b: 180, alpha: 1 } } }).png().toBuffer()
 await writeFile(join(host.work, 'reference.png'), png)
 const seed = await restoreStateSnapshot(stateSnapshot('continuous-history-unreferenced'), host.data)
+const seededImage = await readFile(join(host.data, 'state', 'image-blobs', seed.image.blobId.slice(0, 2), seed.image.blobId))
 const config = (token = aliceToken, extra = {}) => ({
   url: host.origin + '/nested/app', bot: { httpPort: host.port }, llm: { maxOutput: 713, compactKeepPercent: 0.3 }, channels: { webui: {} },
   access: { identities: { alice: { token, surfaces: { webui: { sessions: ['continuous-alias', 'chat'] }, mcp: {} } }, bob: { token: 'synthetic-bob', surfaces: { webui: { sessions: ['main/*'] } } }, ...extra } },
@@ -314,8 +315,8 @@ try {
   const grant = await alice('POST', route(moved) + '/blobs/' + seed.image.blobId + '/download', { archiveSeq: '150', filename: 'archive.png' }); assert.equal(grant.status, 200)
   const signed = new URL(grant.body.url, host.origin + '/nested/app' + route(moved) + '/blobs/').href
   await rotate()
-  const native = await fetch(signed); assert.equal(native.status, 200); assert.deepEqual(Buffer.from(await native.arrayBuffer()), png)
-  const head = await fetch(signed, { method: 'HEAD' }); assert.equal(head.status, 200); assert.equal(Number(head.headers.get('content-length')), png.length)
+  const native = await fetch(signed); assert.equal(native.status, 200); assert.deepEqual(Buffer.from(await native.arrayBuffer()), seededImage)
+  const head = await fetch(signed, { method: 'HEAD' }); assert.equal(head.status, 200); assert.equal(Number(head.headers.get('content-length')), seededImage.length)
   const wrongSession = signed.replace(encodeURIComponent(moved), 'chat'); assert.equal((await fetch(wrongSession)).status, 401)
   assert.equal((await alice('GET', route(moved) + '/blobs/' + seed.image.blobId + '?archiveSeq=150&signature=bad')).status, 200)
 
@@ -402,7 +403,7 @@ try {
   await page.waitForSelector('[data-image-preview][open]')
   await page.$eval('[data-image-preview] [data-preview-control="download"]', element => element.click())
   await until(() => exists(join(downloads, 'Image 1')), 'original scoped native cookie-less download').catch(async error => { throw new Error(error.message + ': ' + JSON.stringify({ nativeEvidence, files: await readdir(downloads), alerts: await page.evaluate(() => [...document.querySelectorAll('[role=alert]')].map(node => node.textContent)) })) })
-  assert.deepEqual(await readFile(join(downloads, 'Image 1')), png); assert(signedInApp && scopedNative)
+  assert.deepEqual(await readFile(join(downloads, 'Image 1')), seededImage); assert(signedInApp && scopedNative)
   await cdp.send('Fetch.disable')
   assert(!scopedRequests.some(path => /\/(?:models|commands|nodes|setup|code)(?:\/|$)/.test(path)), JSON.stringify(scopedRequests))
   // Proposals are the administrator's: no count, review status or review request from a scoped page.
