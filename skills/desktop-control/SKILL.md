@@ -15,9 +15,9 @@ The Foxwarm Node app on Windows and macOS offers five Node tools. They aren't in
 
 ## Look, then act and look again
 
-Check `mode`. In `selected` mode only shared windows are available. If the target is missing, ask for it in a separate script and wait for the answer:
+Check `mode`. In `selected` mode only shared windows are available. If the target is missing, use `desktop_request_access` in a separate call and wait for the answer:
 
-    return call_tool("builtin:desktop_request_access", {"node": "<node>", "reason": "I need the editor window to check the revised text."})
+    ctl node request-windows <node> "I need the editor window to check the revised text."
 
 After the person shares, call `desktop_windows` again. The person can also share from Desktop control → Share… on that computer. When launching an app with `exec` in `selected` mode, ask the person to share it before taking screenshots. Display screenshots and marks require `all` mode.
 

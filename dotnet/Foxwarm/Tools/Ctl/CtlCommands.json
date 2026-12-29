@@ -2343,6 +2343,33 @@
       ]
     },
     {
+      "path": "node request-windows",
+      "summary": "Ask the person to share windows on a Node.",
+      "ingress": [
+        "model"
+      ],
+      "target": {
+        "source": "builtin",
+        "name": "desktop_request_access"
+      },
+      "params": [
+        {
+          "name": "node",
+          "type": "string",
+          "kind": "positional",
+          "required": true,
+          "help": "Node whose windows you need."
+        },
+        {
+          "name": "reason",
+          "type": "string",
+          "kind": "positional",
+          "required": true,
+          "help": "What you need to see or do and in which app, shown to the person."
+        }
+      ]
+    },
+    {
       "path": "node copy",
       "summary": "Copy a file between Nodes, including master.",
       "help": "Both paths are checked against the applicable permissions. If the copy outlasts --timeout, it continues in the background and returns a transfer ID; a later event reports completion. Stop or Run queued ends the wait without cancelling the copy; use `ctl node cancel-transfer` to stop it.",
