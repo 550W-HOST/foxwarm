@@ -33,7 +33,9 @@ internal static class NodeServiceDispatch
         NodePortTunnel? tunnels = null,
         Exception? refusal = null,
         Func<JsonObject, JsonObject>? resolvePaths = null,
-        DesktopTools? desktop = null
+        DesktopTools? desktop = null,
+        BrowserHost? browser = null,
+        CancellationToken token = default
     )
     {
         var service = Text(frame, "service") ?? "";
@@ -55,7 +57,9 @@ internal static class NodeServiceDispatch
             // A refused frame answers with its error before any effect.
             if (refusal is not null)
                 throw refusal;
-            if (!command && service == DesktopTools.SharingService && desktop is not null)
+            if (!command && service == BrowserHost.Service && browser is not null)
+                await Reply((await browser.CallAsync(operation, frame["args"] as JsonObject ?? new(), token))!.AsObject());
+            else if (!command && service == DesktopTools.SharingService && desktop is not null)
                 await Reply(await desktop.SharingServiceRequest(operation, frame["args"] as JsonObject ?? new(), CancellationToken.None));
             else if (service == PortTunnelProtocol.Service && tunnels is not null)
             {

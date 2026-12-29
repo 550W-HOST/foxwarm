@@ -5,14 +5,14 @@
 import { execFile } from 'node:child_process';
 import crypto from 'node:crypto';
 import puppeteer from 'puppeteer-core';
-import { toolDefinitions, validateArgs } from '../../browser-node/background/contract.js';
+import { validateArgs } from '../../browser-node/background/contract.js';
+import { PROFILE } from './profile.js';
 import { readPage, elementAction, pageCondition } from '../../browser-node/background/pageFunctions.js';
 import { evaluateBounded, pressKey, typeText } from '../../browser-node/background/cdpOps.js';
 import { buildBrowserScreenshotResult } from '../../browser-node/background/toolResults.js';
 import { locateChromium } from './chromium.js';
 
-const PROFILE = { variant: 'headless', windowed: false, keys: true, fullPage: true };
-export const definitions = () => toolDefinitions(PROFILE);
+export { definitions } from './profile.js';
 
 const LIMITS = {
   maxTabs: 10,
@@ -79,7 +79,9 @@ function launchDiagnostic(executablePath, env) {
 const allowedFrameUrl = (url) => /^(https?:|about:blank$|chrome-error:)/i.test(url);
 
 export class BrowserManager {
-  constructor() {
+  constructor(idleMs = LIMITS.idleMs, installHint) {
+    this.idleMs = idleMs;
+    this.installHint = installHint;
     this.browser = null;
     this.launching = null;
     this.spare = [];
@@ -142,6 +144,8 @@ export class BrowserManager {
     });
     this.spare = (await browser.pages()).filter((page) => page.url() === 'about:blank');
     this.browser = browser;
+    // A cancelled first open can finish before the launch. It still needs an idle timer.
+    this.armIdle();
     return browser;
   }
 
@@ -157,7 +161,7 @@ export class BrowserManager {
     this.idleTimer = setTimeout(() => {
       if (this.active === 0) void this.closeBrowser();
       else this.armIdle();
-    }, LIMITS.idleMs);
+    }, this.idleMs);
     this.idleTimer.unref?.();
   }
 
@@ -346,6 +350,7 @@ export class BrowserManager {
   }
 
   async dispatch(name, args, ctx) {
+    if (!this.browser && this.installHint && !locateChromium().path) throw new Error(this.installHint);
     if (name === 'browser_tabs') {
       if (!this.browser) return { tabs: [] };
       const tabs = [...this.tabs.values()];

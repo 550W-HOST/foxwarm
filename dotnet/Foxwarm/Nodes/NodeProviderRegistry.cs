@@ -508,6 +508,9 @@ internal sealed partial class NodeProviderRegistry
                     .Select(value => value!.DeepClone())
                     .ToArray()
             );
+        if (DeclaredVersion(descriptor, BrowserHost.Service) >= 1)
+            foreach (var tool in MainBrowserDefinitions.ProviderTools)
+                definitions.Add(tool!.DeepClone());
         if (descriptor["exec"]?.GetValue<bool>() == true)
         {
             var exec = LocalExecManager.Definitions(descriptor["execEnv"]?.GetValue<bool>() == true
@@ -639,6 +642,25 @@ internal sealed partial class NodeProviderRegistry
             throw new InvalidOperationException("Primitive file tools require a Session owner.");
         if (PublishedPortTools.Owns(name))
             return await PublishedPortTools.ExecuteAsync(this, node, name, args, token);
+        if (name.StartsWith("browser_", StringComparison.Ordinal))
+        {
+            var descriptor = await ResolveForToolCallAsync(node, token);
+            RequireAuthorizationAncestry(node);
+            if (descriptor is null || SessionWait.Text(descriptor["availability"]) != "ready"
+                || DeclaredVersion(descriptor, BrowserHost.Service) < 1
+                || !MainBrowserDefinitions.ProviderTools.Any(tool => SessionWait.Text(tool?["name"]) == name))
+                throw new InvalidOperationException("Tool is unavailable on this Node: " + name);
+            try
+            {
+                var target = await ConnectServiceAsync(node, Channel(node), BrowserHost.Service, 1, token);
+                return await RequestServiceAsync(target, name, args, token);
+            }
+            catch (Code.CodeServiceException error)
+            {
+                token.ThrowIfCancellationRequested();
+                throw new InvalidOperationException(error.Message, error);
+            }
+        }
         if (name is not ("read" or "write" or "edit"))
             throw new InvalidOperationException("Tool is unavailable on this Node: " + name);
         var operations = await FileOperationsAsync(

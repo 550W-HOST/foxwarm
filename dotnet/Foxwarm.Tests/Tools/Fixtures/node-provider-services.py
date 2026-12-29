@@ -41,6 +41,8 @@ out_lock = threading.Lock()
 SERVICES = {"vscode-fs": 1, "vscode-git": 2 if mode == "cli-stdio" else 1, "vscode-pty": 1}
 if mode == "cli-stdio":
     SERVICES["port-tunnel"] = 1
+    if (root / "browser").exists():
+        SERVICES["browser"] = 1
 
 
 def log(entry):
@@ -358,6 +360,10 @@ def pipe_to_cli(request, node_id):
     env = dict(os.environ)
     if len(sys.argv) > 4:
         env["DOTNET_ROOT"] = sys.argv[4]
+    if (root / "browser").exists():
+        env["PUPPETEER_EXECUTABLE_PATH"] = str(root / "launcher")
+        env["FOXWARM_BROWSER_INSTALL_HINT"] = "Install fixture Chromium"
+        env["FIXTURE_CHROMIUM"] = (root / "browser").read_text()
     child = subprocess.Popen([sys.argv[3], "--stdio"], stdin=subprocess.PIPE, env=env,
                              stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
     ready = json.loads(child.stdout.readline())

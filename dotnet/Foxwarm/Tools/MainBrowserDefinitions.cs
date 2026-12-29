@@ -2,10 +2,20 @@ using System.Text.Json.Nodes;
 
 namespace Foxwarm.Tools;
 
-// The browser_* contract comes from the host bundle, so the model-facing schemas and copy exist
-// once. Without a usable node and bundle nothing is registered.
+// Master probes its local bundle. Provider Nodes use the same headless profile even when
+// this Main server has no Node.js runtime.
 internal static class MainBrowserDefinitions
 {
+    internal static readonly JsonArray ProviderTools = LoadProviderTools();
+
+    private static JsonArray LoadProviderTools()
+    {
+        using var stream = typeof(MainBrowserDefinitions).Assembly.GetManifestResourceStream(
+            "Foxwarm.Tools.browser-tools.json"
+        )!;
+        return JsonNode.Parse(stream)!.AsArray();
+    }
+
     internal static JsonArray All(BrowserHost? host = null) =>
         new(
             (host ?? new BrowserHost(BrowserHost.DefaultBundlePath()))

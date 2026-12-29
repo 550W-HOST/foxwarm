@@ -105,6 +105,13 @@ internal sealed partial class NodeProviderRegistry : IAsyncDisposable
                 $"Node '{id}' does not advertise '{service}' version {minimumVersion} or newer.",
                 501
             );
+        return await ConnectServiceAsync(id, channel, service, minimumVersion, token);
+    }
+
+    private async Task<NodeServiceTarget> ConnectServiceAsync(
+        string id, ProviderServiceChannel channel, string service, int minimumVersion, CancellationToken token
+    )
+    {
         try
         {
             return channel.Target(await channel.EnsureAsync(token), service, minimumVersion);
