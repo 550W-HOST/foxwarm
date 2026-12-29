@@ -16,7 +16,7 @@ import InlineComposerEditor, { type InlineComposerEditorHandle } from './InlineC
 type Queue = ReturnType<typeof pendingQueue>
 type View = ReturnType<Queue['snapshot']>
 const preview = (row: PendingSend) => row.draft.segments.map(segment => segment.type === 'attachment' ? segment.name : segment.text).join(' ')
-const action = 'fw-button fw-button-compact fw-button-ghost shrink-0 pointer-coarse:min-h-11'
+const action = 'fw-button fw-button-compact fw-button-ghost shrink-0 [@media(pointer:coarse)]:min-h-11'
 
 /** Shares the composer editor and its attachment controls, with a private set of Files and undo history. */
 function EditMessage({ row, queue, close }: { row: PendingSend; queue: Queue; close: () => void }) {
@@ -65,8 +65,8 @@ function EditMessage({ row, queue, close }: { row: PendingSend; queue: Queue; cl
     </div>
     {failure && <p role="alert" className="text-fw-small text-fw-danger">{failure}</p>}
     <div className="flex justify-end gap-2">
-      <button type="button" className="fw-button fw-button-secondary pointer-coarse:min-h-11" disabled={saving} onClick={close}>{t('common.cancel')}</button>
-      <button type="button" className="fw-button fw-button-primary pointer-coarse:min-h-11" disabled={saving} onClick={save}>{t('common.save')}</button>
+      <button type="button" className="fw-button fw-button-secondary [@media(pointer:coarse)]:min-h-11" disabled={saving} onClick={close}>{t('common.cancel')}</button>
+      <button type="button" className="fw-button fw-button-primary [@media(pointer:coarse)]:min-h-11" disabled={saving} onClick={save}>{t('common.save')}</button>
     </div>
   </div>
 }
@@ -78,11 +78,13 @@ export default function PendingMessages({ queue, view, hasMessage }: { queue: Qu
   const [editing, edit] = useState<PendingSend>()
   const [deleting, remove] = useState<PendingSend>()
   const [feedback, setFeedback] = useState('')
-  const { rows, offline, checking } = view
+  const { offline, checking } = view
+  const rows = view.rows.filter(row => row.state !== 'posting' || checking)
   const head = rows[0]
+  const failure = head?.failure
   const many = rows.length > 1
   if (view.denied) return <p role="alert" className="mb-2 text-fw-control text-fw-warning">{t('composer.pending.denied')}</p>
-  if (!head && !view.error && !editing) return null
+  if (!head && !editing) return null
   const status = (row: PendingSend) => {
     if (row.state === 'expired') return t('composer.pending.expired')
     if (row === head && checking) return t('composer.pending.checking')
@@ -92,24 +94,28 @@ export default function PendingMessages({ queue, view, hasMessage }: { queue: Qu
     if (row.state === 'failed') return t('composer.pending.failed')
     return t('composer.pending.queued')
   }
-  const retry = head && !checking && !offline && head.state !== 'posting' && head.state !== 'expired' && (needsCheck(head) || !queue.missing(head))
+  const retry = head && head === view.rows[0] && !checking && !offline && head.state !== 'posting' && head.state !== 'expired' && (needsCheck(head) || !queue.missing(head))
     ? <button type="button" className={`${action} text-fw-accent`} onClick={() => queue.retry()} data-pending-retry>
-      {t(needsCheck(head) ? 'composer.pending.check' : many ? 'composer.pending.resume' : 'composer.pending.retry')}
+      {t(needsCheck(head) ? 'composer.pending.check' : many ? 'composer.pending.resume' : head.attempt ? 'composer.pending.retry' : 'composer.pending.send')}
     </button> : null
   const entries: ContextMenuEntry[] = []
   if (menu) {
     const { row } = menu
-    if (canEditPending(row)) entries.push({ key: 'edit', label: t('composer.pending.edit'), icon: <Pencil size={16} />, onSelect: () => { queue.pause(); edit(row) } })
+    if (canEditPending(row)) entries.push({ key: 'edit', label: t('composer.pending.edit'), icon: <Pencil size={16} />, onSelect: () => { queue.pause(row); edit(row) } })
     entries.push({ key: 'copy', label: t('common.copy'), icon: <Copy size={16} />, onSelect: async () => {
       try { await copyTextToClipboard(preview(row)); setFeedback(t('common.copied')) }
       catch { setFeedback(t('timeline.copyRejected')) }
       window.setTimeout(() => setFeedback(''), 2000)
     } })
     if (!needsCheck(row)) entries.push({ key: 'delete', label: t('composer.pending.delete'), icon: <Trash2 size={16} />, danger: true,
-      onSelect: () => { queue.pause(); remove(row) } })
+      onSelect: () => { queue.pause(row); remove(row) } })
   }
   return <section data-pending-messages className="mb-2 rounded-fw-md border border-fw-border bg-fw-surface px-2 text-fw-control text-fw-text">
-    {view.error && <p role="alert" className="py-2 text-fw-danger">{t('composer.pending.saveFailed')}</p>}
+    {(failure?.kind === 'rejected' || failure?.kind === 'upload') && <div role="alert" className="break-words p-2 text-fw-small text-fw-warning">
+      {failure.kind === 'upload' ? t('composer.pending.upload', { name: failure.fileName }) : t('composer.pending.rejected', { status: failure.status })}
+      {failure.detail && <details className="text-fw-text-muted"><summary className="w-fit cursor-pointer">{t('timeline.notice.details')}</summary>
+        <div className="max-h-[20dvh] overflow-auto whitespace-pre-wrap">{failure.detail}</div></details>}
+    </div>}
     {feedback && <p role="status" className="pt-1 text-fw-small text-fw-text-muted">{feedback}</p>}
     {editing ? <EditMessage row={editing} queue={queue} close={() => edit(undefined)} /> : <>
       {many && <div className="flex items-center gap-2">
@@ -135,7 +141,7 @@ export default function PendingMessages({ queue, view, hasMessage }: { queue: Qu
             <span role="status" className={`shrink-0 text-fw-small ${row.state === 'failed' || queue.missing(row) ? 'text-fw-warning' : 'text-fw-text-muted'}`}>{status(row)}</span>
             {!many && retry}
             <button type="button" aria-label={t('composer.pending.options')} data-tooltip data-pending-menu aria-haspopup="menu" aria-expanded={menu?.row.id === row.id}
-              className={`${action} fw-button-icon pointer-coarse:min-w-11`} onClick={event => setMenu({ row, anchor: event.currentTarget })}><Ellipsis size={16} /></button>
+              className={`${action} fw-button-icon [@media(pointer:coarse)]:min-w-11`} onClick={event => setMenu({ row, anchor: event.currentTarget })}><Ellipsis size={16} /></button>
           </div>
         })}
       </div>}

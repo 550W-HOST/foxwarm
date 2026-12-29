@@ -1,6 +1,6 @@
 import type { ComposerDraft } from './composerDraft'
 import type { SendDelivery } from './sendDelivery'
-import type { SendResult } from './sendFailure'
+import type { SendFailure, SendResult } from './sendFailure'
 
 export const retention = 7 * 24 * 60 * 60 * 1000
 const autoResumeWindow = 2 * 60 * 1000
@@ -15,13 +15,9 @@ export interface PendingSend {
   /** A new edit invalidates both permission to send and Files held by other pages. */
   edit: number
   state: 'queued' | 'posting' | 'uncertain' | 'failed' | 'expired'
+  failure?: SendFailure
+  unbound?: boolean
   clientMessageId?: string
-  attempt: number
-}
-
-export interface SendAttempt {
-  clientMessageId: string
-  sendScope: string
   attempt: number
 }
 
@@ -38,8 +34,7 @@ export const canEditPending = (row: PendingSend) => !needsCheck(row) && row.stat
 
 /** Only upload failures and explicit client rejections establish that admission failed.
  * A transport error after posting or a 5xx may hide a committed input. */
-export function afterPost(result: SendResult): PendingSend['state'] | 'accepted' {
-  if (result.accepted) return 'accepted'
+export function afterPost(result: Extract<SendResult, { accepted: false }>): PendingSend['state'] {
   const failure = result.failure
   if (failure?.kind === 'network' && failure.clientMessageId) return 'uncertain'
   if (failure?.kind === 'rejected') {
@@ -58,41 +53,26 @@ export function replacePending(rows: PendingSend[], expected: PendingSend, patch
   return true
 }
 
-/** One page's permission to continue. Neither opening another page nor reloading grants it. */
+/** A release is local to one page and one edit. Fresh input always has its own window. */
 export class PendingBatch {
-  private released = new Map<string, number>()
-  private automatic = true
+  private released = new Map<string, { edit: number; until: number }>()
+
+  release(row: PendingSend, from = row.createdAt) {
+    this.released.set(row.id, { edit: row.edit, until: from + autoResumeWindow })
+  }
 
   permits(row: PendingSend, now = Date.now()) {
-    return this.released.get(row.id) === row.edit && (!this.automatic || now < row.createdAt + autoResumeWindow)
+    const permission = this.released.get(row.id)
+    return permission?.edit === row.edit && now < permission.until
   }
-
-  append(previous: PendingSend[], row: PendingSend) {
-    if (!previous.length) this.pause()
-    if (this.automatic && previous.every(item => this.permits(item))) this.released.set(row.id, row.edit)
-  }
-
-  resume(visible: PendingSend[]) {
-    this.automatic = false
-    this.released = new Map(visible.map(row => [row.id, row.edit]))
-  }
-
-  pause() {
-    this.released.clear()
-    this.automatic = true
-  }
-
-  /** A manual batch is limited to what the user saw. Reconnection restores the two-minute rule. */
-  interrupted() { this.automatic = true }
 
   done(row: PendingSend) { this.released.delete(row.id) }
 
-  /** Called under the IndexedDB write transaction. Only one page can take the actual head. */
-  claim(rows: PendingSend[], expected: PendingSend, serverNow: number): PendingSend | undefined {
+  claim(rows: PendingSend[], expected: PendingSend, serverNow: number) {
     const head = rows[0]
     if (!head || head.id !== expected.id || head.revision !== expected.revision || !this.permits(head) || !canEditPending(head)) return
     const clientMessageId = head.clientMessageId ?? `${serverNow}-${head.id}`
-    replacePending(rows, head, { state: 'posting', clientMessageId, attempt: head.attempt + 1 })
+    replacePending(rows, head, { state: 'posting', failure: undefined, clientMessageId, attempt: head.attempt + 1 })
     return rows[0]
   }
 }

@@ -1334,8 +1334,8 @@ export function useChatConversationSync(sessionId: string, webUiIdentityMode: bo
     }
   }, [clearPendingControl, sessionId, sessionMissing])
 
-  const sendMessage = useCallback(async ({ text, attachments, delivery = 'now', clientMessageId: givenClientMessageId, sendScope, attempt, signal }: ComposerMessage): Promise<SendResult> => {
-    if (sessionMissing || (!text.trim() && attachments.length === 0) || (loading && !sendScope)) return { accepted: false }
+  const sendMessage = useCallback(async ({ text, attachments, delivery = 'now', clientMessageId: givenClientMessageId, sendScope, attempt }: ComposerMessage): Promise<SendResult> => {
+    if (sessionMissing || (!text.trim() && attachments.length === 0) || (loading && !attempt)) return { accepted: false }
     if (!webUiIdentityMode && !isMember() && attachments.length === 0 && getSessionControlAction(text)) return { accepted: await sendSessionCommand(text.trim()) }
 
     setControlFeedback(null)
@@ -1347,13 +1347,12 @@ export function useChatConversationSync(sessionId: string, webUiIdentityMode: bo
     const sendTimestamp = Date.now()
     const clientMessageId = givenClientMessageId || newClientMessageId()
 
-    const request: typeof fetch = signal ? (url, init) => fetch(url, { ...init, signal }) : fetch
     const parts: any[] = []
     let messageText = userMessage
     let requestText = userMessage
     let uploadedFiles
     try {
-      uploadedFiles = await uploadReferencedFiles(files, `${API_BASE_PATH}/upload`, request, webUiIdentityMode || isMember() ? sessionId : undefined)
+      uploadedFiles = await uploadReferencedFiles(files, `${API_BASE_PATH}/upload`, fetch, webUiIdentityMode || isMember() ? sessionId : undefined)
     } catch (err) {
       console.error('File upload failed:', err)
       setLoading(false)
@@ -1373,7 +1372,8 @@ export function useChatConversationSync(sessionId: string, webUiIdentityMode: bo
       parts.push({ text: requestText })
     }
 
-    const previewParts = buildReferencedAttachmentParts(messageText, attachmentDisplays, createPreviewImages(files, uploadedFiles))
+    // Delivery can outlive Chat. An unmounted timeline cannot display or revoke new blob URLs.
+    const previewParts = subscription.current ? buildReferencedAttachmentParts(messageText, attachmentDisplays, createPreviewImages(files, uploadedFiles)) : []
     for (const part of previewParts) {
       const url = (part as MessagePart).inlineData?.url
       if (url) previewUrlsRef.current.add(url)
@@ -1381,7 +1381,7 @@ export function useChatConversationSync(sessionId: string, webUiIdentityMode: bo
     const author = conversation ? conversationAuthor.current : findOwnAuthor(messagesRef.current)
 
     const held = isHeldDelivery(delivery) && !isSlashCommand
-    const appendOptimistic = !isSlashCommand && !held
+    const appendOptimistic = !!subscription.current && !isSlashCommand && !held
       && shouldAppendOptimisticMessage(sessionBusyRef.current, sessionQueueLengthRef.current)
     if (appendOptimistic) {
       pendingSentMessageIdsRef.current.add(clientMessageId)
@@ -1391,7 +1391,7 @@ export function useChatConversationSync(sessionId: string, webUiIdentityMode: bo
         timestamp: sendTimestamp,
         author,
       })])
-    } else if (!isSlashCommand) {
+    } else if (subscription.current && !isSlashCommand) {
       pendingSentMessageIdsRef.current.add(clientMessageId)
       setLocalQueuedSends(prev => [...prev, buildOptimisticUserMessage({
         clientMessageId,
@@ -1405,20 +1405,22 @@ export function useChatConversationSync(sessionId: string, webUiIdentityMode: bo
 
     let opened: { openSessionId: string; openParentSessionId: string | null; openAgentId: string | null } | undefined
     try {
+      const request: typeof fetch = attempt ? (url, init) => fetch(url, { ...init, signal: AbortSignal.timeout(60_000) }) : fetch
       const posted = await postReferencedMessage(`${API_BASE_PATH}/sessions/${encodeURIComponent(sessionId)}/message`, {
           parts,
           uploadedFiles: toLegacyUploadedFiles(uploadedFiles),
           ...(!isSlashCommand ? { clientMessageId } : {}),
-          ...(sendScope ? { sendScope, attempt } : {}),
+          sendScope, attempt,
           ...(held ? { delivery } : {}),
-      }, request) as { openSessionId?: unknown; openParentSessionId?: unknown; openAgentId?: unknown } | null
+      }, request) as { sendScope?: unknown; openSessionId?: unknown; openParentSessionId?: unknown; openAgentId?: unknown } | null
+      if (typeof posted?.sendScope === 'string') sendScope = posted.sendScope
       if (isSlashCommand && typeof posted?.openSessionId === 'string')
         opened = {
           openSessionId: posted.openSessionId,
           openParentSessionId: typeof posted.openParentSessionId === 'string' ? posted.openParentSessionId : null,
           openAgentId: typeof posted.openAgentId === 'string' ? posted.openAgentId : null,
         }
-      if (!appendOptimistic && !isSlashCommand && pendingSentMessageIdsRef.current.has(clientMessageId)) {
+      if (subscription.current && !appendOptimistic && !isSlashCommand && pendingSentMessageIdsRef.current.has(clientMessageId)) {
         acceptedLocalQueueRef.current.set(clientMessageId, queuedMessagesRef.current)
         if (!conversation) {
           queueRefreshNeededRef.current = true
@@ -1449,14 +1451,14 @@ export function useChatConversationSync(sessionId: string, webUiIdentityMode: bo
             && getClientMessageId(message) === clientMessageId
           ))
           // A frozen Agent explains itself in the timeline; other failures show at the composer.
-          return frozen && !sendScope ? [...withoutPreview, createLocalSessionNotice(t('chat.send.notSent'), t('chat.send.draftKept'), t('agentCreation.frozen'))] : withoutPreview
+          return frozen && !attempt ? [...withoutPreview, createLocalSessionNotice(t('chat.send.notSent'), t('chat.send.draftKept'), t('agentCreation.frozen'))] : withoutPreview
       })
       setLoading(false)
       return { accepted: false, ...(frozen ? {} : { failure: classifySendError(e, isSlashCommand ? undefined : clientMessageId) }) }
     }
 
     setLoading(false)
-    return { accepted: true, ...opened }
+    return { accepted: true, sendScope, ...opened }
   }, [conversation, loading, scheduleHistoryRefresh, sendSessionCommand, sessionId, sessionMissing, webUiIdentityMode])
 
 

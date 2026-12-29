@@ -205,8 +205,7 @@ const ChatComposer = memo(function ChatComposer({
   useFrozenRecheck(agentFrozen && !simple)
   const queue = pendingQueue(sessionId)
   const pending = useSyncExternalStore(queue.subscribe, queue.snapshot)
-  const [saving, setSaving] = useState(false)
-  const unavailable = sessionMissing || agentFrozen || saving || pending.denied
+  const unavailable = sessionMissing || agentFrozen || pending.denied
   const sendState = useSessionSendState(sessionId)
   const loading = sendState.sending
   const submit = useMemo(() => ({ current: onSend }), [queue])
@@ -378,7 +377,6 @@ const ChatComposer = memo(function ChatComposer({
     setTranscribeError(null)
     setDismissedSlashQuery(null)
     submitInFlightRef.current = false
-    setSaving(false)
     sendFocusRef.current = null
     const frame = requestAnimationFrame(() => {
       if (activeSessionIdRef.current === sessionId && draftRef.current === savedDraft) editorRef.current?.replaceDraft(savedDraft)
@@ -607,17 +605,7 @@ const ChatComposer = memo(function ChatComposer({
     const focusRequest = origin && rootRef.current?.contains(origin) ? { origin, accepted: false } : null
     sendFocusRef.current = focusRequest
     const submission = command ? beginSubmission(targetSessionId, content) : null
-    if (!command) {
-      // Only the local commit locks editing. The network may take arbitrarily longer.
-      submitInFlightRef.current = true
-      setSaving(true)
-      const saved = await queue.append(content, delivery)
-      if (activeSessionIdRef.current === targetSessionId) {
-        submitInFlightRef.current = false
-        setSaving(false)
-      }
-      if (!saved) return
-    }
+    if (!command && !queue.append(content, delivery)) return
     const focused = sendFocusRef.current === focusRequest && !!focusRequest
     for (const { ref } of attachments) removeMessageAttachmentDraft(targetSessionId, ref)
     const empty = makePlainComposerDraft()
@@ -1142,7 +1130,7 @@ const ChatComposer = memo(function ChatComposer({
 
           <form
             onSubmit={handleSubmit}
-            aria-busy={saving || loading || undefined}
+            aria-busy={loading || undefined}
             className={`foxwarm-chat-composer-form rounded-[30px] border border-fw-border/90 bg-fw-surface-sunken/75 shadow-[var(--foxwarm-panel-shadow)] backdrop-blur-[5px] transition focus-within:border-fw-border-strong focus-within:bg-fw-surface/92 dark:border-fw-border/90 dark:bg-fw-surface/70 dark:focus-within:border-fw-border-strong dark:focus-within:bg-fw-surface/92 ${
               isDragging ? 'border-fw-accent-border dark:border-fw-accent-border' : ''
             }`}
@@ -1317,7 +1305,7 @@ const ChatComposer = memo(function ChatComposer({
               setSendMenuAnchor(event.currentTarget)
             } : undefined}
             data-composer-action={showStop ? 'stop' : 'send'}
-            aria-label={showStop ? t('composer.stop') : pending.rows.length ? t('composer.pending.add') : t('composer.send')}
+            aria-label={showStop ? t('composer.stop') : pending.rows.some(row => row.state !== 'posting') ? t('composer.pending.add') : t('composer.send')}
             {...tooltip({ keys: showStop ? undefined : sendShortcutLabel(sendKeyMode) })}
           >
             {showStop ? <Square size={14} fill="currentColor" /> : <ArrowUp size={18} />}

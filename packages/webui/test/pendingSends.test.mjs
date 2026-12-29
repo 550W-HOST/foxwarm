@@ -5,7 +5,7 @@ import { afterPost, canEditPending, needsCheck, PendingBatch, pendingSend, repla
 const draft = text => ({ version: 1, segments: [{ type: 'text', text }] })
 const append = (batch, rows, text) => {
   const row = pendingSend(draft(text), 'no-wake')
-  batch.append(rows, row)
+  batch.release(row)
   rows.push(row)
   return row
 }
@@ -18,18 +18,16 @@ test('reconnect uses time since Send in this page, with the old head still ahead
   assert.equal(batch.claim(rows, b, Date.now()), undefined)
   const reloaded = new PendingBatch()
   assert.equal(reloaded.claim(rows, a, Date.now()), undefined)
-  reloaded.resume(rows)
+  reloaded.release(a, a.createdAt + 180000)
   assert.ok(reloaded.permits(a, a.createdAt + 180000))
   const c = append(reloaded, rows, 'C')
-  assert.equal(reloaded.permits(c), false, 'manual permission covers only the reviewed batch')
-  reloaded.interrupted()
-  assert.equal(reloaded.permits(a, a.createdAt + 180000), false)
+  assert.ok(reloaded.permits(c), 'a new click has its own release, even during a manual batch')
 })
 
 test('claim, close and retry keep the logical ID and delivery but exclude stale writes and other tabs', () => {
   const first = new PendingBatch(), second = new PendingBatch(), rows = []
   const original = append(first, rows, 'first')
-  second.resume([...rows])
+  second.release(original)
   const now = Date.now()
   const posting = first.claim(rows, original, now)
   assert.equal(posting.attempt, 1)
@@ -44,7 +42,7 @@ test('claim, close and retry keep the logical ID and delivery but exclude stale 
   replacePending(rows, rows[0], { state: 'failed' })
   replacePending(rows, rows[0], { draft: draft('edited'), edit: 1 })
   assert.equal(first.claim(rows, rows[0], now), undefined)
-  second.resume(rows)
+  second.release(rows[0])
   const retry = second.claim(rows, rows[0], now + 5000)
   assert.equal(retry.attempt, 2)
   assert.equal(retry.clientMessageId, posting.clientMessageId)
@@ -53,14 +51,13 @@ test('claim, close and retry keep the logical ID and delivery but exclude stale 
   assert.equal(retry.draft.segments[0].text, 'edited')
 })
 
-test('a paused head blocks subsequent sends, including after deletion', () => {
+test('a refused head holds up the next input only until it is removed', () => {
   const batch = new PendingBatch(), rows = []
   const first = append(batch, rows, 'first')
-  batch.pause()
+  batch.done(first)
   const second = append(batch, rows, 'second')
-  replacePending(rows, first, null)
   assert.equal(batch.claim(rows, second, Date.now()), undefined)
-  batch.resume(rows)
+  replacePending(rows, first, null)
   assert.ok(batch.claim(rows, second, Date.now()))
 })
 
@@ -71,5 +68,4 @@ test('a failed upload cannot have submitted the message; a lost reply or server 
   assert.equal(fail({ kind: 'network', clientMessageId: 'posted' }), 'uncertain')
   assert.equal(fail({ kind: 'rejected', status: 500 }), 'uncertain')
   assert.equal(fail({ kind: 'rejected', status: 409 }), 'failed')
-  assert.equal(afterPost({ accepted: true }), 'accepted')
 })

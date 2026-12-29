@@ -33,9 +33,9 @@ A rich chat composer component for the web UI that handles ordered ordinary text
 | `useVoiceMode()` / `writeVoiceMode(mode)` | voiceMode.ts | Browser-local choice between dictation and calls |
 | `useLongPress(handler, enabled)` | useLongPress.ts | Touch long press for rows and buttons; the tap that ends it clicks nothing, including a menu that opened under the finger |
 | `ChatComposer(props)` | ~235–end | Main composer component with all input/send/attachment/audio logic |
-| `handleSubmit(e, delivery)` | ChatComposer | Flushes composition; saves ordinary messages before clearing, or runs known commands immediately |
+| `handleSubmit(e, delivery)` | ChatComposer | Flushes composition, gives ordinary input to the page queue and clears synchronously, or runs a known command |
 | `PendingMessages` | PendingMessages.tsx | Shows the head or expandable list and owns the separate segmented editor, copy and delete actions |
-| `pendingQueue(sessionId)` | pendingQueue.ts | Page owner for Files and sequential submission through the mounted Chat |
+| `pendingQueue(sessionId)` | pendingQueue.ts | Page owner for Files and sequential submission, including after switching Chats |
 | `pendingTransaction` | pendingStore.ts | Updates a Session-instance queue atomically across tabs and removes expired rows |
 | `PendingBatch` | pendingSends.ts | Selects which messages this page may send and checks the exact head before taking it |
 | `handleCommandKeyDown(e)` | ChatComposer | Keyboard bridge for send-on-enter/mod+enter and plain-draft slash navigation; Enter runs a whole command ([D-composer-slash-enter](#d-composer-slash-enter)) |
@@ -97,7 +97,7 @@ The administrator composer uses the short “Message this session” desktop pla
 - Consumed by the chat view, receiving session state, model configuration, and callbacks for sending messages, changing models, and streaming microphone transcription.
 - Relies on `chatShared` utilities for slash-command logic; editor height follows its content up to the editor's own 200px scroller and remains bounded by the existing composer measurement owner.
 - Model/effort changes propagate up through paired callbacks to the existing session model and child-model endpoints. Model refresh and settings navigation propagate through `onRefreshModels`/`onOpenModelSettings`; canonical navigation behavior is [D-webui-model-settings-navigation](../modules/webui.md#d-webui-model-settings-navigation).
-- [Pending sends](./webui-chat.md#d-webui-send-failure) take ownership of the draft and its `{ ref, file }` entries once local storage succeeds. A failed local write leaves the draft intact. The pending editor uses a private File map with non-reused refs; neither editing nor cancellation touches the main editor. Each `onSend` uploads the current Files, overriding the multipart filename with the generated ref prefix. For scoped WebUI identities, the bound Session travels as an `uploadUrl` query parameter so the server can authorize it before reading the body.
+- [Pending sends](./webui-chat.md#d-webui-send-failure) take ownership of the draft and its `{ ref, file }` entries synchronously. The pending editor uses a private File map with non-reused refs; neither editing nor cancellation touches the main editor. Each `onSend` uploads the current Files, overriding the multipart filename with the generated ref prefix. For scoped WebUI identities, the bound Session travels as an `uploadUrl` query parameter so the server can authorize it before reading the body.
 - Chat builds optimistic legacy-shaped descriptor parts from the ordinary upload response. The backend remains unaware of composer refs and keeps its existing append/order behavior. Canonical descriptor grammar remains [D-channel-file-descriptor](./dotnet-external-channels.md#d-channel-file-descriptor).
 
 ## Design decisions
