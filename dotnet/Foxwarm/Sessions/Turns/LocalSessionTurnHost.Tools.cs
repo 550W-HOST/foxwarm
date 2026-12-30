@@ -38,7 +38,8 @@ public sealed partial class LocalSessionTurnHost
     internal async Task<JsonArray> ExecuteToolBatchAsync(
         IReadOnlyList<(JsonObject Call, JsonObject? Preset)> planned,
         CancellationToken token,
-        bool modelCalls = true
+        bool modelCalls = true,
+        bool budgetResults = false
     )
     {
         var results = new TurnToolExecution?[planned.Count];
@@ -299,6 +300,21 @@ public sealed partial class LocalSessionTurnHost
             PreserveResultNumbers(wrapper["parts"]);
             foreach (var part in wrapper["parts"]!.AsArray())
                 parts.Add(part!.DeepClone());
+        }
+        if (budgetResults && executor is not null)
+        {
+            var model = entry.WithState(state => SessionWait.Text(state.AuthorityEnvelope["model"]));
+            var contextLimit = executor.Manager.Models.Resolve(model).ContextLimit;
+            await ToolOutputGuard.GuardBatchAsync(
+                parts, planned, results, contextLimit,
+                (i, text) =>
+                {
+                    var node = results[i]!.OutputNode;
+                    var workspace = executor.Manager.Capabilities.MasterNode
+                        ? executor.Manager.AgentDirectory(executor.Hosted.Agent) : "";
+                    return executor.SaveToolOutputAsync(text, node, workspace, token);
+                }
+            );
         }
         return parts;
     }

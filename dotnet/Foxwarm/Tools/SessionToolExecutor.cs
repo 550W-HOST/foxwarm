@@ -806,7 +806,9 @@ internal sealed partial class SessionToolExecutor(
                     current.ExecPlacement,
                     current.Approval,
                     current.Target,
-                    current.InitializesCwd
+                    current.InitializesCwd,
+                    current.Resolved is { Project: null } resolved ? resolved.ExecutionNode : "master",
+                    current.SavedOutput
                 );
                 if (current.Resolved is { Source: "node", Name: "write" or "edit" }
                     && result.ResolvedPaths is { Count: > 0 } written)
@@ -2049,7 +2051,9 @@ internal sealed record TurnToolExecution(
     JsonObject? ExecPlacement = null,
     JsonObject? Approval = null,
     JsonObject? Target = null,
-    bool InitializesCwd = false
+    bool InitializesCwd = false,
+    string OutputNode = "master",
+    ToolOutputGuard.SavedOutput? SavedOutput = null
 );
 
 internal sealed record TurnToolReceipt(
@@ -2113,6 +2117,7 @@ internal sealed class TurnToolInvocation(string callId)
     internal string? DeferredCwd { get; set; }
     internal string? DeferredCwdNode { get; set; }
     internal bool InitializesCwd { get; set; }
+    internal ToolOutputGuard.SavedOutput? SavedOutput { get; set; }
     internal JsonArray? ToolScriptSubCalls { get; set; }
     internal TurnToolReceipt? Receipt { get; set; }
     internal JsonArray? SessionMessages { get; set; }

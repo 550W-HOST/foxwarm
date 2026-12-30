@@ -71,7 +71,7 @@ internal sealed partial class SessionCompactor
             .ToHashSet(StringComparer.Ordinal);
     }
 
-    private static bool IsSkillLoad(JsonObject call)
+    internal static bool IsSkillLoad(JsonObject call)
     {
         if (call["argsParseError"] is not null || call["args"] is not JsonObject args)
             return false;

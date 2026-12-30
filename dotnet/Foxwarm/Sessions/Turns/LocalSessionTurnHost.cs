@@ -335,7 +335,8 @@ public sealed partial class LocalSessionTurnHost
                         batchTools.BeginBatch(batchAssistant, result);
                     var toolParts = await ExecuteToolBatchAsync(
                             ToolCallControls.Plan(calls, ConfirmModelCalls),
-                            registered.Token
+                            registered.Token,
+                            budgetResults: true
                         )
                         .ConfigureAwait(false);
 

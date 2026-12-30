@@ -101,6 +101,8 @@ Authorization and visibility use the same identity evaluation. `search_tools` (n
 
 Tool results remain structured through execution and are normalized/guarded exactly once before becoming model input. Recognized image payloads are promoted to structured image parts before the generic text/structured-output guard runs; the guard applies to the remaining response and must never turn image base64 into a text excerpt or truncation marker. Non-image content receives no multimodal exemption.
 
+[2026-12-30, user] In the ordinary Foxwarm loop, one settled batch shares a text budget of one quarter of the selected route's `contextLimit`. `ToolOutputGuard.GuardBatchAsync` measures the formatted responses after media extraction and lowers the largest to a common ceiling, protecting skill loads where possible. It reuses existing full-output locations or spools the text through the same authorized save path. The locator and failure notice impose a minimum size. This runs before canonical append, so both history and Archive contain the same excerpts and a later request never rebudgets the batch. Other runtimes schedule and render their own calls.
+
 ### D-dispatch-batch-order
 
 [2026-12-27, user] `LocalSessionTurnHost.ExecuteToolBatchAsync` runs independent calls of one Foxwarm model response concurrently, up to eight at a time, for all model families. Ten days of usage showed that some models often edit files and then run tests in the same response. Preserve those dependencies and the inverse (reading a command's output file) while allowing independent commands and scripts to overlap. External runtimes schedule their own calls.

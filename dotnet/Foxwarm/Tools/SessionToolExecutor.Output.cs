@@ -12,6 +12,14 @@ internal sealed partial class SessionToolExecutor
         CancellationToken token
     )
     {
+        var saved = await SaveAsync(text, node, workspace, token);
+        if (invocation.Value is { } call)
+            call.SavedOutput = saved;
+        return saved;
+    }
+
+    private async Task<ToolOutputGuard.SavedOutput> SaveAsync(string text, string node, string workspace, CancellationToken token)
+    {
         try
         {
             var name = "result-" + Guid.NewGuid().ToString("N") + ".txt";
