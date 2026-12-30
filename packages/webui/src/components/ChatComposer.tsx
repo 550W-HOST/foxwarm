@@ -24,7 +24,7 @@ import { sendFailureText, type SendResult } from '../sendFailure'
 import { isKnownCommand } from '../commandIngress'
 import { pendingQueue, type ComposerMessage } from '../pendingQueue'
 import PendingMessages from './PendingMessages'
-import { beginSubmission, finishSubmission, getSessionSendState, noteDraftChange, registerLiveComposer, releaseConfirmedFiles, restoreSubmittedFiles, restoreToStoredDraft, useSessionSendState } from '../composerSubmissions'
+import { beginSubmission, finishSubmission, getSessionSendState, noteDraftChange, registerLiveComposer, releaseConfirmedFiles, restoreSubmittedFiles, restoreToEmptyStoredDraft, restoreToStoredDraft, useSessionSendState } from '../composerSubmissions'
 import {
   applySlashCommandSuggestion,
   defaultSlashSuggestionIndex,
@@ -52,9 +52,11 @@ import FrozenAgentLine from './FrozenAgentLine'
 import { useAgentFrozen, useFrozenRecheck } from '../agentTransfers'
 import {
   getPlainComposerDraftText,
+  isEmptyDraft,
   loadComposerDraft,
   makeComposerDraft,
   makePlainComposerDraft,
+  notifiedSessions,
   persistComposerDraft,
   prependSubmittedDraft,
   removeSubmittedDraft,
@@ -594,6 +596,9 @@ const ChatComposer = memo(function ChatComposer({
       const { draft, offset } = prependSubmittedDraft(content.draft, current)
       return { draft, caretShift: offset }
     }, () => { restoreSubmittedFiles(sessionId, content); done() }, () => { restoreToStoredDraft(sessionId, content); done() }),
+    restoreIfEmpty: (content, take, done) => editWhenIdle(sessionId, current => isEmptyDraft(current) && take()
+      ? { draft: content.draft, caretShift: serializeComposerDraft(content.draft).length } : null,
+    () => { restoreSubmittedFiles(sessionId, content); done() }, () => restoreToEmptyStoredDraft(sessionId, content, take, done)),
     removeConfirmed: content => {
       let remainder: ComposerDraft | null = null
       editWhenIdle(sessionId, current => {
@@ -622,6 +627,10 @@ const ChatComposer = memo(function ChatComposer({
     const targetSessionId = sessionId
     const attachments = availableAttachments
     const command = isKnownCommand(submittedInput.trim())
+    if (command && notifiedSessions(submittedDraft).length) {
+      setDraftPersistenceError(t('composer.mention.notifyCommand'))
+      return
+    }
     if (command && queue.snapshot().rows.length) {
       setDismissedSlashQuery(submittedInput)
       return

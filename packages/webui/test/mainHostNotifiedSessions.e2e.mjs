@@ -148,6 +148,56 @@ test('a Session that cannot take it keeps the message in the composer; a late on
   } finally { hold = null; held.splice(0).forEach(run => run()); await archive(docs, false) }
 })
 
+test('a refusal never joins newer text: it waits in the list with its image, to be edited and sent alone', async () => {
+  await clear(); await pick('文档', docs); await page.click(toggle); await page.keyboard.type(' only-docs')
+  await page.evaluate(async (selector, data) => {
+    const transfer = new DataTransfer(); transfer.items.add(new File([Uint8Array.from(atob(data), char => char.charCodeAt(0))], 'old.png', { type: 'image/png' }))
+    document.querySelector(selector).dispatchEvent(new ClipboardEvent('paste', { clipboardData: transfer, bubbles: true, cancelable: true }))
+  }, editor, PNG.toString('base64'))
+  await archive(docs, true)
+  await page.setRequestInterception(true)
+  const slow = []
+  const intercept = request => { if (request.method() === 'POST' && request.url().endsWith('/message') && !slow.done) slow.push(request); else void request.continue() }
+  page.on('request', intercept)
+  try {
+    const before = received.length
+    await send(); await until(() => slow.length, 'held request')
+    await page.click(editor); await pick('发布', release); await page.click(toggle); await page.keyboard.type(' only-release')
+    slow.done = true; await slow[0].continue()
+    await visible('[data-pending-row="failed"]')
+    const reason = await page.$eval('[data-pending-messages] [role="alert"]', node => node.textContent)
+    assert.match(reason, /文档整理 已归档。编辑这条消息/); assert.doesNotMatch(reason, /输入框里/)
+    assert.equal(await page.$('[data-composer-send-failure]'), null)
+    assert.deepEqual(await checks(), ['true']); assert.doesNotMatch(await page.$eval(editor, node => node.textContent), /only-docs/)
+    await shot('refused-with-draft-desktop-light')
+    await page.click('[data-pending-menu]')
+    await (await page.waitForFunction(() => [...document.querySelectorAll('[role="menuitem"]')].find(item => item.textContent.startsWith('编辑')))).click()
+    await visible('[data-pending-edit] [data-composer-notify]'); await page.click('[data-pending-edit] [data-composer-notify]')
+    await page.click('[data-pending-edit] .fw-button-primary')
+    await until(() => received.slice(before).some(item => item.text.includes('only-docs')), 'sent alone')
+    const alone = received.slice(before).find(item => item.text.includes('only-docs'))
+    assert(!alone.text.split('only-docs').at(-1).includes('only-release')); assert(alone.images > 0)
+    await page.waitForFunction(() => !document.querySelector('[data-pending-row]'))
+    await page.click(editor); await send()
+    await until(() => lastFor('The user mentioned you', 'only-release'), 'the newer message')
+    assert(!lastFor('The user mentioned you', 'only-release').text.includes('only-docs'))
+  } finally { page.off('request', intercept); await page.setRequestInterception(false); await archive(docs, false) }
+})
+
+test('a ticked command stays in the composer', async () => {
+  await clear(); await pick('文档', docs); await page.click(toggle)
+  for (const command of ['/session rename ', '/stop ']) {
+    await page.click(editor); await key('Control', 'Home'); await page.keyboard.type(command); await page.keyboard.press('Escape')
+    const text = await page.$eval(editor, node => node.textContent), before = received.length
+    await send()
+    await page.waitForFunction(selector => document.querySelector(selector)?.textContent.includes('命令不能同时发给别的会话'), {}, form)
+    if (command.startsWith('/session')) await shot('command-desktop-light')
+    assert.equal(await page.$eval(editor, node => node.textContent), text); assert.deepEqual(await checks(), ['true']); assert.equal(received.length, before)
+    await key('Control', 'Home'); for (let count = 0; count < command.length; count++) await page.keyboard.press('Delete')
+  }
+  await clear()
+})
+
 test('on a phone the tick is a tap', async () => {
   await phone(); await show(planning); await page.tap(editor); await clear()
   await pick('发布', release); await page.keyboard.type(' 手机上看看')

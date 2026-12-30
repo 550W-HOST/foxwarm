@@ -1132,7 +1132,10 @@ public sealed partial class LocalSessionTurnHost
                     live.Stopping = false;
                 }
             }
-        );
+        )
+        {
+            Notifies = notifies,
+        };
     }
 
     private static bool IsZeroNumber(JsonNode? node)

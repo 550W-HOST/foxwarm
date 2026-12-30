@@ -4,6 +4,7 @@ import { isKnownCommand } from '../commandIngress'
 import { composerDraftPreview, serializeComposerDraft, type ComposerAttachmentSegment } from '../composerDraft'
 import { formatCount, formatDateTime } from '../i18n/format'
 import { useI18n } from '../i18n/react'
+import { sendFailureText } from '../sendFailure'
 import { canEditPending, needsCheck, type PendingSend } from '../pendingSends'
 import type { pendingQueue } from '../pendingQueue'
 import { BEFORE_UPDATE_RELOAD } from '../updateReload'
@@ -125,7 +126,7 @@ export default function PendingMessages({ queue, view, hasMessage }: { queue: Qu
   }
   return <section data-pending-messages className="mb-2 rounded-fw-md border border-fw-border bg-fw-surface px-2 text-fw-control text-fw-text">
     {(failure?.kind === 'rejected' || failure?.kind === 'upload') && <div role="alert" className="break-words p-2 text-fw-small text-fw-warning">
-      {failure.kind === 'upload' ? t('composer.pending.upload', { name: failure.fileName }) : t('composer.pending.rejected', { status: failure.status })}
+      {failure.kind === 'upload' ? t('composer.pending.upload', { name: failure.fileName }) : failure.notify ? sendFailureText(failure, true) : t('composer.pending.rejected', { status: failure.status })}
       {failure.detail && <details className="text-fw-text-muted"><summary className="w-fit cursor-pointer">{t('timeline.notice.details')}</summary>
         <div className="max-h-[20dvh] overflow-auto whitespace-pre-wrap">{failure.detail}</div></details>}
     </div>}

@@ -60,6 +60,8 @@ export function serializeComposerDraft(draft: ComposerDraft): string {
 export const notifiedSessions = (draft: ComposerDraft): string[] => [...new Set(draft.segments.flatMap(segment =>
   segment.type === 'reference' && segment.reference.kind === 'session' && segment.reference.notify ? [segment.reference.session] : []))]
 
+export const isEmptyDraft = (draft: ComposerDraft): boolean => !draft.segments.some(segment => segment.type !== 'text' || segment.text.trim())
+
 /** A draft in one line for lists: references and attachments by name. */
 export const composerDraftPreview = (draft: ComposerDraft): string => draft.segments.map(segment =>
   segment.type === 'attachment' ? ` ${segment.name} ` : segment.type === 'reference' ? segment.shown || referenceName(segment.reference)

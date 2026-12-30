@@ -123,6 +123,9 @@ const zh: Translation<typeof en> = {
   'composer.pending.command': '请先发送或删除待发消息。',
   'composer.pending.denied': '你已无权访问此会话。',
   'composer.pending.send': '发送',
+  'composer.pending.notifyArchived': '消息没有发出去：{name} 已归档。编辑这条消息，取消勾选“同时发给它”，或者删除它。',
+  'composer.pending.notifyFrozen': '消息没有发出去：{name} 所属的 Agent 正在迁移。编辑这条消息，取消勾选“同时发给它”，或者稍后再试。',
+  'composer.pending.notifyUnavailable': '消息没有发出去：{name} 不存在，或者你没有访问权限。编辑这条消息，取消勾选“同时发给它”，或者删除它。',
   'composer.pending.rejected': '服务器没有接受消息（{status}）。',
   'composer.pending.upload': '{name} 上传失败。',
   'composer.draft.saveFailed': '无法在此浏览器中保存草稿。离开此会话前请先复制草稿。',
@@ -258,6 +261,7 @@ const zh: Translation<typeof en> = {
   'composer.mention.back': '返回',
   'composer.mention.remove': '移除 {name}',
   'composer.mention.notify': '同时发给它',
+  'composer.mention.notifyCommand': '命令不能同时发给别的会话。先取消勾选“同时发给它”，再发送。',
   'composer.mention.notifyLabel': '把这条消息同时发给 {name}',
 }
 

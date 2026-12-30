@@ -1038,7 +1038,7 @@ internal sealed partial class SessionManager : IAsyncDisposable
             if (!ExternalRuntimeState.IsExternal(owner.Entry.Snapshot().AuthorityEnvelope))
                 StartAutoTitle(owner, rows);
         };
-        owner.Entry.CanonicalCommitted = () => StartNotifyDeliveries(owner);
+        owner.Entry.NotifiesCommitted = () => StartNotifyDeliveries(owner);
         owner.Entry.ExternalTurn = (host, token) =>
         {
             RequireRuntimeAvailable(ExternalRuntimeState.ConditionName(owner.Entry.Snapshot().AuthorityEnvelope) ?? ExternalRuntimeState.ClaudeCode);

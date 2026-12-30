@@ -26,11 +26,12 @@ export function classifySendError(error: unknown, clientMessageId?: string): Sen
   return { kind: 'network', ...(detail ? { detail } : {}), ...(clientMessageId ? { clientMessageId } : {}) }
 }
 
-/** The composer's one-line explanation, in the interface language. Server text stays in `detail`. */
-export function sendFailureText(failure: SendFailure): string {
+/** The composer's one-line explanation, or with `pending` the one for a refused copy kept in the list, in the interface language. Server text stays in `detail`. */
+export function sendFailureText(failure: SendFailure, pending = false): string {
   if (failure.kind === 'upload') return t('composer.sendFailed.upload', { name: failure.fileName })
   if (failure.kind === 'rejected' && failure.notify) {
     const name = failure.notify.name || failure.notify.sessionId
+    if (pending) return t(failure.notify.reason === 'archived' ? 'composer.pending.notifyArchived' : failure.notify.reason === 'frozen' ? 'composer.pending.notifyFrozen' : 'composer.pending.notifyUnavailable', { name })
     return t(failure.notify.reason === 'archived' ? 'composer.sendFailed.notifyArchived' : failure.notify.reason === 'frozen' ? 'composer.sendFailed.notifyFrozen' : 'composer.sendFailed.notifyUnavailable', { name })
   }
   if (failure.kind === 'rejected') return t('composer.sendFailed.rejected', { status: failure.status })

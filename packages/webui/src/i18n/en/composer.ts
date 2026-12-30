@@ -121,6 +121,9 @@ export default {
   'composer.pending.command': 'Send or delete pending messages first.',
   'composer.pending.denied': 'You no longer have access to this session.',
   'composer.pending.send': 'Send',
+  'composer.pending.notifyArchived': 'Message not sent: {name} is archived. Edit the message and clear “Also send to it”, or delete it.',
+  'composer.pending.notifyFrozen': 'Message not sent: the agent of {name} is being transferred. Edit the message and clear “Also send to it”, or try again later.',
+  'composer.pending.notifyUnavailable': 'Message not sent: {name} doesn’t exist or you don’t have access to it. Edit the message and clear “Also send to it”, or delete it.',
   'composer.pending.rejected': 'The server rejected the message ({status}).',
   'composer.pending.upload': 'Could not upload {name}.',
   'composer.draft.saveFailed': 'Draft could not be saved in this browser. Copy it before leaving this session.',
@@ -256,5 +259,6 @@ export default {
   'composer.mention.back': 'Back',
   'composer.mention.remove': 'Remove {name}',
   'composer.mention.notify': 'Also send to it',
+  'composer.mention.notifyCommand': 'Commands can’t also be sent to other sessions. Clear “Also send to it”, then send again.',
   'composer.mention.notifyLabel': 'Also send this message to {name}',
 } as const

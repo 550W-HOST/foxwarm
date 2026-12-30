@@ -72,7 +72,7 @@ internal sealed partial class SessionManager
         }
         catch (Exception error)
         {
-            // Still recorded; the next message or load tries again, and the receipt prevents a second copy.
+            // Still recorded; the next copy or load tries again, and the receipt prevents a second copy.
             MainLog.Diagnostic("Message copy state: " + MainLog.SafeFailure(error), failure: true);
         }
         finally
@@ -91,9 +91,14 @@ internal sealed partial class SessionManager
             if (NotifyProblem(id) is { } problem)
                 throw new NotifyUnavailableException(requested, problem);
         }
-        Check();
+        if (NotifyProblem(id) is "unavailable")
+            throw new NotifyUnavailableException(requested, "unavailable");
         using var use = await UseRequiredAsync(id);
         var target = use.Owner;
+        // Delivered before a restart, whatever has happened to the Session since.
+        if (target.Entry.SaveLane.HasNotified(SessionWait.Text(row["id"])!))
+            return;
+        Check();
         // A stored attachment's path is relative to the reading Agent's own files.
         if (AgentStore is { } store && target.Agent != source.Agent)
             foreach (var file in SessionWait.Strings(row["files"]))

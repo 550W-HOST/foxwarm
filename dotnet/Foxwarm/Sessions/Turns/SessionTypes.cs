@@ -283,6 +283,10 @@ internal sealed record CanonicalAppendPreparation(
     SessionSnapshot StagedSnapshot,
     IReadOnlyList<JsonObject> AppendedMessages,
     Action<SessionState> Publish
-);
+)
+{
+    /// <summary>The append records message copies to deliver once it is committed.</summary>
+    internal bool Notifies { get; init; }
+}
 
 /// <summary>Test-only authority snapshot store. It proves ordering and round-trip cloning only.</summary>

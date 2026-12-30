@@ -301,13 +301,24 @@ class PendingQueue {
     const { failure } = result
     if (failure?.kind === 'rejected' && this.denied(failure.status, failure.code)) return false
     if (failure?.kind === 'rejected' && failure.notify) {
-      // Nothing went anywhere. The user unticks or removes that Session, so the message goes back to them.
+      // Nothing went anywhere. The user unticks or removes that Session: in the composer when it is
+      // empty, otherwise here in the list.
       const { sessionId } = failure.notify
       const chip = row.draft.segments.find(segment => segment.type === 'reference' && segment.reference.kind === 'session' && segment.reference.session === sessionId)
       const content = { draft: row.draft, files: [...this.attachments(row)] }
-      this.update(row, null)
-      returnToComposer(this.sessionId, content, { ...failure, notify: { ...failure.notify, ...(chip?.type === 'reference' ? { name: referenceName(chip.reference) } : {}) } })
-      return true
+      const refused = { ...failure, notify: { ...failure.notify, ...(chip?.type === 'reference' ? { name: referenceName(chip.reference) } : {}) } }
+      this.batch.done(row)
+      this.update(row, { state: 'failed', failure: refused })
+      returnToComposer(this.sessionId, content, refused, () => {
+        const current = this.view.rows.find(item => item.id === row.id)
+        // Edited, being edited, sent again or deleted since: it stays the list's.
+        if (!current || current.state !== 'failed' || current.edit !== row.edit || current.attempt !== row.attempt || this.paused === row.id) return false
+        this.update(current, null)
+        // A composition can delay this until sending has stopped at the refused row.
+        queueMicrotask(() => this.run())
+        return true
+      })
+      return !this.view.rows.some(item => item.id === row.id)
     }
     const state = afterPost(result)
     if (state === 'expired' && row.attempt === 1) {

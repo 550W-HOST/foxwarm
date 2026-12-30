@@ -42,6 +42,10 @@ public sealed class WebUiNotifiedSessionsTests
     private static bool Pending(SessionOwner owner) =>
         owner.Entry.WithState(state => state.Meta.ContainsKey(NotifiedSessions.Pending));
 
+    private static int Copies(SessionOwner one) => one.Entry.WithState(state =>
+        state.Queue.Count(item => item.OpenFields?[NotifiedSessions.Source] is not null)
+        + state.History.Snapshot().Count(message => message.ToJson()["__meta"]?[NotifiedSessions.Source] is not null));
+
     private static async Task Until(Func<bool> done)
     {
         for (var count = 0; !done(); count++)
@@ -167,15 +171,22 @@ public sealed class WebUiNotifiedSessionsTests
         {
             await Until(() => !Pending(chat));
             var one = (await manager.GetExistingAsync("one"))!;
-            int Copies() => one.Entry.WithState(state =>
-                state.Queue.Count(item => item.OpenFields?[NotifiedSessions.Source] is not null)
-                + state.History.Snapshot().Count(message => message.ToJson()["__meta"]?[NotifiedSessions.Source] is not null));
-            Assert.Equal(1, Copies());
-            // The process stopped after the target saved it and before the source noted that.
+            Assert.Equal(1, Copies(one));
+            // The process stopped after the target saved it and before the source noted that; the
+            // target was archived meanwhile, which is not a failed delivery.
+            await manager.Catalog.ArchiveAsync(one.Id, true);
             chat.Entry.WithState(state => state.Meta[NotifiedSessions.Pending] = row!.DeepClone());
-            await Append(chat);
+            // An append that records no copies starts none; loading does.
+            await chat.Entry.SaveLane.CommitCanonicalAppendAsync(state => LocalSessionTurnHost.PrepareCanonicalAppend(
+                state, [SessionNotices.Create("session", "Note", "Note", "")], [], false, false, () => 1));
+            await Task.Delay(200);
+            Assert.True(Pending(chat));
+        }, temp);
+        await WebUiSendDeliveryTests.WithChat(async (manager, chat, _, _) =>
+        {
             await Until(() => !Pending(chat));
-            Assert.Equal(1, Copies());
+            Assert.Equal(1, Copies((await manager.GetExistingAsync("one"))!));
+            Assert.DoesNotContain(chat.Entry.Snapshot().History, message => message.ToJson()["__meta"]?["notifyFailure"] is not null);
         }, temp);
     }
 }

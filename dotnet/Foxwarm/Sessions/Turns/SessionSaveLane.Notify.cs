@@ -10,6 +10,10 @@ public sealed partial class SessionSaveLane
     internal Task<bool> AdmitNotifiedAsync(QueueItem item, string receipt, Action beforeAdmission) =>
         AdmitWithReceiptAsync(item, receipt, SaveKind.Strict, beforeAdmission, NotifyReceipts);
 
+    /// <summary>Whether this Session already holds the copy, among its latest receipts.</summary>
+    internal bool HasNotified(string receipt) =>
+        entry.WithState(state => SessionWait.Strings(state.Meta[NotifyReceipts.Key]).Contains(receipt, StringComparer.Ordinal));
+
     /// <summary>
     /// Ends one delivery of <see cref="NotifiedSessions"/>. A failure's notice joins the history in
     /// the same save.

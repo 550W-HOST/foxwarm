@@ -1,5 +1,5 @@
 import { useSyncExternalStore } from 'react'
-import { clearComposerDraft, loadComposerDraft, makePlainComposerDraft, parseStoredComposerDraft, persistComposerDraft, prependSubmittedDraft, removeSubmittedDraft, serializeComposerDraft, type ComposerDraft } from './composerDraft'
+import { clearComposerDraft, isEmptyDraft, loadComposerDraft, makePlainComposerDraft, parseStoredComposerDraft, persistComposerDraft, prependSubmittedDraft, removeSubmittedDraft, serializeComposerDraft, type ComposerDraft } from './composerDraft'
 import { removeMessageAttachmentDraft, setMessageAttachmentFile } from './messageAttachmentDrafts'
 import type { SendFailure, SendResult } from './sendFailure'
 import { BEFORE_UPDATE_RELOAD } from './updateReload'
@@ -39,6 +39,8 @@ export interface LiveComposer {
   /** `done` runs once the content is back in the draft. */
   restore(content: SubmittedContent, done: () => void): void
   removeConfirmed(content: SubmittedContent): void
+  /** Puts content into an empty editor once `take` agrees, both decided when the edit is made. */
+  restoreIfEmpty(content: SubmittedContent, take: () => boolean, done: () => void): void
 }
 
 const sessions = new Map<string, SessionSends>()
@@ -106,13 +108,27 @@ export function finishSubmission(sessionId: string, content: SubmittedContent, r
   restore(sessionId, content)
 }
 
-/** A refused message from the pending queue goes back into the draft, with its reason beside it. */
-export function returnToComposer(sessionId: string, content: SubmittedContent, failure: SendFailure) {
-  const value = sessions.get(sessionId) ?? { inFlight: null, failed: null }
-  sessions.set(sessionId, value)
-  value.failed = { failure, content, clientMessageId: undefined }
-  changed(sessionId)
-  restore(sessionId, content)
+/**
+ * A refused message from the pending queue goes back into an empty draft, with its reason beside
+ * it. It never joins newer text, which may be meant for other Sessions. `take` removes it from the
+ * queue, or says that it is no longer there to take.
+ */
+export function returnToComposer(sessionId: string, content: SubmittedContent, failure: SendFailure, take: () => boolean) {
+  const done = () => {
+    const value = sessions.get(sessionId) ?? { inFlight: null, failed: null }
+    sessions.set(sessionId, value)
+    value.failed = { failure, content, clientMessageId: undefined }
+    changed(sessionId)
+  }
+  const composer = live.get(sessionId)
+  if (composer) composer.restoreIfEmpty(content, take, done)
+  else restoreToEmptyStoredDraft(sessionId, content, take, done)
+}
+
+export function restoreToEmptyStoredDraft(sessionId: string, content: SubmittedContent, take: () => boolean, done: () => void) {
+  if (!isEmptyDraft(loadComposerDraft(sessionId)) || !take()) return
+  restoreToStoredDraft(sessionId, content)
+  done()
 }
 
 function restore(sessionId: string, content: SubmittedContent) {
