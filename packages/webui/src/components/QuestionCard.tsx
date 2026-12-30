@@ -107,6 +107,9 @@ export function QuestionAnswerForm({ sessionId, record, onSubmit, focusToken = 0
   const handleKeyDown = (event: ReactKeyboardEvent<HTMLDivElement>) => {
     // Keys handled by an input method belong to the composition, including the Enter that commits it.
     if (pending || isImeComposing(event.nativeEvent)) return
+    // The context is for reading: its links, buttons and the dialogs they open keep their own keys.
+    const target = event.target as Element
+    if (!event.currentTarget.contains(target) || target.closest('[data-question-context]')) return
     if (event.key === 'Enter') {
       if (isTextEntry(event.target)) {
         if (!isSendKey(event.nativeEvent, sendKeyMode)) return

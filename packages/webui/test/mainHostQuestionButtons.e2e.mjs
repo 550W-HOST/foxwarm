@@ -19,7 +19,7 @@ const options = Array.from({ length: 6 }, (_, index) => ({ label: `Plan ${index 
 const script = args => ['run_script', { summary: 'Ask', code: `return call_tool("ask_user", ${JSON.stringify(args).replaceAll('true', 'True')})` }]
 const CARDS = {
   choice: ['ask_user', { questions: [{ question: 'Which plan should I follow?', options }] }],
-  context: script({ context: `## The plans\n\n${long('Plan', 18)}`, questions: [{ question: 'Which plan should I follow?', options: options.slice(0, 3) }, { question: 'And which one next?', options }] }),
+  context: script({ context: `## The plans\n\n[Read details](https://example.com/plans)\n\n${long('Plan', 18)}`, questions: [{ question: 'Which plan should I follow?', options: options.slice(0, 3) }, { question: 'And which one next?', options }] }),
   secret: script({ context: `## Where to find the token\n\n${long('Step', 24)}`, questions: [{ question: 'Token for the release page?', secret: { name: 'test.release' } }] }),
   windows: ['desktop_request_access', { node: 'studio', reason: 'Compare the plan with the notes.' }],
 }
@@ -131,6 +131,37 @@ try {
     }
   }
   assert.equal(Object.entries(found).map(([name, wrong]) => `${name}: ${wrong.join(', ')}`).join('\n'), '')
+
+  // Keys pressed in the context stay there: its link opens, and the form neither moves on nor answers.
+  await fixture.api('POST', '/api/webui/settings', { mode: 'full' })
+  await resize(page, VIEWS.desktop)
+  await page.reload({ waitUntil: 'networkidle0' })
+  await page.waitForFunction(() => window.foxwarmTest?.switchToSession)
+  await page.evaluate(id => window.foxwarmTest.switchToSession(id), sessions.context)
+  const answers = []
+  page.on('request', request => { if (request.url().endsWith('/answer')) answers.push(request.postData()) })
+  const form = '[data-question-dock-body] [data-question-form]', link = `${form} [data-question-context] a`
+  await page.waitForSelector(link)
+  await page.evaluate(selector => {
+    window.opened = 0
+    // On the document, since the link may be rendered anew. Nothing opens: a new tab would take the foreground.
+    document.addEventListener('click', event => { if (event.target.closest(selector)) { event.preventDefault(); event.stopPropagation(); window.opened += 1 } }, true)
+  }, link)
+  const state = () => page.$eval(form, element => ({ question: element.querySelector('legend').textContent, chosen: [...element.querySelectorAll('[aria-checked="true"]')].map(item => item.dataset.questionOption) }))
+  const inLink = async expected => {
+    const opened = await page.evaluate(() => window.opened)
+    for (const key of ['2', 'Enter']) { await page.focus(link); await page.keyboard.press(key) }
+    await sleep(200)
+    assert.deepEqual(await state(), expected)
+    assert.equal(await page.evaluate(() => window.opened), opened + 1, 'Enter opens the link')
+  }
+  await inLink({ question: 'Which plan should I follow?', chosen: [] })
+  // The form's own keys still work, and on the last question an answer is ready to be sent.
+  await page.focus(form); await page.keyboard.press('1'); await page.keyboard.press('Enter')
+  await page.waitForFunction(selector => document.querySelector(selector + ' legend').textContent === 'And which one next?', {}, form)
+  await page.focus(form); await page.keyboard.press('3')
+  await inLink({ question: 'And which one next?', chosen: ['Plan 3'] })
+  assert.deepEqual(answers, [], 'nothing was sent from the context')
   assert.deepEqual(failures, [])
   console.log(JSON.stringify({ result: 'The buttons of every question card stay whole at every size and scroll position.' }))
 } catch (error) {

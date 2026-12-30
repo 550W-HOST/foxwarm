@@ -6,7 +6,7 @@ import { PERMISSION_TEMPLATES, type PermissionTemplate } from './agentPermission
 import { t } from './i18n/core'
 import type { Locale } from './i18n/locale'
 
-export const AGENT_TEMPLATE_ICONS = ['workflow', 'stethoscope', 'messages-square', 'newspaper', 'bot'] as const
+export const AGENT_TEMPLATE_ICONS = ['workflow', 'git-pull-request', 'stethoscope', 'book-open-check', 'messages-square', 'newspaper', 'bot'] as const
 export const AGENT_TEMPLATE_NEEDS = ['node', 'channel', 'webSearchModel'] as const
 export type AgentTemplateNeed = typeof AGENT_TEMPLATE_NEEDS[number]
 
