@@ -140,11 +140,7 @@ const zh: Translation<typeof en> = {
   'proposals.review.off': '{agent} 的复盘已关闭。',
   'proposals.review.enableAndStart': '开启并复盘',
   'proposals.review.nothingNew': '上次复盘后没有新的内容。',
-  'proposals.review.produced': '复盘完成，产生了 {count} 个提案。',
   'proposals.review.none': '复盘完成，没有产生提案。',
-  'proposals.review.failed': '复盘失败。',
-  'proposals.review.cancelled': '复盘已取消。',
-  'proposals.review.show': '查看',
   'proposals.review.dismiss': '关闭',
 }
 

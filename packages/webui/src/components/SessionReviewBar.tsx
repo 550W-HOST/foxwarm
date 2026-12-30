@@ -12,7 +12,7 @@ import {
   useSessionReviewRequests,
   type ReviewRun,
 } from '../proposals'
-import { reviewOutcomeDetail, runStatusLabel } from './proposalLabels'
+import { reviewOutcomeDetail } from './proposalLabels'
 
 /** Reviews one block of the Session; provided only where the administrator can review. */
 export const ReviewBlockContext = createContext<((blockId: number) => void) | null>(null)
@@ -79,7 +79,7 @@ function ReviewBar({ sessionId, agent }: { sessionId: string; agent: string }) {
     setWatch({ kind: 'idle' })
     proposalsApi.review(sessionId).then(status => {
       const run = latestReviewRuns(status)[0]
-      if (mounted.current && run) setNotice({ kind: 'finished', run })
+      if (mounted.current && run?.outcome) setNotice({ kind: 'finished', run })
     }).catch(() => {})
   }, [listed, sessionId, trusted, watch.kind])
 
@@ -132,16 +132,11 @@ function ReviewBar({ sessionId, agent }: { sessionId: string; agent: string }) {
   if (notice.kind === 'error') return frame('danger', <><span className="min-w-0 break-words">{notice.message}</span>{dismiss}</>)
   const run = notice.run
   const ids = run.proposalIds ?? []
-  const outcomeDetail = reviewOutcomeDetail(run)
   return frame(run.status === 'failed' || run.status === 'partial' ? 'warning' : 'neutral', <>
-    <span className="min-w-0 break-words" data-session-review-result={run.status}>
-      {outcomeDetail ? <>{runStatusLabel(run.status)} · {outcomeDetail}</>
-        : run.status === 'cancelled' ? t('proposals.review.cancelled')
-        : run.status === 'failed' || run.status === 'partial' ? <>{run.status === 'failed' ? t('proposals.review.failed') : t('proposals.run.partial')}{run.detail && <> {run.detail}</>}</>
-          : ids.length > 0 ? t('proposals.review.produced', { count: ids.length })
-            : t('proposals.review.none')}
+    <span className="min-w-0 max-h-[30dvh] overflow-y-auto [overflow-wrap:anywhere]" data-session-review-result={run.status}>
+      {reviewOutcomeDetail(run, true)}
     </span>
-    {ids.length > 0 && <button type="button" className="shrink-0 text-fw-small text-fw-accent hover:underline" data-session-review-show onClick={() => openProposals({ ids })}>{outcomeDetail ? t('proposals.run.viewNew') : t('proposals.review.show')}</button>}
+    {ids.length > 0 && <button type="button" className="shrink-0 text-fw-small text-fw-accent hover:underline" data-session-review-show onClick={() => openProposals({ ids })}>{t('proposals.run.viewNew')}</button>}
     {dismiss}
   </>)
 }

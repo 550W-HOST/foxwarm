@@ -77,7 +77,7 @@ export default function AgentReviewPanel({ agent, agents, onAgentChange, onClose
         {value.runs.length === 0 ? <p className="text-xs text-fw-text-muted">{t('proposals.agent.noRuns')}</p> : <table className="proposals-runs" data-proposal-runs>
           <tbody>{value.runs.map(run => {
             const outcomeDetail = reviewOutcomeDetail(run)
-            const produced = outcomeDetail ? t('proposals.run.viewNew') : t('proposals.run.produced', { count: run.proposals })
+            const detail = outcomeDetail ?? (run.status !== 'done' || run.kind === 'facts' ? run.detail : null)
             return <tr key={run.id} data-proposal-run={run.status} data-proposal-run-id={run.id}>
               <td>
                 <div className="flex flex-wrap items-center gap-2">
@@ -87,15 +87,13 @@ export default function AgentReviewPanel({ agent, agents, onAgentChange, onClose
                 {run.sessionId && <div className="mt-1 text-fw-small">{onOpenSession
                   ? <button type="button" className="proposals-link break-all text-left" onClick={() => onOpenSession(run.sessionId!)}>{run.sessionId}</button>
                   : <span className="break-all">{run.sessionId}</span>}</div>}
-                {outcomeDetail
-                  ? <p className="proposals-run-detail">{outcomeDetail}</p>
-                  : run.detail && (run.status !== 'done' || run.kind === 'facts') && <p className="proposals-run-detail">{run.detail}</p>}
+                {detail && <p className="proposals-run-detail">{detail}</p>}
               </td>
               <td className="whitespace-nowrap text-right text-fw-small text-fw-text-muted">
                 <time dateTime={new Date(run.startedAt).toISOString()}>{formatDateTime(run.startedAt, { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' })}</time>
-                {run.status !== 'running' && <div className="mt-1">{run.proposalIds?.length
-                  ? <button type="button" className="proposals-link" onClick={() => onOpenProposals(run.proposalIds!)}>{produced}</button>
-                  : !outcomeDetail && produced}</div>}
+                {run.status !== 'running' && run.proposals > 0 && <div className="mt-1">{run.proposalIds?.length
+                  ? <button type="button" className="proposals-link" onClick={() => onOpenProposals(run.proposalIds!)}>{outcomeDetail === null ? t('proposals.run.produced', { count: run.proposals }) : t('proposals.run.viewNew')}</button>
+                  : outcomeDetail === null && t('proposals.run.produced', { count: run.proposals })}</div>}
               </td>
             </tr>
           })}</tbody>

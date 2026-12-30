@@ -43,6 +43,16 @@ test('run progress follows the active language and keeps legacy details separate
     assert(detail.includes(text('proposals.run.pending', { count: 1234, value: '1,234' })))
     assert(detail.includes(text('proposals.run.new', { count: 1 })))
     assert(detail.includes(text('proposals.run.matched', { count: 4 })))
+    const empty = { kind: 'review', status: 'done', proposals: 0, outcome: { reason: 'completed', matched: 0 } }
+    assert.equal(reviewOutcomeDetail(empty, true), text('proposals.review.none'))
+    assert.equal(reviewOutcomeDetail({ ...empty, status: 'cancelled', outcome: { reason: 'cancelled', matched: 0 } }, true), text('proposals.run.cancelled'))
+    const failed = reviewOutcomeDetail({ kind: 'facts', status: 'failed', proposals: 0,
+      outcome: { reason: 'failed', diagnostic: 'Payment required', reviewed: 0, pending: 1, matched: 0 } })
+    assert(failed.includes(text('proposals.run.reason.failed')) && failed.includes('Payment required'))
+    assert(failed.includes(text('proposals.run.reviewed', { count: 0, value: '0' })))
+    assert(failed.includes(text('proposals.run.pending', { count: 1, value: '1' })))
+    assert(!failed.includes(text('proposals.run.new', { count: 0 })))
+    assert(!failed.includes(text('proposals.run.matched', { count: 0 })))
   }
 })
 

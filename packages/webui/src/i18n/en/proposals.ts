@@ -139,10 +139,6 @@ export default {
   'proposals.review.off': 'Review is off for {agent}.',
   'proposals.review.enableAndStart': 'Turn on and review',
   'proposals.review.nothingNew': 'Nothing new to review since the last review.',
-  'proposals.review.produced': { one: 'Review finished with {count} proposal.', other: 'Review finished with {count} proposals.' },
   'proposals.review.none': 'Review finished with no proposals.',
-  'proposals.review.failed': 'Review failed.',
-  'proposals.review.cancelled': 'Review cancelled.',
-  'proposals.review.show': 'Show',
   'proposals.review.dismiss': 'Dismiss',
 } as const

@@ -57,16 +57,19 @@ const reviewReasonKeys = {
 } as const
 
 /** A run's localized outcome details, or null for a record without a structured outcome. */
-export function reviewOutcomeDetail(run: ReviewRun): string | null {
+export function reviewOutcomeDetail(run: ReviewRun, includeStatus = false): string | null {
   const { outcome } = run
   if (!outcome?.reason) return null
   if (outcome.reason === 'noFacts') return t('proposals.run.reason.noFacts')
+  if (run.kind === 'review' && run.status === 'done' && !run.proposals && !outcome.matched) return t('proposals.review.none')
   const reason = reviewReasonKeys[outcome.reason as keyof typeof reviewReasonKeys]
-  const parts = reason ? [t(reason)] : []
+  const parts = includeStatus ? [runStatusLabel(run.status)] : []
+  if (reason) parts.push(t(reason))
+  if (outcome.reason === 'failed' && outcome.diagnostic) parts.push(outcome.diagnostic)
   if (typeof outcome.reviewed === 'number') parts.push(t('proposals.run.reviewed', { count: outcome.reviewed, value: formatCount(outcome.reviewed) }))
   if (typeof outcome.pending === 'number') parts.push(t('proposals.run.pending', { count: outcome.pending, value: formatCount(outcome.pending) }))
-  parts.push(t('proposals.run.new', { count: run.proposals }))
-  parts.push(t('proposals.run.matched', { count: outcome.matched }))
+  if (run.proposals > 0) parts.push(t('proposals.run.new', { count: run.proposals }))
+  if (outcome.matched > 0) parts.push(t('proposals.run.matched', { count: outcome.matched }))
   return parts.join(' · ')
 }
 
