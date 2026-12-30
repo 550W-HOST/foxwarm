@@ -20,6 +20,8 @@ export default function ComposerMentionMenu({ menu }: { menu: ReturnType<typeof 
   const listRef = useRef<HTMLDivElement>(null)
   const { rows, index, note, location, back, retry } = menu
   const activeKey = rows[index]?.key
+  // A folder's own rows need no heading unless Sessions stand beside them.
+  const headed = location === null || rows.some(row => row.group === 'sessions')
   // At the first row the group's heading shows too.
   useEffect(() => {
     if (index === 0) listRef.current?.scrollTo({ top: 0 })
@@ -34,10 +36,10 @@ export default function ComposerMentionMenu({ menu }: { menu: ReturnType<typeof 
         </button>
         <span className="truncate font-mono" title={location}>{location}</span>
       </span>}
-      keys={!coarse && <span className="shrink-0 text-fw-caption">{t('composer.commands.keys')}</span>}>
+      keys={!coarse && <span className="shrink-0 text-fw-caption">{t(rows.length ? 'composer.commands.keys' : 'composer.mention.dismissKey')}</span>}>
       <div ref={listRef} id={MENTION_LIST_ID} role="listbox" aria-label={t('composer.mention.title')} className="fw-menu-list min-h-0 flex-1 overflow-y-auto overscroll-contain">
         {rows.map((row, at) => <Fragment key={row.key}>
-          {location === null && row.group !== rows[at - 1]?.group && <div role="presentation" className="fw-menu-header">{t(GROUPS[row.group])}</div>}
+          {headed && row.group !== rows[at - 1]?.group && <div role="presentation" className="fw-menu-header">{t(GROUPS[row.group])}</div>}
           <div id={mentionRowId(at)} role="option" aria-selected={at === index} data-active={at === index} data-mention-row={row.key} className="fw-menu-item"
             onMouseMove={() => { if (at !== index) menu.highlight(row) }}
             onMouseDown={event => { event.preventDefault(); if (event.button === 0) menu.choose(row) }}>

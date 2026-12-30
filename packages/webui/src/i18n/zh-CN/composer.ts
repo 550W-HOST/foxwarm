@@ -251,6 +251,7 @@ const zh: Translation<typeof en> = {
   'composer.mention.models': '模型',
   'composer.mention.files': '文件',
   'composer.mention.searching': '正在搜索…',
+  'composer.mention.dismissKey': 'Esc 关闭',
   'composer.mention.noMatch': '没有匹配项。输入 @./ 或 @~/ 可浏览文件。',
   'composer.mention.nodeOnly': '只选 {node}',
   'composer.mention.useFolder': '使用这个目录',

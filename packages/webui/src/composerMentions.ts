@@ -66,9 +66,10 @@ export type MentionQuery =
   | { mode: 'search'; text: string; inside?: { directory: string; filter: string } }
   /**
    * A path, typed as far as `directory` (with its separator); `filter` is the name begun after it.
-   * `node` is null for the Session's own Node. `prefix` is what stands before the path.
+   * `node` is null for the Session's own Node. `prefix` is what stands before the path. `search` is
+   * the text of a path that began with a folder's name: Session IDs look the same.
    */
-  | { mode: 'path'; node: string | null; prefix: string; directory: string; filter: string }
+  | { mode: 'path'; node: string | null; prefix: string; directory: string; filter: string; search?: string }
 
 export function parseMentionQuery(query: string, isNode: (id: string) => boolean): MentionQuery {
   // `C:\\work` is a drive unless a Node is called C.
