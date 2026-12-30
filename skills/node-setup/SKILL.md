@@ -14,7 +14,10 @@ Use this skill to explain, bootstrap, troubleshoot, or coordinate development wo
 </foxwarm-if>
 <foxwarm-if master-node="false">
 </foxwarm-if>
-- **Disposable environments:** read [the container Provider guide](examples/container/README.md). It creates one Docker or Podman container per Node from administrator-defined profiles, without network access. Registration is administrator opt-in.
+- **Disposable environments:** read [the container Provider guide](examples/container/README.md). It creates one Docker or Podman container per Node, offline by default. Registration is administrator opt-in.
+<foxwarm-if master-node="true">
+- **Restricted Agent teams:** [delegated trees](examples/container/README.md#delegated-trees) use a local Docker Provider with one root per team, fixed resource budgets and separate workspaces. For a temporary team, load `ctl skill load agent-management references/LEAD-AND-WORKERS.md` and use its `scripts/team.py` workflow. A coordinator creates a worker with `ctl node create --provider-id sandbox --node-id sandbox/job-1 --parent-node sandbox/team-1 --parameters @profile`; supply `{"profile":"leaf"}` in `values.profile`. Keep the full Node IDs. Collect results before `ctl node destroy sandbox/team-1 --cascade --confirmation "destroy node sandbox/team-1"`. Split mixed-Provider trees at the boundary and remove their children first.
+</foxwarm-if>
 - **Existing Linux machines:** read [the Linux SSH adapter guide](examples/linux-ssh/README.md). It includes opt-in registration for existing hosts; it is neither a default backend nor an OS/network sandbox. Python 3 and OpenSSH are administrator prerequisites.
 - **Pairing and bootstrap:** use the sections below. Policy syntax belongs to `access-control`; Agent lifecycle, local rules and restricted-worker templates belong to `agent-management`.
 
@@ -193,9 +196,32 @@ For an agent-managed setup, run `ctl node token <node-id> --file-path <path>`
 (`node_create_auth_token`). This is separate from `ctl node create`: the
 latter runs a configured provider lifecycle,
 while this tool reserves a new approved Node ID and writes its credential to a
-new owner-only file on master. It returns only `{ nodeId, filePath }`; it never
+new owner-only file on master by default. It returns the Node ID, path and any explicit destination; it never
 returns the token. The Node ID and destination file must both be new, and this
 tool does not rotate an existing credential.
+
+### Let a restricted Agent add a resident Node
+
+An Agent created by another Agent must use a parent. It cannot approve a request from the global pairing list. To put a credential on a connected resident Node directly, first create a private directory there, for example with `mktemp -d /tmp/team-XXXXXXXX` on Linux or macOS. Substitute the resulting absolute directory below:
+
+```text
+ctl node token job-1 --parent-node team-1 --destination-node team-1 --file-path /tmp/team-abcdefgh/job-1.token
+```
+
+The destination may be a different authorized Node. Use an absolute path on that Node in an existing private directory. A current C# CLI supports Linux, macOS and Windows; the TypeScript client supports POSIX. A client without private creation support, or an executable Provider, cannot receive the file. No fallback to master occurs. Only start the new client after the tool succeeds. A lost receipt can leave an inactive file: inspect the path and retry with a new one. If activation is unconfirmed, check the registry first and revoke the unused identity. `ctl node remove job-1` revokes access; separately stop the client and remove its files. A native cascade requires permission at every Node and cannot include Provider Nodes.
+
+For a coordinator whose root is `team-1`, insert these rules **before** the final deny in its local rules. Keep the exact-root denial before the subtree grant. Use a fresh root per team. Scope the target write grant to a private directory with a path rule when the client supports directory checks.
+
+```json
+[
+  {"tool":{"source":"builtin","name":"node_create_auth_token"},"node":"team-1","args":{"destinationNode":"team-1"},"action":"allow"},
+  {"tool":{"source":"node","name":"write"},"node":{"exact":"team-1"},"action":"allow"},
+  {"tool":{"source":"builtin","name":"node_remove"},"node":{"exact":"team-1"},"action":"deny"},
+  {"tool":{"source":"builtin","name":"node_remove"},"node":"team-1","action":"allow"}
+]
+```
+
+The credential grants access as that Node. The installation's `nodeTree.maxDepth` and `maxChildren` limit admission. A subtree grant follows the Nodes regardless of who created them. Removing an Agent leaves the Nodes for the lead or administrator to clean up.
 
 Keep the file path private and pass only file paths, host names, and Node IDs to
 the existing `exec`/SSH or file-transfer tools. A concise local ToolScript

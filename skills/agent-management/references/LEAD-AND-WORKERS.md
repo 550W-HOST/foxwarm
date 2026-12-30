@@ -1,5 +1,28 @@
 # A lead with workers, shared memory and roles
 
+## Run a disposable three-level team
+
+When the user has requested a temporary team with separate permissions and disposable Nodes, use this workflow. For lasting roles, follow the shared-memory setup below. A temporary team needs no memory changes.
+
+1. Use `ctl node list` and `ctl node inspect --provider-id <provider>` to find a local Provider with `dynamicParent: true`, a worker profile and a team profile with room for every worker. Check CPU, memory, disk and Node slots. The example team fits two leaves. The container guide (`ctl skill load node-setup examples/container/README.md`) calls these `team` and `leaf`. Use a fresh, short lowercase team ID. Each run gets its own root.
+2. Start the team with **one** `ctl` call. Put each worker in `workers`, even for just one. Use distinct short lowercase names (`lead` is reserved). Each gets its own Node, permissions and Task. `command` is optional. Supply it when the user wants one specific command; it limits the worker to that command. Otherwise the worker gets read, write, edit and exec on its own Node. Include all inputs and what to return in `assignment`. The worker starts with an empty workspace.
+
+   ```text
+   command: skill run agent-management --script scripts/team.py --args @job
+   values: {"job":{"team":"build-a73","providerId":"sandbox","teamProfile":"team","workerProfile":"leaf","workers":[{"name":"check","assignment":"Report the Python version.","command":"python3 --version"},{"name":"build","assignment":"Write and test /workspace/hello.py. Return the file path and test result."}]}}
+   ```
+
+3. Wait for the assigned Task to finish. The coordinator gets a Task with the exact call for `step: delegate`. It runs that call itself to provision and assign all workers and waits for all their results before completing its own Task. Each assignee reports with `task` action `complete`, using **its own** Task ID and `currentSessionTurnAction: "end_turn"`. Completion tells the creator. Do not poll or send duplicate reports.
+4. Collect what you need **before** cleanup. The original lead copies each output, for example `ctl node copy sandbox/build-a73-build /workspace/hello.py master /path/to/hello.py`, then destroys the entire team with `ctl node destroy sandbox/build-a73 --cascade --confirmation "destroy node sandbox/build-a73"`. Check the result for every worker and the root, then report the result and cleanup to the user. Completing Tasks archives temporary Sessions; it does not remove Nodes. On failure, inspect the actual Tasks and Nodes before retrying. Stop or cancel outstanding work first. A refused cascade removes nothing; on an interrupted one check the confirmed removals and refresh the list. Use a new team ID for the next assignment.
+
+After Docker or the host restarts, the lead can start a stopped root with `ctl node ensure --provider-id sandbox --node-id sandbox/build-a73 --parameters @profile` and `values.profile` set to `{"profile":"team"}`. The coordinator can do the same for each stopped worker with its exact ID and original worker profile, e.g. `sandbox/build-a73-build` and `{"profile":"leaf"}`. Stopped containers retain their files. Check which commands finished before resuming. If the container was deleted, its files are gone; plan a new assignment.
+
+The [team script](../scripts/team.py) contains the rules. The coordinator can provision the named children and delegate; it must also grant each worker's operations, because creator rules apply at every level. The worker can work only on its own exact Node, complete its own Task and message its parent. Both layers end with deny. Assignment needs permission to send to a child and completion needs permission to send to the parent. The lead's own policies must permit all these actions, including Node creation, `create_agent`, `create_child_session`, `run_skill`, Task creation and completion, communication in both directions and final destroy. If a global or inherited rule blocks one, report it without weakening the rule.
+
+For a team that runs its own Docker Compose stack, give it a dedicated VM. Keep the host engine socket out of worker containers.
+
+## Lasting roles
+
 Read this before a lead Agent, such as one made from New agent's Project lead template, adds other Agents. To begin with, child Sessions in the lead's own Agent are enough. Tell the user what each new Agent does and what permissions it has, and create it after they agree.
 
 | Agent | Add it when | Its memory holds | Inherits from |

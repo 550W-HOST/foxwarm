@@ -1,6 +1,6 @@
 ---
 name: agent-management
-description: "Configure Foxwarm Agents: creation, also from the built-in purpose templates (project lead, weekly check, channel assistant, topic watch), local tool rules, inheritance, placement and memory layout; lead and worker setups, restricted workers; plan migration or cleanup. Use for Agent lifecycle, not routine edits to a known memory file."
+description: "Build a temporary team of restricted Agents on delegated Nodes, assign Tasks, collect results and clean up. Configure Foxwarm Agents: creation, also from the built-in purpose templates (project lead, weekly check, channel assistant, topic watch), local tool rules, inheritance, placement and memory layout; lead and worker setups, restricted workers; plan migration or cleanup. Use for Agent lifecycle, not routine edits to a known memory file."
 ---
 
 # Agent management
@@ -22,6 +22,7 @@ Use this entry to choose an operation, then read only the linked section. Routin
 
 | Task | Read when needed |
 | --- | --- |
+| Run a disposable team with a coordinator and restricted workers | [Three-level team](references/LEAD-AND-WORKERS.md#run-a-disposable-three-level-team) and [team ToolScript](scripts/team.py) |
 | Create an Agent | [Create an Agent](references/OPERATIONS.md#create-an-agent) |
 | Create an Agent from a purpose template | [Create an Agent from a template](references/AGENT-TEMPLATES.md#create-an-agent-from-a-template) |
 | Write or change a template that New agent offers | [Agent templates](references/AGENT-TEMPLATES.md) |
