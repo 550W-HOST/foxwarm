@@ -158,7 +158,7 @@ export default function RuntimeSwitchDialog({ sessionId, currentLabel, target, o
         ) : null}
         {targetExternal ? (
           <div data-runtime-switch-external className="space-y-1.5 border-t border-fw-border pt-3 text-fw-small text-fw-text-muted">
-            <p>{t('sessionList.runtimeSwitch.externalLimit')}</p>
+            {issueLines.length > 0 && <p>{t('sessionList.runtimeSwitch.externalLimit')}</p>}
             <p>{t('sessionList.runtimeSwitch.externalRestrictions')}</p>
           </div>
         ) : null}

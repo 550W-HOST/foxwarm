@@ -83,7 +83,7 @@ internal static class RuntimeTransfer
         var parent = SessionWait.Text(envelope["parentSessionId"]) is { } parentId
             ? $" parentSessionId=\"{LocalSessionTurnHost.EscapeFoxwarmAttribute(parentId)}\"" : "";
         var header = $"<foxwarm-handoff currentSessionId=\"{LocalSessionTurnHost.EscapeFoxwarmAttribute(snapshot.Id)}\"{parent}{SessionBoundary.Placement(envelope, masterNode)}>\n"
-            + "Quoted history only. Do not repeat earlier actions. Use ctl history recall msg#A-B or B#ID for missing details.\n";
+            + "The conversation in this Session before it switched to you, quoted as context. Actions in it have already been taken; do not repeat them. Read omitted details with ctl history recall msg#A-B or B#ID.\n";
         var available = budget - Encoding.UTF8.GetByteCount(header + Footer);
         var lines = rows.Select(Line).ToArray();
         var pruned = 0;
