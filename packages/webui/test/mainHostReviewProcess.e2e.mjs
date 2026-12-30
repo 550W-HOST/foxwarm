@@ -216,6 +216,30 @@ try {
   assert(review.includes('Routine work without friction.') && !review.includes('Preview the new install page.'), review)
   await shotOn(page, '07-review')
 
+  // While the bar reads the result of a finished review, that review's process opens too.
+  assert.equal((await fixture.api('POST', path + '/message', { text: 'Preview it once more.' })).status, 202)
+  await until(async () => (await fixture.api('GET', path + '/history')).body.messages.filter(row => row.parts?.some(part => part.text === 'The install page is ready.')).length === 2, 'the second turn')
+  await page.evaluate(value => window.foxwarmTest.switchToSession(value), SESSION)
+  await page.evaluate(() => {
+    const original = window.fetch, held = []
+    window.fetch = async (...args) => {
+      if (/\/review$/.test(String(args[0]?.url ?? args[0])) && (args[1]?.method ?? args[0]?.method ?? 'GET') === 'GET') await new Promise(done => held.push(done))
+      return original(...args)
+    }
+    window.heldReviewReads = held
+    window.letReviewReads = () => { window.fetch = original; held.forEach(done => done()) }
+  })
+  await page.click(`[data-session-id="${SESSION}"]`, { button: 'right' })
+  await click('[data-context-menu-key="review"]')
+  await page.waitForFunction(() => window.heldReviewReads.length === 1, { timeout: 30000 })
+  await page.waitForSelector('[data-session-review="running"] [data-session-review-cancel]:disabled', { visible: true })
+  await click('[data-session-review="running"] [data-session-review-process]')
+  await page.waitForFunction(() => window.heldReviewReads.length === 2)
+  await page.evaluate(() => window.letReviewReads())
+  const nextRun = (await runs('&kind=review'))[0]
+  assert.notEqual(nextRun.id, reviewRun.id)
+  await page.waitForSelector(`[data-review-run="${nextRun.id}"]`, { visible: true })
+
   // On a phone: the list, the process, and the page header's Back.
   const phone = await page.browser().newPage()
   await phone.setViewport({ width: 390, height: 844, isMobile: true, hasTouch: true })
