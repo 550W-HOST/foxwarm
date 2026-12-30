@@ -268,8 +268,11 @@ test('a failing source leaves only its own rows out; a slow folder never blocks 
     await page.keyboard.type('time'); await visible(rowOf(`session:${otherId}`)); failing = true
     await clear(); await page.keyboard.type('@laptop:/'); await visible('[data-mention-note]')
     assert.match(await text('[data-mention-note]'), /Loading/)
-    await page.keyboard.type('srv/'); await until(() => held.length >= 2, 'the newer folder is asked for')
-    await held.at(-1).respond({ status: 504, contentType: 'application/json', body: '{"error":"Node service request timed out.","code":"NodeTimeout"}' })
+    // The menu has already asked for `~` and `/` by now; only `/srv` is what it still waits for.
+    await page.keyboard.type('srv/')
+    let newer
+    await until(() => (newer = held.find(request => new URL(request.url()).searchParams.get('path') === '/srv')), 'the newer folder is asked for')
+    await newer.respond({ status: 504, contentType: 'application/json', body: '{"error":"Node service request timed out.","code":"NodeTimeout"}' })
     await page.waitForFunction(() => document.querySelector('[data-mention-note]')?.textContent.includes('timed out'))
     assert.match(await editorText(), /@laptop:\/srv\//)
     await visible('[data-mention-note] button')
