@@ -132,9 +132,9 @@ function ReviewBar({ sessionId, agent }: { sessionId: string; agent: string }) {
   const run = notice.run
   const ids = run.proposalIds ?? []
   return frame(run.status === 'failed' || run.status === 'partial' ? 'warning' : 'neutral', <>
-    <span className="min-w-0" data-session-review-result={run.status}>
+    <span className="min-w-0 break-words" data-session-review-result={run.status}>
       {run.status === 'cancelled' ? t('proposals.review.cancelled')
-        : run.status === 'failed' ? t('proposals.review.failed')
+        : run.status === 'failed' || run.status === 'partial' ? <>{run.status === 'failed' ? t('proposals.review.failed') : t('proposals.run.partial')}{run.detail && <> {run.detail}</>}</>
           : ids.length > 0 ? t('proposals.review.produced', { count: ids.length })
             : t('proposals.review.none')}
     </span>

@@ -25,7 +25,13 @@ internal sealed record ResolvedProposalFile(
     internal Task WriteAsync(string text, long generation, CancellationToken token)
     {
         if (Store is not null)
-            return Store.WriteAsync(Agent, Path, System.Text.Encoding.UTF8.GetBytes(text), generation, token);
+            return Store.WriteAsync(
+                Agent,
+                Path,
+                System.Text.Encoding.UTF8.GetBytes(text),
+                generation,
+                token
+            );
         if (!Exists)
             Directory.CreateDirectory(System.IO.Path.GetDirectoryName(Path)!);
         return MemoryTools.WriteAtomic(Path, text, token);
@@ -124,7 +130,9 @@ internal sealed class ProposalTargets(SessionManager manager)
                 ? Path.Combine(manager.AgentMetadata.AgentRoot, Skills.SharedDirectory)
                 : Path.Combine(manager.AgentMetadata.SourceDirectory(target.Agent), "skills");
             if (shared && new DirectoryInfo(root).LinkTarget is not null)
-                throw new InvalidDataException("The shared skills folder cannot be a symbolic link.");
+                throw new InvalidDataException(
+                    "The shared skills folder cannot be a symbolic link."
+                );
             full = Path.GetFullPath(Path.Combine(root, skill, relative));
             if (
                 !full.StartsWith(
@@ -166,6 +174,7 @@ internal sealed record ProposalAnswer(
 )
 {
     internal bool Valid => Errors.Count == 0;
+    internal bool FormatError { get; init; }
 }
 
 // Host-side checks for a producer's final answer: one fenced json block with `proposals` and
@@ -229,26 +238,11 @@ internal sealed class ProposalValidator
         var drafts = new List<ProposalDraft>();
         var value = ExtractJson(text, out var parseError);
         if (value is null)
-            return new([], [parseError!], null, [], []);
+            return new([], [parseError!], null, [], []) { FormatError = true };
         var none = SessionWait.Text(value["none"]);
-        var covered = value["covered"] as JsonArray ?? [];
-        var dropped = value["dropped"] as JsonArray ?? [];
-        if (value["proposals"] is not JsonArray items)
-        {
-            if (value["proposals"] is not null)
-                errors.Add("`proposals` must be an array.");
-            else if (none is null)
-                errors.Add(
-                    "Give `proposals` (an array, possibly empty) and `none` when it is empty."
-                );
-            return new(
-                [],
-                errors,
-                none,
-                (JsonArray)covered.DeepClone(),
-                (JsonArray)dropped.DeepClone()
-            );
-        }
+        var items = value["proposals"] as JsonArray ?? [];
+        if (value["proposals"] is not null and not JsonArray)
+            errors.Add("`proposals` must be an array.");
         if (items.Count > MaxProposals)
             errors.Add($"At most {MaxProposals} proposals; keep the most valuable ones.");
         var seen = new HashSet<string>(StringComparer.Ordinal);
@@ -268,18 +262,58 @@ internal sealed class ProposalValidator
                 errors.AddRange(problems.Select(problem => prefix + problem));
                 continue;
             }
-            if (seen.Add(draft!.TargetKey + "\0" + draft.RuleKey))
+            if (drafts.Count < MaxProposals && seen.Add(draft!.TargetKey + "\0" + draft.RuleKey))
                 drafts.Add(draft);
         }
-        if (errors.Count == 0 && drafts.Count == 0 && none is null)
+        if (errors.Count == 0 && drafts.Count == 0 && string.IsNullOrWhiteSpace(none))
             errors.Add("When `proposals` is empty, say why in `none`.");
-        return new(
-            drafts,
-            errors,
-            none,
-            (JsonArray)covered.DeepClone(),
-            (JsonArray)dropped.DeepClone()
-        );
+        if (Facts is null)
+            return new(drafts, errors, none, [], []);
+
+        var remaining = Facts
+            .Where(p => p.Value.Any(f => f.State == FactStates.Pending))
+            .Select(p => p.Key)
+            .ToHashSet(StringComparer.Ordinal);
+        foreach (var draft in drafts)
+        foreach (var locator in draft.Evidence)
+            remaining.Remove(locator[5..]);
+        JsonArray Decisions(string name, string key)
+        {
+            var valid = new JsonArray();
+            if (value[name] is not null and not JsonArray)
+                errors.Add($"`{name}` must be an array.");
+            foreach (var node in value[name] as JsonArray ?? [])
+            {
+                if (
+                    node is not JsonObject entry
+                    || entry["facts"] is not JsonArray { Count: > 0 } ids
+                    || string.IsNullOrWhiteSpace(SessionWait.Text(entry[key]))
+                )
+                {
+                    errors.Add($"Each {name} entry needs facts and {key}.");
+                    continue;
+                }
+                var hashes = FactPromotion.Hashes(entry).Distinct().ToArray();
+                if (hashes.Length != ids.Count || !hashes.All(remaining.Contains))
+                {
+                    errors.Add(
+                        $"{name} must reference only undecided [pending] facts in this batch, once each."
+                    );
+                    continue;
+                }
+                remaining.ExceptWith(hashes);
+                valid.Add(entry.DeepClone());
+            }
+            return valid;
+        }
+        var covered = Decisions("covered", "where");
+        var dropped = Decisions("dropped", "reason");
+        if (remaining.Count > 0)
+            errors.Add(
+                "Missing decisions for: "
+                    + string.Join(", ", remaining.Select(hash => "fact:" + hash))
+            );
+        return new(drafts, errors, none, covered, dropped);
     }
 
     private async Task<ProposalDraft?> DraftAsync(
@@ -433,9 +467,10 @@ internal sealed class ProposalValidator
         }
         catch (InvalidDataException error)
         {
-            var shown = target.Agent != Skills.SharedDirectory && shownFiles.Add(Describe(kind, target))
-                ? $" Current text of {Describe(kind, target)}:\n{Bounded(current)}"
-                : "";
+            var shown =
+                target.Agent != Skills.SharedDirectory && shownFiles.Add(Describe(kind, target))
+                    ? $" Current text of {Describe(kind, target)}:\n{Bounded(current)}"
+                    : "";
             problems.Add(error.Message + shown);
             return null;
         }

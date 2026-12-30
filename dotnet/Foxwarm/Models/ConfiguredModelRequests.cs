@@ -32,11 +32,13 @@ internal static class ConfiguredModelRequests
             );
         // These requests declare no provider-native tools (web search, image generation). A
         // ToolScript `request_model` gets exactly the tools its caller declares.
+        var review = purpose is "review" or "review-facts";
         var featurePurpose =
-            purpose
-            is "background"
-                or "setup-test"
-                or Foxwarm.Sessions.SessionManager.ToolScriptRequestPurpose;
+            review
+            || purpose
+                is "background"
+                    or "setup-test"
+                    or Foxwarm.Sessions.SessionManager.ToolScriptRequestPurpose;
         var imageRequest = purpose == ImageGenerationRequests.Purpose;
         var separateImages = ImageGenerationRequests.UsesSeparateRequest(model);
         if (imageRequest && !separateImages)
@@ -44,7 +46,7 @@ internal static class ConfiguredModelRequests
                 "Separate image generation is not enabled for the selected model."
             );
         var imageDeclared = imageEnabled && !featurePurpose && (imageRequest || !separateImages);
-        if (responses)
+        if (responses && !review)
         {
             var extra = model.Configuration["extraFields"] as JsonObject;
             if (imageDeclared && extra?["tools"] is JsonArray)
@@ -90,6 +92,25 @@ internal static class ConfiguredModelRequests
             }
             return node?.DeepClone();
         }
+        var extraFields = Expand(model.Configuration["extraFields"]) as JsonObject;
+        if (review)
+        {
+            // Review owns its declarations. Provider overrides must not restore hosted tools
+            // or force another call during the final, tool-free request.
+            foreach (
+                var key in new[]
+                {
+                    "tools",
+                    "tool_choice",
+                    "parallel_tool_calls",
+                    "functions",
+                    "function_call",
+                }
+            )
+                extraFields?.Remove(key);
+            if (responses && defaults.Tools is { Count: 0 })
+                (extraFields ??= new JsonObject())["tool_choice"] = "none";
+        }
         var options = defaults with
         {
             TextRedaction = TextRedactionOptions.FromResolved(
@@ -112,7 +133,7 @@ internal static class ConfiguredModelRequests
             Instructions = instructions,
             ProviderPromptCacheKey = responses ? cacheKey : null,
             ExtraHeaders = Expand(model.Configuration["extraHeaders"]) as JsonObject,
-            ExtraFields = Expand(model.Configuration["extraFields"]) as JsonObject,
+            ExtraFields = extraFields,
             RequestCompression = compression,
             StreamInactivityTimeoutMs = HostModels.Positive(
                 model.Configuration["streamContentInactivityTimeoutMs"],

@@ -186,14 +186,15 @@ public sealed class FactPromotionTests
 
         Assert.Contains("1 new proposal", summary);
         Assert.Equal(3, bodies.Count);
-        // Declarations are the Session's ordinary tool set, unfiltered, in every round.
+        // Investigation retains the Session prefix; repair is answer-only.
         static string[] Tools(JsonObject body) =>
             (body["tools"] as JsonArray ?? [])
                 .Select(tool => tool?["name"]?.GetValue<string>() ?? "")
                 .ToArray();
         Assert.Contains("exec", Tools(bodies[0]));
         Assert.Equal(Tools(bodies[0]), Tools(bodies[1]));
-        Assert.Equal(Tools(bodies[0]), Tools(bodies[2]));
+        Assert.Empty(Tools(bodies[2]));
+        Assert.Equal("none", bodies[2]["tool_choice"]?.GetValue<string>());
         var second = bodies[1].ToJsonString();
         Assert.False(File.Exists(marker));
         Assert.Equal(
@@ -231,6 +232,348 @@ public sealed class FactPromotionTests
             await f.Manager.Proposals.RunFactPromotionAsync("worker", default)
         );
         Assert.Equal(3, server.RequestCount);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task Repeated_reads_leave_a_tool_free_final_request_and_two_repairs(bool succeeds)
+    {
+        var bodies = new List<JsonObject>();
+        var hash = VectorRows.FactHash("environment", Recurring);
+        await using var server = new ScriptedResponsesSequenceServer(
+            12,
+            (index, stream, request) =>
+            {
+                bodies.Add(JsonNode.Parse(request.Body)!.AsObject());
+                var output =
+                    index < 9
+                        ? Call(
+                            "c" + index,
+                            "ctl",
+                            new JsonObject { ["command"] = "memory read MEMORY.md --agent shared" }
+                        )
+                        : ExternalChannelFixture.Output(
+                            index == 11 && succeeds
+                                ? Answer(
+                                    new JsonObject
+                                    {
+                                        ["proposals"] = new JsonArray(MemoryProposal(hash)),
+                                    }
+                                )
+                                : "not JSON"
+                        );
+                return LoopbackResponsesServer.WriteResponseAsync(
+                    stream,
+                    200,
+                    "text/event-stream",
+                    ExternalChannelFixture.Complete(new JsonArray(output))
+                );
+            }
+        );
+        await using var f = await Fixture(server.BaseUri);
+        InsertFacts(f, "worker/a", 1, ("environment", Recurring, "assistant"));
+        InsertFacts(f, "worker/b", 1, ("environment", Recurring, "assistant"));
+        var service = f.Manager.Proposals;
+        var summary = await service.RunFactPromotionAsync("worker", default);
+        var run = service.Store.LastRun("facts", "worker")!;
+        Assert.Equal(12, bodies.Count);
+        Assert.Contains("1 read round", bodies[8]["input"]!.AsArray()[^1]!.ToJsonString());
+        Assert.Contains("final JSON", bodies[9]["input"]!.AsArray()[^1]!.ToJsonString());
+        Assert.All(
+            bodies.Skip(9),
+            body =>
+            {
+                Assert.Empty(body["tools"]!.AsArray());
+                Assert.Equal("none", body["tool_choice"]!.GetValue<string>());
+            }
+        );
+        Assert.Equal(succeeds ? "done" : "failed", run.Status);
+        Assert.Equal(succeeds ? 1 : 0, run.Proposals);
+        Assert.All(
+            service.Store.FactStatesOf(hash),
+            row => Assert.Equal(succeeds ? FactStates.Promoted : FactStates.Pending, row.State)
+        );
+        if (!succeeds)
+            Assert.Contains("json block", summary);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task A_completed_batch_survives_failure_or_cancellation_and_the_next_run_only_decides_pending_facts(
+        bool cancel
+    )
+    {
+        using var stop = new CancellationTokenSource(TimeSpan.FromSeconds(30));
+        var ids = new List<string[]>();
+        var retryIndex = cancel ? 2 : 4;
+        await using var server = new ScriptedResponsesSequenceServer(
+            retryIndex + 1,
+            (index, stream, request) =>
+            {
+                var body = JsonNode.Parse(request.Body)!.AsObject();
+                var facts = System
+                    .Text.RegularExpressions.Regex.Matches(
+                        body.ToJsonString(),
+                        @"fact:([0-9a-f]{24}) \[pending\]"
+                    )
+                    .Select(m => m.Groups[1].Value)
+                    .ToArray();
+                ids.Add(facts);
+                var answer = new JsonObject
+                {
+                    ["proposals"] = new JsonArray(),
+                    ["none"] = "Covered by documentation.",
+                    ["covered"] = new JsonArray(
+                        new JsonObject
+                        {
+                            ["where"] = "README.md",
+                            ["facts"] = new JsonArray(facts.Select(x => (JsonNode?)x).ToArray()),
+                        }
+                    ),
+                };
+                if (index == 1 && cancel)
+                {
+                    stop.Cancel();
+                    return Task.CompletedTask;
+                }
+                var text = index == 0 || index == retryIndex ? Answer(answer) : "no answer";
+                return LoopbackResponsesServer.WriteResponseAsync(
+                    stream,
+                    200,
+                    "text/event-stream",
+                    ExternalChannelFixture.Complete(
+                        new JsonArray(ExternalChannelFixture.Output(text))
+                    )
+                );
+            }
+        );
+        await using var f = await Fixture(server.BaseUri);
+        InsertFacts(
+            f,
+            "worker/a",
+            1,
+            Enumerable
+                .Range(0, FactPromotion.BatchSize + 1)
+                .Select(i => ("fact", $"Build checklist step {i}.", "assistant"))
+                .ToArray()
+        );
+        var service = f.Manager.Proposals;
+        if (cancel)
+            await Assert.ThrowsAnyAsync<OperationCanceledException>(() =>
+                service.RunFactPromotionAsync("worker", stop.Token)
+            );
+        else
+            await service.RunFactPromotionAsync("worker", stop.Token);
+        Assert.Equal(
+            cancel ? "cancelled" : "partial",
+            service.Store.LastRun("facts", "worker")!.Status
+        );
+        Assert.Equal(FactPromotion.BatchSize, ids[0].Length);
+        Assert.All(
+            ids[0],
+            hash =>
+                Assert.Equal(
+                    FactStates.Covered,
+                    Assert.Single(service.Store.FactStatesOf(hash)).State
+                )
+        );
+        var remaining = Assert.Single(ids[1]);
+        Assert.Equal(
+            FactStates.Pending,
+            Assert.Single(service.Store.FactStatesOf(remaining)).State
+        );
+        await service.RunFactPromotionAsync("worker", default);
+        Assert.Equal(remaining, Assert.Single(ids[retryIndex]));
+        Assert.Equal("done", service.Store.LastRun("facts", "worker")!.Status);
+        Assert.Equal(
+            FactStates.Covered,
+            Assert.Single(service.Store.FactStatesOf(remaining)).State
+        );
+        Assert.Contains("no new facts", await service.RunFactPromotionAsync("worker", default));
+        Assert.Equal(retryIndex + 1, server.RequestCount);
+    }
+
+    [Fact]
+    public async Task A_tool_call_instead_of_a_correction_reports_no_answer_and_keeps_the_fact_pending()
+    {
+        await using var server = new ScriptedResponsesSequenceServer(
+            2,
+            (index, stream, request) =>
+            {
+                var output =
+                    index == 0
+                        ? ExternalChannelFixture.Output("no JSON")
+                        : Call(
+                            "late",
+                            "ctl",
+                            new JsonObject { ["command"] = "memory read MEMORY.md" }
+                        );
+                return LoopbackResponsesServer.WriteResponseAsync(
+                    stream,
+                    200,
+                    "text/event-stream",
+                    ExternalChannelFixture.Complete(new JsonArray(output))
+                );
+            }
+        );
+        await using var f = await Fixture(server.BaseUri);
+        InsertFacts(f, "worker/a", 1, ("fact", OneOff, "assistant"));
+        var service = f.Manager.Proposals;
+        await service.RunFactPromotionAsync("worker", default);
+        var saved = service.Store.LastRun("facts", "worker")!;
+        Assert.Equal("failed", saved.Status);
+        Assert.Contains("tools disabled", saved.Detail);
+        Assert.Equal(
+            FactStates.Pending,
+            Assert.Single(service.Store.FactStatesOf(VectorRows.FactHash("fact", OneOff))).State
+        );
+    }
+
+    [Fact]
+    public async Task A_partly_valid_answer_commits_only_reviewed_evidence_and_leaves_omissions_pending()
+    {
+        var recurring = VectorRows.FactHash("environment", Recurring);
+        var oneOff = VectorRows.FactHash("fact", OneOff);
+        var answer = Answer(
+            new JsonObject
+            {
+                ["proposals"] = new JsonArray(MemoryProposal(recurring)),
+                ["dropped"] = new JsonArray(
+                    new JsonObject
+                    {
+                        ["facts"] = new JsonArray(recurring, oneOff),
+                        ["reason"] = "Conflicts with promoted evidence.",
+                    }
+                ),
+            }
+        );
+        await using var server = new ScriptedResponsesSequenceServer(
+            3,
+            (_, stream, _) =>
+                LoopbackResponsesServer.WriteResponseAsync(
+                    stream,
+                    200,
+                    "text/event-stream",
+                    ExternalChannelFixture.Complete(
+                        new JsonArray(ExternalChannelFixture.Output(answer))
+                    )
+                )
+        );
+        await using var f = await Fixture(server.BaseUri);
+        InsertFacts(
+            f,
+            "worker/a",
+            1,
+            ("environment", Recurring, "assistant"),
+            ("fact", OneOff, "assistant")
+        );
+        InsertFacts(f, "worker/b", 1, ("environment", Recurring, "assistant"));
+        var service = f.Manager.Proposals;
+        await service.RunFactPromotionAsync("worker", default);
+        var saved = service.Store.LastRun("facts", "worker")!;
+        Assert.Equal("partial", saved.Status);
+        Assert.Equal(1, saved.Proposals);
+        Assert.Single(service.Store.ByRuns([saved.Id]));
+        Assert.All(
+            service.Store.FactStatesOf(recurring),
+            row => Assert.Equal(FactStates.Promoted, row.State)
+        );
+        Assert.Equal(FactStates.Pending, Assert.Single(service.Store.FactStatesOf(oneOff)).State);
+    }
+
+    [Fact]
+    public async Task A_large_backlog_is_bounded_and_each_pending_fact_is_decided_once()
+    {
+        const int total = 1560;
+        var batches = new List<string[]>();
+        await using var server = new ScriptedResponsesSequenceServer(
+            48,
+            (_, stream, request) =>
+            {
+                var facts = System
+                    .Text.RegularExpressions.Regex.Matches(
+                        request.Body,
+                        @"fact:([0-9a-f]{24}) \[pending\]"
+                    )
+                    .Select(m => m.Groups[1].Value)
+                    .ToArray();
+                batches.Add(facts);
+                var answer = new JsonObject
+                {
+                    ["proposals"] = new JsonArray(),
+                    ["none"] = "One-off observations.",
+                    ["dropped"] = new JsonArray(
+                        new JsonObject
+                        {
+                            ["reason"] = "Work state.",
+                            ["facts"] = new JsonArray(facts.Select(x => (JsonNode?)x).ToArray()),
+                        }
+                    ),
+                };
+                return LoopbackResponsesServer.WriteResponseAsync(
+                    stream,
+                    200,
+                    "text/event-stream",
+                    ExternalChannelFixture.Complete(
+                        new JsonArray(ExternalChannelFixture.Output(Answer(answer)))
+                    )
+                );
+            }
+        );
+        await using var f = await Fixture(server.BaseUri);
+        foreach (var group in Enumerable.Range(0, total).GroupBy(i => i % 69))
+            InsertFacts(
+                f,
+                $"worker/s{group.Key}",
+                1,
+                group
+                    .Select(i =>
+                        (
+                            "fact",
+                            $"Observation {i}: " + new string('x', i % 2 == 0 ? 480 : 190),
+                            "assistant"
+                        )
+                    )
+                    .ToArray()
+            );
+        var service = f.Manager.Proposals;
+        using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(60));
+        for (var run = 0; run < 16; run++)
+        {
+            var start = batches.Count;
+            await service.RunFactPromotionAsync("worker", deadline.Token);
+            Assert.InRange(batches.Count - start, 1, FactPromotion.MaxBatches);
+            var saved = service.Store.LastRun("facts", "worker")!;
+            if (saved.Status == "done")
+                break;
+            Assert.Equal("partial", saved.Status);
+            Assert.Contains("pending", saved.Detail);
+        }
+        Assert.All(batches, batch => Assert.InRange(batch.Length, 1, FactPromotion.BatchSize));
+        Assert.Equal(total, batches.Sum(batch => batch.Length));
+        Assert.Equal(total, batches.SelectMany(batch => batch).Distinct().Count());
+        Assert.Contains(
+            "no new facts",
+            await service.RunFactPromotionAsync("worker", deadline.Token)
+        );
+    }
+
+    [Fact]
+    public async Task Historical_empty_fact_runs_display_the_round_failure_without_changing_real_partial_results()
+    {
+        await using var f = await Fixture();
+        var store = f.Manager.Proposals.Store;
+        var run = store.StartRun("facts", "worker", "worker/fact-review");
+        var error =
+            "Fact promotion for `worker`: no new proposals. Invalid proposals were dropped: No final answer within 12 rounds.";
+        store.FinishRun(run.Id, "partial", error, 0);
+        var row = store.LastRun("facts", "worker")!;
+        Assert.Equal("failed", row.Status);
+        Assert.Equal("No final answer within 12 rounds.", row.Detail);
+        store.FinishRun(run.Id, "partial", error + " Facts recorded as covered: 1, dropped: 0.", 0);
+        Assert.Equal("partial", store.LastRun("facts", "worker")!.Status);
     }
 
     [Fact]

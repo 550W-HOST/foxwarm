@@ -84,7 +84,7 @@ export default function AgentReviewPanel({ agent, agents, onAgentChange, onClose
               {run.sessionId && <div className="mt-1 text-xs">{onOpenSession
                 ? <button type="button" className="proposals-link break-all text-left" onClick={() => onOpenSession(run.sessionId!)}>{run.sessionId}</button>
                 : <span className="break-all">{run.sessionId}</span>}</div>}
-              {run.detail && run.status !== 'done' && <p className="proposals-run-detail" title={run.detail}>{run.detail}</p>}
+              {run.detail && (run.status !== 'done' || run.kind === 'facts') && <p className="proposals-run-detail">{run.detail}</p>}
             </td>
             <td className="whitespace-nowrap text-right text-xs text-fw-text-muted">
               <time dateTime={new Date(run.startedAt).toISOString()}>{formatDateTime(run.startedAt, { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' })}</time>

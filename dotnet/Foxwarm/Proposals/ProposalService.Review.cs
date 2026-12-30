@@ -145,14 +145,14 @@ internal sealed partial class ProposalService
             };
             var outcome = await RunValidatedAsync(owner, instruction, "review", validator, token);
             var filed = FileAll(outcome.Answer, "review", owner.Agent, owner.Id, run.Id);
-            if (outcome.Answer is not null)
+            if (outcome.Failure is null)
                 Store.SetReviewedThrough(owner.Id, range.Last);
             var summary = Summary($"Review of {owner.Id} {range.Locator}", filed, outcome);
             Store.FinishRun(
                 run.Id,
-                outcome.Answer is null ? "failed"
-                    : outcome.Failure is null ? "done"
-                    : "partial",
+                outcome.Failure is null ? "done"
+                    : filed.Count > 0 ? "partial"
+                    : "failed",
                 summary,
                 filed.Count(item => item.Created)
             );

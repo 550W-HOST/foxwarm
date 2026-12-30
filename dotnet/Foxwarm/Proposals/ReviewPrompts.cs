@@ -44,7 +44,8 @@ internal static class ReviewPrompts
         string skills,
         string proposals,
         string facts,
-        int days
+        int days,
+        int maxProposals
     )
     {
         var names = string.Join(", ", family);
@@ -57,7 +58,7 @@ internal static class ReviewPrompts
             2. Keep a group only if it contains at least one pending fact and comes from at least two different Sessions, or it is a standing preference or decision the user stated.
             3. Drop a group that is already stated somewhere (see "Do not propose"), and groups of work state, environment-dependent failures, negative tool claims, transient errors or one-off narratives.
             4. Choose one place for each remaining group, and write the lesson as one rule with the working command or condition, not the story of the failure.
-            5. Record what you dropped so later runs don't reconsider it: "covered" for groups already stated somewhere, "dropped" for the rest. Cite facts as fact:<hash>.
+            5. Account for each [pending] fact in this batch: cite it in a proposal, mark it covered (already stated), or mark it dropped with a reason. Group hashes with the same disposition. Reference facts are only for recurrence. Copy the exact fact:<hash> IDs. Prioritize the strongest groups before checking files; do not explore unrelated documents.
 
 
             """
@@ -83,7 +84,7 @@ internal static class ReviewPrompts
             .Append(
                 $$"""
 
-                Evidence is fact:<hash> of the facts a proposal promotes. At most {{FactPromotion.MaxProposals}} proposals. Also give "covered":[{"facts":["fact:<hash>"],"where":"what already says it"}] and "dropped":[{"facts":["fact:<hash>"],"reason":"..."}].
+                Evidence is fact:<hash> of the facts a proposal promotes. At most {{maxProposals}} proposals. Also give "covered":[{"facts":["fact:<hash>"],"where":"what already says it"}] and "dropped":[{"facts":["fact:<hash>"],"reason":"..."}].
                 """
             );
         return text.ToString();
@@ -148,5 +149,5 @@ internal static class ReviewPrompts
     internal static string Repair(IReadOnlyList<string> errors) =>
         "Your answer was not accepted:\n- "
         + string.Join("\n- ", errors)
-        + "\nAnswer again with the complete corrected json block. Proposals that are still invalid are dropped.";
+        + "\nAnswer again with the complete corrected json block.";
 }

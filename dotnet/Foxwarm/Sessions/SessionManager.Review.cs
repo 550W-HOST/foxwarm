@@ -12,13 +12,15 @@ namespace Foxwarm.Sessions;
 internal sealed record ReviewJobRequest(
     string Instruction,
     string JournalPurpose,
-    // Checks a final answer: null accepts it, otherwise the repair message.
-    Func<string, CancellationToken, Task<string?>> Check,
-    int MaxRounds = 12,
+    // Keep the model's repair instructions separate from the user-facing reason.
+    Func<string, CancellationToken, Task<ReviewCorrection?>> Check,
+    int ReadRounds = 9,
     int MaxRepairs = 2,
     // A round whose input exceeds this multiple of the first round's input gets no more tools.
     double InputBudget = 3
 );
+
+internal sealed record ReviewCorrection(string Prompt, string Failure);
 
 internal sealed record ReviewJobResult(
     string? FinalText,
@@ -38,6 +40,11 @@ internal static class ReviewGate
 
     internal const string BudgetRefusal =
         "Review budget reached: tools no longer run. Give your final JSON answer now.";
+
+    internal static string Budget(int remaining) =>
+        remaining == 0
+            ? BudgetRefusal
+            : $"Review: {remaining} read round(s) left. Check only essential evidence, batch independent reads and return the final JSON as soon as ready.";
 
     // Admission by the resolved capability, so direct and `ctl` forms are treated alike.
     internal static bool Admits(ResolvedTool tool)
@@ -139,23 +146,27 @@ internal sealed partial class SessionManager
                 ? persistent
                 : clientOptions.Instructions + "\n\n" + persistent;
         }
-        var context = new List<JsonObject>
-        {
-            new()
-            {
-                ["role"] = "user",
-                ["parts"] = new JsonArray(new JsonObject { ["system"] = job.Instruction }),
-            },
-        };
+        var context = new List<JsonObject>();
+        void Instruct(string text) =>
+            context.Add(
+                new JsonObject
+                {
+                    ["role"] = "user",
+                    ["parts"] = new JsonArray(new JsonObject { ["system"] = text }),
+                }
+            );
+        Instruct(job.Instruction + "\n\n" + ReviewGate.Budget(job.ReadRounds));
         JsonObject? usage = null;
         double? firstInput = null;
-        var overBudget = false;
+        var readsLeft = job.ReadRounds;
         var repairs = 0;
         string? lastText = null;
         var turnId = Guid.NewGuid().ToString();
-        for (var round = 0; round < job.MaxRounds; round++)
+        // Each pass either spends a read round or produces a final answer (plus bounded repairs).
+        for (var round = 0; ; round++)
         {
             token.ThrowIfCancellationRequested();
+            var canRead = readsLeft > 0;
             var catalog = models.Capture();
             var selected = catalog.Select(snapshot.AuthorityEnvelope);
             var result = await request.RequestAsync(
@@ -175,7 +186,7 @@ internal sealed partial class SessionManager
                 owner.Entry.RecordBestEffortFailure,
                 token,
                 ModelRequestScope.Review,
-                leaf => ModelDefinitions(visibleTools, leaf),
+                leaf => canRead ? ModelDefinitions(visibleTools, leaf) : new JsonArray(),
                 journalPurpose: job.JournalPurpose,
                 journalIteration: round
             );
@@ -202,10 +213,8 @@ internal sealed partial class SessionManager
                     + (CompactCandidateBuilder.Finite(reported["cachedTokens"]) ?? 0);
                 firstInput ??= input;
                 if (firstInput > 0 && input > firstInput * job.InputBudget)
-                    overBudget = true;
+                    readsLeft = 0;
             }
-            if (result.ContinueTurn)
-                continue;
             var calls =
                 (assistant?["parts"] as JsonArray)
                     ?.OfType<JsonObject>()
@@ -213,20 +222,29 @@ internal sealed partial class SessionManager
                     .OfType<JsonObject>()
                     .ToArray()
                 ?? [];
-            if (calls.Length > 0)
+            if (result.ContinueTurn || calls.Length > 0)
             {
+                if (!canRead)
+                    return new(
+                        lastText,
+                        false,
+                        round + 1,
+                        usage,
+                        "No final answer: the model requested another step with tools disabled."
+                    );
                 var responses = new JsonArray();
                 foreach (var planned in ToolCallControls.Plan(calls))
                 {
                     var id = SessionWait.Text(planned.Call["id"]);
                     if (id is null)
                         continue;
-                    JsonNode? response = overBudget
-                        ? ToolFailure.Result(ReviewGate.BudgetRefusal, ReviewGate.Code)
-                        : planned.Preset
-                            ?? (
-                                await dispatcher.ExecuteAttributedAsync(planned.Call, token)
-                            ).Response;
+                    JsonNode? response =
+                        readsLeft == 0
+                            ? ToolFailure.Result(ReviewGate.BudgetRefusal, ReviewGate.Code)
+                            : planned.Preset
+                                ?? (
+                                    await dispatcher.ExecuteAttributedAsync(planned.Call, token)
+                                ).Response;
                     responses.Add(
                         new JsonObject
                         {
@@ -243,6 +261,8 @@ internal sealed partial class SessionManager
                 }
                 if (responses.Count > 0)
                     context.Add(new JsonObject { ["role"] = "tool", ["parts"] = responses });
+                readsLeft = Math.Max(0, readsLeft - 1);
+                Instruct(ReviewGate.Budget(readsLeft));
                 continue;
             }
             lastText = assistant is null ? "" : AssistantText(assistant).Trim();
@@ -250,22 +270,10 @@ internal sealed partial class SessionManager
             if (repair is null)
                 return new(lastText, true, round + 1, usage, null);
             if (repairs >= job.MaxRepairs)
-                return new(lastText, false, round + 1, usage, repair);
+                return new(lastText, false, round + 1, usage, repair.Failure);
             repairs++;
-            context.Add(
-                new JsonObject
-                {
-                    ["role"] = "user",
-                    ["parts"] = new JsonArray(new JsonObject { ["system"] = repair }),
-                }
-            );
+            readsLeft = 0;
+            Instruct(repair.Prompt + "\nTools are disabled. Return the corrected JSON now.");
         }
-        return new(
-            lastText,
-            false,
-            job.MaxRounds,
-            usage,
-            $"No final answer within {job.MaxRounds} rounds."
-        );
     }
 }
