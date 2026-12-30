@@ -30,6 +30,8 @@ type Watch =
   | { kind: 'local'; from: number }
   // Seen running in the summary: when it no longer lists this Session, the review finished.
   | { kind: 'summary' }
+  // The review finished; its result is being read.
+  | { kind: 'reading' }
 
 /**
  * A Session's review status, above its conversation: a running review with a cancel action, then
@@ -67,7 +69,8 @@ function ReviewBar({ sessionId, agent }: { sessionId: string; agent: string }) {
 
   // Until a read issued after the local start returns, the start's own answer stands.
   const trusted = watch.kind !== 'local' || summary.request >= watch.from
-  const running = watch.kind === 'local' ? !trusted || listed : listed
+  // The bar stays until the result replaces it: gone in between, it would flicker and shift the conversation.
+  const running = listed || watch.kind !== 'idle'
 
   useEffect(() => {
     if (!trusted) return
@@ -75,12 +78,14 @@ function ReviewBar({ sessionId, agent }: { sessionId: string; agent: string }) {
       if (watch.kind !== 'summary') { setWatch({ kind: 'summary' }); setNotice(null) }
       return
     }
-    if (watch.kind === 'idle') return
-    setWatch({ kind: 'idle' })
+    if (watch.kind === 'idle' || watch.kind === 'reading') return
+    setWatch({ kind: 'reading' })
     proposalsApi.review(sessionId).then(status => {
       const run = latestReviewRuns(status)[0]
       if (mounted.current && run?.outcome) setNotice({ kind: 'finished', run })
-    }).catch(() => {})
+    }).catch(() => {}).finally(() => {
+      if (mounted.current) setWatch(current => current.kind === 'reading' ? { kind: 'idle' } : current)
+    })
   }, [listed, sessionId, trusted, watch.kind])
 
   const start = useCallback(async (range?: string, enable = false) => {
@@ -120,7 +125,7 @@ function ReviewBar({ sessionId, agent }: { sessionId: string; agent: string }) {
 
   if (running) return frame('running', <>
     <span className="min-w-0 truncate">{t('proposals.review.running')}</span>
-    <button type="button" className="ml-auto shrink-0 rounded border border-fw-border px-2 py-0.5 text-xs hover:bg-fw-hover" data-session-review-cancel disabled={busy} onClick={() => void cancel()}>{t('proposals.review.cancel')}</button>
+    <button type="button" className="ml-auto shrink-0 rounded border border-fw-border px-2 py-0.5 text-xs hover:bg-fw-hover" data-session-review-cancel disabled={busy || watch.kind === 'reading'} onClick={() => void cancel()}>{t('proposals.review.cancel')}</button>
   </>)
   if (!notice) return null
   if (notice.kind === 'off') return frame('warning', <>

@@ -320,8 +320,15 @@ try {
     await page.bringToFront()
     await page.waitForSelector('[data-session-review="running"]', { visible: true })
     await other.bringToFront()
+    // The bar goes from running to the result without leaving in between, which would move the conversation.
+    await other.evaluate(() => {
+      window.reviewBarLeft = false
+      window.reviewBarWatch = new MutationObserver(() => { if (!document.querySelector('[data-session-review]')) window.reviewBarLeft = true })
+      window.reviewBarWatch.observe(document.body, { childList: true, subtree: true })
+    })
     releaseReview.resolve()
     await other.waitForSelector(`[data-session-review-result="${result}"]`, { visible: true })
+    assert.equal(await other.evaluate(() => { window.reviewBarWatch.disconnect(); return window.reviewBarLeft }), false)
     await checkPhoneBar()
     return (await fixture.api('GET', route(SESSION) + '/review')).body.runs[0]
   }
