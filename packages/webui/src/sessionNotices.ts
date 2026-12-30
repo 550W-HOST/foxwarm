@@ -37,6 +37,11 @@ export function getSessionNotice(message: Message): SessionNotice | null {
   if (message.__meta?.noticeType === 'system-event') {
     const notice = parseSessionNotice(message.__meta.sessionNotice)
     const cause = message.__meta.modelFailureCause
+    const missed = message.__meta.notifyFailure
+    if (notice && typeof missed?.sessionId === 'string') return { ...notice,
+      title: t('timeline.notice.notifyTitle', { name: missed.name || missed.sessionId }),
+      summary: t(missed.reason === 'archived' ? 'timeline.notice.notifyArchived' : missed.reason === 'frozen' ? 'timeline.notice.notifyFrozen'
+        : missed.reason === 'unavailable' ? 'timeline.notice.notifyUnavailable' : 'timeline.notice.notifyFailed') }
     const retry = message.__meta.retry
     if (notice && retry?.cause === 'chatgpt-usage-limit') {
       return { ...notice, summary: finalFailureSummary(retry), action: 'manage-chatgpt-usage' }

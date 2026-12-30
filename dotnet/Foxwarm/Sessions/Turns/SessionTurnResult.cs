@@ -37,6 +37,8 @@ internal static class SessionTurnResult
     // Only an authenticated WebUI input identifies a recipient. In particular, a normal
     // result in the list can also have been produced by a timer or another Session.
     internal static string[] Viewers(IReadOnlyList<JsonObject> inputs) => inputs
+        // The answer to a copy goes to the Session it was written in, which has the alert.
+        .Where(row => row["__meta"]?[NotifiedSessions.Source] is null)
         .Select(row => row["__meta"]?[InputSender.Field]).OfType<JsonObject>()
         .Select(sender => SessionWait.Text(sender["kind"]) switch
         {
@@ -70,6 +72,7 @@ internal static class SessionTurnResult
 
     private static TurnSource? Source(JsonObject row) =>
         TurnInitiator.FromInput(0, row) is not { } initiator ? null
+        : row["__meta"]?[NotifiedSessions.Source] is not null ? TurnSource.Other
         : row["__meta"]?[InputSender.Field] is JsonObject ? TurnSource.User
         : initiator.Kind switch
         {

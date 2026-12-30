@@ -1192,6 +1192,7 @@ const ChatComposer = memo(function ChatComposer({
         <InlineComposerEditor
           ref={editorRef}
           draftId={sessionId}
+          sessionId={sessionId}
           value={draft}
           disabled={unavailable || recordingLocked}
           placeholder={sessionMissing

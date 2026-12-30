@@ -67,6 +67,9 @@ internal sealed partial class SessionOwner
     public LocalExecManager Executor { get; set; } = null!;
     internal ISessionAuthority AuthorityStore { get; set; } = null!;
     internal bool Processing => !running.IsEmpty;
+
+    /// <summary>One delivery pass of this Session's message copies at a time.</summary>
+    internal SemaphoreSlim NotifyGate { get; } = new(1, 1);
     internal Func<Task>? ProcessingEnded { get; set; }
 
     internal void NotifyDeleted()

@@ -106,6 +106,15 @@ export function finishSubmission(sessionId: string, content: SubmittedContent, r
   restore(sessionId, content)
 }
 
+/** A refused message from the pending queue goes back into the draft, with its reason beside it. */
+export function returnToComposer(sessionId: string, content: SubmittedContent, failure: SendFailure) {
+  const value = sessions.get(sessionId) ?? { inFlight: null, failed: null }
+  sessions.set(sessionId, value)
+  value.failed = { failure, content, clientMessageId: undefined }
+  changed(sessionId)
+  restore(sessionId, content)
+}
+
 function restore(sessionId: string, content: SubmittedContent) {
   const composer = live.get(sessionId)
   if (composer) composer.restore(content, () => clearPending(sessionId))

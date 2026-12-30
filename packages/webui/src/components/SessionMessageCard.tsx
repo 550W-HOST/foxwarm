@@ -40,6 +40,9 @@ function PlainSessionMessageCard({ communication, renderPreview }: { communicati
   </div>
 }
 
+/** Shows one message of a Session. */
+export const SessionMessageLinkContext = createContext<((sessionId: string, seq: number) => void) | null>(null)
+
 /** Opens Tasks with one Task selected; absent where Tasks is unavailable, such as scoped identities. */
 export const TaskLinkContext = createContext<((taskId: string) => void) | null>(null)
 
@@ -47,11 +50,11 @@ export const TaskLinkContext = createContext<((taskId: string) => void) | null>(
  * `children` renders the full body. `renderPreview` renders another text, used while collapsed when a
  * Task notification starts with generated lead lines, so the preview starts at its content.
  */
-export default function SessionMessageCard(props: { communication: SessionCommunication; children: ReactNode; renderPreview?: (text: string) => ReactNode; searchReveal?: boolean }) {
-  return useChildView() ? <PlainSessionMessageCard {...props} /> : <FullSessionMessageCard {...props} />
+export default function SessionMessageCard(props: { communication: SessionCommunication; author?: string; attachments?: ReactNode; children: ReactNode; renderPreview?: (text: string) => ReactNode; searchReveal?: boolean }) {
+  return useChildView() && props.communication.origin !== 'mention' ? <PlainSessionMessageCard {...props} /> : <FullSessionMessageCard {...props} />
 }
 
-function FullSessionMessageCard({ communication, children, renderPreview, searchReveal = false }: { communication: SessionCommunication; children: ReactNode; renderPreview?: (text: string) => ReactNode; searchReveal?: boolean }) {
+function FullSessionMessageCard({ communication, author, attachments, children, renderPreview, searchReveal = false }: { communication: SessionCommunication; author?: string; attachments?: ReactNode; children: ReactNode; renderPreview?: (text: string) => ReactNode; searchReveal?: boolean }) {
   const { t } = useI18n()
   // Retain the control after a manual collapse, including its keyboard focus.
   const startOpen = useContext(ThreadCardsStartOpenContext)
@@ -64,6 +67,8 @@ function FullSessionMessageCard({ communication, children, renderPreview, search
   const sent = communication.direction === 'sent'
   const peer = communication.peerSessionId
   const openTask = useContext(TaskLinkContext)
+  const openMessage = useContext(SessionMessageLinkContext)
+  const { origin, peerSeq } = communication
   const task = communication.task
   const user = communication.origin === 'user'
   const label = user ? t('timeline.communication.you') : typeof names[peer] === 'string' && names[peer] || (peer === '<parent>' ? t('timeline.communication.parent') : peer === '<main>' ? t('timeline.communication.main') : peer)
@@ -78,7 +83,10 @@ function FullSessionMessageCard({ communication, children, renderPreview, search
       <Icon size={14} aria-hidden="true" className="shrink-0" />
       {sent ? <ArrowUpRight size={13} aria-hidden="true" className="shrink-0" /> : <ArrowDownLeft size={13} aria-hidden="true" className="shrink-0" />}
       <span className="shrink-0">{sent ? t('timeline.communication.to') : t('timeline.communication.from')}</span>
-      <span className="min-w-0 truncate font-medium" title={user ? undefined : peer}>{user || peer.startsWith('<') ? label : <SessionHashLink sessionId={peer} displayName={label} className="text-fw-text-strong" />}</span>
+      <span className="min-w-0 truncate font-medium" title={user ? undefined : peer}>{user || peer.startsWith('<') ? label : peerSeq && openMessage
+        ? <button type="button" data-source-message={peerSeq} className="foxwarm-session-hash-link max-w-full truncate align-bottom text-fw-text-strong underline decoration-dotted underline-offset-2 hover:text-fw-accent" title={t('timeline.communication.openSource')} onClick={() => openMessage(peer, peerSeq)}>{label}</button>
+        : <SessionHashLink sessionId={peer} displayName={label} className="text-fw-text-strong" />}</span>
+      {origin === 'mention' && <><span aria-hidden="true" className="shrink-0">·</span><span className="min-w-0 shrink-0 max-w-[50%] truncate" data-message-author>{author || t('timeline.communication.yourMessage')}</span></>}
       {task && <><span aria-hidden="true" className="shrink-0">·</span><span className="shrink-0" data-task-event-label>{taskEventLabel(task)}</span></>}
       </span>
       {/* A narrow card gives the sender the first line and moves these to a second. */}
@@ -93,7 +101,8 @@ function FullSessionMessageCard({ communication, children, renderPreview, search
       </span>}
       </span>}
     </header>
-    <div id={bodyId} ref={fade.ref} {...fade.overflowFadeProps} data-search-surface="communication" data-search-part-index="0" className={`min-w-0 max-w-full ${revealed ? '' : '[&>p]:my-1'}`}
+    {attachments}
+    <div id={bodyId} ref={fade.ref} {...fade.overflowFadeProps} data-search-surface={origin === 'mention' ? undefined : 'communication'} data-search-part-index="0" className={`min-w-0 max-w-full ${revealed ? '' : '[&>p]:my-1'}`}
       style={revealed ? undefined : { ...clampContentStyle(3), ...fade.overflowFadeProps.style }} data-task-preview={preview ? '' : undefined}>{preview ?? children}</div>
     {(expanded !== null || revealed || preview || fade.overflowFadeProps['data-overflow-fade']) && <button type="button" aria-expanded={revealed} aria-controls={bodyId}
       aria-label={revealed ? t('timeline.communication.collapse') : t('timeline.communication.expand')}

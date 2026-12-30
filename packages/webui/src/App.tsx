@@ -4,7 +4,7 @@ import { LiveCallPanel } from './components/LiveCalls'
 import { useI18n } from './i18n/react'
 import { conversationQuery, prepareChatHistory, discardPreparedChatHistory } from './preparedChatHistory'
 import { subscribeWindowFrame, windowFrameActive } from './windowFrame'
-import { SessionMessageNamesContext, TaskLinkContext } from './components/SessionMessageCard'
+import { SessionMessageLinkContext, SessionMessageNamesContext, TaskLinkContext } from './components/SessionMessageCard'
 import { AutomationLinkContext, type AutomationTrigger } from './automationLink'
 import type { TaskFocusRequest } from './components/TasksView'
 import type { ProposalFocusRequest } from './components/ProposalsView'
@@ -1341,6 +1341,9 @@ function App({ initialSetupPending }: { initialSetupPending: boolean }) {
       () => { if (stayed()) open(sessionId) },
     )
   }
+  const openSessionAtMessageRef = useRef(openSessionAtMessage)
+  openSessionAtMessageRef.current = openSessionAtMessage
+  const openCopiedMessage = useCallback((sessionId: string, seq: number) => openSessionAtMessageRef.current(sessionId, seq), [])
   notificationOpenSessionRef.current = (sessionId) => openChatTab(sessionId)
   const pushNotice = usePushNavigation(({ session }) => openChatTab(session), !setupOobe)
   // Global search's Code page: the focused Session's folder, as its Code action opens it, else
@@ -2479,6 +2482,7 @@ function App({ initialSetupPending }: { initialSetupPending: boolean }) {
       <WorkbenchContentProvider layout={workbenchContentLayout}>
         <SessionMessageNamesContext.Provider value={communicationNames}>
           <TaskLinkContext.Provider value={openTask}>
+          <SessionMessageLinkContext.Provider value={openCopiedMessage}>
           <AutomationLinkContext.Provider value={isMember() ? null : openAutomation}>
             {moveDialog}
             {pushNotice}
@@ -2520,6 +2524,7 @@ function App({ initialSetupPending }: { initialSetupPending: boolean }) {
               </WorkbenchPageCatalog>
             </ManagementRuntimeProvider>
           </AutomationLinkContext.Provider>
+          </SessionMessageLinkContext.Provider>
           </TaskLinkContext.Provider>
         </SessionMessageNamesContext.Provider>
         <LiveCallPanel focused={isMobile && showSessionList ? null : focusedChatSessionId} open={openChatTab} title={sessionTitle} />

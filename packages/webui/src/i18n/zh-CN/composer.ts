@@ -129,6 +129,9 @@ const zh: Translation<typeof en> = {
   'composer.draft.reattach': '发送前，需要重新附加或移除部分附件。',
   'composer.sendFailed.network': '消息没有发出去：网络连接中断了。文字还在输入框里，连上网络后再点发送。',
   'composer.sendFailed.rejected': '消息没有发出去：服务器没有接受（{status}）。文字还在输入框里。',
+  'composer.sendFailed.notifyArchived': '消息没有发出去：{name} 已归档。取消勾选“同时发给它”或移除它，再发送一次。文字还在输入框里。',
+  'composer.sendFailed.notifyFrozen': '消息没有发出去：{name} 所属的 Agent 正在迁移。取消勾选“同时发给它”，或者稍后再发。文字还在输入框里。',
+  'composer.sendFailed.notifyUnavailable': '消息没有发出去：{name} 不存在，或者你没有访问权限。取消勾选“同时发给它”或移除它，再发送一次。文字还在输入框里。',
   'composer.sendFailed.upload': '消息没有发出去：{name} 没有上传成功。文字和附件还在输入框里。',
   'composer.sendFailed.unconfirmed': '这条消息可能没有发出去：发送时页面刷新了。内容已经放回输入框，如果对话里没有出现，请再发送一次。',
   'composer.commands.loadFailedStatus': '无法加载命令（{status}）',
@@ -254,6 +257,8 @@ const zh: Translation<typeof en> = {
   'composer.mention.more': '还有 {count} 项，继续输入可缩小范围。',
   'composer.mention.back': '返回',
   'composer.mention.remove': '移除 {name}',
+  'composer.mention.notify': '同时发给它',
+  'composer.mention.notifyLabel': '把这条消息同时发给 {name}',
 }
 
 export default zh

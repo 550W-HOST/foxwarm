@@ -201,6 +201,9 @@ public sealed class SessionEntry
 
     /// <summary>Queued input rows committed to history, by a turn or by a stop.</summary>
     internal Action<IReadOnlyList<JsonObject>>? QueuedInputsAppended { get; set; }
+
+    /// <summary>After each committed history append, inside the save lane: it must not wait.</summary>
+    internal Action? CanonicalCommitted { get; set; }
     internal Func<Action>? CaptureForegroundRelease { get; set; }
 
     public SessionEntry(

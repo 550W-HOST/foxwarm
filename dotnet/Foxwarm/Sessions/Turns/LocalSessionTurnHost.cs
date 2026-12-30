@@ -906,6 +906,11 @@ public sealed partial class LocalSessionTurnHost
         // Display-only: the timer or webhook whose script sent this message.
         if (item.OpenFields?["automation"] is JsonObject automation)
             meta["automation"] = automation.DeepClone();
+        // Display-only: the other Sessions this message went to, or the message this copy came from.
+        if (item.OpenFields?[NotifiedSessions.Field]?["sessions"] is JsonArray notified)
+            meta[NotifiedSessions.Targets] = notified.DeepClone();
+        if (item.OpenFields?[NotifiedSessions.Source] is JsonObject notifiedBy)
+            meta[NotifiedSessions.Source] = notifiedBy.DeepClone();
         // Administrator-only evidence of who sent WebUI input; scoped projections remove it.
         if (item.OpenFields?["sender"] is JsonObject sender)
         {
@@ -977,6 +982,7 @@ public sealed partial class LocalSessionTurnHost
         var startsForeground = !finalizing && selectedItems.Any(SessionCompactor.Ordinary);
         if (startsForeground)
             stagedMeta.Remove("llmFailed");
+        var notifies = NotifiedSessions.Stage(stagedMeta, selectedItems, capturedNextSeq);
         var stagedEnvelope = (JsonObject)state.AuthorityEnvelope.DeepClone();
         if (externalRuntime is not null)
             stagedEnvelope["externalRuntime"] = externalRuntime.DeepClone();
@@ -1090,6 +1096,8 @@ public sealed partial class LocalSessionTurnHost
                 live.NextMessageSeq = nextSeq;
                 live.HistoryVersion = stagedHistoryVersion;
                 live.Meta["messageCount"] = live.History.Count;
+                if (notifies)
+                    live.Meta[NotifiedSessions.Pending] = stagedMeta[NotifiedSessions.Pending]!.DeepClone();
                 if (startsForeground)
                     live.Meta.Remove("llmFailed");
                 if (ExternalRuntimeState.IsExternal(stagedEnvelope))

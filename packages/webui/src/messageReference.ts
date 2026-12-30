@@ -49,6 +49,13 @@ export function serializeReference(reference: MessageReference): string {
   }
 }
 
+/** Copied text only refers: sending to a Session is always chosen in this composer. */
+export function withoutNotify(reference: MessageReference): MessageReference {
+  if (reference.kind !== 'session' || !reference.notify) return reference
+  const { notify: _, ...rest } = reference
+  return rest
+}
+
 /** A stored value that is a reference its own wire form reads back; null for anything else. */
 export function parseStoredReference(value: unknown): MessageReference | null {
   if (!value || typeof value !== 'object') return null

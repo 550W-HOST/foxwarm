@@ -76,7 +76,8 @@ export async function postReferencedMessage(
   })
   if (!response.ok) {
     const data = await response.json().catch(() => null)
-    throw new MessageSendError(response.status, typeof data?.code === 'string' ? data.code : undefined, typeof data?.error === 'string' && data.error ? data.error : undefined)
+    throw new MessageSendError(response.status, typeof data?.code === 'string' ? data.code : undefined, typeof data?.error === 'string' && data.error ? data.error : undefined,
+      data?.code === 'notify_unavailable' && typeof data.sessionId === 'string' ? { sessionId: data.sessionId, reason: String(data.reason) } : undefined)
   }
   return response.json().catch(() => null)
 }
@@ -90,7 +91,7 @@ export class AttachmentUploadError extends Error {
 
 /** A refused message; `code` is the server's stable error code, when it sends one (for example `agent_frozen`). */
 export class MessageSendError extends Error {
-  constructor(readonly status: number, readonly code?: string, readonly detail?: string) {
+  constructor(readonly status: number, readonly code?: string, readonly detail?: string, readonly notify?: { sessionId: string; reason: string }) {
     super(`Failed to send message (${status})`)
   }
 }

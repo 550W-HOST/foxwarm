@@ -222,7 +222,9 @@ internal static class SessionBoundary
         IReadOnlyList<JsonObject> parts,
         string platform,
         TimeZoneInfo? zone = null,
-        JsonObject? author = null
+        JsonObject? author = null,
+        string? note = null,
+        (string Session, long Seq)? notifiedBy = null
     )
     {
         var sender = "";
@@ -235,8 +237,14 @@ internal static class SessionBoundary
         var hint = platform == "live"
             ? "direct user message via channel. To see the caller's camera or shared screen now, run `ctl live frame`."
             : "direct user message via channel";
+        if (note is not null)
+            hint += ". " + Escape(note);
+        // The user wrote it, so it stays channel input; an answer belongs where they wrote it.
+        var source = notifiedBy is { } from
+            ? $" sourceSessionId=\"{Escape(from.Session)}\" sourceSeq=\"{from.Seq}\" replyTargetSessionId=\"{Escape(from.Session)}\" replyVia=\"send_to_session\""
+            : "";
         var opening =
-            $"<foxwarm-message type=\"channel\" channelType=\"{Escape(platform)}\"{sender} time=\"{RuntimeTimeZone.Timestamp(zone)}\" hint=\"{hint}\">";
+            $"<foxwarm-message type=\"channel\" channelType=\"{Escape(platform)}\"{sender}{source} time=\"{RuntimeTimeZone.Timestamp(zone)}\" hint=\"{hint}\">";
         if (parts.All(part => part.Count == 1 && SessionWait.Text(part["text"]) is not null))
             return
             [
@@ -253,6 +261,21 @@ internal static class SessionBoundary
             .Concat(parts.Select(part => (JsonObject)part.DeepClone()))
             .Append(new JsonObject { ["system"] = "</foxwarm-message>" })
             .ToArray();
+    }
+
+    /// <summary>What <see cref="ChannelInput"/> framed: the parts inside the outer channel tag.</summary>
+    internal static IEnumerable<JsonObject> ChannelBody(IReadOnlyList<JsonObject> parts)
+    {
+        const string close = "</foxwarm-message>";
+        var rest = parts.SkipWhile(part => SessionWait.Text(part["system"])?
+            .StartsWith("<foxwarm-message type=\"channel\"", StringComparison.Ordinal) != true).ToArray();
+        if (rest.Length == 0)
+            return [];
+        var first = SessionWait.Text(rest[0]["system"])!;
+        return first.IndexOf('\n') is var start and >= 0
+            ? [new JsonObject { ["text"] = first[(start + 1)..^(close.Length + 1)] }]
+            : rest.Skip(1).TakeWhile(part => SessionWait.Text(part["system"]) != close)
+                .Select(part => (JsonObject)part.DeepClone());
     }
 
     private static JsonObject ChannelPart(JsonObject part)

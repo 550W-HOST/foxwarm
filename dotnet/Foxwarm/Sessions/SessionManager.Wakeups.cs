@@ -29,12 +29,12 @@ internal sealed partial class SessionManager
             lock (copyGate)
                 if (copies.Count != 0) return false;
             return !sessions.Values.Any(owner => owner.Processing || owner.Entry.HasProcessor || owner.Compactor.Active
-                || owner.HasSubscribers || owner.Entry.WithState(state => state.Busy));
+                || owner.HasSubscribers || HasNotify(owner) || owner.Entry.WithState(state => state.Busy));
         }
     }
 
     internal bool HasDrainWork => !deferredRecovery.IsCompleted || ToolScript.HasActiveRuns || executor.TrackedCount != 0
-        || sessions.Values.Any(owner => owner.Processing || owner.Entry.HasProcessor || owner.Compactor.Active || owner.Entry.WithState(state => state.Busy));
+        || sessions.Values.Any(owner => owner.Processing || owner.Entry.HasProcessor || owner.Compactor.Active || HasNotify(owner) || owner.Entry.WithState(state => state.Busy));
 
     // Preserve ordinary durable ingress, including channel receipts and message
     // timers. Only their consumers pause. Successful retirement leaves the queues

@@ -11,7 +11,7 @@ namespace Foxwarm.Tests;
 [Trait("Backend", "neutral")]
 public sealed class WebUiSendDeliveryTests
 {
-    private static async Task WithChat(Func<SessionManager, SessionOwner, HttpClient, HttpClient, Task> test, TempDirectory? existing = null)
+    internal static async Task WithChat(Func<SessionManager, SessionOwner, HttpClient, HttpClient, Task> test, TempDirectory? existing = null)
     {
         using var fresh = existing is null ? new TempDirectory() : null;
         var temp = existing ?? fresh!;

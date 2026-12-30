@@ -349,9 +349,11 @@ public sealed partial class SessionSaveLane
             catch (AuthorityCommittedException)
             {
                 entry.WithState(operation.Publish);
+                entry.CanonicalCommitted?.Invoke();
                 throw;
             }
             entry.WithState(operation.Publish);
+            entry.CanonicalCommitted?.Invoke();
         });
 
     internal Task CommitCanonicalAppendAsync(

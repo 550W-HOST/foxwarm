@@ -3322,6 +3322,16 @@ html .foxwarm-inline-file-ref { display: inline-flex; height: auto; align-items:
 .foxwarm-reference-name > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: pre; }
 .foxwarm-reference-name > span:nth-child(2) { flex-shrink: 0; max-width: 75%; }
 html .foxwarm-message-reference { display: inline-flex; max-width: 100%; align-items: center; gap: 4px; margin-inline: 2px; padding: 0 6px; vertical-align: middle; border: 1px solid color-mix(in srgb, currentColor 28%, transparent); border-radius: 6px; color: inherit; background: color-mix(in srgb, currentColor 10%, transparent); font-size: 0.875em; line-height: 1.35; }
+html .foxwarm-message-copy, html .foxwarm-message-copy .foxwarm-user-message-text { font-size: 14px; line-height: 1.5; }
+html .foxwarm-reference-notified { display: inline-flex; flex-shrink: 0; align-items: center; gap: 3px; margin-left: 2px; padding-left: 6px; border-left: 1px solid color-mix(in srgb, currentColor 28%, transparent); }
+html .foxwarm-composer-reference-chip[data-notify] { border-color: var(--foxwarm-color-accent); background-color: var(--foxwarm-color-accent-surface-strong); }
+html .foxwarm-composer-notify { position: relative; display: inline-flex; flex-shrink: 0; align-items: center; gap: 4px; margin-left: 2px; padding: 0 4px; border-radius: 4px; color: var(--foxwarm-color-text-muted); }
+html .foxwarm-composer-notify[aria-checked="true"] { color: var(--foxwarm-color-accent); font-weight: 600; }
+html .foxwarm-composer-notify:hover { color: var(--foxwarm-color-text-strong); }
+html .foxwarm-composer-notify:focus-visible { outline: 2px solid var(--foxwarm-color-focus-ring); }
+.foxwarm-composer-notify-box { display: inline-flex; width: 13px; height: 13px; align-items: center; justify-content: center; border: 1px solid currentColor; border-radius: 3px; }
+.foxwarm-composer-notify-box svg { width: 11px; height: 11px; stroke-width: 3; }
+@media (pointer: coarse) { html .foxwarm-composer-notify::after { content: ""; position: absolute; inset: -9px -2px; } }
 html button.foxwarm-message-reference { cursor: pointer; }
 html button.foxwarm-message-reference:hover { background: color-mix(in srgb, currentColor 18%, transparent); }
 html .foxwarm-message-reference:focus-visible { outline: 2px solid currentColor; outline-offset: 2px; }

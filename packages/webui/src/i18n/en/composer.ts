@@ -127,6 +127,9 @@ export default {
   'composer.draft.reattach': 'One or more attachments must be reattached or removed before sending.',
   'composer.sendFailed.network': "Message not sent: the connection was lost. Your text is still in the box. Send it again when you're back online.",
   'composer.sendFailed.rejected': "Message not sent: the server didn't accept it ({status}). Your text is still in the box.",
+  'composer.sendFailed.notifyArchived': 'Message not sent: {name} is archived. Clear “Also send to it” or remove it, then send again. Your text is still in the box.',
+  'composer.sendFailed.notifyFrozen': 'Message not sent: the agent of {name} is being transferred. Clear “Also send to it” or try again later. Your text is still in the box.',
+  'composer.sendFailed.notifyUnavailable': 'Message not sent: {name} doesn’t exist or you don’t have access to it. Clear “Also send to it” or remove it, then send again. Your text is still in the box.',
   'composer.sendFailed.upload': "Message not sent: {name} couldn't be uploaded. Your text and attachments are still in the box.",
   'composer.sendFailed.unconfirmed': 'This message may not have been sent: the page reloaded while it was sending. It is back in the box; send it again if it doesn’t show up in the conversation.',
   'composer.commands.loadFailedStatus': 'Failed to load commands ({status})',
@@ -252,4 +255,6 @@ export default {
   'composer.mention.more': { one: '{count} more. Keep typing to narrow the list.', other: '{count} more. Keep typing to narrow the list.' },
   'composer.mention.back': 'Back',
   'composer.mention.remove': 'Remove {name}',
+  'composer.mention.notify': 'Also send to it',
+  'composer.mention.notifyLabel': 'Also send this message to {name}',
 } as const

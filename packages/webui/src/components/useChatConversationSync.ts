@@ -1334,7 +1334,7 @@ export function useChatConversationSync(sessionId: string, webUiIdentityMode: bo
     }
   }, [clearPendingControl, sessionId, sessionMissing])
 
-  const sendMessage = useCallback(async ({ text, attachments, delivery = 'now', clientMessageId: givenClientMessageId, sendScope, attempt }: ComposerMessage): Promise<SendResult> => {
+  const sendMessage = useCallback(async ({ text, attachments, delivery = 'now', clientMessageId: givenClientMessageId, sendScope, attempt, notifySessions = [] }: ComposerMessage): Promise<SendResult> => {
     if (sessionMissing || (!text.trim() && attachments.length === 0) || (loading && !attempt)) return { accepted: false }
     if (!webUiIdentityMode && !isMember() && attachments.length === 0 && getSessionControlAction(text)) return { accepted: await sendSessionCommand(text.trim()) }
 
@@ -1390,6 +1390,7 @@ export function useChatConversationSync(sessionId: string, webUiIdentityMode: bo
         parts: previewParts,
         timestamp: sendTimestamp,
         author,
+        notifiedSessions: notifySessions,
       })])
     } else if (subscription.current && !isSlashCommand) {
       pendingSentMessageIdsRef.current.add(clientMessageId)
@@ -1399,6 +1400,7 @@ export function useChatConversationSync(sessionId: string, webUiIdentityMode: bo
         timestamp: sendTimestamp,
         queued: true,
         author,
+        notifiedSessions: notifySessions,
         ...(held ? { delivery } : {}),
       })])
     }
@@ -1411,6 +1413,7 @@ export function useChatConversationSync(sessionId: string, webUiIdentityMode: bo
           uploadedFiles: toLegacyUploadedFiles(uploadedFiles),
           ...(!isSlashCommand ? { clientMessageId } : {}),
           sendScope, attempt,
+          ...(notifySessions.length ? { notifySessions } : {}),
           ...(held ? { delivery } : {}),
       }, request) as { sendScope?: unknown; openSessionId?: unknown; openParentSessionId?: unknown; openAgentId?: unknown } | null
       if (typeof posted?.sendScope === 'string') sendScope = posted.sendScope

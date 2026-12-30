@@ -28,6 +28,16 @@ internal sealed partial class WebUIChannel
     private static IResult SendConflict(WebSendConflict conflict) =>
         Results.Conflict(new JsonObject { ["code"] = conflict.Code, ["error"] = "Message attempt is no longer valid." });
 
+    // A Session this sender can't open reads like one that doesn't exist.
+    private string[] NotifyTargets(WebUiRequest? scoped, string source, string[] requested) =>
+        requested.Select(id =>
+        {
+            var canonical = SessionCatalog.Text(runtime.Catalog.Resolve(id)["sessionId"]);
+            if (canonical is null || canonical == source || scoped?.Allows(canonical) == false)
+                throw new NotifyUnavailableException(id, "unavailable");
+            return sessions.NotifyProblem(canonical) is { } problem ? throw new NotifyUnavailableException(id, problem) : canonical;
+        }).Distinct(StringComparer.Ordinal).ToArray();
+
     private void RegisterWebSendRoutes(WebApplication app)
     {
         app.MapPost("/api/sessions/{id}/message-scope", async (string id, HttpRequest request) =>

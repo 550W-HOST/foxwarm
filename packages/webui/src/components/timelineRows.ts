@@ -2,6 +2,7 @@ import { t } from '../i18n/core'
 import { projectSessionCommunications, receivedSessionCommunication, type SessionCommunication } from './sessionCommunications'
 import { getConversationInputKind } from './conversationInput'
 import { getSessionNotice } from '../sessionNotices'
+import { notifiedFrom } from './userMessageSource'
 import { isRuntimeSwitchMessage } from '../runtimeSwitch'
 import type { TimelineView } from '../chatPreferences'
 import {
@@ -686,7 +687,7 @@ export const buildTimelineRows = (input: TimelineRowsInput, previous: TimelineRo
       marginClass: activityDetails ? '' : nestedDepth > 0 ? 'mt-2' : (shouldSkipMargin ? '' : 'mt-4'),
       // Non-user messages fill the timeline's content width; user bubbles keep their cap. An
       // activity can start with a folded input, whose role is also user.
-      widthClass: !threadLikeMessage && msg.role === 'user'
+      widthClass: !threadLikeMessage && msg.role === 'user' && !notifiedFrom(msg)
         ? (nestedDepth > 0 ? 'max-w-[85%]' : 'max-w-[80%]')
         : 'w-full',
       ...(nestedDepth === 0 && ownsAnchor ? { anchorKey: getMessageViewportAnchorKey(msg) || undefined } : {}),

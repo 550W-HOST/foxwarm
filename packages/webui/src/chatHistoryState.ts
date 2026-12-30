@@ -201,6 +201,7 @@ export function buildOptimisticUserMessage(options: {
   queued?: boolean
   delivery?: string
   author?: NonNullable<Message['__meta']>['author']
+  notifiedSessions?: string[]
 }): Message {
   return {
     role: 'user',
@@ -211,6 +212,7 @@ export function buildOptimisticUserMessage(options: {
       temporary: true,
       timestamp: options.timestamp,
       ...(options.author ? { author: options.author } : {}),
+      ...(options.notifiedSessions?.length ? { notifiedSessions: options.notifiedSessions } : {}),
       ...(options.queued ? { queuedPreview: true, queueType: 'user' } : {}),
       ...(options.delivery ? { delivery: options.delivery } : {}),
     },

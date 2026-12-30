@@ -87,6 +87,22 @@ public sealed class SessionIngress
     ) => EnqueueCoreAsync(sessionId, item,
         (entry, admitted) => entry.SaveLane.AdmitWebSendAsync(admitted, send, check), delivery: delivery);
 
+    /// <summary>A copy of a user's message from another Session; repeats of <paramref name="receipt"/> do nothing.</summary>
+    internal async Task EnqueueNotifiedAsync(string sessionId, QueueItem item, string receipt, Action beforeAdmission)
+    {
+        try
+        {
+            await EnqueueCoreAsync(sessionId, item,
+                (entry, admitted) => entry.SaveLane.AdmitNotifiedAsync(admitted, receipt, beforeAdmission));
+        }
+        catch (AuthorityCommittedException error)
+        {
+            var entry = registry.GetRequired(sessionId);
+            entry.RecordBestEffortFailure(error);
+            TriggerIfRunnable(sessionId, entry);
+        }
+    }
+
     internal Task EnqueueExternalAsync(string sessionId, QueueItem item, Action beforeAdmission) =>
         EnqueueCoreAsync(
             sessionId,

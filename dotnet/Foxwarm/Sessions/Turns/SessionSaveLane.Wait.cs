@@ -25,6 +25,7 @@ public sealed partial class SessionSaveLane
         [ExternalEventReceipts.Key] = new(StringComparer.Ordinal),
         [ChannelReceipts.Key] = new(StringComparer.Ordinal),
         [WebhookReceipts.Key] = new(StringComparer.Ordinal),
+        [NotifyReceipts.Key] = new(StringComparer.Ordinal),
     };
 
     /// <summary>Strict external admission; a repeated delivery receipt returns false without queueing.</summary>
@@ -720,7 +721,7 @@ public sealed partial class SessionSaveLane
     private static void PublishMeta(JsonObject target, JsonObject source)
     {
         foreach (
-            var key in new[] { "wait", ExternalEventReceipts.Key, WebhookReceipts.Key, ChannelReceipts.Key, "questions", Listeners }
+            var key in new[] { "wait", ExternalEventReceipts.Key, WebhookReceipts.Key, ChannelReceipts.Key, NotifyReceipts.Key, "questions", Listeners }
         )
         {
             if (source.TryGetPropertyValue(key, out var value))

@@ -20,8 +20,10 @@ export interface SessionCommunication {
   message: string
   truncated?: boolean
   task?: SessionCommunicationTask
-  /** `user`: a Task notice the user sent. `background`: delivered by a background run after its hand-off. */
-  origin?: 'user' | 'background'
+  /** The message in the peer Session this one came from. */
+  peerSeq?: number
+  /** `mention`: written by a user, who had it sent here too. `user`: a Task notice the user sent. `background`: delivered by a background run after its hand-off. */
+  origin?: 'user' | 'background' | 'mention'
 }
 
 const ROLES = new Set<TaskRecipientRole>(['owner', 'previous-owner', 'creator'])

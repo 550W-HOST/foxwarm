@@ -1,6 +1,6 @@
 # Unit: webui-composer-mentions
 
-Files: packages/webui/src/composerMentions.ts, packages/webui/src/messageReference.ts, packages/webui/src/components/useComposerMentions.ts, packages/webui/src/components/ComposerMentionMenu.tsx, packages/webui/src/components/ComposerMenu.tsx, packages/webui/src/components/MessageReferenceChip.tsx, dotnet/Foxwarm/Sessions/UserTextReferences.cs, packages/webui/test/composerMentions.test.mjs, packages/webui/test/mainHostComposerMentions.e2e.mjs, dotnet/Foxwarm.Tests/UserTextReferencesTests.cs
+Files: packages/webui/src/composerMentions.ts, packages/webui/src/messageReference.ts, packages/webui/src/components/useComposerMentions.ts, packages/webui/src/components/ComposerMentionMenu.tsx, packages/webui/src/components/ComposerMenu.tsx, packages/webui/src/components/MessageReferenceChip.tsx, dotnet/Foxwarm/Sessions/UserTextReferences.cs, dotnet/Foxwarm/Sessions/NotifiedSessions.cs, dotnet/Foxwarm/Sessions/SessionManager.NotifiedSessions.cs, dotnet/Foxwarm/Sessions/Turns/SessionSaveLane.Notify.cs, packages/webui/test/composerMentions.test.mjs, packages/webui/test/mainHostComposerMentions.e2e.mjs, packages/webui/test/mainHostNotifiedSessions.e2e.mjs, dotnet/Foxwarm.Tests/UserTextReferencesTests.cs, dotnet/Foxwarm.Tests/Channels/WebUiNotifiedSessionsTests.cs
 Secondary files: packages/webui/src/components/InlineComposerEditor.tsx, packages/webui/src/components/ChatComposer.tsx, packages/webui/src/components/Chat.tsx, packages/webui/src/components/ChatTimeline.tsx, packages/webui/src/composerDraft.ts, packages/webui/src/composerEditorModel.ts, packages/webui/src/messageQuote.ts, dotnet/Foxwarm/Channels/WebUi/WebUiTurnIndex.cs, dotnet/Foxwarm/Sessions/SessionAutoTitle.cs, dotnet/Foxwarm/Sessions/HistorySearchSnippet.cs, dotnet/Foxwarm/Channels/WebUi/WebUiSessionFind.cs
 
 ## Purpose
@@ -21,7 +21,7 @@ At its place in the user's own text, as a [quote](./webui-message-quote.md#wire-
 
 `&`, `"`, `<` and `>` are escaped in values and names. Attribute order is fixed. Any other shape is ordinary text. `messageReference.ts` owns the form; `parseUserTextSegments` is the only browser parser of a whole message. `UserTextReferences.Names` reads the same form on the server.
 
-`notify` is only carried so far: drafts, undo, copy and the parser keep it, but nothing sets it or acts on it.
+`notify` tells the models which Sessions also have the message. It never causes a delivery: the request's `notifySessions` field does ([below](#also-sending-to-a-session)).
 
 ## Behavior
 
@@ -41,10 +41,32 @@ At its place in the user's own text, as a [quote](./webui-message-quote.md#wire-
 
 **Surface.** `ComposerMenu` is shared with slash commands. Its height ends below the Chat's top and the phone's floating header, and follows the on-screen keyboard.
 
+## Also sending to a Session
+
+**Choice.** A Session chip, except the current Session's own, holds the checkbox "Also send to it", off by default. It works by pointer, touch and keyboard, keeps the caret, is one undo step and is stored with the draft. Pasted references are always unticked.
+
+**Request.** `POST /api/sessions/{id}/message` takes `notifySessions`, an array of Session IDs; the browser fills it from the draft's chips. A Session that is missing, archived, being deleted, frozen for transfer, the current one, or not open to this sender refuses the whole message with 409 `notify_unavailable` and its `sessionId` and `reason`; a Session the sender can't open reads like a missing one. The same check runs again at admission. The browser puts a refused message back into the composer with the reason beside it, also from the pending queue. Session commands can't be sent this way.
+
+**What the models read.** Both messages hold the same body, images and attachments. The current Session's channel tag adds one sentence to its hint (`NotifiedSessions.SourceNote`). The copy is channel input too, with `sourceSessionId`, `sourceSeq`, `replyTargetSessionId` and `replyVia="send_to_session"`, and `TargetNote` in its hint. Each is written once with its message; other messages and the system prompt don't change. In hosted mode a stored attachment is copied to the target Agent's files under the same relative path.
+
+**Delivery.** The choice stays in the queued item (`notify`) until the message is written to history. That save moves it to `meta.notifyDeliveries` with the message number, so a withdrawn message sends nothing. `SessionManager.NotifiedSessions` then delivers each copy through normal input admission, one target at a time. The target records the delivery's random ID in `meta.acceptedNotifyIds` in the same save as the input; the source removes the entry afterwards. A restart in between repeats the delivery and the receipt drops it. Entries count in the catalog's `queue_length`, so startup and hosted wakeups load their Session. External runtimes, steering and Stop write input through the same append and need nothing of their own.
+
+**Failure after acceptance.** The source gets a notice (`__meta.notifyFailure`) that no model reads, in the save that ends the delivery. Other targets are unaffected. Access is decided when the message is accepted, as for any queued input.
+
+**Identity.** The copy keeps the user's `sender` and `author`, so its turn has the same initiator, approvals and permissions as a message typed there. For New result and push it counts as input from another Session (`__meta.notifiedBy`): the answer goes to the Session the user wrote in.
+
+**Display.** The sent chip keeps "Also send to it" when `__meta.notifiedSessions` lists the Session; text alone never shows that. It names the choice, not the outcome, which the failure notice reports. The copy is a Session message card with the source's name, which opens the original message, and "Your message" or the author's name.
+
 ## Design Decisions
+
+### D-webui-notified-sessions
+
+[2026-12-30, user] A mention can also be ticked "Also send to it", for "@another Session, look at this". The current Session still receives the message and runs, and decides itself whether any of it is meant for it. The mentioned Session answers to the current Session. Notes for the models describe the situation instead of giving instructions.
+
+[2026-12-30, coordinator] Only the user's tick sends: the targets travel in a structured field and are never read from text. A copy leaves after its message has a number, once per target. A target that can't receive it stops the whole send, and later failures show in the current Session.
 
 ### D-webui-composer-mentions
 
-[2026-12-30, user] The composer supports `@` for Sessions, Nodes, files and models, so that one sentence can say: have this Session start several Sessions on that model, in that folder of that machine. All four kinds come together. Mentioning a Session only refers to it: nothing is sent to it.
+[2026-12-30, user] The composer supports `@` for Sessions, Nodes, files and models, so that one sentence can say: have this Session start several Sessions on that model, in that folder of that machine. All four kinds come together. Mentioning a Session only refers to it: nothing is sent to it unless the user ticks it.
 
 [2026-12-30, coordinator] References carry IDs and no content, state or description. They grant nothing. There is no system prompt text for them and no change to history projection, so request prefixes are untouched ([request prefix stability](../overview.md#d-request-prefix-stability)). An unresolved `~` is reported, never guessed.

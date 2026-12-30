@@ -802,6 +802,7 @@ internal sealed partial class SessionManager : IAsyncDisposable
 
     private void StartRecoveredProcessing(SessionOwner owner)
     {
+        StartNotifyDeliveries(owner);
         var envelope = owner.Entry.Snapshot().AuthorityEnvelope;
         if (
             (
@@ -972,7 +973,10 @@ internal sealed partial class SessionManager : IAsyncDisposable
         var row = Catalog.Get(owner.Id);
         CaptureLocalProjection(owner, OverlayMainMetadata(owner.AuthorityMetadata(), row), row);
         if (servicesReady)
+        {
             _ = ReconcileTimerWaitsAsync(owner);
+            StartNotifyDeliveries(owner);
+        }
         TopologyChanged?.Invoke();
     }
 
@@ -989,6 +993,11 @@ internal sealed partial class SessionManager : IAsyncDisposable
             if (!await Tasks.NotifyOwnerInterruptedAsync(owner.Id, failed, error, parent))
                 await NotifyListenerStoppedAsync(owner, failed ? "llm-failed" : "stopped", error);
         });
+        TrackNotification(pending);
+    }
+
+    private void TrackNotification(Task pending)
+    {
         lock (taskOwnerNotifications)
             taskOwnerNotifications.Add(pending);
         _ = pending.ContinueWith(
@@ -1029,6 +1038,7 @@ internal sealed partial class SessionManager : IAsyncDisposable
             if (!ExternalRuntimeState.IsExternal(owner.Entry.Snapshot().AuthorityEnvelope))
                 StartAutoTitle(owner, rows);
         };
+        owner.Entry.CanonicalCommitted = () => StartNotifyDeliveries(owner);
         owner.Entry.ExternalTurn = (host, token) =>
         {
             RequireRuntimeAvailable(ExternalRuntimeState.ConditionName(owner.Entry.Snapshot().AuthorityEnvelope) ?? ExternalRuntimeState.ClaudeCode);

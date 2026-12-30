@@ -368,6 +368,7 @@ internal sealed partial class WebUIChannel(
                                 or "attempt"
                                 or "controlRequestId"
                                 or "delivery"
+                                or "notifySessions"
                             )
                     )
                 )
@@ -494,6 +495,15 @@ internal sealed partial class WebUIChannel(
                     if (send is null || controlId is not null || MessageRouter.IsKnownCommand(text, allowMention: true))
                         return Results.BadRequest(new JsonObject { ["error"] = "Invalid ordinary message attempt." });
                 }
+                string[] notify = [];
+                if (input.ContainsKey("notifySessions"))
+                {
+                    if (input["notifySessions"] is not JsonArray targets || targets.Any(value => SessionWait.Text(value) is null))
+                        return Results.BadRequest(new JsonObject { ["error"] = "notifySessions must be an array of Session IDs." });
+                    notify = SessionWait.Strings(targets).Distinct(StringComparer.Ordinal).ToArray();
+                    if (notify.Length > 0 && MessageRouter.IsKnownCommand(text, allowMention: true))
+                        return Results.BadRequest(new JsonObject { ["error"] = "Session commands can't be sent to other Sessions." });
+                }
                 IReadOnlyList<JsonObject> savedFiles = [];
                 try
                 {
@@ -533,6 +543,8 @@ internal sealed partial class WebUIChannel(
                                 return Results.Json(new JsonObject { ["accepted"] = true, ["sendScope"] = send.Scope }, statusCode: 202);
                         }
                     }
+                    if (ingressOwner is not null)
+                        notify = NotifyTargets(scoped, ingressOwner.Id, notify);
                     if (hasUploads && MessageRouter.IsKnownCommand(text, allowMention: true))
                         return Results.BadRequest(
                             new JsonObject
@@ -584,16 +596,34 @@ internal sealed partial class WebUIChannel(
                             receivedAt,
                             WebUiAccess.Author(request)
                         ),
-                        hasUploads || scoped is not null || send is not null ? ingressOwner : null,
-                        scoped is null ? null : () => scoped.Require(ingressOwner!.Id),
+                        hasUploads || scoped is not null || send is not null || notify.Length > 0 ? ingressOwner : null,
+                        scoped is null && notify.Length == 0 ? null : () =>
+                        {
+                            scoped?.Require(ingressOwner!.Id);
+                            NotifyTargets(scoped, ingressOwner!.Id, notify);
+                        },
                         delivery,
-                        send
+                        send,
+                        notify.Length == 0 ? null : NotifiedSessions.Choice(notify, savedFiles
+                            .Where(file => SessionWait.Text(file["node"]) == AgentStorePaths.Endpoint)
+                            .Select(file => SessionWait.Text(file["path"])![(Foxwarm.Tools.AgentFolderPaths.Variable.Length + 1)..]))
                     );
                     return Results.Json(JsonData.WebNode(result.Value), statusCode: result.Status);
                 }
                 catch (WebSendConflict conflict)
                 {
                     return SendConflict(conflict);
+                }
+                catch (NotifyUnavailableException error)
+                {
+                    return Results.Conflict(new JsonObject
+                    {
+                        ["code"] = "notify_unavailable",
+                        ["error"] = error.Message,
+                        ["sessionId"] = error.Session,
+                        ["reason"] = error.Reason,
+                        ["savedFiles"] = JsonData.WebNode(savedFiles),
+                    });
                 }
                 catch (Exception error) when (send is not null && (error is UploadAccessException
                     or UploadPreparationException { InnerException: UploadAccessException or StagedUploadUnavailableException }))

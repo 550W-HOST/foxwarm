@@ -5,7 +5,7 @@ import ArtifactView from '../artifacts/ArtifactView'
 import { buildArtifactGroups } from '../artifacts/projection'
 import SessionMessageCard from './SessionMessageCard'
 import { OpenOutputsContext } from './LimitedOutput'
-import { formatUserMessageSource, getUserMessageSource, hasMultipleAuthors, qqGroupContextText, structuredChannelEnvelope } from './userMessageSource'
+import { formatUserMessageSource, getUserMessageSource, hasMultipleAuthors, notifiedFrom, qqGroupContextText, structuredChannelEnvelope } from './userMessageSource'
 import { isOwnMessage } from './ownMessage'
 import { AskUserToolCard, isQuestionAnswerMarker, isStructuredQuestionAnswer, QuestionAnswerBubble } from './QuestionCard'
 import CompactionDetails, { compactionSummary } from './CompactionDetails'
@@ -597,7 +597,7 @@ function AttachmentHistoryGrid({ correlations, imageParts, audioParts, pending }
   </>
 }
 
-const CollapsibleUserText = memo(function CollapsibleUserText({ part, showUserMessageMetadata, correlations, inlineFlow = false, conversationText, searchReveal = false, searchSurface, searchPartIndex, searchPastedIndex }: { part: Message['parts'][number]; showUserMessageMetadata: boolean; correlations: Map<string, AttachmentCorrelation>; inlineFlow?: boolean; conversationText?: ReturnType<typeof getConversationUserPartText>; searchReveal?: boolean; searchSurface?: SessionSearchMatch['surface']; searchPartIndex?: number; searchPastedIndex?: number }) {
+const CollapsibleUserText = memo(function CollapsibleUserText({ part, notified, showUserMessageMetadata, correlations, inlineFlow = false, conversationText, searchReveal = false, searchSurface, searchPartIndex, searchPastedIndex }: { part: Message['parts'][number]; notified?: string[]; showUserMessageMetadata: boolean; correlations: Map<string, AttachmentCorrelation>; inlineFlow?: boolean; conversationText?: ReturnType<typeof getConversationUserPartText>; searchReveal?: boolean; searchSurface?: SessionSearchMatch['surface']; searchPartIndex?: number; searchPastedIndex?: number }) {
   useI18n()
   const text = stripGeneratedDescriptorLines(conversationText?.text ?? getPartDisplayText(part), correlations)
   const literalText = conversationText?.literalText ?? false
@@ -658,7 +658,7 @@ const CollapsibleUserText = memo(function CollapsibleUserText({ part, showUserMe
             : segment.kind === 'quote'
             ? <MessageQuoteBlock key={`quote-${segmentIndex}`} reference={segment.reference} document={segment.document} text={segment.text} reveal={searchReveal} />
             : segment.kind === 'reference'
-            ? <MessageReferenceChip key={`reference-${segmentIndex}`} reference={segment.reference} />
+            ? <MessageReferenceChip key={`reference-${segmentIndex}`} reference={segment.reference} notified={segment.reference.kind === 'session' && !!segment.reference.notify && notified?.includes(segment.reference.session)} />
             : segment.kind === 'pasted-text'
             ? <PastedTextBlock key={`pasted-${segmentIndex}`} text={segment.text} searchPartIndex={searchPartIndex} searchPastedIndex={pastedOrdinalBySegment[segmentIndex]} searchReveal={searchReveal && searchSurface === 'pasted' && searchPastedIndex === pastedOrdinalBySegment[segmentIndex]} />
             : (
@@ -1128,6 +1128,9 @@ const MessageRow = memo(function MessageRow({
     return source && (source.kind === 'channel' || showWebUiAuthor) ? formatUserMessageSource(source) : null
   }, [msg, locale, scoped, showWebUiAuthor])
   const mine = isOwnMessage(msg)
+  const copiedFrom = useMemo(() => notifiedFrom(msg), [msg])
+  const copySource = copiedFrom && !mine ? getUserMessageSource(msg, scoped) : null
+  const copyAuthor = copySource ? formatUserMessageSource(copySource)?.text : undefined
   const otherAuthor = !!userSource && showWebUiAuthor && !mine
   const hasUserAttachments = attachmentCorrelations.size > 0 || imageParts.length > 0 || userAudioParts.length > 0
   const ordinaryContent = msg.role === 'model' && (ordinaryParts.length > 0 || imageParts.length > 0)
@@ -1165,6 +1168,30 @@ const MessageRow = memo(function MessageRow({
   const userReference = msg.role === 'user' && !hideMetrics ? getMessageReference(sessionId, msg) : null
   const userSentVersion = sentVersionAvailable && !msg.__meta?.queuedPreview
 
+  const userAttachments = msg.role === 'user' ? <AttachmentHistoryGrid correlations={attachmentCorrelations} imageParts={imageParts} audioParts={userAudioParts} pending={msg.__meta?.queuedPreview ? 'queued' : msg.__meta?.optimistic ? 'sending' : false} /> : null
+  const userBody = msg.role === 'user' ? textLikeParts.map((part, partIdx) => {
+    const context = qqGroupContextText(msg.parts, part.text)
+    const key = `user-part-${partIdx}`
+    if (context !== null) return (
+      <blockquote key={key} data-search-surface="user" data-search-part-index={msg.parts.indexOf(part)} className="mb-1 whitespace-pre-wrap break-words border-l-2 border-current pl-2 text-sm opacity-75">{context}</blockquote>
+    )
+    if (part.system && isQuestionAnswerMarker(part.system)) return null
+    if (isStructuredQuestionAnswer(msg.__meta?.questionAnswer) && (!part.system || isWrappedDirectChannelText(part.system))) {
+      return <QuestionAnswerBubble key={key} answer={msg.__meta!.questionAnswer} />
+    }
+    return (
+      <div key={key} className={hasInlineAttachmentFlow ? 'contents' : undefined}>
+        {showUserMessageMetadata && inlineUserWrapperBoundaries?.close === partIdx && <UserWrapperBoundaryBreak afterMetadata={false} />}
+        {part.system
+          && !hasInlineAttachmentFlow
+          && !isWrappedDirectChannelText(part.system)
+          ? <InlineMetaPart systemText={formatStructuredSystemText(part.system)} isUser={true} showUserMessageMetadata={showUserMessageMetadata} />
+          : <CollapsibleUserText part={part} notified={msg.__meta?.notifiedSessions as string[] | undefined} conversationText={row.literalUserText === undefined ? undefined : getConversationUserPartText(part, row.literalUserText)} showUserMessageMetadata={showUserMessageMetadata} correlations={attachmentCorrelations} inlineFlow={hasInlineAttachmentFlow} searchPartIndex={msg.parts.indexOf(part)} searchSurface={rowSearchTarget?.surface} searchPastedIndex={rowSearchTarget?.pastedIndex} searchReveal={(rowSearchTarget?.surface === 'user' || rowSearchTarget?.surface === 'pasted') && rowSearchTarget.partIndex === msg.parts.indexOf(part)} />}
+        {showUserMessageMetadata && inlineUserWrapperBoundaries?.open === partIdx && <UserWrapperBoundaryBreak afterMetadata />}
+      </div>
+    )
+  }) : null
+
   return (
     <div
       data-search-row={messageKey}
@@ -1172,7 +1199,7 @@ const MessageRow = memo(function MessageRow({
       data-queued-preview={msg.__meta?.queuedPreview ? 'true' : undefined}
       data-quote-source={quoteSource(msg)}
       data-chat-history-start-key={nestedDepth === 0 ? getMessageViewportAnchorKey(msg) || undefined : undefined}
-      className={`flex w-full min-w-0 max-w-full ${systemLikeMessage || otherAuthor ? 'justify-start' : (msg.role === 'user' ? 'justify-end' : 'justify-start')} ${groupFirst ? '' : marginClass}`}
+      className={`flex w-full min-w-0 max-w-full ${systemLikeMessage || otherAuthor || copiedFrom ? 'justify-start' : (msg.role === 'user' ? 'justify-end' : 'justify-start')} ${groupFirst ? '' : marginClass}`}
       data-chat-message-anchor-key={suppressAnchor ? undefined : anchorKey}
       data-context-scrollbar-anchor-key={suppressAnchor ? undefined : scrollbarAnchorKey}
       // Conversation shows this row's reasoning badge only while the Activity right before it is open (index.css).
@@ -1180,7 +1207,7 @@ const MessageRow = memo(function MessageRow({
     >
       <div
         className={`min-w-0 ${surface !== 'all' ? 'w-full' : widthClass} ${
-          !systemLikeMessage && msg.role === 'user'
+          !systemLikeMessage && msg.role === 'user' && !copiedFrom
             ? otherAuthor ? 'flex flex-col items-start' : 'flex flex-col items-end'
             : ''
         }`}
@@ -1191,40 +1218,21 @@ const MessageRow = memo(function MessageRow({
           <><SystemLikeMessageCard msg={msg} messageKey={messageKey} searchReveal={rowSearchTarget?.surface === 'system'} /><MessageDeliveryNote sentToModel={!!msg.__meta?.sentToModel} delivery={msg.__meta?.delivery} queued={!!msg.__meta?.queuedPreview} scriptRunId={msg.__meta?.scriptRunId} align="start" /></>
         ) : msg.role === 'user' ? (
           <>
-          {userSource && (hasUserBody || hasUserAttachments) && <div data-user-message-source data-search-exclude title={userSource.title} className="mb-1 flex max-w-full items-center justify-end gap-1.5 text-right text-fw-small leading-4 text-fw-text-muted">
+          {!copiedFrom && userSource && (hasUserBody || hasUserAttachments) && <div data-user-message-source data-search-exclude title={userSource.title} className="mb-1 flex max-w-full items-center justify-end gap-1.5 text-right text-fw-small leading-4 text-fw-text-muted">
             {userSource.avatarUrl && <img src={userSource.avatarUrl} alt="" referrerPolicy="no-referrer" className="h-4 w-4 shrink-0 rounded-full object-cover" onError={event => { event.currentTarget.hidden = true }} />}
             <span className="min-w-0 [overflow-wrap:anywhere]">{userSource.text}</span>
           </div>}
-          <AttachmentHistoryGrid correlations={attachmentCorrelations} imageParts={imageParts} audioParts={userAudioParts} pending={msg.__meta?.queuedPreview ? 'queued' : msg.__meta?.optimistic ? 'sending' : false} />
+          {!copiedFrom && userAttachments}
           {msg.__meta?.questionAnswer?.viaMessage && <div data-question-answered-by-message className="mb-1 text-right text-xs text-fw-text-muted">{t('timeline.answeredQuestion')}</div>}
-          {hasUserBody && <div data-queued={msg.__meta?.queuedPreview ? 'true' : undefined} className={`${row.literalUserText !== undefined ? 'foxwarm-conversation-user' : ''} foxwarm-user-message-bubble relative min-w-0 max-w-full rounded-lg px-3 py-2 ${otherAuthor ? 'border border-fw-border bg-fw-surface text-fw-text-strong' : 'bg-fw-user-surface text-fw-user-text'}`} data-other-author={otherAuthor || undefined}>
+          {copiedFrom ? <SessionMessageCard communication={{ key: 'mention', direction: 'received', origin: 'mention', peerSessionId: copiedFrom.sessionId, peerSeq: copiedFrom.seq, message: '' }}
+            author={copyAuthor} attachments={userAttachments} searchReveal={!!rowSearchTarget}><div className="foxwarm-message-copy">{userBody}</div></SessionMessageCard>
+          : hasUserBody && <div data-queued={msg.__meta?.queuedPreview ? 'true' : undefined} className={`${row.literalUserText !== undefined ? 'foxwarm-conversation-user' : ''} foxwarm-user-message-bubble relative min-w-0 max-w-full rounded-lg px-3 py-2 ${otherAuthor ? 'border border-fw-border bg-fw-surface text-fw-text-strong' : 'bg-fw-user-surface text-fw-user-text'}`} data-other-author={otherAuthor || undefined}>
             {userReference || userSentVersion ? <div data-search-exclude className={`foxwarm-user-action-buttons absolute bottom-0 ${otherAuthor ? 'left-full ml-1.5' : 'right-full mr-1.5'} flex gap-0.5 opacity-0 transition-opacity`}>
               {userReference && <MessageReferenceButton reference={userReference} />}
               {userReference && <QuoteMessageButton seq={msg.__meta!.seq!} surface=".foxwarm-user-message-bubble" />}
               {userSentVersion && <SentVersionButton targets={sentVersionTargets([{ meta: msg.__meta }])} />}
             </div> : null}
-            {textLikeParts.map((part, partIdx) => {
-              const context = qqGroupContextText(msg.parts, part.text)
-              const key = `user-part-${partIdx}`
-              if (context !== null) return (
-                <blockquote key={key} data-search-surface="user" data-search-part-index={msg.parts.indexOf(part)} className="mb-1 whitespace-pre-wrap break-words border-l-2 border-current pl-2 text-sm opacity-75">{context}</blockquote>
-              )
-              if (part.system && isQuestionAnswerMarker(part.system)) return null
-              if (isStructuredQuestionAnswer(msg.__meta?.questionAnswer) && (!part.system || isWrappedDirectChannelText(part.system))) {
-                return <QuestionAnswerBubble key={key} answer={msg.__meta!.questionAnswer} />
-              }
-              return (
-                <div key={key} className={hasInlineAttachmentFlow ? 'contents' : undefined}>
-                  {showUserMessageMetadata && inlineUserWrapperBoundaries?.close === partIdx && <UserWrapperBoundaryBreak afterMetadata={false} />}
-                  {part.system
-                    && !hasInlineAttachmentFlow
-                    && !isWrappedDirectChannelText(part.system)
-                    ? <InlineMetaPart systemText={formatStructuredSystemText(part.system)} isUser={true} showUserMessageMetadata={showUserMessageMetadata} />
-                    : <CollapsibleUserText part={part} conversationText={row.literalUserText === undefined ? undefined : getConversationUserPartText(part, row.literalUserText)} showUserMessageMetadata={showUserMessageMetadata} correlations={attachmentCorrelations} inlineFlow={hasInlineAttachmentFlow} searchPartIndex={msg.parts.indexOf(part)} searchSurface={rowSearchTarget?.surface} searchPastedIndex={rowSearchTarget?.pastedIndex} searchReveal={(rowSearchTarget?.surface === 'user' || rowSearchTarget?.surface === 'pasted') && rowSearchTarget.partIndex === msg.parts.indexOf(part)} />}
-                  {showUserMessageMetadata && inlineUserWrapperBoundaries?.open === partIdx && <UserWrapperBoundaryBreak afterMetadata />}
-                </div>
-              )
-            })}
+            {userBody}
           </div>}
           {hasUserBody && <MessageDeliveryNote sentToModel={!!msg.__meta?.sentToModel} delivery={msg.__meta?.delivery} queued={!!msg.__meta?.queuedPreview} scriptRunId={msg.__meta?.scriptRunId} clientMessageId={msg.__meta?.queueType === 'user' ? msg.__meta?.clientMessageId : undefined} />}
           </>

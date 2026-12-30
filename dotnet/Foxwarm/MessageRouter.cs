@@ -27,7 +27,8 @@ internal sealed partial class MessageRouter(SessionRuntime runtime)
         SessionOwner? attachmentOwner = null,
         Action? beforeAdmission = null,
         QueueDelivery delivery = QueueDelivery.Now,
-        WebSend? send = null
+        WebSend? send = null,
+        JsonObject? notify = null
     )
     {
         var receivedAt = message.ReceivedAt ?? DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
@@ -42,7 +43,8 @@ internal sealed partial class MessageRouter(SessionRuntime runtime)
         var parts = message.Parts ?? [new JsonObject { ["text"] = message.Text }];
         var item = new QueueItem(
             QueueItemType.User,
-            SessionBoundary.ChannelInput(parts, context.Platform, runtime.Manager.Clock.Zone, message.Author),
+            SessionBoundary.ChannelInput(parts, context.Platform, runtime.Manager.Clock.Zone, message.Author,
+                notify is null ? null : NotifiedSessions.SourceNote),
             ClientMessageId: message.ClientMessageId,
             OpenFields: InputSender.With(
                 new JsonObject { ["userInput"] = true, ["receivedAt"] = receivedAt },
@@ -50,6 +52,8 @@ internal sealed partial class MessageRouter(SessionRuntime runtime)
                 message.Author
             )
         );
+        if (notify is not null)
+            item.OpenFields![NotifiedSessions.Field] = notify;
         if (attachmentOwner is null)
             await runtime.SubmitAndRunAsync(context.SessionId, item, delivery);
         else if (!await runtime.SubmitAndRunAsync(attachmentOwner, item, beforeAdmission, delivery, send))

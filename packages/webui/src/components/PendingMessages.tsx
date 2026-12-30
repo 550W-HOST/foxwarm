@@ -53,7 +53,7 @@ function EditMessage({ row, queue, close }: { row: PendingSend; queue: Queue; cl
     <div className="my-2 max-h-[32dvh] overflow-y-auto rounded-fw-control border border-fw-border bg-fw-surface-sunken">
       <ComposerAttachmentGrid key={version} attachments={segments} resolveFile={ref => files.get(ref)} disabled={saving}
         onOpen={ref => editor.current?.openAttachment(ref)} onRemove={ref => editor.current?.removeAttachment(ref)} />
-      <InlineComposerEditor ref={editor} draftId={row.id} disabled={saving} value={draft} placeholder=""
+      <InlineComposerEditor ref={editor} draftId={row.id} sessionId={queue.sessionId} disabled={saving} value={draft} placeholder=""
         onChange={setDraft} onBlur={() => {}} onCommandKeyDown={() => false}
         resolveAttachmentFile={ref => files.get(ref)}
         onReattachFile={(ref, file) => { files.set(ref, file); setVersion(value => value + 1) }}

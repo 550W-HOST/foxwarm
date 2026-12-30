@@ -53,6 +53,33 @@ public sealed partial class HostedAgentStoreTests
         Assert.Equal(png, (await f.Store.ReadAsync("main", ".temp/channel-files/telegram/" + savedImage.Name, default)).Bytes);
     }
 
+    [Fact]
+    public async Task A_message_copy_brings_its_attachment_to_another_Agents_files()
+    {
+        await using var f = await StoreFixture.Create(store: true);
+        var source = f.Inner.Owner;
+        await f.Manager.CreateAgentAsync("helper");
+        var target = await f.Manager.CreateNamedAsync("helper", "copy", null, null);
+        source.Registry.TriggerOverride = target.Registry.TriggerOverride = _ => Task.CompletedTask;
+        const string file = ".temp/channel-files/webui/plan.txt";
+        await f.Store.WriteAsync("main", file, "attached"u8.ToArray(), 0, default);
+        await source.Entry.SaveLane.AdmitAsync(new(
+            QueueItemType.User,
+            SessionBoundary.ChannelInput([new() { ["text"] = "see the plan" }], "webui", TimeZoneInfo.Utc),
+            OpenFields: new() { [NotifiedSessions.Field] = NotifiedSessions.Choice([target.Id], [file]) }
+        ), SaveKind.Strict);
+        await source.Entry.SaveLane.CommitCanonicalAppendAsync(state =>
+        {
+            var items = state.Queue.ToArray();
+            return LocalSessionTurnHost.PrepareCanonicalAppend(state,
+                LocalSessionTurnHost.QueuedMessages(state, items, out var update), items, update, false, () => 1);
+        });
+        for (var count = 0; count < 250 && target.Entry.Snapshot().Queue.Count == 0; count++)
+            await Task.Delay(20);
+        Assert.Contains("see the plan", target.Entry.Snapshot().Queue.Single().Parts![0].ToJsonString());
+        Assert.Equal("attached", await f.Store.ReadTextAsync("helper", file, default));
+    }
+
     // This stream has no declared length, so admission must stop on the first excess byte.
     private sealed class Chunked(byte[] bytes) : MemoryStream(bytes)
     {

@@ -1,6 +1,7 @@
 import { API_BASE_PATH } from './config'
-import { serializeComposerDraft } from './composerDraft'
-import type { SubmittedContent } from './composerSubmissions'
+import { notifiedSessions, serializeComposerDraft } from './composerDraft'
+import { referenceName } from './messageReference'
+import { returnToComposer, type SubmittedContent } from './composerSubmissions'
 import type { SendResult } from './sendFailure'
 import type { SendDelivery } from './sendDelivery'
 import { afterPost, canEditPending, needsCheck, PendingBatch, pendingSend, replacePending, retention, type PendingSend } from './pendingSends'
@@ -15,6 +16,8 @@ export interface ComposerMessage {
   clientMessageId?: string
   sendScope?: string
   attempt?: number
+  /** Sessions this message also goes to. */
+  notifySessions?: string[]
 }
 
 type Submit = (message: ComposerMessage) => Promise<SendResult>
@@ -287,7 +290,7 @@ class PendingQueue {
   private async post(row: PendingSend) {
     const sendScope = this.scope || undefined
     const result = await this.submit!({ text: serializeComposerDraft(row.draft).trim(), attachments: [...this.attachments(row)],
-      delivery: row.delivery, clientMessageId: row.clientMessageId, sendScope, attempt: row.attempt })
+      delivery: row.delivery, clientMessageId: row.clientMessageId, sendScope, attempt: row.attempt, notifySessions: notifiedSessions(row.draft) })
     if (result.accepted) {
       this.update(row, null)
       if (result.sendScope) this.bind(result.sendScope)
@@ -297,6 +300,15 @@ class PendingQueue {
     if (!loginCurrent()) { this.update(row, { state: 'uncertain', unbound: !sendScope }); return false }
     const { failure } = result
     if (failure?.kind === 'rejected' && this.denied(failure.status, failure.code)) return false
+    if (failure?.kind === 'rejected' && failure.notify) {
+      // Nothing went anywhere. The user unticks or removes that Session, so the message goes back to them.
+      const { sessionId } = failure.notify
+      const chip = row.draft.segments.find(segment => segment.type === 'reference' && segment.reference.kind === 'session' && segment.reference.session === sessionId)
+      const content = { draft: row.draft, files: [...this.attachments(row)] }
+      this.update(row, null)
+      returnToComposer(this.sessionId, content, { ...failure, notify: { ...failure.notify, ...(chip?.type === 'reference' ? { name: referenceName(chip.reference) } : {}) } })
+      return true
+    }
     const state = afterPost(result)
     if (state === 'expired' && row.attempt === 1) {
       this.batch.done(row)

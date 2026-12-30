@@ -29,7 +29,7 @@ import {
 } from '../composerEditorModel'
 import { countPastedTextCharacters, getPastedTextPreview, PASTED_TEXT_CLOSE, PASTED_TEXT_OPEN } from '../pastedText'
 import { formatQuoteReference, parseUserTextSegments, type QuoteReference } from '../messageQuote'
-import { mayHoldReference, referenceIcon, referenceIconShapes, referenceName, splitReferenceName, type MessageReference } from '../messageReference'
+import { mayHoldReference, referenceIcon, referenceIconShapes, referenceName, splitReferenceName, withoutNotify, type MessageReference } from '../messageReference'
 import { findMentionTrigger, type MentionTrigger } from '../composerMentions'
 import { PastedTextModal } from './PastedTextBlock'
 import ImagePreviewDialog, { isSafeImagePreviewMime } from './ImagePreviewDialog'
@@ -69,6 +69,8 @@ export interface InlineComposerEditorHandle {
 
 interface InlineComposerEditorProps {
   draftId: string
+  /** The Session written to; its own references can't be ticked to receive the message too. */
+  sessionId: string
   value: ComposerDraft
   disabled: boolean
   placeholder: string
@@ -85,7 +87,7 @@ interface InlineComposerEditorProps {
 }
 
 type Transcription = { draftId: string; from: number; to: number; text: string }
-type ChipEnvironment = { resolveAttachmentFile: (ref: string) => File | undefined }
+type ChipEnvironment = { sessionId: string; resolveAttachmentFile: (ref: string) => File | undefined }
 
 /** Marks edits made by the composer itself; they are allowed while the editor is disabled. */
 const composerEdit = Annotation.define<boolean>()
@@ -113,7 +115,7 @@ function outlineIcon(shapes: ReturnType<typeof referenceIconShapes>): SVGElement
 function chipKey(chip: ComposerChip): string {
   return chip.segment.type === 'attachment'
     ? `attachment:${chip.segment.ref}:${chip.revision}`
-    : `${chip.segment.type}:${chip.segment.id}:${chip.revision}:${chip.segment.type === 'reference' ? '' : chip.segment.text.length}`
+    : `${chip.segment.type}:${chip.segment.id}:${chip.revision}:${chip.segment.type === 'reference' ? serializeComposerSegment(chip.segment).length : chip.segment.text.length}`
 }
 
 const CHIP_CLASS = '$kind foxwarm-pasted-text-block mx-0.5 inline-flex max-w-[min(24rem,100%)] items-center gap-1.5 rounded-md border border-fw-accent-border/60 bg-fw-accent-surface px-2 py-0.5 align-middle text-left text-xs leading-5 text-fw-accent shadow-sm hover:bg-fw-accent-surface-strong focus:outline-none focus:ring-2 focus:ring-fw-focus-ring dark:bg-fw-accent-surface-strong/25 dark:hover:bg-fw-accent-surface-strong/40'
@@ -144,7 +146,7 @@ class ComposerChipWidget extends WidgetType {
     chip.tabIndex = -1
     if (segment.type === 'pasted-text') this.renderPastedText(chip, segment)
     else if (segment.type === 'quote') this.renderQuote(chip, segment)
-    else if (segment.type === 'reference') this.renderReference(chip, segment)
+    else if (segment.type === 'reference') this.renderReference(chip, segment, view.state.facet(chipEnvironment)?.current.sessionId)
     else this.renderAttachment(chip, segment, view.state.facet(chipEnvironment)?.current.resolveAttachmentFile(segment.ref))
     this.applyState(chip)
     return chip
@@ -181,7 +183,7 @@ class ComposerChipWidget extends WidgetType {
     chip.title = segment.text || preview
   }
 
-  private renderReference(chip: HTMLElement, { id, reference, shown }: ComposerReferenceSegment) {
+  private renderReference(chip: HTMLElement, { id, reference, shown }: ComposerReferenceSegment, sessionId?: string) {
     chip.dataset.composerReferenceId = id
     chip.dataset.reference = reference.kind
     const name = shown || referenceName(reference)
@@ -192,7 +194,23 @@ class ComposerChipWidget extends WidgetType {
     const label = document.createElement('span')
     label.className = 'foxwarm-reference-name'
     for (const part of [head, tail]) if (part) label.append(Object.assign(document.createElement('span'), { textContent: part }))
-    chip.append(outlineIcon(referenceIconShapes(referenceIcon(reference))), label, removeButton(t('composer.mention.remove', { name })))
+    chip.append(outlineIcon(referenceIconShapes(referenceIcon(reference))), label)
+    if (reference.kind === 'session' && reference.session !== sessionId) {
+      chip.toggleAttribute('data-notify', !!reference.notify)
+      const box = document.createElement('span')
+      box.className = 'foxwarm-composer-notify-box'
+      if (reference.notify) box.append(outlineIcon([['path', { d: 'M20 6 9 17l-5-5' }]]))
+      const toggle = document.createElement('button')
+      toggle.type = 'button'
+      toggle.className = 'foxwarm-composer-notify'
+      toggle.dataset.composerNotify = 'true'
+      toggle.setAttribute('role', 'checkbox')
+      toggle.setAttribute('aria-checked', String(!!reference.notify))
+      toggle.setAttribute('aria-label', t('composer.mention.notifyLabel', { name }))
+      toggle.append(box, t('composer.mention.notify'))
+      chip.append(toggle)
+    }
+    chip.append(removeButton(t('composer.mention.remove', { name })))
   }
 
   /** One line of the chip's text that opens it, and a remove button. */
@@ -335,6 +353,7 @@ function newChipId(): string {
 
 const InlineComposerEditor = forwardRef<InlineComposerEditorHandle, InlineComposerEditorProps>(function InlineComposerEditor({
   draftId,
+  sessionId,
   value,
   disabled,
   placeholder,
@@ -351,8 +370,8 @@ const InlineComposerEditor = forwardRef<InlineComposerEditorHandle, InlineCompos
   useI18n()
   const hostRef = useRef<HTMLDivElement | null>(null)
   const viewRef = useRef<EditorView | null>(null)
-  const callbacksRef = useRef({ onChange, onAttachFiles, onCommandKeyDown, onCompositionPresenceChange, onMentionChange, onOpenQuote, resolveAttachmentFile })
-  callbacksRef.current = { onChange, onAttachFiles, onCommandKeyDown, onCompositionPresenceChange, onMentionChange, onOpenQuote, resolveAttachmentFile }
+  const callbacksRef = useRef({ sessionId, onChange, onAttachFiles, onCommandKeyDown, onCompositionPresenceChange, onMentionChange, onOpenQuote, resolveAttachmentFile })
+  callbacksRef.current = { sessionId, onChange, onAttachFiles, onCommandKeyDown, onCompositionPresenceChange, onMentionChange, onOpenQuote, resolveAttachmentFile }
   const disabledRef = useRef(disabled)
   disabledRef.current = disabled
   const placeholderRef = useRef(placeholder)
@@ -438,6 +457,22 @@ const InlineComposerEditor = forwardRef<InlineComposerEditorHandle, InlineCompos
     view.focus()
   }, [])
 
+  const toggleNotify = useCallback((view: EditorView, chip: ComposerChip) => {
+    if (chip.segment.type !== 'reference' || chip.segment.reference.kind !== 'session') return
+    const { reference } = chip.segment
+    const segment: ComposerReferenceSegment = { ...chip.segment, reference: reference.notify ? withoutNotify(reference) : { ...reference, notify: true } }
+    const shift = serializeComposerSegment(segment).length - (chip.to - chip.from)
+    const moved = (pos: number) => pos >= chip.to ? pos + shift : Math.min(pos, chip.from)
+    const { anchor, head } = view.state.selection.main
+    view.dispatch({
+      ...insertChipsSpec(view.state, [segment], chip.from, chip.to),
+      selection: EditorSelection.single(moved(anchor), moved(head)),
+      scrollIntoView: false,
+      userEvent: 'input.notify',
+      annotations: isolateHistory.of('full'),
+    })
+  }, [])
+
   const openChip = useCallback((chip: ComposerChip) => {
     if (disabledRef.current) return
     if (chip.segment.type === 'reference') return
@@ -520,7 +555,7 @@ const InlineComposerEditor = forwardRef<InlineComposerEditorHandle, InlineCompos
           const { from, to } = view.state.selection.main
           view.dispatch({
             ...insertChipsSpec(view.state, segments.map(segment => segment.kind === 'reference'
-              ? { type: 'reference', id: newChipId(), reference: segment.reference }
+              ? { type: 'reference', id: newChipId(), reference: withoutNotify(segment.reference) }
               : { type: 'text', text: segment.kind === 'quote' ? segment.raw : segment.kind === 'pasted-text' ? `${PASTED_TEXT_OPEN}${segment.text}${PASTED_TEXT_CLOSE}` : segment.text }), from, to),
             annotations: isolateHistory.of('full'),
           })
@@ -824,9 +859,13 @@ const InlineComposerEditor = forwardRef<InlineComposerEditorHandle, InlineCompos
     const chip = findChip(chipElementKey(element))
     if (!chip) return
     event.preventDefault()
-    if (button.dataset.composerBlockRemove) removeChip(view, chip)
+    if (button.dataset.composerNotify) {
+      const focused = document.activeElement === button
+      toggleNotify(view, chip)
+      if (focused) view.dom.querySelector<HTMLElement>(`[data-composer-reference-id="${chipElementKey(element)}"] [data-composer-notify]`)?.focus()
+    } else if (button.dataset.composerBlockRemove) removeChip(view, chip)
     else openChip(chip)
-  }, [findChip, openChip, removeChip])
+  }, [findChip, openChip, removeChip, toggleNotify])
 
   const closeModal = useCallback(() => {
     setActiveBlockId(null)
@@ -883,6 +922,8 @@ const InlineComposerEditor = forwardRef<InlineComposerEditorHandle, InlineCompos
     <div
       className="relative"
       onClick={handleClick}
+      // Ticking keeps the caret, and a phone's keyboard, where they are.
+      onMouseDown={event => { if (event.target instanceof Element && event.target.closest('[data-composer-notify]')) event.preventDefault() }}
       onKeyDown={(event) => {
         // Chip controls are outside CodeMirror's input handling; keep history keys working there.
         const view = viewRef.current

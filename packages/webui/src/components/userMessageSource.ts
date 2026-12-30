@@ -30,6 +30,14 @@ export const structuredChannelEnvelope = (parts: Message['parts']): Record<strin
   return null
 }
 
+/** A user's message that also came here from the Session it was written in. */
+export function notifiedFrom(message: Message): { sessionId: string; seq: number } | null {
+  if (message.role !== 'user') return null
+  const attrs = structuredChannelEnvelope(message.parts)
+  const seq = Number(attrs?.sourceSeq)
+  return attrs?.channelType === 'webui' && attrs.sourceSessionId && Number.isSafeInteger(seq) && seq > 0 ? { sessionId: attrs.sourceSessionId, seq } : null
+}
+
 const channelEnvelope = (message: Message): Record<string, string> | null => {
   const envelope = structuredChannelEnvelope(message.parts)
   if (envelope) return envelope

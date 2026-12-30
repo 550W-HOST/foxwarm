@@ -104,8 +104,10 @@ internal sealed partial class SessionManager
         raw["stopping"] = snapshot.Stopping;
         if (snapshot.BusyStartedAt is { } started)
             raw["busyStartedAt"] = started;
-        raw["queueLength"] = snapshot.Queue.Count(item => item.Type != QueueItemType.CompactCommit);
-        if (snapshot.Queue.Count > 0 && !snapshot.Queue.Any(item => item.Trigger))
+        // Copies still to deliver count as work, so a restart loads their Session.
+        var notifies = NotifiedSessions.Count(snapshot.Meta);
+        raw["queueLength"] = snapshot.Queue.Count(item => item.Type != QueueItemType.CompactCommit) + notifies;
+        if (notifies == 0 && snapshot.Queue.Count > 0 && !snapshot.Queue.Any(item => item.Trigger))
             raw["passiveQueue"] = true;
         var excerpt = SessionReplyExcerpt.FromHistory(snapshot.History);
         if (excerpt is not null)
