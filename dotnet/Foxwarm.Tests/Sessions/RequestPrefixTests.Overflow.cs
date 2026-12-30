@@ -6,6 +6,56 @@ namespace Foxwarm.Tests;
 
 public sealed partial class RequestPrefixTests
 {
+    [Fact]
+    public async Task Fresh_results_trigger_planning_without_waiting_on_estimated_overflow()
+    {
+        using var temp = new TempDirectory();
+        var planning = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var continued = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var normal = 0;
+        await using var peer = new ConcurrentResponsesServer(async (request, stream) =>
+        {
+            if (await AutomaticTitleRequests.AnswerAsync(stream, request))
+                return;
+            if (JsonNode.Parse(request.Body)!["input"]!.AsArray()[^1]!.ToString().Contains("sourceStart"))
+            {
+                planning.TrySetResult();
+                await release.Task;
+                await Send(stream, Reply(SummarizeCandidates(request.Body)));
+                return;
+            }
+            if (Interlocked.Increment(ref normal) == 1)
+            {
+                var reply = Reads(1);
+                reply["usage"] = new JsonObject { ["input_tokens"] = 26000 };
+                await Send(stream, Event(reply));
+                return;
+            }
+            continued.TrySetResult();
+            await release.Task;
+            await Send(stream, Reply(null));
+        });
+        await using var manager = await CreateManager(temp.Path, peer.BaseUri, background: true, contextLimit: 32000);
+        var owner = await manager.CreateNamedAsync("main", "threshold", null, null);
+        owner.Registry.TriggerOverride = _ => Task.CompletedTask;
+        await Append(owner, Text(new string('a', 15000)));
+        await File.WriteAllTextAsync(Path.Combine(temp.Path, "work", "large"), new string('界', 6800));
+        await File.WriteAllTextAsync(Path.Combine(temp.Path, "work", "tiny"), "tiny-content");
+        owner.Registry.TriggerOverride = _ => owner.StartProcessing();
+        var turn = Turn(owner);
+        try
+        {
+            await Task.WhenAll(planning.Task, continued.Task).WaitAsync(TimeSpan.FromSeconds(8));
+        }
+        finally
+        {
+            release.TrySetResult();
+            await turn;
+            await owner.Compactor.DrainAsync().WaitAsync(TimeSpan.FromSeconds(10));
+        }
+    }
+
     private static JsonObject Reads(int large)
     {
         var output = new JsonArray();

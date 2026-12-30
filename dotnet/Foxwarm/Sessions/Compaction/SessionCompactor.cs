@@ -476,17 +476,14 @@ internal sealed partial class SessionCompactor
     {
         if (result.ContextCompacted)
             return true;
-        var total = UsageTotal(result);
-        if (total <= 0)
-            return false;
         var catalog = models.Capture();
-        if (
-            total
-            <= hosted.Entry.WithState(state =>
-                SessionModelSettings.EffectiveThreshold(state.AuthorityEnvelope, catalog)
-            )
-        )
+        if (!NeedsThresholdMaintenance(result, catalog))
             return false;
+        return await StartThresholdAsync(catalog, required);
+    }
+
+    private async Task<bool> StartThresholdAsync(HostModels catalog, bool required)
+    {
         var snapshot = hosted.Entry.Snapshot();
         var background = SupportsBackground(SessionWait.Text(snapshot.AuthorityEnvelope["model"]), catalog);
         var run = Begin(snapshot, catalog, catalog.CompactKeepFraction, background, false, "threshold");
@@ -536,10 +533,32 @@ internal sealed partial class SessionCompactor
     }
 
     internal bool NeedsThresholdMaintenance(ChatResult result) =>
-        UsageTotal(result)
-        > hosted.Entry.WithState(state =>
-            SessionModelSettings.EffectiveThreshold(state.AuthorityEnvelope, models)
-        );
+        NeedsThresholdMaintenance(result, models.Capture());
+
+    private bool NeedsThresholdMaintenance(ChatResult result, HostModels catalog)
+    {
+        var total = UsageTotal(result);
+        if (total <= 0 || result.ContextCompacted)
+            return false;
+        var (threshold, model, history) = hosted.Entry.WithState(state => (
+            SessionModelSettings.EffectiveThreshold(state.AuthorityEnvelope, catalog),
+            SessionWait.Text(state.AuthorityEnvelope["model"]),
+            state.History.Snapshot()
+        ));
+        if (total > threshold)
+            return true;
+        // Estimates can start background work, but never introduce a synchronous wait.
+        if (result.UnmeasuredFrom is not long from || !SupportsBackground(model, catalog))
+            return false;
+        var rate = ProviderAudioParts.TokensPerSecondForModel(catalog, catalog.Resolve(model));
+        for (var i = history.Count - 1; i >= 0 && history[i].Sequence >= from; i--)
+        {
+            total += CompactPlannerHistory.EstimatedTokens(history[i].ToJson(), rate);
+            if (total > threshold)
+                return true;
+        }
+        return false;
+    }
 
     private static double UsageTotal(ChatResult result)
     {
@@ -579,10 +598,12 @@ internal sealed partial class SessionCompactor
             });
             if (committed)
                 return;
-            if (!NeedsThresholdMaintenance(result))
+            if (!NeedsThresholdMaintenance(result, catalog))
                 return;
-            var applied = await AutoAfterTurnAsync(result, required: overLimit);
-            if (!overLimit)
+            var required = overLimit && UsageTotal(result) > hosted.Entry.WithState(state =>
+                SessionModelSettings.EffectiveThreshold(state.AuthorityEnvelope, catalog));
+            var applied = await StartThresholdAsync(catalog, required);
+            if (!required)
                 return;
             AssertCanContinue();
             if (applied)

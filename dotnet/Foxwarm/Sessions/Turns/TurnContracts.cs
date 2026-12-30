@@ -161,6 +161,8 @@ public sealed record ChatResult(
     internal bool ProviderContinuationPending { get; init; }
     internal bool Suspended { get; init; }
     internal bool ContextCompacted { get; init; }
+    // First canonical append not counted by this response's provider usage.
+    internal long? UnmeasuredFrom { get; init; }
     internal string? TruncatedStopReason { get; init; }
 
     // Normalized only from an observed provider termination or tool call.

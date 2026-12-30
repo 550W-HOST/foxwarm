@@ -9,7 +9,7 @@ Owns what a compaction plan may summarize and what it records: triggers, respons
 ## Triggers and tool-response pruning
 
 - `checkAndCompactIfNeeded()` compares final usage with the effective compact threshold. The default is `llm.compactThresholdPercent` (85%) of the resolved model context window; a positive per-session threshold overrides it.
-- The runner's continuation trigger compares the previous provider result's total usage with that same threshold. A completed job committed at that safe point satisfies the trigger, and a measurement that strictly exceeds the resolved model context limit waits for pending compact planning before the next provider request. Wait, commit, and Stop rules are canonical in [compaction lifecycle](./compaction-lifecycle.md#commit-and-safe-points).
+- For background maintenance the runner adds an estimate of new tool results and other visible appends to the last reported usage. A completed job committed at that safe point satisfies the trigger, and a measurement that strictly exceeds the resolved model context limit waits for pending compact planning before the next provider request. Wait, commit, and Stop rules are canonical in [compaction lifecycle](./compaction-lifecycle.md#commit-and-safe-points).
 - Optional C# idle compaction uses the last main-turn provider request start and context measurement under [D-context-idle-compaction](#d-context-idle-compaction).
 - Explicit compact requests enter `processSessionCompactionRequest()`.
 - The recent raw tail stays out of compaction: the newest raw rows within `llm.compactKeepPercent` (default `0.3`) of the effective compact threshold, or of the raw region present when that is smaller, by estimated tokens. See [D-context-recent-raw-tail](#d-context-recent-raw-tail).

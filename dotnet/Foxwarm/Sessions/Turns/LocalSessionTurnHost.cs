@@ -208,6 +208,7 @@ public sealed partial class LocalSessionTurnHost
                             )
                         )
                         {
+                            result = result with { UnmeasuredFrom = entry.WithState(state => state.NextMessageSeq) };
                             await ContinueAfterResultAsync(result, registered.Token);
                             continue;
                         }
@@ -246,6 +247,7 @@ public sealed partial class LocalSessionTurnHost
                         var appended = await AppendHistoryMessageStrictAsync(assistant, usage);
                         result.FinalizeHistory(appended, entry.RecordBestEffortFailure);
                         batchAssistant = appended[^1];
+                        result = result with { UnmeasuredFrom = CompactCandidateBuilder.Number(batchAssistant["__meta"]?["seq"]) + 1 };
                         if (calls.Count == 0)
                             entry.Foreground.Answer(result);
                         if (entry.AssistantCommitted is { } present)
@@ -376,6 +378,8 @@ public sealed partial class LocalSessionTurnHost
                     var canonicalTools = paired
                         ? await FinishParallelAsync("ordinary", assistant, toolMessage, result)
                         : await AppendHistoryMessageStrictAsync(toolMessage);
+                    if (paired)
+                        result = result with { UnmeasuredFrom = CompactCandidateBuilder.Number(canonicalTools[^1]["__meta"]?["seq"]) };
                     entry.StructuredProgress?.Invoke(
                         new(
                             "tool-calls-finish",
