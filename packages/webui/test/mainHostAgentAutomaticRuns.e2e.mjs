@@ -35,25 +35,35 @@ test('Agent automatic runs lead back to the message, timer or channel behind the
     await fixture.save(`default: local/model-a\nproviders:\n  local:\n    providerType: openai-responses\n    baseUrl: http://127.0.0.1:${model.address().port}/v1\n    apiKey: synthetic-key\n    models: [model-a]\n`)
     await fixture.api('POST', '/api/webui/settings', { mode: 'full' })
     assert.ok((await fixture.api('POST', '/api/sessions', { agentId: 'main', sessionId: 'ops' })).status < 300)
-    const posted = await fetch(fixture.origin + '/webhooks/ci', { method: 'POST', headers: { authorization: 'Bearer synthetic-ci', 'content-type': 'application/json', }, body: '{"build":7}' })
-    assert.equal(posted.status, 202)
     const timers = async () => (await fixture.api('GET', '/api/timers')).body.timers
-    let run
-    await until(async () => (run = (await timers()).find(row => row.id === 'minutely').recentRuns[0]), 'the minutely timer to run', 75_000)
+    // A minute that began before the Session existed is a failed run; wait for the one after it then.
+    let run, twin
+    await until(async () => {
+      const rows = await timers(), delivered = id => rows.find(row => row.id === id).recentRuns.find(run => run.outcome === 'delivered')
+      return (run = delivered('minutely')) && (twin = delivered('twin'))
+    }, 'both timers to run', 75_000)
     assert.equal(run.sessionId, 'ops', 'a message run keeps the Session that got it')
     const firedAt = encodeURIComponent(new Date(run.at).toISOString()), route = '/api/sessions/ops/history/delivery'
     let seq
     await until(async () => (seq = (await fixture.api('GET', `${route}?timerId=minutely&firedAt=${firedAt}&since=${run.at}`)).body.seq), 'the run to be found')
     assert.equal((await fixture.api('GET', `${route}?timerId=twin-0&firedAt=${firedAt}&since=1`)).body.seq, null)
     // Timers of one schedule fire in the same moment; each run finds its own message.
-    let twin
-    await until(async () => (twin = (await timers()).find(row => row.id === 'twin').recentRuns[0]), 'the second timer to run')
     let twinSeq
     await until(async () => (twinSeq = (await fixture.api('GET', `${route}?timerId=twin&firedAt=${encodeURIComponent(new Date(twin.at).toISOString())}&since=${twin.at}`)).body.seq), 'its message')
     assert.notEqual(twinSeq, seq)
     await fixture.api('PATCH', '/api/timers/twin', { sessionId: 'ops', paused: true })
     assert.equal((await fixture.api('GET', `${route}?firedAt=${firedAt}&since=1`)).status, 400)
     await fixture.api('PATCH', '/api/timers/minutely', { sessionId: 'ops', paused: true })
+    // Inputs that arrive together share one turn, which names only the first of them. The timers are
+    // paused and their turn is over before the webhook starts its own.
+    const replies = async () => {
+      const { session, messages } = (await fixture.api('GET', '/api/sessions/ops/history')).body
+      return !session.busy && !session.queueLength && messages.at(-1)?.role === 'model' ? messages.filter(message => message.role === 'model').length : 0
+    }
+    const timerReplies = await until(replies, 'the timers to be answered')
+    const posted = await fetch(fixture.origin + '/webhooks/ci', { method: 'POST', headers: { authorization: 'Bearer synthetic-ci', 'content-type': 'application/json', }, body: '{"build":7}' })
+    assert.equal(posted.status, 202)
+    await until(async () => await replies() > timerReplies, 'the webhook to be answered')
 
     const page = await fixture.openApp()
     await page.setViewport({ width: 1440, height: 900 })
