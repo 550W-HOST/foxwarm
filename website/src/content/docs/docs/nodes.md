@@ -65,8 +65,6 @@ The Foxwarm Node app and the Foxwarm desktop app, on Windows and macOS, let agen
 
 You can change this setting only on that computer. The default is **Entire desktop**. When the app is connected to several servers, each has its own setting; if one of them already has less access, a new connection starts at **Selected windows** with nothing shared.
 
-Sharing by window has been tested only on Windows so far. The macOS apps have the same setting, but it hasn't been tested on a real Mac yet.
-
 ### Share windows
 
 With **Selected windows** chosen, you can share from two places:
@@ -78,7 +76,7 @@ A single window stays shared until it closes. Sharing a whole app includes its d
 
 When an agent needs a window you haven't shared, it asks in the conversation. Its reason and the list of windows appear above the message box: share what it needs and choose **Done**, or choose **Skip**.
 
-To work in a window, the agent brings it to the front and uses the real mouse and keyboard, which can interrupt what you are doing. These settings limit desktop tools only. An agent that can run commands on the computer may still reach other windows that way; use [tool rules](/docs/access-control/) to limit commands.
+To work in a window, the agent brings it to the front and uses the real mouse and keyboard, which can interrupt what you are doing. On macOS, it may not reach a window in another Space while the same app also has a window in the current one. It then refuses to act; move the window to the current Space and try again. These settings limit desktop tools only. An agent that can run commands on the computer may still reach other windows that way; use [tool rules](/docs/access-control/) to limit commands.
 
 ### Permissions on macOS
 
