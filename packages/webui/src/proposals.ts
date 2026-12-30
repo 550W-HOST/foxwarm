@@ -98,7 +98,7 @@ export type ReviewRun = {
 
 export type ProcessBatch = { requests: number; startedAt: number; updatedAt: number }
 
-/** One run with how it went: `not-kept` when its requests are gone, `none` when it sent none. */
+/** One run with how it went: `not-kept` when its requests are gone, `none` when it had nothing to send. */
 export type ReviewRunDetail = ReviewRun & {
   produced: { id: string; rule: string; status: ProposalStatus; kind: ProposalKind }[]
   process: { state: 'recorded' | 'not-kept' | 'none'; requests?: number; cost?: number | null; models?: string[]; batches?: ProcessBatch[] }
@@ -117,7 +117,7 @@ export type ProcessAnswer = {
 export type ProcessEntry =
   | { type: 'message'; message: Message; clipped?: number }
   | { type: 'answer'; at: number; text: string; answer?: ProcessAnswer | null; facts: Record<string, string> }
-  | { type: 'failure'; at: number; cancelled: boolean; message?: string | null }
+  | { type: 'failure'; at: number; cancelled: boolean; model: string; message?: string | null }
   | { type: 'missing'; at: number }
 
 /** A page of one batch; `history` and `parts` come with the first page. */

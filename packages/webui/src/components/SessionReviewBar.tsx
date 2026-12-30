@@ -120,8 +120,10 @@ function ReviewBar({ sessionId, agent }: { sessionId: string; agent: string }) {
 
   // A review still waiting for its turn has no process yet; the Agent's runs show it once it starts.
   const showRunning = async () => {
-    const run = await proposalsApi.review(sessionId).then(status => latestReviewRuns(status)[0]).catch(() => undefined)
-    openProposals(run?.status === 'running' ? { runId: run.id } : { agent, settings: true })
+    const status = await proposalsApi.review(sessionId).catch(() => undefined)
+    const run = status && latestReviewRuns(status)[0]
+    // The review may have finished since the bar was drawn; then the latest run is this one.
+    openProposals(run && (run.status === 'running' || !status.running) ? { runId: run.id } : { agent, settings: true })
   }
 
   const dismiss = <button type="button" className="ml-auto shrink-0 rounded p-1 text-fw-text-muted hover:bg-fw-hover hover:text-fw-text" aria-label={t('proposals.review.dismiss')} data-tooltip onClick={() => setNotice(null)}><X size={14} /></button>

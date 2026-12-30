@@ -146,7 +146,7 @@ function segments(entries: ProcessEntry[]): Segment[] {
     const previous = result[result.length - 1]
     // A request retried after the same error reads as one failure.
     if (entry.type === 'failure' && previous && 'entry' in previous && previous.entry.type === 'failure'
-      && previous.entry.cancelled === entry.cancelled && previous.entry.message === entry.message) {
+      && previous.entry.cancelled === entry.cancelled && previous.entry.model === entry.model && previous.entry.message === entry.message) {
       previous.repeats += 1
       previous.returned = index < entries.length - 1
       return
@@ -208,7 +208,7 @@ function BatchBody({ run, index, phone, onOpenSession }: { run: ReviewRunDetail;
       </div>
       : segment.entry.type === 'answer' ? <Answer key={segment.key} entry={segment.entry} returned={segment.returned} />
       : segment.entry.type === 'failure' ? <p key={segment.key} className="proposals-banner" data-tone={segment.entry.cancelled ? undefined : segment.returned ? 'warning' : 'danger'} data-review-failure={segment.entry.cancelled ? 'cancelled' : 'failed'}>
-        {segment.entry.cancelled ? t('proposals.process.requestCancelled') : segment.repeats > 1 ? t('proposals.process.requestFailedTimes', { count: segment.repeats }) : t('proposals.process.requestFailed')}
+        {segment.entry.cancelled ? t('proposals.process.requestCancelled') : segment.repeats > 1 ? t('proposals.process.requestFailedTimes', { count: segment.repeats }) : t('proposals.process.requestFailed')} · {segment.entry.model}
         {!segment.entry.cancelled && segment.entry.message && <span className="mt-1 block whitespace-pre-wrap [overflow-wrap:anywhere]">{segment.entry.message}</span>}</p>
       : <p key={segment.key} className="proposals-banner" data-review-missing>{t('proposals.process.requestMissing')}</p>)}
     {error && <p role="alert" className="text-fw-small text-fw-danger">{error} <button type="button" className="proposals-link" onClick={() => void load(page.next)}>{t('common.retry')}</button></p>}
@@ -224,17 +224,19 @@ function Batches({ run, batches, phone, onOpenSession }: { run: ReviewRunDetail;
   const [open, setOpen] = useState<ReadonlySet<number>>(() => new Set([running ? last : 0]))
   // A batch that starts while the page is open joins the ones already shown.
   useEffect(() => { if (running) setOpen(current => current.has(last) ? current : new Set([...current, last])) }, [running, last])
-  if (batches.length === 1) return <BatchBody run={run} index={0} phone={phone} onOpenSession={onOpenSession} />
+  // A single batch has no heading. It stays the same section when a second one joins it, so what
+  // is open, focused or scrolled to in it stays.
+  const single = batches.length === 1
   return <>{batches.map((batch, index) => <section key={index} className="review-run-batch" data-review-batch={index}>
-    <button type="button" className="review-run-batch-head" aria-expanded={open.has(index)} onClick={() => setOpen(current => {
+    {!single && <button type="button" className="review-run-batch-head" aria-expanded={open.has(index)} onClick={() => setOpen(current => {
       const next = new Set(current)
       if (!next.delete(index)) next.add(index)
       return next
     })}>
       <ChevronRight size={16} aria-hidden="true" /><h3>{t('proposals.process.batch', { number: index + 1, total: batches.length })}</h3>
       <span className="review-run-meta">{t('proposals.process.requests', { count: batch.requests, value: formatCount(batch.requests) })} · {formatCompactDuration(Math.max(0, batch.updatedAt - batch.startedAt))}</span>
-    </button>
-    {open.has(index) && <BatchBody run={run} index={index} phone={phone} onOpenSession={onOpenSession} />}
+    </button>}
+    {(single || open.has(index)) && <BatchBody run={run} index={index} phone={phone} onOpenSession={onOpenSession} />}
   </section>)}</>
 }
 

@@ -68,19 +68,17 @@ internal sealed partial class ReviewProcess(ILlmJournalStore journal, Func<long>
             {
                 var batches = Batches(rows, requests);
                 var costs = usage.Where(row => row.Cost is not null).ToArray();
-                var models = usage.Select(row => row.ModelKey).Distinct().ToArray();
-                if (models.Length == 0)
-                    models = requests
-                        .SelectMany(request => rows.Starts(request.RequestId))
-                        .Select(start => start.ConcreteModelId)
-                        .Distinct()
-                        .ToArray();
+                // Every model that was asked, in order; usage names only those that answered.
+                var models = requests
+                    .SelectMany(request => rows.Starts(request.RequestId))
+                    .Select(start => start.ConcreteModelId)
+                    .Concat(usage.Select(row => row.ModelKey))
+                    .Distinct()
+                    .ToArray();
                 return new JsonObject
                 {
-                    ["state"] =
-                        batches.Count > 0 ? Recorded
-                        : requests.Count > 0 || usage.Count > 0 ? NotKept
-                        : None,
+                    // Failed requests leave no usage, so nothing found doesn't mean nothing sent.
+                    ["state"] = batches.Count > 0 ? Recorded : NotKept,
                     ["requests"] = Math.Max(
                         requests.Count,
                         usage.Select(row => row.RequestId).Distinct().Count()
@@ -262,8 +260,34 @@ internal sealed partial class ReviewProcess(ILlmJournalStore journal, Func<long>
             )
             : "";
 
-    private static string SystemPrompt(ILlmJournalRows rows, Batch batch) =>
-        SessionWait.Text(Payload(rows, Header(rows, batch).PromptObjectId, "prompt")) ?? "";
+    // The prompt of the attempt that gave the batch's last answer, or of its last attempt: another
+    // model can get other instructions than the request was first prepared with.
+    private static string SystemPrompt(ILlmJournalRows rows, Batch batch)
+    {
+        string? prompt = null;
+        foreach (var request in Enumerable.Reverse(batch.Requests))
+        {
+            var starts = rows.Starts(request.RequestId);
+            if (starts.Count == 0)
+                continue;
+            var answered = rows.Outcomes(request.RequestId)
+                .Where(item => item.Outcome == "success")
+                .Select(item => item.Attempt)
+                .ToHashSet();
+            var start = starts.LastOrDefault(item => answered.Contains(item.Attempt));
+            var id =
+                (start ?? starts[^1]).PromptObjectId
+                ?? rows.Header(request.RequestId)?.PromptObjectId;
+            prompt ??= id;
+            if (start is null)
+                continue;
+            prompt = id;
+            break;
+        }
+        return SessionWait.Text(
+                Payload(rows, prompt ?? Header(rows, batch).PromptObjectId, "prompt")
+            ) ?? "";
+    }
 
     private static (int Count, string Text) Tools(ILlmJournalRows rows, Batch batch)
     {
@@ -401,6 +425,7 @@ internal sealed partial class ReviewProcess(ILlmJournalStore journal, Func<long>
                         {
                             ["type"] = "failure",
                             ["cancelled"] = result.Outcome == "abort",
+                            ["model"] = start.ConcreteModelId,
                             ["at"] = result.CompletedAt,
                             ["message"] = result.ErrorJson is { } error
                                 ? SessionWait.Text(

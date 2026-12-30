@@ -152,7 +152,7 @@ public sealed class WebUiProposalRoutesTests
             );
             var shown = (await http.GetFromJsonAsync<JsonObject>($"/api/proposals/runs/{run.Id}"))!;
             Assert.Equal("Old note.", shown["detail"]!.GetValue<string>());
-            Assert.Equal("none", shown["process"]!["state"]!.GetValue<string>());
+            Assert.Equal("not-kept", shown["process"]!["state"]!.GetValue<string>());
             foreach (
                 var (path, code) in new[]
                 {
