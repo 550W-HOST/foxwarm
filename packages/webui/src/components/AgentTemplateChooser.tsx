@@ -1,7 +1,7 @@
 // New agent's first step: choose what the Agent is for, seeing a sample result, its permissions
 // and what is still missing before anything is created. Loaded when New agent opens.
 import { Fragment, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from 'react'
-import { AlertTriangle, ArrowLeft, Bot, ChevronRight, CircleCheck, Copy, MessagesSquare, Newspaper, Plus, Stethoscope, Workflow, X, type LucideIcon } from 'lucide-react'
+import { AlertTriangle, ArrowLeft, BookOpenCheck, Bot, ChevronRight, CircleCheck, Copy, GitPullRequest, MessagesSquare, Newspaper, Plus, Stethoscope, Workflow, X, type LucideIcon } from 'lucide-react'
 import { readAgentTemplates, type AgentTemplate, type AgentTemplateEntry, type AgentTemplateNeed } from '../agentTemplates'
 import { makeApiUrl } from '../config'
 import type { ManagementSection } from '../management/sections'
@@ -13,7 +13,7 @@ import { TimerMessage } from './AgentSettingsFields'
 import SetupLoadState from './SetupLoadState'
 
 const ICONS: Record<AgentTemplate['icon'], LucideIcon> = {
-  workflow: Workflow, stethoscope: Stethoscope, 'messages-square': MessagesSquare, newspaper: Newspaper, bot: Bot,
+  workflow: Workflow, 'git-pull-request': GitPullRequest, stethoscope: Stethoscope, 'book-open-check': BookOpenCheck, 'messages-square': MessagesSquare, newspaper: Newspaper, bot: Bot,
 }
 const PRESET_LABEL = { none: 'agentCreation.permissions.none', readOnly: 'agentCreation.permissions.readOnly', restrictedWorker: 'agentCreation.permissions.restrictedWorker', channelAssistant: 'agentCreation.permissions.channelAssistant' } as const
 const NEEDS = {

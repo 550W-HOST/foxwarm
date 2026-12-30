@@ -29,14 +29,14 @@ def main(args):
     copy, memory = front_matter(resource(folder + args["language"] + ".md"))
     agent = args.get("agentId") or settings["agentId"]
     permissions = settings["permissions"]
-    node = args.get("node")
-    cwd = args.get("directory")
+    node = (args.get("node") or "").strip()
+    cwd = (args.get("directory") or "").strip()
     answer = (args.get("answer") or "").strip()
 
     if settings.get("directory") and not cwd:
         raise ValueError("This template needs `directory`: " + copy.get("directoryLabel", "the working directory"))
-    if permissions in ("restrictedWorker", "channelAssistant") and node in (None, "master"):
-        raise ValueError("This template's permissions refuse everything on master. Pass another `node`.")
+    if permissions in ("restrictedWorker", "channelAssistant") and node in ("", "master"):
+        raise ValueError("This template needs `node`: a Node other than master, where its permissions refuse everything. Nothing was created.")
     field = settings.get("field")
     if field:
         placeholder = "{{" + field["id"] + "}}"

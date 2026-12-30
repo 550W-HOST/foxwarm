@@ -17,7 +17,7 @@ Use this when the user asks you for an Agent and a built-in template fits: `proj
      values: { "args": { "template": "project-lead", "language": "en", "answer": "<answer>", "directory": "<absolute path>" } }
    ```
 
-   Optional arguments are `agentId` (default: the template's), `node`, and `timer: true`, only when the user wants the schedule. `restrictedWorker` and `channelAssistant` need a `node` other than `master`. The script writes the memory, sets the rules and creates the main Session. It sends nothing.
+   Optional arguments are `agentId` (default: the template's), `node`, and `timer: true`, only when the user wants the schedule. `restrictedWorker` and `channelAssistant` need a `node` other than `master`. The script writes the memory, sets the rules and creates the main Session. It sends nothing. If it fails after creating the Agent, check with `ctl agent list` what exists, tell the user, and add only what is missing.
 4. Tell the user to open the new `<agent>/main` Session, and give them the returned `firstMessage` to send there. The Agent then answers them, not you.
 
 Your Agent becomes the new Agent's creator, so your own rules bind it too. A project lead created this way can't inherit from a shared Agent it adds later. If the user expects to want that, suggest New agent in the WebUI instead.
@@ -35,7 +35,7 @@ The script reads only the built-in templates. For one of the user's own, suggest
 | --- | --- |
 | `permissions` | Required: `none`, `readOnly`, `restrictedWorker` or `channelAssistant`. `none` adds no limits; see [templates](../SKILL.md#templates) for what the others allow |
 | `agentId` | Suggested Agent ID; default the folder name |
-| `icon` | `workflow`, `stethoscope`, `messages-square`, `newspaper` or `bot` (default) |
+| `icon` | `workflow`, `git-pull-request`, `stethoscope`, `book-open-check`, `messages-square`, `newspaper` or `bot` (default) |
 | `directory` | `true` when the Agent can't work without a directory, which the form then requires. Otherwise the form shows it as optional |
 | `field` | `{"id": "focus", "required": false}`: one question for the user. The answer replaces `{{focus}}` in the memory; when an optional one is left empty, the line with `{{focus}}` is removed |
 | `timer` | `{"cron": "0 9 * * 1"}`: a schedule the user can turn on in the form |

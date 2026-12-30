@@ -29,6 +29,8 @@ Replace `<lead>` with your Agent ID and `<project>` with the project directory.
    ctl agent inherit <lead> <lead>-shared
    ```
 
+   Skip the last command if a model created you: it is refused. Keep the shared rules you need in your own memory as well.
+
 2. Have a Session of the shared Agent create the worker:
 
    ```text
