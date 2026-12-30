@@ -106,17 +106,26 @@ def model_requests(state, since):
         return {'note': 'no request journal'}
     database = sqlite3.connect(path.resolve().as_uri() + '?mode=ro', uri=True)
     try:
-        rows = database.execute(
-            'SELECT r.outcome,r.completed_at,substr(r.error_json,1,2000),q.session_id,'
-            ' (SELECT concrete_model_id FROM llm_journal_attempt_starts s WHERE s.request_id=r.request_id AND s.attempt=r.attempt LIMIT 1)'
-            ' FROM (SELECT * FROM llm_journal_attempt_results ORDER BY rowid DESC LIMIT ?) r'
-            ' LEFT JOIN llm_journal_requests q ON q.request_id=r.request_id WHERE r.completed_at>=?', (RECENT_RESULTS, since)).fetchall()
+        # The journal can hold many gigabytes and has no index on request_id in the attempt tables:
+        # read both from their newest rows, and the error, stored after the large result, only for failures.
+        rows = [row for row in database.execute(
+            'SELECT rowid,request_id,attempt,completed_at,outcome FROM llm_journal_attempt_results ORDER BY rowid DESC LIMIT ?',
+            (RECENT_RESULTS,)) if row[3] >= since]
+        failed = [row for row in rows if row[4] == 'failure']
+        models = {}
+        if failed:
+            models = {(request, attempt): model for request, attempt, model in database.execute(
+                'SELECT request_id,attempt,concrete_model_id FROM llm_journal_attempt_starts ORDER BY rowid DESC LIMIT ?',
+                (RECENT_RESULTS + 1000,))}
+        details = []
+        for row, request, attempt, at, _ in failed:
+            error = database.execute('SELECT substr(error_json,1,2000) FROM llm_journal_attempt_results WHERE rowid=?', (row,)).fetchone()
+            session = database.execute('SELECT session_id FROM llm_journal_requests WHERE request_id=?', (request,)).fetchone()
+            details.append((at, error and error[0], session and session[0], models.get((request, attempt))))
     finally:
         database.close()
     groups = {}
-    for outcome, at, error, session, model in rows:
-        if outcome != 'failure':
-            continue
+    for at, error, session, model in details:
         try:
             parsed = json.loads(error or '{}')
             error = parsed.get('message') or parsed if isinstance(parsed, dict) else parsed
