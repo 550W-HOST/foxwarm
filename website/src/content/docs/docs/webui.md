@@ -43,14 +43,14 @@ The line at the top of the menu shows what <kbd>Enter</kbd> will do. Commands th
 
 ## Mention Sessions, Nodes, models and files
 
-Type `@` in the message box to pick a Session, a Node, a model, or a file or folder, instead of copying its ID or path. Keep typing to narrow the list. One message can name several:
+Type `@` in the message box to pick a Session, a Node, a model, or a file or folder, instead of copying its ID or path. Keep typing to narrow the list; names can contain spaces, so `@Test su` finds “Test suite”. One message can name several:
 
 ```text
 Start two sessions on @fast-model to test the invoice change in @build-box:~/projects/tidepool
 ```
 
-- **Files and folders:** type `@./` for the Session's working directory, `@~/` for the home folder or `@/` for the root of its current Node. For another Node, pick the Node first, then a folder on it. Choosing a folder opens it; **Use this folder** picks it.
-- **Sessions:** a mention only tells the agent which Session you mean. To send your message there too, check **Also send to it**. Both Sessions then read it, and the other one replies to the Session you wrote in. If it can't receive the message, for example because it is archived, nothing is sent and the message box says why.
+- **Files and folders:** type part of a name to find files and folders directly in the Session's working directory; subfolders aren't searched. To look inside one, type its path: `@docs/` lists that folder and `@docs/che` narrows it. Use `@./` to browse the working directory, `@~/` for the home folder or `@/` for the root of its current Node. For another Node, pick the Node first, then a folder on it. Choosing a folder opens it; **Use this folder** picks it.
+- **Sessions:** a mention only tells the agent which Session you mean. To send your message there too, check **Also send to it**. Both Sessions then read it, and the other one replies to the Session you wrote in. Once sent, the mention shows whether the message also went to that Session. If it can't receive the message, for example because it is archived, nothing is sent and the message box says why.
 
 After sending, select a mentioned Session or file to open it. A mention doesn't give the agent any new permissions. Simple mode offers Sessions only, members see what they have access to, and guests have no `@` menu.
 
