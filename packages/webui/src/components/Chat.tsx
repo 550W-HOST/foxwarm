@@ -13,6 +13,7 @@ import { useContentBeforeResize } from '../contentResize'
 import { holdReadingPlace, readingPlaceChange, type MeasuredRow, type ReadingPlace } from '../chatReadingPlace'
 import { findReadingLine, readingLineInPlace, restoreReadingLine, type ReadingLine } from '../chatReadingLine'
 import { historyModeForTimelineView, useMobileChatViewport, type TimelineView } from '../chatPreferences'
+import { flushSync } from 'react-dom'
 import { Component, memo, type ReactNode, useCallback, useContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { SquarePen, ChevronDown, ChevronUp, MessageSquareText, NotebookText, PanelRight, SquareTerminal, X } from 'lucide-react'
 import { API_BASE_PATH } from '../config'
@@ -729,7 +730,9 @@ const Chat = memo(function Chat({ sessionId, searchShortcutActive = true, canoni
   useLayoutEffect(() => {
     if (!chatRootRef.current || !conversationRef.current) return
     measureLayout()
-    const observer = new ResizeObserver(measureLayout)
+    // A Chat mounts before its workbench host has a size, so the observer brings its first width.
+    // Before this frame paints, so no frame shows the initial narrow layout in a wide Chat.
+    const observer = new ResizeObserver(() => flushSync(measureLayout))
     observer.observe(chatRootRef.current)
     observer.observe(conversationRef.current)
     return () => observer.disconnect()
