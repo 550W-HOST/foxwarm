@@ -109,7 +109,7 @@ public sealed class SessionReviewTests
         Assert.Equal(configuredExtraFields, leaf.Configuration["extraFields"]!.ToJsonString());
         AssertHistory(final);
         if (protocol == "anthropic")
-            Assert.Equal("""{"type":"none"}""", final["tool_choice"]!.ToJsonString());
+            Assert.Equal(active.ToJsonString(), final.ToJsonString());
         else
             Assert.Equal("none", SessionWait.Text(final["tool_choice"]));
 

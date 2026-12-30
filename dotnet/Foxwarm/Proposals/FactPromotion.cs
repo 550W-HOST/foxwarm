@@ -66,8 +66,8 @@ internal static partial class FactPromotion
         return result;
     }
 
-    // Keep occurrences together. Prioritize recurring and user-stated rules, then put similar
-    // wording side by side. Already decided facts can supply evidence, never pending work.
+    // Keep occurrences together. Within a priority class give older groups first access
+    // to the proposal slots before they leave the archive window.
     internal static (
         string Text,
         IReadOnlyDictionary<string, IReadOnlyList<FactOccurrence>> Shown
@@ -85,12 +85,11 @@ internal static partial class FactPromotion
                 group.Any(f => f.AttributedTo == "user" && f.Kind is "preference" or "decision")
             )
             .ThenByDescending(group => group.Any(f => f.SessionId != group[0].SessionId))
-            .ThenBy(group => group[0].Kind, StringComparer.Ordinal)
-            .ThenBy(group => group[0].Text, StringComparer.OrdinalIgnoreCase)
+            .ThenBy(group => group[0].CreatedAt)
             .ThenBy(group => group[0].Hash, StringComparer.Ordinal)
             .ToArray();
         var shown = new Dictionary<string, IReadOnlyList<FactOccurrence>>(StringComparer.Ordinal);
-        var lines = new List<(string Kind, string Session, string Line)>();
+        var lines = new List<string>();
         var used = 0;
         var references = 0;
         foreach (var group in groups)
@@ -131,16 +130,9 @@ internal static partial class FactPromotion
             }
             used += line.Length + 1;
             shown[first.Hash] = group;
-            lines.Add((first.Kind, first.SessionId, line.ToString()));
+            lines.Add(line.ToString());
         }
-        var text = string.Join(
-            "\n",
-            lines
-                .OrderBy(item => item.Kind, StringComparer.Ordinal)
-                .ThenBy(item => item.Session, StringComparer.Ordinal)
-                .Select(item => item.Line)
-        );
-        return (text, shown);
+        return (string.Join("\n", lines), shown);
     }
 
     [GeneratedRegex("`([^`\\n]{3,120})`")]

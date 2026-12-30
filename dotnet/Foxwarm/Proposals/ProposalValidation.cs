@@ -281,6 +281,8 @@ internal sealed class ProposalValidator
         JsonArray Decisions(string name, string key)
         {
             var valid = new JsonArray();
+            var invalidIds = new HashSet<string>(StringComparer.Ordinal);
+            var malformed = false;
             if (value[name] is not null and not JsonArray)
                 errors.Add($"`{name}` must be an array.");
             foreach (var node in value[name] as JsonArray ?? [])
@@ -291,19 +293,41 @@ internal sealed class ProposalValidator
                     || string.IsNullOrWhiteSpace(SessionWait.Text(entry[key]))
                 )
                 {
-                    errors.Add($"Each {name} entry needs facts and {key}.");
+                    malformed = true;
                     continue;
                 }
-                var hashes = FactPromotion.Hashes(entry).Distinct().ToArray();
-                if (hashes.Length != ids.Count || !hashes.All(remaining.Contains))
+                var hashes = new HashSet<string>(StringComparer.Ordinal);
+                var invalid = false;
+                foreach (var hash in FactPromotion.Hashes(entry))
                 {
-                    errors.Add(
-                        $"{name} must reference only undecided [pending] facts in this batch, once each."
-                    );
+                    if (!hashes.Add(hash) || !remaining.Contains(hash))
+                    {
+                        invalidIds.Add(hash);
+                        invalid = true;
+                    }
+                }
+                if (invalid)
+                    continue;
+                if (hashes.Count != ids.Count)
+                {
+                    malformed = true;
                     continue;
                 }
                 remaining.ExceptWith(hashes);
                 valid.Add(entry.DeepClone());
+            }
+            if (malformed)
+                errors.Add($"Each {name} entry needs facts and {key}.");
+            if (invalidIds.Count > 0)
+            {
+                const int limit = 8;
+                var examples = invalidIds
+                    .Take(limit)
+                    .Select(hash => "fact:" + hash[..Math.Min(64, hash.Length)]);
+                var suffix = invalidIds.Count > limit ? $" (+{invalidIds.Count - limit} more)" : "";
+                errors.Add(
+                    $"{name} must reference only undecided [pending] facts in this batch, once each. Invalid IDs: {string.Join(", ", examples)}{suffix}"
+                );
             }
             return valid;
         }

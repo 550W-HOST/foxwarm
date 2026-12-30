@@ -109,10 +109,10 @@ internal static class ConfiguredModelRequests
                 }
             )
                 extraFields?.Remove(key);
-            if (disableToolCalls)
-                (extraFields ??= new JsonObject())["tool_choice"] = model.ProviderType == "anthropic"
-                    ? new JsonObject { ["type"] = "none" }
-                    : "none";
+            // Changing Anthropic's tool_choice invalidates its message cache. The review
+            // loop enforces answer-only rounds locally on every protocol.
+            if (disableToolCalls && model.ProviderType != "anthropic")
+                (extraFields ??= new JsonObject())["tool_choice"] = "none";
         }
         var options = defaults with
         {

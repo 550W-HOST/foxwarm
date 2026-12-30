@@ -230,7 +230,7 @@ internal sealed partial class SessionManager
                 ?? [];
             if (result.ContinueTurn || calls.Length > 0)
             {
-                if (!canRead)
+                if (!canRead && repairs >= job.MaxRepairs)
                     return new(
                         lastText,
                         false,
@@ -268,6 +268,8 @@ internal sealed partial class SessionManager
                 }
                 if (responses.Count > 0)
                     context.Add(new JsonObject { ["role"] = "tool", ["parts"] = responses });
+                if (!canRead)
+                    repairs++;
                 readsLeft = Math.Max(0, readsLeft - 1);
                 Instruct(ReviewGate.Budget(readsLeft));
                 continue;

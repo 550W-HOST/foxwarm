@@ -397,26 +397,40 @@ public sealed class FactPromotionTests
         Assert.Equal(retryIndex + 1, server.RequestCount);
     }
 
-    [Fact]
-    public async Task A_tool_call_instead_of_a_correction_reports_no_answer_and_keeps_the_fact_pending()
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task Late_calls_get_paired_refusals_and_share_the_repair_budget(bool corrected)
     {
+        var hash = VectorRows.FactHash("fact", OneOff);
+        var bodies = new List<JsonObject>();
         await using var server = new ScriptedResponsesSequenceServer(
-            2,
+            3,
             (index, stream, request) =>
             {
-                var output =
-                    index == 0
-                        ? ExternalChannelFixture.Output("no JSON")
-                        : Call(
-                            "late",
+                bodies.Add(JsonNode.Parse(request.Body)!.AsObject());
+                var output = index switch
+                {
+                    0 => new JsonArray(ExternalChannelFixture.Output("no JSON")),
+                    2 when corrected => new JsonArray(
+                        ExternalChannelFixture.Output(
+                            $$"""{"none":"One-off.","dropped":[{"facts":["{{hash}}"],"reason":"Work state."}]}"""
+                        )
+                    ),
+                    _ => new JsonArray(
+                        Call(
+                            "late-a" + index,
                             "ctl",
-                            new JsonObject { ["command"] = "memory read MEMORY.md" }
-                        );
+                            new JsonObject { ["command"] = "memory read MEMORY.md --agent shared" }
+                        ),
+                        Call("late-b" + index, "ctl", new JsonObject { ["command"] = "task list" })
+                    ),
+                };
                 return LoopbackResponsesServer.WriteResponseAsync(
                     stream,
                     200,
                     "text/event-stream",
-                    ExternalChannelFixture.Complete(new JsonArray(output))
+                    ExternalChannelFixture.Complete(output)
                 );
             }
         );
@@ -425,12 +439,86 @@ public sealed class FactPromotionTests
         var service = f.Manager.Proposals;
         await service.RunFactPromotionAsync("worker", default);
         var saved = service.Store.LastRun("facts", "worker")!;
-        Assert.Equal("failed", saved.Status);
-        Assert.Contains("tools disabled", saved.Detail);
+        Assert.Equal(3, bodies.Count);
+        var input = bodies[2]["input"]!.AsArray();
+        foreach (var id in new[] { "late-a1", "late-b1" })
+        {
+            var output = Assert.Single(
+                input,
+                item =>
+                    item?["type"]?.ToString() == "function_call_output"
+                    && item["call_id"]?.ToString() == id
+            );
+            Assert.Contains(ReviewGate.BudgetRefusal, output!["output"]!.ToString());
+        }
+        Assert.Contains(ReviewGate.BudgetRefusal, input[^1]!.ToString());
+        Assert.Equal(corrected ? "done" : "failed", saved.Status);
+        Assert.Equal(corrected ? "completed" : "noAnswer", saved.Outcome!["reason"]!.ToString());
         Assert.Equal(
-            FactStates.Pending,
-            Assert.Single(service.Store.FactStatesOf(VectorRows.FactHash("fact", OneOff))).State
+            corrected ? FactStates.Dropped : FactStates.Pending,
+            Assert.Single(service.Store.FactStatesOf(hash)).State
         );
+    }
+
+    [Fact]
+    public void Older_preferences_reach_the_first_batch_even_when_new_decisions_fill_each_run()
+    {
+        static FactOccurrence Fact(int time, string kind) =>
+            new("worker/a", "worker", time, $"id-{time}", kind, $"Rule {time}", null, "user", time);
+        var waiting = Enumerable.Range(1, 5).Select(i => Fact(i, "decision")).ToList();
+        var preference = Fact(6, "preference");
+        waiting.Add(preference);
+        for (var week = 0; week < 2; week++)
+        {
+            waiting.AddRange(Enumerable.Range(10 + week * 70, 70).Select(i => Fact(i, "decision")));
+            var (text, shown) = FactPromotion.Render(waiting, [], new HashSet<string>());
+            Assert.Equal(FactPromotion.BatchSize, shown.Count);
+            var selected = shown.Keys.Take(FactPromotion.MaxProposals).ToHashSet();
+            Assert.Equal(week == 1, selected.Contains(preference.Hash));
+            if (week == 1)
+                Assert.StartsWith("- fact:" + preference.Hash + " ", text);
+            waiting.RemoveAll(f => selected.Contains(f.Hash));
+        }
+    }
+
+    [Fact]
+    public async Task Correction_groups_bad_fact_ids_and_limits_examples()
+    {
+        await using var f = await Fixture();
+        var validator = new ProposalValidator
+        {
+            Targets = f.Manager.Proposals.Targets,
+            MaxProposals = 0,
+            TargetAgents = new HashSet<string> { "worker" },
+            DefaultAgent = "worker",
+            Facts = new Dictionary<string, IReadOnlyList<FactOccurrence>>
+            {
+                ["known"] =
+                [
+                    new("worker/a", "worker", 1, "known", "fact", OneOff, null, "assistant", 1),
+                ],
+            },
+            CheckEvidence = _ => null,
+        };
+        var entries = new JsonArray();
+        foreach (
+            var id in new[] { "known", "known" }.Concat(
+                Enumerable.Range(0, 12).Select(i => "bad-" + i)
+            )
+        )
+            entries.Add(
+                new JsonObject { ["facts"] = new JsonArray(id, id), ["reason"] = "One-off." }
+            );
+        var answer = await validator.ValidateAsync(
+            Answer(new JsonObject { ["none"] = "None.", ["dropped"] = entries }),
+            default
+        );
+        var error = Assert.Single(answer.Errors);
+        Assert.Contains("fact:known", error);
+        Assert.Contains("fact:bad-0", error);
+        Assert.Equal(8, error.Split("fact:").Length - 1);
+        Assert.DoesNotContain("fact:bad-7", error);
+        Assert.Empty(answer.Dropped);
     }
 
     [Theory]
