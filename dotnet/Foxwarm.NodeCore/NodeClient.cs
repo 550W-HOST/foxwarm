@@ -755,7 +755,8 @@ internal sealed partial class NodeClient
                         NodeFileTools.Flag(frame, "overwrite"),
                         NodeFileTools.Flag(frame, "restrictToAgentDir"),
                         Text(frame, "sessionCwd"),
-                        Text(frame, "expectedPath")
+                        Text(frame, "expectedPath"),
+                        NodeFileTools.Flag(frame, "privateCreate")
                     ),
                 };
             await connection.Send(response);

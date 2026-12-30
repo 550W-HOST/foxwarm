@@ -130,6 +130,7 @@
     }
   ],
   "features": {
+    "privateCreate": 1,
     "fileStream": 1,
     "programmaticToolData": true,
     "execWaitCancellation": true,

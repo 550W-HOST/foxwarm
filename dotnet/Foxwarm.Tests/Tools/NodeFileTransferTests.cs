@@ -60,7 +60,8 @@ public sealed partial class NodeFileTransferTests
         internal async Task<ClientWebSocket> Connect(
             string id,
             JsonObject? credential = null,
-            bool streaming = false
+            bool streaming = false,
+            bool privateCreate = false
         )
         {
             credential ??= Manager.Nodes.Registry.Create(id);
@@ -88,9 +89,9 @@ public sealed partial class NodeFileTransferTests
                             new JsonObject { ["name"] = "read" },
                             new JsonObject { ["name"] = "write" }
                         ),
-                        ["features"] = streaming
-                            ? new JsonObject { ["fileStream"] = 1 }
-                            : new JsonObject(),
+                        ["features"] = privateCreate
+                            ? new JsonObject { ["privateCreate"] = 1 }
+                            : streaming ? new JsonObject { ["fileStream"] = 1 } : new JsonObject(),
                     },
                     ["nodeProtocol"] = new JsonObject { ["min"] = 1, ["max"] = 3 },
                 }
@@ -232,6 +233,80 @@ public sealed partial class NodeFileTransferTests
         await Fixture.Send(one, Fixture.Reply(request, bytes, true));
         await Fixture.Send(one, Fixture.Reply(nextRequest, bytes));
         Assert.Equal(bytes, (await next).Bytes);
+    }
+
+    [Fact]
+    public async Task Credential_is_activated_only_after_private_delivery_and_fresh_admission()
+    {
+        await using var f = new Fixture();
+        await f.Start();
+        var old = await f.Connect("old");
+        var peer = await f.Connect("one", privateCreate: true);
+        var registry = f.Manager.Nodes.Registry;
+        Task<JsonObject> Issue(string destination) => f.Manager.CreateNodeAuthTokenAsync(f.Owner,
+            new JsonObject
+            {
+                ["nodeId"] = "leaf", ["parentNode"] = "one", ["destinationNode"] = destination,
+                ["filePath"] = Path.Combine(f.Temp.Path, "token"),
+            }, default);
+        await Assert.ThrowsAsync<NotSupportedException>(() => Issue("old"));
+        var pending = Issue("one");
+        var frame = await Fixture.Read(peer);
+        Assert.True(frame["privateCreate"]!.GetValue<bool>());
+        Assert.False(registry.Forest().Contains("leaf"));
+        using (var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(2)))
+        using (await registry.BeginMutationAsync(deadline.Token)) { }
+        await Fixture.Send(peer, new JsonObject
+        {
+            ["type"] = "file_transfer_error", ["transferId"] = frame["transferId"]!.DeepClone(),
+            ["error"] = "sensitive echo",
+        });
+        Assert.DoesNotContain("sensitive echo", (await Assert.ThrowsAsync<IOException>(() => pending)).Message);
+        foreach (var (prefix, hint) in new[] { ("ENOENT:", "directory"), ("File already exists:", "already exists") })
+        {
+            pending = Issue("one");
+            frame = await Fixture.Read(peer);
+            await Fixture.Send(peer, new JsonObject
+            {
+                ["type"] = "file_transfer_error", ["transferId"] = frame["transferId"]!.DeepClone(),
+                ["error"] = prefix + " sensitive echo",
+            });
+            var message = (await Assert.ThrowsAsync<IOException>(() => pending)).Message;
+            Assert.Contains(hint, message);
+            Assert.DoesNotContain("sensitive echo", message);
+        }
+        Assert.False(registry.Forest().Contains("leaf"));
+        pending = Issue("one");
+        frame = await Fixture.Read(peer);
+        var bytes = Convert.FromBase64String(SessionWait.Text(frame["dataBase64"])!);
+        await Fixture.Send(peer, Fixture.Reply(frame, bytes, true));
+        Assert.Null((await pending)["authToken"]);
+        Assert.True(registry.Authenticate("leaf", Encoding.UTF8.GetString(bytes).TrimEnd()));
+        Assert.Equal("one", registry.Forest().Parent("leaf"));
+    }
+
+    [Fact]
+    public async Task Private_transfer_uses_owner_only_permissions_and_never_replaces_or_creates_parents()
+    {
+        using var temp = new TempDirectory();
+        var files = new CliNode.NodeFileTransfer(new CliNode.NodePaths(temp.Path, temp.Path));
+        var path = Path.Combine(temp.Path, "credential");
+        Task Write(string target) => files.Write(target, "main", "eA==", false, false, privateCreate: true);
+        await Assert.ThrowsAsync<DirectoryNotFoundException>(() => Write(Path.Combine(temp.Path, "missing", "token")));
+        await Write(path);
+        await Assert.ThrowsAsync<InvalidDataException>(() => Write(path));
+        Assert.Equal("x", await File.ReadAllTextAsync(path));
+        if (OperatingSystem.IsWindows())
+        {
+            var acl = new FileInfo(path).GetAccessControl();
+            Assert.True(acl.AreAccessRulesProtected);
+            var rule = Assert.Single(acl.GetAccessRules(true, true, typeof(System.Security.Principal.SecurityIdentifier))
+                .Cast<System.Security.AccessControl.FileSystemAccessRule>());
+            using var identity = System.Security.Principal.WindowsIdentity.GetCurrent();
+            Assert.Equal(identity.User, rule.IdentityReference);
+        }
+        else
+            Assert.Equal(UnixFileMode.UserRead | UnixFileMode.UserWrite, File.GetUnixFileMode(path));
     }
 
     [Theory]

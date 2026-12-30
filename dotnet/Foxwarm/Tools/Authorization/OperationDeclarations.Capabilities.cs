@@ -692,7 +692,7 @@ internal static partial class OperationDeclarations
                     OpEach("path:filePath", "env.write", Path)
                 ),
             ],
-            [Primary()]
+            [Primary(), Sub("credential-write", "node:write", "private credential file on the destination Node", "arg:destinationNode")]
         ),
         Declare(
             "builtin:node_bootstrap_info",

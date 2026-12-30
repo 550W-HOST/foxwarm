@@ -183,6 +183,7 @@ internal static partial class OperationDeclarations
             Tool,
             "builtin:node_create_auth_token#primary"
         ),
+        Site("Sessions/SessionManager.NodeCredentials.cs", "CreateNodeAuthTokenAsync", 2, Tool, "builtin:node_create_auth_token#credential-write"),
         Site(
             "Sessions/SessionManager.NodeLifecycle.cs",
             "ExecuteNodeToolAsync",

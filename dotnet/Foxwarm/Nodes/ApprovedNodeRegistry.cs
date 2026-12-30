@@ -126,7 +126,7 @@ internal sealed partial class ApprovedNodeRegistry
     private static JsonObject Pending(JsonObject document) =>
         document["pendingPairings"]!.AsObject();
 
-    private static string Token() =>
+    internal static string Token() =>
         Convert.ToHexString(RandomNumberGenerator.GetBytes(32)).ToLowerInvariant();
 
     private static string Hash(string token) =>
@@ -207,7 +207,8 @@ internal sealed partial class ApprovedNodeRegistry
                 && Equal(SessionWait.Text(record["tokenHash"]) ?? "", Hash(auth));
     }
 
-    internal JsonObject Create(string id, string? parentNode = null, Mutation? mutation = null)
+    internal JsonObject Create(string id, string? parentNode = null, Mutation? mutation = null,
+        string? deliveredToken = null)
     {
         id = ValidateId(id, true);
         Cleanup(mutation: mutation);
@@ -217,7 +218,7 @@ internal sealed partial class ApprovedNodeRegistry
                 RequireFresh(next, id);
                 RequireNodeCapacity(next);
                 RequireAdmission(next, id, parentNode);
-                var auth = Token();
+                var auth = deliveredToken ?? Token();
                 Approved(next)[id] = new JsonObject
                 {
                     ["nodeId"] = id,

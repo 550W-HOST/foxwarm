@@ -2484,7 +2484,7 @@
     },
     {
       "path": "node token",
-      "summary": "Reserve a Node ID and write its auth token to a private file on master.",
+      "summary": "Reserve a Node ID and write its auth token to a private file on master or another Node.",
       "help": "Returns the Node ID and file path, never the token. Existing Node IDs and files are not replaced. Use run_script with file transfer or exec tools to configure the Node without putting the token in tool arguments or output.",
       "ingress": [
         "model",
@@ -2503,6 +2503,13 @@
           "help": "New Node ID to reserve. Existing IDs are rejected; this does not rotate an existing credential."
         },
         {
+          "name": "destinationNode",
+          "type": "string",
+          "kind": "flag",
+          "ingress": ["model"],
+          "help": "Node to write the token file to, instead of master. You need write access there. filePath is then an absolute path on that Node."
+        },
+        {
           "name": "parentNode",
           "type": "string",
           "kind": "flag",
@@ -2518,7 +2525,7 @@
           "required": [
             "model"
           ],
-          "help": "Absolute path on master for the new token file. Its parent directory must already exist. The file is created with owner-only permissions and contains the token followed by a newline.",
+          "help": "Absolute path for the new token file, on master or on destinationNode when given. Its parent directory must already exist. The file is created with owner-only permissions and contains the token followed by a newline.",
           "ingress": [
             "model"
           ]

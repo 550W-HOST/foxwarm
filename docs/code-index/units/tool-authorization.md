@@ -16,7 +16,7 @@ Every executable local/MCP/Node capability enters authorization before dispatch.
 
 File transfer consumers retain their actual builtin identities. Copy supplies separate `sourcePath`/`targetPath` facts with each endpoint's Node; Main paths resolve from that Agent directory; [remote directory rules](./remote-directory-rules.md) resolve each remote path on its own Node when needed. Copy/image/send do not require additional ordinary Node read/write grants. Remote ToolScript source retains its existing concrete Node read authorization. A migrated Agent's generated layer limits copies to its own Main directory and bound Node. Canonical consumer contract: [External Node files](./external-node-files.md).
 
-The hidden `node_create_auth_token` builtin uses absolute Main `filePath` facts, including when execution placement is remote. Existing generic path policy applies; an exact builtin grant does not authorize unrelated Main paths or require a remote write grant.
+`node_create_auth_token` checks absolute Main paths regardless of placement. Explicit `destinationNode` instead uses remote path facts plus target `write` permission.
 
 The non-default setter is `set_config` with required `target` (`config`, `models`, or `tool-rules`) and `filePath`. There is no obsolete `set_tool_rules` command alias. Persisted generic policies that explicitly name that removed builtin fail validation with migration guidance toward deliberate `set_config` target restrictions. The new setter retains the independent path/authority boundaries.
 

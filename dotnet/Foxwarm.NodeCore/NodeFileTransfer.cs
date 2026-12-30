@@ -1,4 +1,5 @@
 using System.Security.Cryptography;
+using System.Security.AccessControl;
 using System.Text.Json.Nodes;
 using Foxwarm.Tools;
 
@@ -40,9 +41,12 @@ internal sealed class NodeFileTransfer(NodePaths paths)
         bool overwrite,
         bool restrict,
         string? sessionCwd = null,
-        string? expected = null
+        string? expected = null,
+        bool privateCreate = false
     )
     {
+        if (privateCreate && (overwrite || !Path.IsPathFullyQualified(raw)))
+            throw new InvalidDataException("Private creation requires a new absolute path.");
         var path = paths.Transfer(raw, agent, restrict, sessionCwd);
         NodePathPolicy.RequireEntry(path, expected, raw);
         var existed = NodeFileTools.Exists(path);
@@ -50,7 +54,8 @@ internal sealed class NodeFileTransfer(NodePaths paths)
         if (existed && !overwrite)
             throw new InvalidDataException(existsMessage);
         var bytes = DecodeBase64(data);
-        Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+        if (!privateCreate)
+            Directory.CreateDirectory(Path.GetDirectoryName(path)!);
         var temporary =
             path
             + "."
@@ -58,17 +63,13 @@ internal sealed class NodeFileTransfer(NodePaths paths)
             + "."
             + Convert.ToHexStringLower(RandomNumberGenerator.GetBytes(6))
             + ".tmp";
+        var file = privateCreate
+            ? CreatePrivate(temporary)
+            : new FileStream(temporary, FileMode.CreateNew, FileAccess.Write, FileShare.None);
         try
         {
-            await using (
-                var stream = new FileStream(
-                    temporary,
-                    FileMode.CreateNew,
-                    FileAccess.Write,
-                    FileShare.None
-                )
-            )
-                await stream.WriteAsync(bytes);
+            await using (file)
+                await file.WriteAsync(bytes);
             // Same-directory rename replaces a final symlink, unlike ordinary content writes.
             File.Move(temporary, path, overwrite);
         }
@@ -84,6 +85,26 @@ internal sealed class NodeFileTransfer(NodePaths paths)
             ["sha256"] = Convert.ToHexStringLower(SHA256.HashData(bytes)),
             ["overwritten"] = existed,
         };
+    }
+
+    private static FileStream CreatePrivate(string path)
+    {
+        if (!OperatingSystem.IsWindows())
+            return new FileStream(path, new FileStreamOptions
+            {
+                Mode = FileMode.CreateNew,
+                Access = FileAccess.Write,
+                Share = FileShare.None,
+                UnixCreateMode = UnixFileMode.UserRead | UnixFileMode.UserWrite,
+            });
+
+        using var identity = System.Security.Principal.WindowsIdentity.GetCurrent();
+        var user = identity.User ?? throw new IOException("Cannot determine credential file owner.");
+        var acl = new FileSecurity();
+        acl.SetAccessRuleProtection(true, false);
+        acl.AddAccessRule(new FileSystemAccessRule(user, FileSystemRights.FullControl, AccessControlType.Allow));
+        return new FileInfo(path).Create(FileMode.CreateNew, FileSystemRights.FullControl,
+            FileShare.None, 4096, FileOptions.None, acl);
     }
 
     // Node Buffer's base64 input accepts the URL alphabet, missing padding and ignored nonalphabet bytes.
