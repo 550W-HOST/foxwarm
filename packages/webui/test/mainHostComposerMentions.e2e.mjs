@@ -299,6 +299,10 @@ test('the same on a phone, in Chinese, typed with an input method', async () => 
   await page.keyboard.type('@docs/'); await visible(rowOf('entry:checklist.md')); await shot('relative-phone-light')
   await clear(); await page.keyboard.type('@Test su'); await visible(rowOf(`session:${suiteId}`)); await shot('name-with-space-phone-light')
   await page.tap(rowOf(`session:${suiteId}`)); assert.deepEqual(await chips(), [['session', 'Test suite']])
+  // A tap on the chip leaves the keyboard with the editor, also once the chip is deleted.
+  await page.tap(`${editor} [data-composer-reference-id] .foxwarm-reference-name`)
+  await page.keyboard.down('Control'); await page.keyboard.press('a'); await page.keyboard.up('Control'); await page.keyboard.press('Backspace')
+  await page.keyboard.type('still here'); assert.deepEqual(await chips(), []); assert.equal(await editorText(), 'still here')
   await clear(); await page.keyboard.type('@')
   const cdp = await page.createCDPSession()
   const compose = async (letters, words) => {
@@ -478,7 +482,10 @@ test('a member is offered only what the member may see', async () => {
     const offered = await page.evaluate(selector => [...document.querySelectorAll(`${selector} [data-mention-row]`)].map(row => row.dataset.mentionRow), menu)
     assert(!offered.some(key => key.startsWith('node:')), offered.join())
     await page.keyboard.type('buoys'); await visible(rowOf(`session:${mine[1]}`))
-    await clear(); await page.keyboard.type('@runtime'); await gone(menu)
+    // Someone else's Session isn't found. With Code installed the member can browse files, and the menu says so.
+    await clear(); await page.keyboard.type('@runtime')
+    await page.waitForFunction(selector => { const node = document.querySelector(selector); return !node || node.textContent.includes('No matches') }, {}, menu)
+    assert.equal(await page.$(`${menu} [role="option"]`), null)
     assert.deepEqual(forbidden.filter(url => /nodes|search|read-directory|by-id/.test(url)), [])
     console.log('member rows: ' + offered.join(', '))
   } finally { page = admin; await context.close(); await page.bringToFront() }

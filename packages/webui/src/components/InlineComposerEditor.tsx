@@ -144,7 +144,6 @@ class ComposerChipWidget extends WidgetType {
     const chip = document.createElement('span')
     chip.dataset.composerChipKey = chipKey(this.chip)
     chip.setAttribute('role', 'group')
-    chip.tabIndex = -1
     if (segment.type === 'pasted-text') this.renderPastedText(chip, segment)
     else if (segment.type === 'quote') this.renderQuote(chip, segment)
     else if (segment.type === 'reference') this.renderReference(chip, segment, view.state.facet(chipEnvironment)?.current.sessionId)
