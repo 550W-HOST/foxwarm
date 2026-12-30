@@ -102,13 +102,7 @@ export function useBoundedSessionList(options: { focusIds: string[]; exactIds?: 
   const setGroupDisclosure = useCallback((next: Map<string, BoundedGroupDisclosure>) => { groupDisclosureRef.current = next; setGroupDisclosureState(next) }, [])
   const resetGroupIntent = useCallback(() => { groupTargetsRef.current = new Map(); setGroupDisclosure(new Map()) }, [setGroupDisclosure])
   const [watchIds, setWatchIds] = useState<string[]>(() => options.includeIdleWatches !== false ? currentWatchIds() : []); const [state, setState] = useState(() => emptyState(rootLimit))
-  const [branchLoadStates, setBranchLoadStatesState] = useState<Map<string, BoundedBranchLoadState>>(new Map())
-  const branchLoadStatesRef = useRef<Map<string, BoundedBranchLoadState>>(new Map())
-  const setBranchLoadStates = useCallback((update: Map<string, BoundedBranchLoadState> | ((current: Map<string, BoundedBranchLoadState>) => Map<string, BoundedBranchLoadState>)) => {
-    const next = typeof update === 'function' ? update(branchLoadStatesRef.current) : update
-    branchLoadStatesRef.current = next
-    setBranchLoadStatesState(next)
-  }, [])
+  const [branchLoadStates, setBranchLoadStates] = useState<Map<string, BoundedBranchLoadState>>(new Map())
   const [globalSummary, setGlobalSummary] = useState<BoundedGlobalSummary | null>(null)
   const stateRef = useRef(state); stateRef.current = state; const queryRef = useRef(query); queryRef.current = query
   const rowStoreRef = useRef(createEpochRows<Session>()); const windowGenerationRef = useRef(0); const exactGenerationRef = useRef(0)
@@ -269,9 +263,8 @@ export function useBoundedSessionList(options: { focusIds: string[]; exactIds?: 
 
   const refresh = useCallback(async () => {
     const ownerEpoch = ownerEpochRef.current; const current = stateRef.current
-    const failed = new Set([...branchLoadStatesRef.current].filter(([, state]) => state.status === 'error').map(([id]) => id))
     let replayed: boolean
-    try { replayed = await replayOwnedWindows(current.rootTarget, new Map([...branchTargetsRef.current].filter(([id]) => !failed.has(id)))) }
+    try { replayed = await replayOwnedWindows(current.rootTarget, new Map(branchTargetsRef.current)) }
     catch (error) { if (!isCurrentOwner(ownerEpoch)) return; throw error }
     if (!replayed || !isCurrentOwner(ownerEpoch)) return
     let exactCurrent: boolean
@@ -393,8 +386,7 @@ export function useBoundedSessionList(options: { focusIds: string[]; exactIds?: 
     changed = true; while (changed) { changed = false; for (const [parent, children] of Object.entries(current.forcedChildren)) if (remove.has(parent)) for (const child of children) if (!remove.has(child)) { remove.add(child); changed = true } }
     const targets = new Map(branchTargetsRef.current); for (const branch of remove) { targets.delete(branch); continuations.current.delete(branch) } branchTargetsRef.current = targets; ++branchLoadGenerationRef.current
     setBranchLoadStates(currentStates => { const next = new Map(currentStates); let changedState = false; for (const branch of remove) changedState = next.delete(branch) || changedState; return changedState ? next : currentStates })
-    const failed = new Set([...branchLoadStatesRef.current].filter(([, state]) => state.status === 'error').map(([id]) => id))
-    const ownerEpoch = ownerEpochRef.current; const replay = replayOwnedWindows(current.rootTarget, new Map([...targets].filter(([id]) => !failed.has(id)))); const generation = windowGenerationRef.current
+    const ownerEpoch = ownerEpochRef.current; const replay = replayOwnedWindows(current.rootTarget, targets); const generation = windowGenerationRef.current
     void replay.catch(error => {
       if (!isCurrentOwner(ownerEpoch) || generation !== windowGenerationRef.current) return
       const message = error instanceof Error ? error.message : String(error || 'Failed to load child sessions')

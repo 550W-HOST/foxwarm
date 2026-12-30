@@ -115,7 +115,7 @@ test('expanded branches load newly appearing children and failed loads wait for 
     assert.equal(gate.held.some(request => JSON.parse(request.postData() || '{}').parents?.some(parent => parent.parentSessionId === 'open-parent')), false)
     await gate.release()
 
-    // A failed load shows Retry alone, and later list updates don't repeat the request.
+    // A failed load shows Retry alone; the auto-load effect does not retry it, and a normal refresh recovers it.
     await switchTo(page, 'fail-parent')
     await page.waitForSelector(row('fail-parent'), { visible: true })
     gate.parents = new Set(['fail-parent']); gate.held = []; gate.mode = 'fail'
@@ -126,15 +126,43 @@ test('expanded branches load newly appearing children and failed loads wait for 
     await sleep(300)
     const failedRequests = gate.countFor('fail-parent')
     assert.ok(failedRequests >= 1)
-    await createSession(fixture, 'noise-one')
-    await createSession(fixture, 'noise-two')
-    await page.waitForSelector(row('noise-two'), { visible: true })
     await sleep(500)
     assert.equal(await page.$(retry('fail-parent')).then(Boolean), true)
-    assert.equal(gate.countFor('fail-parent'), failedRequests, 'list updates do not repeat a failed branch load')
+    assert.equal(gate.countFor('fail-parent'), failedRequests, 'the auto-load effect does not retry a failed branch')
     gate.mode = 'pass'
-    await page.click(retry('fail-parent'))
+    await createSession(fixture, 'noise-one')
     await page.waitForSelector(row('fail-child'), { visible: true })
     assert.equal(await page.$(retry('fail-parent')), null)
+    assert.ok(gate.countFor('fail-parent') > failedRequests, 'a normal refresh retries the failed branch')
+  } catch (error) { await fixture.retainDiagnostics(); throw error } finally { await fixture.cleanup() }
+})
+
+test('a failed load more keeps the shown children and recovers on a normal refresh', async () => {
+  const { fixture, gate: currentGate } = await start('session-list-more-failure')
+  try {
+    await createSession(fixture, 'more-parent')
+    for (let index = 0; index < 8; index++) await createSession(fixture, `more-child-${index}`, 'more-parent')
+    const page = await fixture.openApp(), gate = currentGate()
+    await page.setViewport({ width: 1440, height: 900 })
+    await page.waitForSelector(row('more-parent'), { visible: true })
+    await switchTo(page, 'more-parent')
+    await page.waitForSelector(`${LIST} [data-session-id^="more-child-"]`, { visible: true })
+    const continuation = `${LIST} [data-session-continuation-owner="more-parent"]:enabled`
+    await page.waitForSelector(continuation, { visible: true })
+    const shown = () => page.$$eval(`${LIST} [data-session-id^="more-child-"]`, rows => rows.map(row => row.dataset.sessionId))
+    const before = await shown()
+    assert.ok(before.length > 0 && before.length < 8, `some children are shown with more available: ${before.length}`)
+
+    gate.parents = new Set(['more-parent']); gate.mode = 'fail'
+    await page.click(continuation)
+    await page.waitForSelector(retry('more-parent'), { visible: true })
+    assert.equal(await page.$eval(retry('more-parent'), button => button.textContent.trim()), 'Failed to load more child sessions. Retry')
+    assert.deepEqual(await shown(), before, 'the shown children stay after a failed load more')
+
+    gate.mode = 'pass'
+    await createSession(fixture, 'noise-more')
+    await page.waitForSelector(row('noise-more'), { visible: true })
+    await page.waitForSelector(retry('more-parent'), { hidden: true })
+    await until(async () => (await shown()).length === 8, 'all children are shown after the refresh')
   } catch (error) { await fixture.retainDiagnostics(); throw error } finally { await fixture.cleanup() }
 })

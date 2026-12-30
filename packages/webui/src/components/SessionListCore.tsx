@@ -1558,9 +1558,7 @@ export default function SessionListCore({ sessions, currentSession, onSelectSess
                 style={{ paddingLeft: `${28 + (level + 1) * 16}px` }}
                 {...tooltip({ detail: branchLoadState?.message || t('sessionList.children.loadFailed') })}
               >
-                {branchLoadState?.status === 'error'
-                  ? children.length ? t('sessionList.children.retryMore') : t('sessionList.children.retry')
-                  : null}
+                {children.length ? t('sessionList.children.retryMore') : t('sessionList.children.retry')}
               </button>
             ))}
             {showMoreChildren && branchRow('more', (
