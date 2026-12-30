@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using System.Text.RegularExpressions;
@@ -18,6 +19,7 @@ internal sealed partial class WebUIChannel
     private const string ProposalActor = "webui:administrator";
     private const int ProposalListLimit = 500;
     private const int ProposalContextLines = 3;
+    private const int ReviewRunPage = 20;
 
     private sealed class ProposalRouteError(int status, string code, string message)
         : Exception(message)
@@ -355,8 +357,167 @@ internal sealed partial class WebUIChannel
         };
     }
 
+    private ReviewProcess ReviewProcess => new(sessions.Journal, sessions.Proposals.Store.Clock);
+
+    private ReviewRun ExistingRun(string id) =>
+        sessions.Proposals.Store.Run(id)
+        ?? throw new ProposalRouteError(404, "RUN_NOT_FOUND", $"Run `{id}` not found.");
+
+    private static int ProcessPosition(HttpRequest request, string name) =>
+        request.Query[name].ToString() is not { Length: > 0 } text ? 0
+        : int.TryParse(text, NumberStyles.None, CultureInfo.InvariantCulture, out var value) ? value
+        : throw new ProposalRouteError(
+            400,
+            "PROPOSAL_INVALID_ARGS",
+            $"{name} must be a non-negative integer."
+        );
+
+    private static ProposalRouteError NoProcess() =>
+        new(404, "PROCESS_NOT_FOUND", "This part of the run was not found.");
+
+    // Runs and how each one went, for the administrator only like every Proposals route: the
+    // process quotes whole memory files and other Sessions.
+    private void RegisterReviewRunRoutes(WebApplication app)
+    {
+        app.MapGet(
+            "/api/proposals/runs",
+            (HttpRequest request) =>
+            {
+                try
+                {
+                    var service = sessions.Proposals;
+                    var kind = request.Query["kind"].ToString();
+                    if (kind is not ("" or "review" or "facts"))
+                        throw new ProposalRouteError(
+                            400,
+                            "PROPOSAL_INVALID_ARGS",
+                            "kind must be review or facts."
+                        );
+                    long? before = null;
+                    if (request.Query["before"].ToString() is { Length: > 0 } text)
+                        before = long.TryParse(
+                            text,
+                            NumberStyles.None,
+                            CultureInfo.InvariantCulture,
+                            out var at
+                        )
+                            ? at
+                            : throw new ProposalRouteError(
+                                400,
+                                "PROPOSAL_INVALID_ARGS",
+                                "before must be a time in milliseconds."
+                            );
+                    var agent = request.Query["agent"].ToString();
+                    var runs = service.Store.Runs(
+                        agent.Length == 0 ? null : ExistingAgent(agent),
+                        null,
+                        kind.Length == 0 ? null : kind,
+                        ReviewRunPage + 1,
+                        before
+                    );
+                    var shown = runs.Take(ReviewRunPage).ToArray();
+                    var produced = service.Store.ByRuns(shown.Select(run => run.Id));
+                    return Results.Json(
+                        new JsonObject
+                        {
+                            ["runs"] = new JsonArray(
+                                shown.Select(run => (JsonNode?)RunRow(run, produced)).ToArray()
+                            ),
+                            ["more"] = runs.Count > shown.Length,
+                        }
+                    );
+                }
+                catch (Exception error)
+                {
+                    return ProposalFailure(error);
+                }
+            }
+        );
+        app.MapGet(
+            "/api/proposals/runs/{id}",
+            async (HttpContext context, string id) =>
+            {
+                try
+                {
+                    var run = ExistingRun(id);
+                    var produced = sessions.Proposals.Store.ByRuns([id]);
+                    var row = RunRow(run, produced);
+                    row["produced"] = new JsonArray(
+                        produced
+                            .Select(proposal =>
+                                (JsonNode?)
+                                    new JsonObject
+                                    {
+                                        ["id"] = proposal.Id,
+                                        ["rule"] = proposal.Draft.Rule,
+                                        ["status"] = proposal.Status,
+                                        ["kind"] = proposal.Draft.Kind,
+                                    }
+                            )
+                            .ToArray()
+                    );
+                    row["process"] = await ReviewProcess.OverviewAsync(run, context.RequestAborted);
+                    return Results.Json(row);
+                }
+                catch (Exception error)
+                {
+                    return ProposalFailure(error);
+                }
+            }
+        );
+        app.MapGet(
+            "/api/proposals/runs/{id}/batches/{index:int:min(0)}",
+            async (HttpContext context, string id, int index) =>
+            {
+                try
+                {
+                    var page =
+                        await ReviewProcess.BatchAsync(
+                            ExistingRun(id),
+                            index,
+                            ProcessPosition(context.Request, "after"),
+                            context.RequestAborted
+                        ) ?? throw NoProcess();
+                    await sessions.Images.ExternalizeTreeAsync(
+                        page,
+                        strict: false,
+                        context.RequestAborted
+                    );
+                    return Results.Json(page);
+                }
+                catch (Exception error)
+                {
+                    return ProposalFailure(error);
+                }
+            }
+        );
+        app.MapGet(
+            "/api/proposals/runs/{id}/batches/{index:int:min(0)}/text",
+            async (HttpContext context, string id, int index) =>
+            {
+                try
+                {
+                    return Results.Json(
+                        await ReviewProcess.TextAsync(
+                            ExistingRun(id),
+                            index,
+                            context.Request.Query["part"].ToString(),
+                            ProcessPosition(context.Request, "offset"),
+                            context.RequestAborted
+                        ) ?? throw NoProcess()
+                    );
+                }
+                catch (Exception error)
+                {
+                    return ProposalFailure(error);
+                }
+            }
+        );
+    }
+
     private void RegisterProposalRoutes(WebApplication app)
     {
+        RegisterReviewRunRoutes(app);
         // The installation-wide state every administrator page shows: the open count for the
         // navigation entry and the Sessions with a running review for their review bars. One read
         // serves both, so opening a Session adds no request.

@@ -5,6 +5,14 @@ namespace Foxwarm.Proposals;
 // Model-facing instructions of the proposal producers. The coordinator approves this copy.
 internal static class ReviewPrompts
 {
+    // Where a sent instruction divides into the parts the run's process view shows. They open
+    // lines of the text below, also in the instructions of earlier versions.
+    internal const string AgentsStart = "Your instructions show the memory of ";
+    internal const string ProposalsStart =
+        "Open and rejected proposals for these Agents (do not propose them again; a rejection says why):\n";
+    internal const string FactsStart = "Facts:\n";
+    internal const string AnswerStart = "Answer with one fenced json block";
+
     private const string Answer = """
         Answer with one fenced json block and nothing after it:
         {"proposals":[{"kind":"memory|skill|note","target":{...},"rule":"...","reason":"one line","edits":[{"oldText":"...","newText":"..."}],"evidence":["..."],"confidence":"high|medium"}],"none":"one line, when proposals is empty"}
@@ -65,9 +73,7 @@ internal static class ReviewPrompts
             """
         );
         text.Append(Placement).Append("\n\n").Append(Tools).Append("\n\n");
-        text.Append(
-            $"Your instructions show the memory of {agent} and the Agents it inherits from.\n"
-        );
+        text.Append($"{AgentsStart}{agent} and the Agents it inherits from.\n");
         text.Append("Agents in the family:\n").Append(relations).Append("\n\n");
         if (memory.Length > 0)
             text.Append("Memory of family Agents that is not in your instructions:\n")
@@ -75,12 +81,10 @@ internal static class ReviewPrompts
                 .Append("\n\n");
         if (skills.Length > 0)
             text.Append("Agent-local skills of family Agents:\n").Append(skills).Append("\n\n");
-        text.Append(
-                "Open and rejected proposals for these Agents (do not propose them again; a rejection says why):\n"
-            )
+        text.Append(ProposalsStart)
             .Append(proposals.Length == 0 ? "(none)" : proposals)
             .Append("\n\n");
-        text.Append("Facts:\n").Append(facts).Append("\n\n");
+        text.Append(FactsStart).Append(facts).Append("\n\n");
         text.Append(Answer)
             .Append(
                 $$"""
@@ -138,9 +142,7 @@ internal static class ReviewPrompts
         text.Append(
             "- Ground every proposal in this conversation: cite msg#<seq>, msg#<first>-<last> or B#<id> of this Session as evidence.\n\n"
         );
-        text.Append(
-                "Open and rejected proposals for these Agents (do not propose them again; a rejection says why):\n"
-            )
+        text.Append(ProposalsStart)
             .Append(proposals.Length == 0 ? "(none)" : proposals)
             .Append("\n\n");
         text.Append(Answer).Append("\nAt most 3 proposals.");

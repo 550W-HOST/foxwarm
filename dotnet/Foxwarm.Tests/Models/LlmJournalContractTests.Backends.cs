@@ -156,6 +156,35 @@ public sealed class PostgresLlmJournalContractTests : LlmJournalContractTests
     }
 
     [Fact]
+    public async Task A_run_whose_requests_were_purged_keeps_its_model_and_cost()
+    {
+        await using var backend = await Tenant.OpenAsync();
+        await using var store = backend.Open(TimeProvider.System);
+        var from = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
+        var id = await StartAsync(store, "s", "review", "p/m");
+        await store.AppendChatResultAsync(id, 1, Result(Usage(1, 2, 3, 0.5)));
+        var run = new Foxwarm.Proposals.ReviewRun(
+            "run_a",
+            "review",
+            "s",
+            "s",
+            from,
+            DateTimeOffset.UtcNow.ToUnixTimeMilliseconds(),
+            "done",
+            null,
+            0
+        );
+        await store.PurgeAsync(long.MaxValue, CancellationToken.None);
+        var process = new Foxwarm.Channels.WebUi.ReviewProcess(store, () => 0);
+        var overview = await process.OverviewAsync(run, CancellationToken.None);
+        Assert.Equal("not-kept", overview["state"]!.GetValue<string>());
+        Assert.Equal(0.5, overview["cost"]!.GetValue<double>());
+        Assert.Equal(1, overview["requests"]!.GetValue<int>());
+        Assert.Equal("p/m", overview["models"]![0]!.GetValue<string>());
+        Assert.Null(await process.BatchAsync(run, 0, 0, CancellationToken.None));
+    }
+
+    [Fact]
     public async Task Retention_deletes_old_requests_attempts_and_their_unreferenced_objects_and_keeps_the_ledger()
     {
         await using var backend = await Tenant.OpenAsync();

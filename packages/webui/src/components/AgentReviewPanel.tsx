@@ -12,12 +12,13 @@ function Toggle({ checked, disabled, label, onChange, data }: { checked: boolean
 }
 
 /** An Agent's review switch, weekly fact promotion, a manual fact-promotion run and its run history. */
-export default function AgentReviewPanel({ agent, agents, onAgentChange, onClose, onOpenProposals, onOpenSession }: {
+export default function AgentReviewPanel({ agent, agents, onAgentChange, onClose, onOpenProposals, onOpenRun, onOpenSession }: {
   agent: string
   agents: string[]
   onAgentChange: (agent: string) => void
   onClose: () => void
   onOpenProposals: (ids: string[]) => void
+  onOpenRun: (id: string) => void
   onOpenSession?: (sessionId: string) => void
 }) {
   const { t } = useI18n()
@@ -88,6 +89,7 @@ export default function AgentReviewPanel({ agent, agents, onAgentChange, onClose
                   ? <button type="button" className="proposals-link break-all text-left" onClick={() => onOpenSession(run.sessionId!)}>{run.sessionId}</button>
                   : <span className="break-all">{run.sessionId}</span>}</div>}
                 {detail && <p className="proposals-run-detail">{detail}</p>}
+                {run.sessionId && <button type="button" className="proposals-link mt-1" data-proposal-run-process={run.id} onClick={() => onOpenRun(run.id)}>{t('proposals.process.view')}</button>}
               </td>
               <td className="whitespace-nowrap text-right text-fw-small text-fw-text-muted">
                 <time dateTime={new Date(run.startedAt).toISOString()}>{formatDateTime(run.startedAt, { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' })}</time>

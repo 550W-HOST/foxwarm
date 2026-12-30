@@ -122,6 +122,22 @@ internal interface ILlmJournalStore : IAsyncDisposable
         CancellationToken token = default
     );
 
+    /// <summary>
+    /// Reads the requests of one Session and purpose created in a time range, oldest first,
+    /// with their rows and ledger entries, in one snapshot. Starts and results are found only
+    /// for requests of the range.
+    /// </summary>
+    Task<T> ReadRangeAsync<T>(
+        LlmJournalRange range,
+        Func<
+            ILlmJournalRows,
+            IReadOnlyList<LlmJournalRequestRow>,
+            IReadOnlyList<LlmJournalUsageRow>,
+            T
+        > body,
+        CancellationToken token = default
+    );
+
     Task<JsonArray> ListAsync(
         string? sessionId,
         string? purpose,

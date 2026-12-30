@@ -118,6 +118,12 @@ function ReviewBar({ sessionId, agent }: { sessionId: string; agent: string }) {
     }
   }
 
+  // A review still waiting for its turn has no process yet; the Agent's runs show it once it starts.
+  const showRunning = async () => {
+    const run = await proposalsApi.review(sessionId).then(status => latestReviewRuns(status)[0]).catch(() => undefined)
+    openProposals(run?.status === 'running' ? { runId: run.id } : { agent, settings: true })
+  }
+
   const dismiss = <button type="button" className="ml-auto shrink-0 rounded p-1 text-fw-text-muted hover:bg-fw-hover hover:text-fw-text" aria-label={t('proposals.review.dismiss')} data-tooltip onClick={() => setNotice(null)}><X size={14} /></button>
   const frame = (tone: string, children: React.ReactNode) => <div data-session-review={tone} role="status"
     className={`sticky top-0 z-20 flex items-center gap-2 border-b px-4 py-2 text-sm ${tone === 'warning' ? 'border-fw-warning/30 bg-fw-warning-surface text-fw-text dark:bg-fw-warning-surface-strong/20' : tone === 'danger' ? 'border-fw-danger/30 bg-fw-danger-surface text-fw-danger dark:bg-fw-danger-surface-strong/20' : 'border-fw-border bg-fw-surface text-fw-text'}`}>
@@ -125,7 +131,8 @@ function ReviewBar({ sessionId, agent }: { sessionId: string; agent: string }) {
 
   if (running) return frame('running', <>
     <span className="min-w-0 truncate">{t('proposals.review.running')}</span>
-    <button type="button" className="ml-auto shrink-0 rounded border border-fw-border px-2 py-0.5 text-xs hover:bg-fw-hover" data-session-review-cancel disabled={busy || watch.kind === 'reading'} onClick={() => void cancel()}>{t('proposals.review.cancel')}</button>
+    <button type="button" className="ml-auto shrink-0 text-fw-small text-fw-accent hover:underline" data-session-review-process onClick={() => void showRunning()}>{t('proposals.process.view')}</button>
+    <button type="button" className="shrink-0 rounded border border-fw-border px-2 py-0.5 text-xs hover:bg-fw-hover" data-session-review-cancel disabled={busy || watch.kind === 'reading'} onClick={() => void cancel()}>{t('proposals.review.cancel')}</button>
   </>)
   if (!notice) return null
   if (notice.kind === 'off') return frame('warning', <>
@@ -142,6 +149,7 @@ function ReviewBar({ sessionId, agent }: { sessionId: string; agent: string }) {
       {reviewOutcomeDetail(run, true)}
     </span>
     {ids.length > 0 && <button type="button" className="shrink-0 text-fw-small text-fw-accent hover:underline" data-session-review-show onClick={() => openProposals({ ids })}>{t('proposals.run.viewNew')}</button>}
+    <button type="button" className="shrink-0 text-fw-small text-fw-accent hover:underline" data-session-review-process onClick={() => openProposals({ runId: run.id })}>{t('proposals.process.view')}</button>
     {dismiss}
   </>)
 }

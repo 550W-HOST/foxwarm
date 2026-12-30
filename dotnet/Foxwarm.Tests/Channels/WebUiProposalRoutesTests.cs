@@ -74,6 +74,8 @@ public sealed class WebUiProposalRoutesTests
             "main/chat",
             null
         );
+        var run = manager.Proposals.Store.StartRun("review", "main", chat.Id);
+        manager.Proposals.Store.FinishRun(run.Id, "failed", "Old note.", 0);
         await using var terminals = new Foxwarm.Terminal.TerminalRegistry(data, default);
         var server = new HttpServer(
             [],
@@ -112,6 +114,10 @@ public sealed class WebUiProposalRoutesTests
                     new { note = "no" }
                 ),
                 await http.GetAsync("/api/proposals/agents/main"),
+                await http.GetAsync("/api/proposals/runs"),
+                await http.GetAsync($"/api/proposals/runs/{run.Id}"),
+                await http.GetAsync($"/api/proposals/runs/{run.Id}/batches/0"),
+                await http.GetAsync($"/api/proposals/runs/{run.Id}/batches/0/text?part=system"),
                 await http.PutAsJsonAsync(
                     "/api/proposals/agents/main/settings",
                     new { review = true }
@@ -134,6 +140,28 @@ public sealed class WebUiProposalRoutesTests
             var summary = (await http.GetFromJsonAsync<JsonObject>("/api/proposals/summary"))!;
             Assert.Equal(1, summary["openCount"]!.GetValue<int>());
             Assert.Empty(summary["reviewing"]!.AsArray());
+
+            // A run without kept requests still shows its result.
+            var runs = (await http.GetFromJsonAsync<JsonObject>("/api/proposals/runs?agent=main"))!;
+            Assert.Equal(run.Id, runs["runs"]![0]!["id"]!.GetValue<string>());
+            Assert.False(runs["more"]!.GetValue<bool>());
+            Assert.Empty(
+                (await http.GetFromJsonAsync<JsonObject>("/api/proposals/runs?kind=facts"))![
+                    "runs"
+                ]!.AsArray()
+            );
+            var shown = (await http.GetFromJsonAsync<JsonObject>($"/api/proposals/runs/{run.Id}"))!;
+            Assert.Equal("Old note.", shown["detail"]!.GetValue<string>());
+            Assert.Equal("none", shown["process"]!["state"]!.GetValue<string>());
+            foreach (
+                var (path, code) in new[]
+                {
+                    ("run_missing", HttpStatusCode.NotFound),
+                    (run.Id + "/batches/0", HttpStatusCode.NotFound),
+                    (run.Id + "/batches/0?after=-1", HttpStatusCode.BadRequest),
+                }
+            )
+                Assert.Equal(code, (await http.GetAsync("/api/proposals/runs/" + path)).StatusCode);
 
             // The target changed elsewhere: the detail shows the rebased context, and accepting
             // needs the second confirmation.
@@ -219,7 +247,7 @@ public sealed class WebUiProposalRoutesTests
             var status = (await http.GetFromJsonAsync<JsonObject>("/api/sessions/chat/review"))!;
             Assert.True(status["review"]!.GetValue<bool>());
             Assert.False(status["running"]!.GetValue<bool>());
-            Assert.Empty(status["runs"]!.AsArray());
+            Assert.Equal(run.Id, status["runs"]!.AsArray().Single()!["id"]!.GetValue<string>());
         }
         finally
         {

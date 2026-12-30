@@ -5,6 +5,7 @@ import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from '
 import { makeApiUrl } from './config'
 import { t } from './i18n'
 import { webUiRealtime } from './realtime'
+import type { Message } from './components/chatShared'
 
 export type ProposalStatus = 'open' | 'accepted' | 'rejected' | 'stale'
 export type ProposalKind = 'memory' | 'skill' | 'note'
@@ -95,6 +96,41 @@ export type ReviewRun = {
   proposalIds?: string[]
 }
 
+export type ProcessBatch = { requests: number; startedAt: number; updatedAt: number }
+
+/** One run with how it went: `not-kept` when its requests are gone, `none` when it sent none. */
+export type ReviewRunDetail = ReviewRun & {
+  produced: { id: string; rule: string; status: ProposalStatus; kind: ProposalKind }[]
+  process: { state: 'recorded' | 'not-kept' | 'none'; requests?: number; cost?: number | null; models?: string[]; batches?: ProcessBatch[] }
+}
+
+export type ProcessPart = { id: string; characters: number; count?: number }
+
+/** The model's answer as it wrote it: nothing here is validated. */
+export type ProcessAnswer = {
+  proposals?: unknown
+  covered?: unknown
+  dropped?: unknown
+  none?: unknown
+}
+
+export type ProcessEntry =
+  | { type: 'message'; message: Message; clipped?: number }
+  | { type: 'answer'; at: number; text: string; answer?: ProcessAnswer | null; facts: Record<string, string> }
+  | { type: 'failure'; at: number; cancelled: boolean; message?: string | null }
+  | { type: 'missing'; at: number }
+
+/** A page of one batch; `history` and `parts` come with the first page. */
+export type ProcessPage = {
+  unreadable?: boolean
+  entries: ProcessEntry[]
+  next: number
+  more: boolean
+  running: boolean
+  history?: number
+  parts?: ProcessPart[]
+}
+
 export type AgentReview = ProposalAgent & { family: string[]; runs: ReviewRun[] }
 
 export type ReviewStatus = {
@@ -144,6 +180,14 @@ export const proposalsApi = {
     send<{ proposal: Proposal }>(`/proposals/${encodeURIComponent(id)}/reject`, 'POST', { note }),
   agent: (agent: string, signal?: AbortSignal) =>
     request<AgentReview>(`/proposals/agents/${encodeURIComponent(agent)}`, { signal }),
+  runs: (query: { agent: string; kind: ReviewRun['kind']; before?: number }, signal?: AbortSignal) =>
+    request<{ runs: ReviewRun[]; more: boolean }>(`/proposals/runs?agent=${encodeURIComponent(query.agent)}&kind=${query.kind}${query.before ? `&before=${query.before}` : ''}`, { signal }),
+  run: (id: string, signal?: AbortSignal) =>
+    request<ReviewRunDetail>(`/proposals/runs/${encodeURIComponent(id)}`, { signal }),
+  runBatch: (id: string, batch: number, after: number, signal?: AbortSignal) =>
+    request<ProcessPage>(`/proposals/runs/${encodeURIComponent(id)}/batches/${batch}?after=${after}`, { signal }),
+  runText: (id: string, batch: number, part: string, offset: number, signal?: AbortSignal) =>
+    request<{ text: string; next: number | null }>(`/proposals/runs/${encodeURIComponent(id)}/batches/${batch}/text?part=${encodeURIComponent(part)}&offset=${offset}`, { signal }),
   settings: (agent: string, body: { review?: boolean; facts?: 'weekly' | 'off' }) =>
     send<ProposalAgent>(`/proposals/agents/${encodeURIComponent(agent)}/settings`, 'PUT', body),
   runFacts: (agent: string) =>
@@ -325,9 +369,9 @@ export function useSessionReviewRequests(sessionId: string, onRequest: (range?: 
   }, [sessionId])
 }
 
-/** Opens the Proposals view (the App listens): a run's proposals, or an Agent's review settings. */
+/** Opens the Proposals view (the App listens): a run's proposals or process, or an Agent's review settings. */
 export const OPEN_PROPOSALS_EVENT = 'foxwarm:open-proposals'
-export type OpenProposalsDetail = { ids?: string[]; agent?: string; settings?: boolean; proposalId?: string }
+export type OpenProposalsDetail = { ids?: string[]; agent?: string; settings?: boolean; proposalId?: string; runId?: string }
 export function openProposals(detail: OpenProposalsDetail) {
   window.dispatchEvent(new CustomEvent<OpenProposalsDetail>(OPEN_PROPOSALS_EVENT, { detail }))
 }

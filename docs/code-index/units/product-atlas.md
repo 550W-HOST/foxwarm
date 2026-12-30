@@ -58,7 +58,7 @@ Channels. Connect a chat app, bind it to a Session and see messages from other a
 
 ### J07 memory
 
-Memory. See what an Agent remembers, edit it, and review the memory changes it proposes. Steps: `memory-files`, `edit-memory`, `memory-warning`, `proposals`, `compaction-recall`. Behaviors: [conversation-and-history](../behaviors/conversation-and-history.md), [sessions-and-agents](../behaviors/sessions-and-agents.md).
+Memory. See what an Agent remembers, edit it, and review the memory changes it proposes. Steps: `memory-files`, `edit-memory`, `memory-warning`, `proposals`, `review-process`, `compaction-recall`. Behaviors: [conversation-and-history](../behaviors/conversation-and-history.md), [sessions-and-agents](../behaviors/sessions-and-agents.md).
 
 ### J08 agents
 

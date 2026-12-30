@@ -83,6 +83,7 @@ import SessionPanelLayout from './SessionPanelLayout'
 import { updateSessionPanelPreference, useSessionPanelOpen } from '../sessionPanel'
 import { modalUiActive, shortcutPlatform, workbenchShortcut, workbenchShortcutLabel } from '../workbenchShortcuts'
 import SessionReviewBar, { ReviewBlockContext } from './SessionReviewBar'
+import FactReviewHome, { isFactReviewSession } from './FactReviewHome'
 import { requestSessionReview } from '../proposals'
 import { requestNodeDirectoryRefresh } from '../useNodeDirectory'
 import { reportsNodeUnavailable } from '../nodeTargets'
@@ -3063,11 +3064,15 @@ const Chat = memo(function Chat({ sessionId, searchShortcutActive = true, canoni
           <div role="status" data-local-history-loading className="pointer-events-none absolute inset-x-0 top-4 z-10 text-center text-xs text-fw-text-muted">{t('chat.history.loading')}</div>
         )}
         {/* A new Session's starting hint, a little above the middle of the space over the composer. */}
-        {workbench && !noControls && historyLoaded && !sessionMissing && !sessionBusy && !pendingSend && (tail?.controls.isEmpty ?? activeMessages.length === 0) && messages.length === 0 && queuedMessages.length === 0 && (
+        {workbench && !noControls && historyLoaded && !sessionMissing && !sessionBusy && !pendingSend && (tail?.controls.isEmpty ?? activeMessages.length === 0) && messages.length === 0 && queuedMessages.length === 0 && (!webUiIdentityMode && !isMember() && isFactReviewSession(viewportSessionId) ? (
+          <div className="foxwarm-content-gutter absolute inset-x-0 top-0 z-[1] overflow-y-auto" style={{ bottom: 'var(--chat-composer-offset, 224px)', paddingTop: isMobile ? 'var(--chat-mobile-header-height, 60px)' : undefined }}>
+            <FactReviewHome agent={ownerAgent || sessionAgent(viewportSessionId)} />
+          </div>
+        ) : (
           <div data-chat-empty className="pointer-events-none absolute inset-x-0 top-0 flex items-center justify-center px-6 pb-[10%] text-center text-fw-ui text-fw-text-muted" style={{ bottom: 'var(--chat-composer-offset, 224px)' }}>
             {isMobile ? t('chat.empty.mobile') : t('chat.empty.desktop')}
           </div>
-        )}
+        ))}
         <div
           id={chatMessageContainerId}
           ref={messagesContainerRef}

@@ -1657,11 +1657,16 @@ public sealed partial class LlmRequestJournalStore : IDisposable, IAsyncDisposab
             );
         }
 
-        public IReadOnlyList<LlmJournalStartRow> Starts(string requestId)
+        public IReadOnlyList<LlmJournalStartRow> Starts(string requestId) =>
+            StartsWhere("request_id=$id", requestId);
+
+        internal IReadOnlyList<LlmJournalStartRow> StartsWhere(string condition, object id)
         {
             using var command = Command(
-                "SELECT event_id,attempt,started_at,concrete_model_id,virtual_model_key,provider_type,semantic_payload_sha256,prompt_object_id,parent_request_id,parent_attempt FROM llm_journal_attempt_starts WHERE request_id=$id ORDER BY attempt,started_at",
-                ("$id", requestId)
+                "SELECT event_id,attempt,started_at,concrete_model_id,virtual_model_key,provider_type,semantic_payload_sha256,prompt_object_id,parent_request_id,parent_attempt FROM llm_journal_attempt_starts WHERE "
+                    + condition
+                    + " ORDER BY attempt,started_at",
+                ("$id", id)
             );
             using var reader = command.ExecuteReader();
             var rows = new List<LlmJournalStartRow>();
@@ -1683,12 +1688,23 @@ public sealed partial class LlmRequestJournalStore : IDisposable, IAsyncDisposab
             return rows;
         }
 
-        public LlmJournalResultRow? LatestResult(string requestId, int attempt)
-        {
-            using var command = Command(
-                "SELECT event_id,outcome,result_json,error_json,completed_at FROM llm_journal_attempt_results WHERE request_id=$id AND attempt=$attempt ORDER BY completed_at DESC LIMIT 1",
+        public LlmJournalResultRow? LatestResult(string requestId, int attempt) =>
+            ResultWhere(
+                "request_id=$id AND attempt=$attempt",
                 ("$id", requestId),
                 ("$attempt", attempt)
+            );
+
+        internal LlmJournalResultRow? ResultWhere(
+            string condition,
+            params (string Name, object? Value)[] values
+        )
+        {
+            using var command = Command(
+                "SELECT event_id,outcome,result_json,error_json,completed_at FROM llm_journal_attempt_results WHERE "
+                    + condition
+                    + " ORDER BY completed_at DESC LIMIT 1",
+                values
             );
             using var reader = command.ExecuteReader();
             if (!reader.Read())

@@ -1,6 +1,6 @@
 # Unit: LLM request journal
 
-Files: `dotnet/Foxwarm/Models/LlmRequestJournal.cs`, `dotnet/Foxwarm/Models/LlmRequestJournal.Usage.cs`, `dotnet/Foxwarm/Models/LlmJournalReconstruction.cs`
+Files: `dotnet/Foxwarm/Models/LlmRequestJournal.cs`, `dotnet/Foxwarm/Models/LlmRequestJournal.Usage.cs`, `dotnet/Foxwarm/Models/LlmRequestJournal.Range.cs`, `dotnet/Foxwarm/Models/LlmJournalReconstruction.cs`
 Secondary files: `dotnet/Foxwarm.NodePrimitives/JsonStringQuoting.cs`
 
 ## Purpose
@@ -49,6 +49,12 @@ Stores for the same root share the journal owner until their leases close; final
 The journal-local JSON codec preserves the compatible key ordering, finite binary64 number rendering ([large integers keep their digits](./dotnet-serialization.md#d-large-integers)), lowercase control escapes, Unicode, and lone-surrogate behavior used for object identity and exported records. Reconstruction and legacy import verify object IDs against the stored payload string before decoding it. Distinct large integer IDs retain distinct message objects across delta reconstruction on both backends. Import/read/CLI paths must not pass strings through a lossy conversion before validation or output.
 
 Legacy JSONL import validates the versioned record shapes, object hashes/kinds, manifests, attempt references, and conflicts. It performs bounded first-pass writes and a full-file read-only verification before committing completed import authority and moving the source to its backup. UTF-8 framing and byte offsets matter: invalid, conflicting, or incomplete input must retain the source and must not be declared fully imported. Existing SQLite authority and the atomic old attempt-start prompt-column upgrade remain separate startup checks. Explicit JSONL export reads a consistent SQLite snapshot; ordinary requests do not maintain a second JSONL authority.
+
+## Range reads
+
+`ILlmJournalStore.ReadRangeAsync` gives a caller one Session and purpose's requests over a time range, their usage rows and the reconstruction rows, in one snapshot. The [review process view](./webui-proposals.md#d-review-process-view) uses it.
+
+The SQLite attempt tables have no `request_id` index. On a multi-gigabyte journal, building one at startup would delay the Main server, and building it later would hold the write lock that every model request waits for. `RangeRows` therefore finds the range's rowid window by binary search on `started_at` / `completed_at`, widened by five minutes on both sides for overlapping writes, and scans that window once without the payload columns. Rows the clock put outside the window (a clock set back) are not found and there is no full scan; callers show those requests as missing. PostgreSQL uses its request indexes. `ReconstructAsync` still scans the attempt tables on SQLite and stays a diagnostic read.
 
 ## Tests
 

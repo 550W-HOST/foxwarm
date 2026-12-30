@@ -454,6 +454,75 @@ internal sealed partial class PgLlmJournalStore : ILlmJournalStore
         }
     }
 
+    public async Task<T> ReadRangeAsync<T>(
+        LlmJournalRange range,
+        Func<
+            ILlmJournalRows,
+            IReadOnlyList<LlmJournalRequestRow>,
+            IReadOnlyList<LlmJournalUsageRow>,
+            T
+        > body,
+        CancellationToken token = default
+    )
+    {
+        CheckOpen();
+        await Writer.BarrierAsync(token).ConfigureAwait(false);
+        return database.Read(
+            tx =>
+            {
+                var requests = new List<LlmJournalRequestRow>();
+                using (
+                    var command = tx.Command(
+                        "SELECT request_id,iteration,created_at,message_count FROM llm_journal_requests"
+                            + " WHERE session_id=$1 AND created_at BETWEEN $2 AND $3 AND purpose=$4 ORDER BY created_at,seq LIMIT "
+                            + LlmRequestJournalStore.RangeRequestLimit,
+                        range.SessionId,
+                        range.From,
+                        range.To,
+                        range.Purpose
+                    )
+                )
+                {
+                    using var reader = command.ExecuteReader();
+                    while (reader.Read())
+                        requests.Add(
+                            new(
+                                reader.GetString(0),
+                                checked((int)reader.GetInt64(1)),
+                                reader.GetInt64(2),
+                                checked((int)reader.GetInt64(3))
+                            )
+                        );
+                }
+                var usage = new List<LlmJournalUsageRow>();
+                using (
+                    var command = tx.Command(
+                        "SELECT request_id,completed_at,model_key,cost FROM llm_usage"
+                            + " WHERE completed_at BETWEEN $2 AND $3 AND session_id=$1 AND purpose=$4 ORDER BY completed_at",
+                        range.SessionId,
+                        range.From,
+                        range.To,
+                        range.Purpose
+                    )
+                )
+                {
+                    using var reader = command.ExecuteReader();
+                    while (reader.Read())
+                        usage.Add(
+                            new(
+                                reader.GetString(0),
+                                reader.GetInt64(1),
+                                reader.GetString(2),
+                                reader.IsDBNull(3) ? null : reader.GetDouble(3)
+                            )
+                        );
+                }
+                return body(new PgRows(tx), requests, usage);
+            },
+            snapshot: true
+        );
+    }
+
     public async Task<JsonArray> ListAsync(
         string? sessionId,
         string? purpose,
