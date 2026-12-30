@@ -69,6 +69,9 @@ internal sealed partial class SessionManager
             },
             SessionExists = id => AuthorizationTarget(id) is not null,
             SessionAgent = id => AuthorizationTarget(id)?.Agent,
+            RuntimeTarget = id => AuthorizationTarget(id) is { } target && Catalog.Get(target.Id) is { } row
+                ? (target, SessionCatalog.Text(row["currentNode"]) ?? "master")
+                : null,
             DefaultCwdProbe = DefaultCwdProbe,
             SecretsUnknown = assessment?.SecretsUnknown == true,
             MemoryNode = agents.MemoryCopyNode,

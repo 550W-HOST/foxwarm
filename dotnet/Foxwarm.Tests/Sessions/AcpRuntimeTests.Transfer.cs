@@ -123,9 +123,64 @@ public sealed partial class AcpRuntimeTests
         }
         else
         {
+            Assert.True(Encoding.UTF8.GetByteCount(t.Text) > 145000);
             Assert.Equal(kind == "stopped-after-parallel-reads" ? 8 : 1, t.Pruned);
             Assert.Contains("historical tool response pruned", t.Text);
         }
+    }
+
+    [Theory]
+    [InlineData("chat", 100, 1500, 3000)]
+    [InlineData("coordinator", 60, 3500, 2000)]
+    [InlineData("reports", 60, 3500, 2000)]
+    [InlineData("pasted-log", 12, 800, 3000)]
+    public async Task Switch_keeps_recent_work_before_older_human_requests(string kind, int turns, int user, int answer)
+    {
+        await using var f = await NativeFixture();
+        f.Owner.Entry.WithState(s => s.AuthorityEnvelope["compactThresholdTokens"] = 190000);
+        var rows = new List<JsonObject>();
+        for (var i = 0; i < turns; i++)
+        {
+            var input = $"USER-{i} " + new string('u', kind == "pasted-log" && i == 1 ? 130000 : user);
+            if (kind == "reports" && i != 0)
+                input = $"<foxwarm-message type=\"inter-agent\" sourceSessionId=\"main/kid\">{input}</foxwarm-message>";
+            rows.Add(InputRow(input));
+            if (kind != "chat")
+                for (var k = 0; k < 3; k++)
+                {
+                    rows.Add(CallRow($"t{i}-{k}"));
+                    rows.Add(ResultRow($"t{i}-{k}", 4000));
+                }
+            rows.Add(TranscriptRow("model", new JsonObject { ["text"] = $"ANSWER-{i} " + new string('a', answer) }));
+        }
+        await AppendAsync(f, rows);
+        var snapshot = f.Owner.Entry.Snapshot();
+        var t = RuntimeTransfer.ForExternal(snapshot, f.Owner.Archive, f.Main.Manager.Models.Capture(),
+            RuntimeTransfer.Boundary(snapshot), RuntimeTransfer.PromptBytes, true);
+        Assert.True(Encoding.UTF8.GetByteCount(t.Text) <= RuntimeTransfer.PromptBytes);
+        var recent = kind switch { "chat" => 16, "reports" => 10, _ => 5 };
+        for (var i = turns - recent; i < turns; i++)
+        {
+            Assert.Contains($"USER-{i} " + new string('u', user), t.Text);
+            Assert.Contains($"ANSWER-{i} " + new string('a', answer), t.Text);
+            if (kind != "chat")
+                for (var k = 0; k < 3; k++)
+                    Assert.Contains($"result t{i}-{k} ", t.Text);
+        }
+        if (kind == "reports")
+            Assert.Contains("USER-0 ", t.Text);
+        if (kind == "pasted-log")
+            Assert.Contains("ctl history recall msg#9", t.Text);
+    }
+
+    [Fact]
+    public async Task Switch_stops_shortening_tool_results_as_soon_as_the_copy_fits()
+    {
+        await using var f = await NativeFixture();
+        await AppendAsync(f, [InputRow("read"), .. Enumerable.Range(0, 8)
+            .SelectMany(i => new[] { CallRow($"r{i}"), ResultRow($"r{i}", 20000) })]);
+        var transfer = await Switch(f, preview: true);
+        Assert.Equal(1, transfer["pruned"]!.GetValue<int>());
     }
 
     [Fact]
@@ -160,6 +215,27 @@ public sealed partial class AcpRuntimeTests
         Assert.Contains(f.Owner.Entry.Snapshot().History, row => row.ToJsonString().Contains("/new"));
     }
 
+    [Fact]
+    public async Task Switch_corrects_external_placement_when_returning_to_the_original_directory()
+    {
+        await using var f = await NativeFixture();
+        void Cwd(string cwd) => f.Owner.Entry.WithState(s => s.AuthorityEnvelope["cwd"] = cwd);
+        Cwd("/old");
+        var original = new EffectiveRequestSelection("local/wire", "master", "medium", Cwd: "/old");
+        await AppendAsync(f, [InputRow("work")]);
+        await f.Owner.Entry.SaveLane.AdoptEffectiveSelectionAsync(original, false);
+        await Switch(f);
+        await f.RunAsync("one", async peer => await Play(peer, "s", "answer"));
+        Cwd("/new");
+        await f.RunAsync("two", async peer => await Play(peer, "s", "answer", false));
+        Cwd("/old");
+        await Switch(f, "foxwarm");
+        Assert.True(await f.Owner.Entry.SaveLane.AdoptEffectiveSelectionAsync(original, false));
+        var notices = f.Owner.Entry.Snapshot().History.Where(row => row.ToJsonString().Contains("session-settings-changed"));
+        Assert.Equal(2, notices.Count());
+        Assert.Contains("/old", notices.Last().ToJsonString());
+    }
+
     [Theory]
     [InlineData("builtin")]
     [InlineData("command")]
@@ -171,6 +247,59 @@ public sealed partial class AcpRuntimeTests
         var child = await manager.CreateNamedAsync("main", "kid", null, null, parentSessionId: f.Owner.Id);
         child.Registry.TriggerOverride = _ => Task.CompletedTask;
         await f.Main.PolicyAsync("version: 1\nrules:\n- {id: no-external, op: session.create, with: {runtime: peer}, action: deny}\n");
+        var result = await RuntimeTool(f, child.Id, "peer", false, entry);
+        Assert.Contains("no-external", result);
+        Assert.Null(ExternalRuntimeState.RuntimeName(child.Entry.Snapshot().AuthorityEnvelope));
+    }
+
+    [Theory]
+    [InlineData("with: {kind: child, runtime: peer}", false)]
+    [InlineData("targetAgent: {id: main}, with: {runtime: peer}", false)]
+    [InlineData("with: {kind: child}", true)]
+    [InlineData("targetAgent: {id: main}", true)]
+    [InlineData("node: master, parent: {id: target}", true)]
+    public async Task Switch_authorizes_the_actual_external_destination(string selector, bool allow)
+    {
+        await using var f = await NativeFixture();
+        var child = await f.Main.Manager.CreateNamedAsync("main", "kid", null, null, parentSessionId: f.Owner.Id);
+        child.Registry.TriggerOverride = _ => Task.CompletedTask;
+        await f.Main.PolicyAsync($"version: 1\ndefaultAction: {(allow ? "deny" : "allow")}\nrules:\n"
+            + "- {id: settings, op: session.control, action: allow}\n"
+            + $"- {{id: destination, op: session.create, {selector}, action: {(allow ? "allow" : "deny")}}}\n");
+        foreach (var preview in new[] { true, false })
+        {
+            var result = await RuntimeTool(f, child.Id, "peer", preview);
+            Assert.Contains(allow ? "\"to\":\"peer\"" : "destination", result);
+        }
+        Assert.Equal(allow ? "peer" : null, ExternalRuntimeState.RuntimeName(child.Entry.Snapshot().AuthorityEnvelope));
+    }
+
+    [Fact]
+    public async Task Switch_preview_of_a_top_level_session_uses_the_session_creation_kind()
+    {
+        await using var f = await NativeFixture();
+        await f.Main.PolicyAsync("version: 1\ndefaultAction: deny\nrules:\n"
+            + "- {id: settings, op: session.control, action: allow}\n"
+            + "- {id: top, op: session.create, with: {kind: session, runtime: peer}, action: allow}\n");
+        Assert.Contains("\"to\":\"peer\"", await RuntimeTool(f, f.Owner.Id, "peer", true));
+    }
+
+    [Fact]
+    public async Task Switch_back_only_requires_settings_permission()
+    {
+        await using var f = await NativeFixture();
+        var child = await f.Main.Manager.CreateNamedAsync("main", "kid", null, null, parentSessionId: f.Owner.Id, runtime: "peer");
+        child.Registry.TriggerOverride = _ => Task.CompletedTask;
+        await f.Main.PolicyAsync("version: 1\ndefaultAction: deny\nrules:\n- {id: settings, op: session.control, action: allow}\n");
+        foreach (var preview in new[] { true, false })
+            Assert.Contains("\"to\":\"foxwarm\"", await RuntimeTool(f, child.Id, "foxwarm", preview));
+        Assert.Null(ExternalRuntimeState.RuntimeName(child.Entry.Snapshot().AuthorityEnvelope));
+    }
+
+    private static async Task<string> RuntimeTool(AcpRuntimeFixture f, string id, string runtime, bool preview,
+        string entry = "builtin")
+    {
+        var manager = f.Main.Manager;
         var definitions = WorkspaceTools.Definitions();
         foreach (var item in UnifiedToolDefinitions.All().Concat(MainLocalToolDefinitions.Definitions()).Concat(AgentToolDefinitions.Definitions()).Concat(SessionSettingsDefinitions.Definitions()))
             definitions.Add(item?.DeepClone());
@@ -183,10 +312,10 @@ public sealed partial class AcpRuntimeTests
             var result = await tools.ExecuteAsync(new JsonObject { ["id"] = Guid.NewGuid().ToString("N"), ["name"] = tool, ["args"] = args }, default);
             return result?.ToJsonString() ?? "";
         }
-        var target = new JsonObject { ["sessionId"] = child.Id, ["runtime"] = "peer" };
-        var result = entry switch
+        var target = new JsonObject { ["sessionId"] = id, ["runtime"] = runtime, ["preview"] = preview };
+        return entry switch
         {
-            "command" => await Try("ctl", new JsonObject { ["command"] = $"session runtime peer --session-id {child.Id}" }),
+            "command" => await Try("ctl", new JsonObject { ["command"] = $"session runtime {runtime} --session-id {id}" }),
             "unified" => await Try("ctl", new JsonObject
             {
                 ["command"] = "tool call builtin:set_session_runtime --args @a",
@@ -194,8 +323,6 @@ public sealed partial class AcpRuntimeTests
             }),
             _ => await Try("set_session_runtime", target),
         };
-        Assert.Contains("no-external", result);
-        Assert.Null(ExternalRuntimeState.RuntimeName(child.Entry.Snapshot().AuthorityEnvelope));
     }
 
     [Fact]

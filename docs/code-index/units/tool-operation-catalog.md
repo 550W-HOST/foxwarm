@@ -111,7 +111,7 @@ Notation:
 | `session` (one branch per action) | status: `session.view` / list: `session.list` / rename: `session.control(rename)` / archive, unarchive: `session.control(archive)` / set-parent, clear-parent: `session.manage(reparent)` | P |
 | `view_session` | `session.view` | P |
 | `stop_session`, `compact_session`, `refresh_session_snapshot`, `set_session_model`, `set_session_child_model`, `set_session_compact_threshold` | `session.control(stop\|compact\|snapshot\|settings)` | P |
-| `set_session_runtime` | `session.control(settings)`; `[session.create(targetSession, runtime)]` for a named destination, including preview | P |
+| `set_session_runtime` | `session.control(settings)`; external destinations (including preview) add `session.create(targetSession, runtime, targetAgent, node, parent, kind)` using the existing target's placement and parent (`child` with a parent, otherwise `session`) | P |
 | `move_session` / `delete_session` | `session.manage(move)`, `[agent.create]`, `[env.read]`/`[env.write]` memory legs / `session.manage(delete)` | P |
 | `recall` | `history.read(target, mode)`, or `history.search` for Agent scope | P |
 | `get_archived_messages/blocks` | `history.read(exact)` | P |

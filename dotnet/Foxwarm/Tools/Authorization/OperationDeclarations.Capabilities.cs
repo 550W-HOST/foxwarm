@@ -366,7 +366,16 @@ internal static partial class OperationDeclarations
             [
                 Call(
                     Op("session.control", "targetSession=target-session", "with.change==settings"),
-                    OpIf("arg:runtime", "session.create", "targetSession=target-session", "with.runtime=creation-runtime")
+                    OpIf(
+                        "external-runtime",
+                        "session.create",
+                        "targetSession=target-session",
+                        "targetAgent=runtime-agent",
+                        "node=runtime-node",
+                        "parent=runtime-parent",
+                        "with.kind=runtime-kind",
+                        "with.runtime=creation-runtime"
+                    )
                 ),
             ],
             [Primary()]

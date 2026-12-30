@@ -106,12 +106,10 @@ public sealed partial class SessionSaveLane
             await CommitCanonicalAppendWithResultAsync(
                     state =>
                     {
+                        var previousNode = SessionWait.Text(state.Meta["lastRuntimeNode"]);
+                        var previousCwd = SessionWait.Text(state.Meta["lastRuntimeCwd"]);
                         var notice = EffectiveRequestSelection.PlacementNotice(
-                            SessionWait.Text(state.Meta["lastRuntimeNode"]),
-                            node,
-                            SessionWait.Text(state.Meta["lastRuntimeCwd"]),
-                            cwd,
-                            state.Clock.Zone
+                            previousNode, node, previousCwd, cwd, state.Clock.Zone
                         );
                         appended = notice is not null;
                         var operation = LocalSessionTurnHost.PrepareCanonicalAppend(
@@ -123,8 +121,20 @@ public sealed partial class SessionSaveLane
                             () => DateTimeOffset.UtcNow.ToUnixTimeMilliseconds()
                         );
                         var meta = (JsonObject)operation.StagedSnapshot.Meta.DeepClone();
-                        meta["lastRuntimeNode"] = node;
-                        meta["lastRuntimeCwd"] = cwd;
+                        void Adopt(JsonObject target)
+                        {
+                            target["lastRuntimeNode"] = node;
+                            target["lastRuntimeCwd"] = cwd;
+                            // Only fields announced in shared history advance the native baseline.
+                            if (notice is not null && target["lastEffectiveRequest"] is JsonObject native)
+                            {
+                                if (previousNode is not null && previousNode != node)
+                                    native["nodeId"] = node;
+                                if (previousCwd is not null && previousCwd != cwd)
+                                    native["cwd"] = cwd;
+                            }
+                        }
+                        Adopt(meta);
                         var publish = operation.Publish;
                         rows = operation.AppendedMessages;
                         return operation with
@@ -133,8 +143,7 @@ public sealed partial class SessionSaveLane
                             Publish = live =>
                             {
                                 publish(live);
-                                live.Meta["lastRuntimeNode"] = node;
-                                live.Meta["lastRuntimeCwd"] = cwd;
+                                Adopt(live.Meta);
                             },
                         };
                     },

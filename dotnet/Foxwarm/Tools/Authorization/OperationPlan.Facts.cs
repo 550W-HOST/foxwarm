@@ -55,6 +55,7 @@ internal sealed partial record OperationPlan
         return when switch
         {
             "file-source" => ["code"],
+            "external-runtime" => ["runtime"],
             "granted-run" => ["runId"],
             "skill-grant-probe" => ["probes"],
             "file-action" => ["action"],
@@ -111,6 +112,7 @@ internal sealed partial record OperationPlan
             "prospective-child" => ["agentName", "newAgent"],
             "prospective-session" => ["agentName", "parentSessionId"],
             "creation-runtime" => ["runtime"],
+            "runtime-agent" or "runtime-node" or "runtime-parent" or "runtime-kind" => ["sessionId"],
             "node-target" or "node-target?" => ["nodeId", "parentNode", "providerId"],
             "select-node" => ["nodeId", "none"],
             "provider-node" => ["nodeId", "providerId"],
@@ -215,6 +217,8 @@ internal sealed partial record OperationPlan
                 return ("SessionCreationDefaults (prospective Session), parent by catalog", ["CanonicalSession"]);
             case "creation-runtime":
                 return ("SessionCreationDefaults.Runtime", []);
+            case "runtime-agent" or "runtime-node" or "runtime-parent" or "runtime-kind":
+                return ("existing Session placement and parent", ["RuntimeTarget"]);
             case "source-node":
                 return ("source Session's Agent default Node", ["SessionAgent", "AgentDefaultNode"]);
             case "child-node":

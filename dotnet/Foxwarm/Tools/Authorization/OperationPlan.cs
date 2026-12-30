@@ -29,6 +29,7 @@ internal sealed record PlanContext(string CurrentNode)
     // Where Agent memory copies read and write: master, or the Agent store's endpoint.
     internal string? MemoryNode { get; init; }
     internal Func<string, string?>? SessionAgent { get; init; }
+    internal Func<string, (AuthorizationTarget Session, string Node)?>? RuntimeTarget { get; init; }
 
     // The Node a new Session of an Agent starts on without an explicit or inherited Node (its
     // default, the installation default, then master); null when unknown.
@@ -380,6 +381,8 @@ internal sealed partial record OperationPlan(
         bool unknownName = false
     )
     {
+        private (AuthorizationTarget Session, string Node)? runtimeTarget;
+
         // Whether an argument is outside what a visibility projection knows. Authorization and
         // planning know every argument the call states (and that it omits the rest).
         private bool Unknown(params string[] names) =>
@@ -503,6 +506,8 @@ internal sealed partial record OperationPlan(
                         : false;
                 case "file-source":
                     return Text("code") is null;
+                case "external-runtime":
+                    return Text("runtime") is { } runtime && ExternalRuntimeState.IsExternalSelection(runtime);
                 case "file-action":
                     return Action is "prepare" or "publish";
                 case "channel":
@@ -847,6 +852,23 @@ internal sealed partial record OperationPlan(
                             : null
                         );
                     return value is not null;
+                case "runtime-agent" or "runtime-node" or "runtime-parent" or "runtime-kind":
+                {
+                    if (!Value("target-session", item, out var target, out _) || SessionWait.Text(target) is not { } id)
+                        return false;
+                    runtimeTarget ??= context.RuntimeTarget?.Invoke(id);
+                    if (runtimeTarget is not { } destination)
+                        return false;
+                    value = expression switch
+                    {
+                        "runtime-agent" => destination.Session.Agent,
+                        "runtime-node" => destination.Node,
+                        "runtime-parent" => destination.Session.Parent,
+                        _ => destination.Session.Parent is null ? "session" : "child",
+                    };
+                    omit = value is null;
+                    return true;
+                }
                 case "child-node":
                 {
                     // create_child_session: the Node the handler passes (explicit, else a

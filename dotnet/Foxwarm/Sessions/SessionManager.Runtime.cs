@@ -31,11 +31,11 @@ internal sealed partial class SessionManager
         {
             var choices = new JsonArray();
             if (catalog.All.Count > 0)
-                choices.Add(ExternalRuntimeState.Foxwarm);
+                choices.Add(JsonValue.Create(ExternalRuntimeState.Foxwarm));
             if (Capabilities.ClaudeRuntime)
                 foreach (var option in AcpRuntimes.Values)
                     if (option.UnavailableReason(this) is null)
-                        choices.Add(option.Name);
+                        choices.Add(JsonValue.Create(option.Name));
             return new JsonObject { ["runtime"] = current, ["choices"] = choices };
         }
         var target = ExternalRuntimeState.ValidateSelection(runtime);
