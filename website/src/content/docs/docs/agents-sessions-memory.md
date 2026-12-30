@@ -91,7 +91,7 @@ In **Management › Agents**, choose **New agent**. Start from a template, or ch
 
 ### Start from a template
 
-- **Project lead**: You talk only to its main Session. It splits the work among child Sessions, checks what they deliver and reports to you. When the work calls for it, it suggests adding Agents, such as one that carries out tasks, one that holds shared memory, or product and testing roles, and creates them once you agree. It has no extra limits.
+- **Project lead**: The one you talk to. Its main Session splits up the work, hands it to child Sessions, checks the results and reports back. When the work calls for it, it suggests adding Agents, such as a worker, one for shared memory, or product and testing roles, and creates them once you agree. It has no extra limits, so asking you first is an instruction in its memory, not a permission. The Agents that do the work can have limits.
 - **Weekly check**: Checks one machine's disks, services, backups and updates.
 - **Channel assistant**: Answers other people's questions in a chat app.
 - **Topic watch**: Searches for what you follow and reports only what's new.
