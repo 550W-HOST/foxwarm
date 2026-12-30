@@ -16,7 +16,7 @@ This unit extends the [external Session runtime](./session-claude-runtime.md): t
 
 `ExternalRuntimeState.ValidateSelection` checks the shape of a selection; `CreateNamedLockedAsync` rejects a name that isn't configured, listing the configured names. Whether a Session is ACP never depends on configuration: the authority stores the kind, and a removed configuration fails the next run before checkpoint mutation, so Continue resubmits the kept input after the configuration is restored.
 
-`GET /api/setup/status` reports `capabilities.acpRuntimes: [{name, label, available, reason}]` for configured runtimes and `capabilities.claudeCode` for the built-in one, from the same launcher check the driver repeats before each run (Linux, the runtime MCP listener, `setsid`, the launcher's execute access). It never runs the agent or reads its account.
+`GET /api/setup/status` reports `capabilities.acpRuntimes: [{name, label, available, reason}]` for configured runtimes and `capabilities.claudeCode` for the built-in one (null when it is [neither configured nor installed](./session-claude-runtime.md#launcher-availability)), from the same launcher check the driver repeats before each run (Linux, the runtime MCP listener, `setsid`, the launcher's execute access). It never runs the agent or reads its account.
 
 ## Switching runtimes
 

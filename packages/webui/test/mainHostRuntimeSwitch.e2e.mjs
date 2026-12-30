@@ -300,7 +300,7 @@ test('the picker has no runtime entry when Foxwarm is the only available runtime
     await writeFile(fixture.modelPath, models('http://127.0.0.1:9'))
     await fixture.start()
     const status = (await fixture.api('GET', '/api/setup/status')).body
-    assert.notEqual(status.capabilities.claudeCode?.available, true)
+    assert.equal(status.capabilities.claudeCode, null)
     assert.equal((await fixture.api('POST', '/api/sessions', { agentId: 'main', sessionId: 'only' })).status, 200)
     const page = await fixture.openApp()
     await page.setViewport({ width: 1280, height: 820 })
@@ -311,6 +311,17 @@ test('the picker has no runtime entry when Foxwarm is the only available runtime
     await page.waitForNetworkIdle()
     assert.equal(await page.$(entry), null)
     assert(await page.$(`${popup} [data-model-actions]`))
+    // A Session already on Claude Code keeps its name and the way back.
+    assert.equal((await fixture.api('POST', '/api/sessions', { agentId: 'main', sessionId: 'claude', runtime: 'claude-code' })).status, 200)
+    await openChat(page, 'claude')
+    await page.waitForSelector(direct('claude'), { visible: true })
+    await page.click(direct('claude'))
+    await page.waitForSelector(option('foxwarm'), { visible: true })
+    assert.deepEqual(await texts(page, `${menu} [role=menuitemradio]`), ['Foxwarm', 'Claude Code'])
+    await page.click(option('foxwarm'))
+    await page.waitForSelector(confirm, { visible: true })
+    await page.click(confirm)
+    await page.waitForSelector(picker('claude'), { visible: true })
   } finally {
     await fixture.cleanup()
   }

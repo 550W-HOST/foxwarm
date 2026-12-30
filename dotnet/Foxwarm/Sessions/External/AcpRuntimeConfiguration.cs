@@ -13,7 +13,9 @@ internal sealed record AcpRuntimeConfiguration(
     string Executable,
     TimeSpan CredentialLifetime,
     // A configuration problem that keeps this runtime unavailable without failing startup.
-    string? ConfigurationProblem = null
+    string? ConfigurationProblem = null,
+    // False only for the built-in Claude Code runtime without a `claudeCode` block.
+    bool Configured = true
 )
 {
     private static readonly string[] Keys =
@@ -91,7 +93,8 @@ internal sealed record AcpRuntimeConfiguration(
             config is null ? TimeSpan.FromHours(1) : Lifetime(config, "claudeCode"),
             legacy is null or "claude"
                 ? null
-                : "Claude Code now runs through the claude-agent-acp adapter, and claudeCode.executable is no longer used. Make the wrapper start the adapter instead of the Claude Code CLI, set claudeCode.adapter to it, remove claudeCode.executable and restart."
+                : "Claude Code now runs through the claude-agent-acp adapter, and claudeCode.executable is no longer used. Make the wrapper start the adapter instead of the Claude Code CLI, set claudeCode.adapter to it, remove claudeCode.executable and restart.",
+            config is not null
         );
     }
 
@@ -161,6 +164,16 @@ internal sealed record AcpRuntimeConfiguration(
 
     internal string ContextDirectory(string dataRoot, string contextId) =>
         Profile.ContextDirectory(dataRoot, Name, contextId);
+
+    // Whether to list this runtime as a choice, even an unavailable one. Without configuration,
+    // Claude Code is listed only once its adapter is installed; it never runs outside Linux.
+    internal bool Listed(SessionManager manager) =>
+        Configured
+        || OperatingSystem.IsLinux()
+            && CanExecute(
+                Executable,
+                ContextDirectory(manager.DataRoot, Guid.NewGuid().ToString())
+            );
 
     // Check only local launch prerequisites. Never run the agent or inspect its account.
     internal string? UnavailableReason(SessionManager manager, string? cwd = null)

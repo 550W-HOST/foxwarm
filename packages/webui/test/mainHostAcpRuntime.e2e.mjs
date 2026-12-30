@@ -20,9 +20,9 @@ try {
   const unknown = await fixture.api('POST', '/api/sessions', { agentId: 'main', sessionId: 'unknown', runtime: 'missing' })
   assert.equal(unknown.status, 400, JSON.stringify(unknown.body))
   assert.match(JSON.stringify(unknown.body), /configured: down, peer/)
-  // Claude Code is the built-in ACP runtime; without its adapter it is unavailable but creatable.
-  assert.equal(status.capabilities.claudeCode.available, false)
-  assert.match(status.capabilities.claudeCode.reason, /claudeCode\.adapter/)
+  // Claude Code is the built-in ACP runtime; neither configured nor installed, it isn't listed but stays creatable.
+  assert.equal(status.capabilities.claudeCode, null)
+  assert.equal(status.capabilities.localRuntimes, true)
   const claude = await fixture.api('POST', '/api/sessions', { agentId: 'main', sessionId: 'claude', runtime: 'claude-code' })
   assert.equal(claude.status, 200, JSON.stringify(claude.body))
   const claudeRecord = (await fixture.api('GET', '/api/sessions')).body.sessions.find(session => session.id === 'claude')
@@ -38,7 +38,6 @@ try {
   const options = await readSelectOptions(page, runtime)
   assert.deepEqual(options.map(option => [option.value, option.label, option.disabled]), [
     ['foxwarm', 'Foxwarm', false],
-    ['claude-code', 'Claude Code — unavailable', true],
     ['down', 'Antigravity — unavailable', true],
     ['peer', 'Peer agent', false],
   ])

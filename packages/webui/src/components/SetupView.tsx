@@ -96,7 +96,8 @@ type SetupStatus = {
   channels: ChannelStatus[]
   sharedChannelAccess: string[]
   capabilities?: {
-    claudeCode?: { available: boolean } | null
+    /** False in hosted mode, whose configuration has no local runtimes. */
+    localRuntimes?: boolean
     managedChannels?: boolean
     weworkCallback?: boolean
     externalChannelMessage?: string
@@ -1162,7 +1163,7 @@ export default function SetupView({ targets = [], navigate, onAvailability, onMc
     {statusError}
     <p className="shrink-0 text-sm text-fw-text">{t('management.config.description')}</p>
     <div className="mt-4 min-h-72 flex-1" onKeyDownCapture={(event) => handleEditorSaveShortcut(event, 'config')}>
-      <SimpleCodeEditor value={configYaml} onChange={updateConfigYaml} revealRequest={configErrorAt} language="yaml" height="100%" modelUri={status.capabilities?.claudeCode === null ? HOSTED_APP_CONFIG_YAML_MODEL_URI : APP_CONFIG_YAML_MODEL_URI} ariaLabel={t('management.config.editor')} />
+      <SimpleCodeEditor value={configYaml} onChange={updateConfigYaml} revealRequest={configErrorAt} language="yaml" height="100%" modelUri={status.capabilities?.localRuntimes === false ? HOSTED_APP_CONFIG_YAML_MODEL_URI : APP_CONFIG_YAML_MODEL_URI} ariaLabel={t('management.config.editor')} />
     </div>
     <SaveBar className="mt-4 shrink-0" dirty={configDirty} saving={savingConfig} saveLabel={t('management.config.save')} onSave={() => void saveConfig()}
       onCancel={() => resetConfig(status.config)}

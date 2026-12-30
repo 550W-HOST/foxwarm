@@ -57,7 +57,9 @@ internal sealed partial class WebUIChannel
                     var (models, config, channels) = await configuration.SetupStatusAsync(token);
                     var runtimes = sessions.AcpRuntimes;
                     var localRuntimes = sessions.Capabilities.ClaudeRuntime;
-                    var claudeUnavailable = localRuntimes ? runtimes[Sessions.ExternalRuntimeState.ClaudeCode].UnavailableReason(sessions) : null;
+                    var claude = runtimes[Sessions.ExternalRuntimeState.ClaudeCode];
+                    var claudeListed = localRuntimes && claude.Listed(sessions);
+                    var claudeUnavailable = claudeListed ? claude.UnavailableReason(sessions) : null;
                     return Results.Ok(
                         new JsonObject
                         {
@@ -70,7 +72,9 @@ internal sealed partial class WebUIChannel
                             {
                                 ["agentTransfers"] = transfers?.Capabilities(),
                                 ["historySearch"] = HistorySearch(),
-                                ["claudeCode"] = !localRuntimes ? null : new JsonObject
+                                ["localRuntimes"] = localRuntimes,
+                                // Null when it is neither configured nor installed.
+                                ["claudeCode"] = !claudeListed ? null : new JsonObject
                                 {
                                     ["available"] = claudeUnavailable is null,
                                     ["reason"] = claudeUnavailable,

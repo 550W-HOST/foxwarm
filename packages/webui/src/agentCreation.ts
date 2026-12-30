@@ -11,10 +11,10 @@ export type RuntimeChoice = { value: SessionRuntimeSelection; label: string; ava
 
 export const isExternalRuntime = (runtime: string | null | undefined) => runtime === 'acp'
 
-/** External runtimes offered by `/api/setup/status`, Claude Code first. */
+/** External runtimes offered by `/api/setup/status`, Claude Code first when it is configured or installed. */
 export function runtimeChoices(capabilities: unknown): RuntimeChoice[] {
   const source = capabilities && typeof capabilities === 'object' ? capabilities as Record<string, unknown> : {}
-  const claude = source.claudeCode as { available?: unknown } | undefined
+  const claude = source.claudeCode as { available?: unknown } | null | undefined
   const choices: RuntimeChoice[] = claude ? [{ value: 'claude-code', label: 'Claude Code', available: claude.available === true }] : []
   for (const entry of Array.isArray(source.acpRuntimes) ? source.acpRuntimes : []) {
     const runtime = entry as { name?: unknown; label?: unknown; available?: unknown }
