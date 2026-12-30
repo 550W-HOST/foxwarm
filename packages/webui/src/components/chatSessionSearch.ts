@@ -10,6 +10,7 @@ import { buildTimelineRows } from './timelineRows'
 import { literalOccurrences } from './renderedMatches'
 import { splitCommitMarkers } from '../commitMarker'
 import { parseUserTextSegments } from '../messageQuote'
+import { referenceName } from '../messageReference'
 import { qqGroupContextText } from './userMessageSource'
 import { findAttachmentCorrelations, getConversationUserPartText, getPartDisplayText, stripGeneratedDescriptorLines } from './ChatTimeline'
 import { getReasoningText, isReasoningPart } from './reasoningParts'
@@ -110,7 +111,7 @@ export function projectSessionSearchFields(messages: Message[], timelineView: Ti
         add('user', index, segments.map(segment => segment.kind === 'text'
           ? segment.text.replace(/<attachment-ref\s+ref="(attachment[1-9]\d*)"\s*\/>/g, (tag, ref: string) => attachmentCorrelations.has(ref) ? '\u0000' : tag)
           // A quote's excerpt is on screen at its place in the message.
-          : segment.kind === 'quote' ? segment.text : '\u0000').join('\u0000'))
+          : segment.kind === 'quote' ? segment.text : segment.kind === 'reference' ? referenceName(segment.reference) : '\u0000').join('\u0000'))
         let pastedIndex = 0
         for (const segment of segments) {
           if (segment.kind === 'pasted-text') add('pasted', index, segment.text, undefined, undefined, pastedIndex++)

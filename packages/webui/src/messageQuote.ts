@@ -12,6 +12,7 @@
 // Inside the excerpt only the quote tags themselves are escaped, so every other character stays
 // as it was read: `<quote` and `</quote` become `&lt;quote` and `&lt;/quote`, and text that already
 // looks like such an escape gets one more `amp;`.
+import { escapeAttribute, findReference, mayHoldReference, referenceName, unescapeAttribute, type MessageReference } from './messageReference'
 import { PASTED_TEXT_CLOSE, PASTED_TEXT_OPEN, parsePastedTextSegments, type PastedTextSegment } from './pastedText'
 
 /** `97372`, `97370-97372` or `B#2324`: what follows `msg#` for messages, a block's own name otherwise. */
@@ -31,9 +32,6 @@ export interface DocumentQuote {
   /** The lines are those at the time of writing; the document may have changed since. */
   unchecked?: boolean
 }
-
-const escapeAttribute = (value: string) => value.replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
-const unescapeAttribute = (value: string) => value.replace(/&quot;/g, '"').replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&amp;/g, '&')
 
 export function serializeDocumentQuote(source: DocumentQuote, text: string): string {
   const attributes: Array<[string, string | undefined]> = [
@@ -98,16 +96,16 @@ export function clipQuoteText(text: string, limit: number): string {
 }
 
 /** `reference` names a message or block; a document quote has `document` and an empty reference. */
-export type UserTextSegment = PastedTextSegment | { kind: 'quote'; reference: QuoteReference; document?: DocumentQuote; text: string; raw: string }
+export type UserTextSegment = PastedTextSegment | { kind: 'reference'; reference: MessageReference; raw: string } | { kind: 'quote'; reference: QuoteReference; document?: DocumentQuote; text: string; raw: string }
 
 /**
- * A user's text as ordinary text, pasted blocks and quotes. The first opening tag owns what it
- * encloses, so a quote inside a pasted block, or a pasted-text tag inside a quote, is plain
- * content. Text that only resembles a quote stays text; pasted blocks keep their own rule
+ * A user's text as ordinary text, pasted blocks, quotes and references. The first opening tag owns
+ * what it encloses, so a quote or reference inside a pasted block, or a pasted-text tag inside a
+ * quote, is plain content. Text that only resembles one stays text; pasted blocks keep their own rule
  * (`parsePastedTextSegments`: one malformed wrapper leaves them all as text).
  */
 export function parseUserTextSegments(text: string): UserTextSegment[] {
-  if (!text.includes('<quote ')) return parsePastedTextSegments(text)
+  if (!text.includes('<quote ') && !mayHoldReference(text)) return parsePastedTextSegments(text)
   return scanSegments(text, true) ?? scanSegments(text, false)!
 }
 
@@ -125,6 +123,11 @@ function scanSegments(text: string, pasted: boolean): UserTextSegment[] | null {
     const pastedAt = pasted ? text.indexOf(PASTED_TEXT_OPEN, from) : -1
     openings.lastIndex = from
     const opening = openings.exec(text)
+    const found = findReference(text, from)
+    if (found && (pastedAt < 0 || found.start < pastedAt) && (!opening || found.start < opening.index)) {
+      push({ kind: 'reference', reference: found.reference, raw: text.slice(found.start, found.end) }, found.start, found.end)
+      continue
+    }
     if (pastedAt >= 0 && (!opening || pastedAt < opening.index)) {
       const start = pastedAt + PASTED_TEXT_OPEN.length
       const close = text.indexOf(PASTED_TEXT_CLOSE, start)
@@ -151,10 +154,10 @@ function scanSegments(text: string, pasted: boolean): UserTextSegment[] | null {
   return segments
 }
 
-/** The user's own words of a message for one-line previews; a message of only quotes keeps their text. */
+/** The user's own words of a message for one-line previews, references as their names; a message of only quotes keeps their text. */
 export function withoutQuotes(text: string): string {
-  if (!text.includes('<quote ')) return text
+  if (!text.includes('<quote ') && !mayHoldReference(text)) return text
   const segments = parseUserTextSegments(text)
-  const own = segments.map(segment => segment.kind === 'quote' ? ' ' : segment.kind === 'text' ? segment.text : `${PASTED_TEXT_OPEN}${segment.text}${PASTED_TEXT_CLOSE}`).join('')
+  const own = segments.map(segment => segment.kind === 'quote' ? ' ' : segment.kind === 'reference' ? referenceName(segment.reference) : segment.kind === 'text' ? segment.text : `${PASTED_TEXT_OPEN}${segment.text}${PASTED_TEXT_CLOSE}`).join('')
   return own.trim() ? own : segments.map(segment => segment.kind === 'quote' ? segment.text || (segment.document ? documentQuoteName(segment.document) : formatQuoteReference(segment.reference)) : '').join(' ')
 }

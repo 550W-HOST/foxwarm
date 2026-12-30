@@ -2,6 +2,7 @@ import { createContext, memo, useContext, useLayoutEffect, useRef, useState } fr
 import { ArrowUpRight, TextQuote } from 'lucide-react'
 import { useI18n } from '../i18n/react'
 import { clipQuoteText, documentQuoteName, formatQuoteReference, QUOTE_MESSAGE_LIMIT, type DocumentQuote, type QuoteReference } from '../messageQuote'
+import type { MessageReference } from '../messageReference'
 import { clampContentStyle, IconToggleButton, type Message } from './chatShared'
 import { getContextBlockMetaFromMessage } from './ContextBlockCard'
 import { readTimelineElement } from './timelineSelection'
@@ -14,6 +15,8 @@ export interface MessageQuoteController {
   open: (reference: QuoteReference) => void
   /** Shows a quoted file or brief; null for one this reader can't open. */
   openDocument?: (document: DocumentQuote) => ((quote: string, from: HTMLElement) => void) | null
+  /** Opens the Session or file a reference names; null for what this reader can't open. */
+  openReference?: (reference: MessageReference) => ((from: HTMLElement) => void) | null
 }
 
 export const MessageQuoteContext = createContext<MessageQuoteController | null>(null)

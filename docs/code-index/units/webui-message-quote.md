@@ -11,7 +11,7 @@ The [pending list](./webui-chat.md#d-webui-send-failure) retains quote segments 
 
 ## Key exports
 
-- `serializeQuote` / `parseUserTextSegments` — the wire form and the parser of a user's text into ordinary text, pasted blocks and quotes. Every consumer of user text that must tell authored text from enclosed content uses this parser.
+- `serializeQuote` / `parseUserTextSegments` — the wire form and the parser of a user's text into ordinary text, pasted blocks, quotes and [references](./webui-composer-mentions.md#wire-form). Every consumer of user text that must tell authored text from enclosed content uses this parser.
 - `clipQuoteText`, `QUOTE_SELECTION_LIMIT`, `QUOTE_MESSAGE_LIMIT` — excerpt tidying and caps.
 - `withoutQuotes` — one-line previews show the sender's own words; a message of only quotes shows their text. `WebUiTurnIndex.Preview` applies the same rule on the server.
 - `readTimelineRange` / `readTimelineElement` / `combineQuoteSources` / `placeSelectionBar` — selection to text and sources, sources to one reference, and bar placement.

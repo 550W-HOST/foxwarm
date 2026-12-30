@@ -1,5 +1,6 @@
 import { PASTED_TEXT_CLOSE, PASTED_TEXT_OPEN } from './pastedText'
 import { parseQuoteReference, serializeQuote, type QuoteReference } from './messageQuote'
+import { parseStoredReference, referenceName, serializeReference, type MessageReference } from './messageReference'
 
 export type ComposerTextSegment = { type: 'text'; text: string }
 export type ComposerPastedTextSegment = { type: 'pasted-text'; id: string; text: string }
@@ -11,7 +12,9 @@ export type ComposerAttachmentSegment = {
   size: number
 }
 export type ComposerQuoteSegment = { type: 'quote'; id: string; reference: QuoteReference; text: string }
-export type ComposerDraftSegment = ComposerTextSegment | ComposerPastedTextSegment | ComposerAttachmentSegment | ComposerQuoteSegment
+/** Something picked from the @ menu. `shown` is a path as it was picked, such as `laptop:~/app`, when that differs from its name. */
+export type ComposerReferenceSegment = { type: 'reference'; id: string; reference: MessageReference; shown?: string }
+export type ComposerDraftSegment = ComposerTextSegment | ComposerPastedTextSegment | ComposerAttachmentSegment | ComposerQuoteSegment | ComposerReferenceSegment
 export type ComposerDraft = { version: 1; segments: ComposerDraftSegment[] }
 
 const DRAFT_VERSION = 1
@@ -29,6 +32,7 @@ export function normalizeComposerDraftSegments(segments: readonly ComposerDraftS
     }
     if (segment.type === 'pasted-text') normalized.push({ type: 'pasted-text', id: segment.id, text: segment.text })
     else if (segment.type === 'quote') normalized.push({ type: 'quote', id: segment.id, reference: segment.reference, text: segment.text })
+    else if (segment.type === 'reference') normalized.push({ type: 'reference', id: segment.id, reference: segment.reference, ...(segment.shown ? { shown: segment.shown } : {}) })
     else normalized.push({ type: 'attachment', ref: segment.ref, name: segment.name, mimeType: segment.mimeType, size: segment.size })
   }
   return normalized.length > 0 ? normalized : [{ type: 'text', text: '' }]
@@ -47,9 +51,15 @@ export function serializeComposerDraft(draft: ComposerDraft): string {
     if (segment.type === 'text') return segment.text
     if (segment.type === 'pasted-text') return `${PASTED_TEXT_OPEN}${segment.text}${PASTED_TEXT_CLOSE}`
     if (segment.type === 'quote') return serializeQuote(segment.reference, segment.text)
+    if (segment.type === 'reference') return serializeReference(segment.reference)
     return `<attachment-ref ref="${segment.ref}" />`
   }).join('')
 }
+
+/** A draft in one line for lists: references and attachments by name. */
+export const composerDraftPreview = (draft: ComposerDraft): string => draft.segments.map(segment =>
+  segment.type === 'attachment' ? ` ${segment.name} ` : segment.type === 'reference' ? segment.shown || referenceName(segment.reference)
+    : segment.type === 'text' ? segment.text : ` ${segment.text} `).join('').trim()
 
 /** Separates restored content from text the user wrote while it was being sent. */
 const RESTORE_SEPARATOR = '\n'
@@ -84,6 +94,8 @@ export function removeSubmittedDraft(current: ComposerDraft, submitted: Composer
       if (index === sent.length - 1) rest = [{ type: 'text', text: text.slice(expected.text.length) }, ...rest]
     } else if (expected.type === 'pasted-text' || expected.type === 'quote') {
       if ((actual as ComposerPastedTextSegment | ComposerQuoteSegment).id !== expected.id || (actual as ComposerPastedTextSegment | ComposerQuoteSegment).text !== expected.text) return null
+    } else if (expected.type === 'reference') {
+      if ((actual as ComposerReferenceSegment).id !== expected.id || serializeReference((actual as ComposerReferenceSegment).reference) !== serializeReference(expected.reference)) return null
     } else if ((actual as ComposerAttachmentSegment).ref !== expected.ref) return null
   }
   const following = serializeComposerDraft(makeComposerDraft(rest))
@@ -123,6 +135,8 @@ function isStructuredDraft(value: unknown): value is ComposerDraft {
       && item.id.length <= 160
       && typeof item.text === 'string'
     )
+    if (item.type === 'reference') return typeof item.id === 'string' && item.id.length > 0 && item.id.length <= 160
+      && (item.shown === undefined || typeof item.shown === 'string') && !!parseStoredReference(item.reference)
     return item.type === 'attachment'
       && typeof item.ref === 'string'
       && /^attachment[1-9]\d*$/.test(item.ref)

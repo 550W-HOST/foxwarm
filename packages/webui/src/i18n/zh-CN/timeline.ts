@@ -119,6 +119,8 @@ const zh: Translation<typeof en> = {
   'timeline.quote.openBlock': '跳到被引用的摘要',
   'timeline.quote.more': '展开',
   'timeline.quote.less': '收起',
+  'timeline.reference.openSession': '打开会话 {name}',
+  'timeline.reference.openFile': '查看 {name}',
   'timeline.assistant.invalidCommit': '无效的 Foxwarm 提交标记',
   'timeline.answeredQuestion': '已回答问题',
   'timeline.source.channel.telegram': 'Telegram',

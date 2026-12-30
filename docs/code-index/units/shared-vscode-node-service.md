@@ -17,7 +17,7 @@ Implements the fixed-operation filesystem and read-only Git services used by Cod
 
 ## Behavior
 
-- Filesystem operations are `stat`, `read-directory`, `read-file`, `write-file`, `create-directory`, `delete`, and `rename`; paths must be absolute and file reads/writes are capped at 50 MiB.
+- Filesystem operations are `stat`, `read-directory`, `read-file`, `write-file`, `create-directory`, `delete`, and `rename`; paths must be absolute and file reads/writes are capped at 50 MiB. `read-directory` alone also takes exactly `~`: it lists the home directory of the account the process runs as and adds its absolute `path` to the answer ([composer mentions](./webui-composer-mentions.md)).
 - Git operations are read-only `status`, `content`, and v2 `commit`. Status uses porcelain-v2 and supports submodule OID enrichment by reading `.git` metadata without another Git process. Content returns base, immutable commit, or working-tree bytes, capped at 10 MiB.
 - `commit` accepts only a direct 7–64 digit hexadecimal commit id (annotated-tag object ids do not silently peel), resolves the canonical Git top-level, and returns metadata plus rename-aware first-parent file/stat changes. Root commits compare with the empty tree; merge commits intentionally compare with their first parent. Results cap at 5,000 files and distinguish binary/submodule entries.
 - Binary payloads are base64 inside the node WebSocket JSON protocol.

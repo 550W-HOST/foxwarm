@@ -2500,6 +2500,7 @@ html[data-foxwarm-component-treatment="console"] .foxwarm-diff-preview .foxwarm-
 
 html .foxwarm-composer-pasted-text-chip[data-composer-block-selected],
 html .foxwarm-composer-quote-chip[data-composer-block-selected],
+html .foxwarm-composer-reference-chip[data-composer-block-selected],
 html .foxwarm-composer-attachment-chip[data-composer-block-selected] {
   background-color: var(--foxwarm-color-accent-surface-strong) !important;
   border-color: var(--foxwarm-color-accent-border) !important;
@@ -3316,6 +3317,14 @@ html .foxwarm-composer-attachment-chip[data-composer-attachment-ref][data-compos
 .dark .foxwarm-audio-card-player { color-scheme: dark; }
 
 html .foxwarm-inline-file-ref { display: inline-flex; height: auto; align-items: center; margin-inline: 0.25em; padding: 1px 4px; vertical-align: baseline; border: 1px solid color-mix(in srgb, currentColor 28%, transparent); border-radius: 4px; color: inherit !important; background: color-mix(in srgb, currentColor 10%, transparent); font-size: max(11px, 0.75em) !important; line-height: 1.2; }
+/* References (@): the name's first part gives way before the file name at its end. */
+.foxwarm-reference-name { display: inline-flex; min-width: 0; }
+.foxwarm-reference-name > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: pre; }
+.foxwarm-reference-name > span:nth-child(2) { flex-shrink: 0; max-width: 75%; }
+html .foxwarm-message-reference { display: inline-flex; max-width: 100%; align-items: center; gap: 4px; margin-inline: 2px; padding: 0 6px; vertical-align: middle; border: 1px solid color-mix(in srgb, currentColor 28%, transparent); border-radius: 6px; color: inherit; background: color-mix(in srgb, currentColor 10%, transparent); font-size: 0.875em; line-height: 1.35; }
+html button.foxwarm-message-reference { cursor: pointer; }
+html button.foxwarm-message-reference:hover { background: color-mix(in srgb, currentColor 18%, transparent); }
+html .foxwarm-message-reference:focus-visible { outline: 2px solid currentColor; outline-offset: 2px; }
 html .foxwarm-inline-file-ref:focus-visible { outline: 2px solid currentColor; outline-offset: 2px; }
 
 .mobile-page-root { position: relative; }

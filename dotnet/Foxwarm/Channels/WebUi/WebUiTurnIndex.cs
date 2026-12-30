@@ -208,7 +208,7 @@ internal static partial class WebUiTurnIndex
     [GeneratedRegex(@"&amp;(?=(?:amp;)*lt;/?quote\b)")]
     private static partial Regex EscapedAmpersand();
 
-    /// <summary>The input's own words: wrapper bodies and text, without framing tags and quotes.</summary>
+    /// <summary>The input's own words: wrapper bodies and text, without framing tags and quotes; references read as their names.</summary>
     internal static string Preview(JsonObject message)
     {
         var text = new StringBuilder();
@@ -222,7 +222,7 @@ internal static partial class WebUiTurnIndex
                     : system;
             if (string.IsNullOrWhiteSpace(value))
                 continue;
-            text.Append(' ').Append(WithoutQuotes(value));
+            text.Append(' ').Append(WithoutQuotes(UserTextReferences.Names(value)));
             if (text.Length > PreviewLength * 4)
                 break;
         }

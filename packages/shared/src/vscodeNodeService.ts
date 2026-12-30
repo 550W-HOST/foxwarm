@@ -1,4 +1,5 @@
 import fs from 'fs-extra';
+import os from 'os';
 import path from 'path';
 import { spawn } from 'child_process';
 import { normalizeVscodeGitContentRef, readVscodeGitCommitDetails, VscodeGitCommitDetailsError, VSCODE_GIT_COMMIT_SERVICE_VERSION } from './gitCommitDetails';
@@ -116,6 +117,12 @@ async function assertParentDirectory(targetPath: string): Promise<void> {
 }
 
 async function executeFsOperation(operation: string, args: Record<string, unknown>): Promise<any> {
+  // `~` lists the home directory of the account this process runs as and names its absolute path.
+  if (operation === 'read-directory' && args.path === '~') {
+    const home = os.homedir();
+    const listing = await executeFsOperation(operation, { path: home });
+    return { ...listing, path: process.platform === 'win32' ? `/${home.replace(/\\/g, '/')}` : home };
+  }
   const targetPath = normalizeAbsolutePath(args.path);
   try {
     switch (operation) {

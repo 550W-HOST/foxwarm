@@ -594,15 +594,18 @@ internal sealed partial class CodeWorkbench
                 Guard(
                     context,
                     async () =>
+                    {
+                        var home = context.Request.Query["path"].FirstOrDefault() == CodeFileOperations.HomeDirectory;
                         await Json(
                             context,
                             AgentTarget(context) is { } file ? file.List() : await Fs(
                                 context,
                                 "read-directory",
-                                new JsonObject { ["path"] = Target(context) },
-                                () => CodeFileService.ReadDirectory(Target(context))
+                                new JsonObject { ["path"] = home ? CodeFileOperations.HomeDirectory : Target(context) },
+                                () => home ? CodeFileOperations.ReadHomeDirectory() : CodeFileService.ReadDirectory(Target(context))
                             )
-                        )
+                        );
+                    }
                 )
         );
         app.MapPut(

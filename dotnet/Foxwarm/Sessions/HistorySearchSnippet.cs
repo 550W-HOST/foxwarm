@@ -159,7 +159,8 @@ internal static class HistorySearchSnippet
             if (text.Length > Length * 20)
                 break;
         }
-        return Collapse(text.ToString());
+        var words = text.ToString();
+        return Collapse(SessionWait.Text(message["role"]) == "user" ? UserTextReferences.Names(words) : words);
     }
 
     private static string Collapse(string text) =>

@@ -84,6 +84,7 @@ import ThreadLineButton from './ThreadLineButton'
 import PastedTextBlock from './PastedTextBlock'
 import { PASTED_TEXT_CLOSE, PASTED_TEXT_OPEN } from '../pastedText'
 import { parseUserTextSegments, type UserTextSegment } from '../messageQuote'
+import { MessageReferenceChip } from './MessageReferenceChip'
 import { MessageQuoteBlock, QuoteMessageButton, quoteSource } from './MessageQuote'
 import { formatTimelineTimeMarker, type TimelineTimeMarker } from './timelineTime'
 import { formatUsdCost } from '../usageCost'
@@ -554,7 +555,7 @@ export function findAttachmentCorrelations(parts: Message['parts']): Map<string,
 
 export function stripGeneratedDescriptorLines(text: string, correlations: Map<string, AttachmentCorrelation>): string {
   const descriptors = new Map([...correlations.values()].map(item => [item.descriptorText, item]))
-  return parseUserTextSegments(text).map(segment => segment.kind === 'quote' ? segment.raw : segment.kind === 'pasted-text'
+  return parseUserTextSegments(text).map(segment => segment.kind === 'quote' || segment.kind === 'reference' ? segment.raw : segment.kind === 'pasted-text'
     ? `${PASTED_TEXT_OPEN}${segment.text}${PASTED_TEXT_CLOSE}`
     : segment.text.split('\n').filter((line, index, lines) => {
       if (descriptors.has(line.trim())) return false
@@ -656,6 +657,8 @@ const CollapsibleUserText = memo(function CollapsibleUserText({ part, showUserMe
                 }}>{t('composer.attachment.chip', { number: segment.number })}</button>
             : segment.kind === 'quote'
             ? <MessageQuoteBlock key={`quote-${segmentIndex}`} reference={segment.reference} document={segment.document} text={segment.text} reveal={searchReveal} />
+            : segment.kind === 'reference'
+            ? <MessageReferenceChip key={`reference-${segmentIndex}`} reference={segment.reference} />
             : segment.kind === 'pasted-text'
             ? <PastedTextBlock key={`pasted-${segmentIndex}`} text={segment.text} searchPartIndex={searchPartIndex} searchPastedIndex={pastedOrdinalBySegment[segmentIndex]} searchReveal={searchReveal && searchSurface === 'pasted' && searchPastedIndex === pastedOrdinalBySegment[segmentIndex]} />
             : (

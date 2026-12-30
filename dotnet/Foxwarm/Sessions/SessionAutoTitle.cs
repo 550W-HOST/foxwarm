@@ -317,7 +317,7 @@ internal static class SessionAutoTitle
             if (HistoryMessage.Text(part, "text") is { } value)
                 Append(value);
         }
-        return text.ToString().Trim();
+        return UserTextReferences.Names(text.ToString().Trim());
 
         void Append(string value)
         {

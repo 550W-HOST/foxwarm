@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { BellOff, ChevronDown, ChevronUp, Copy, Ellipsis, Hourglass, Pencil, Trash2 } from 'lucide-react'
 import { isKnownCommand } from '../commandIngress'
-import { serializeComposerDraft, type ComposerAttachmentSegment } from '../composerDraft'
+import { composerDraftPreview, serializeComposerDraft, type ComposerAttachmentSegment } from '../composerDraft'
 import { formatCount, formatDateTime } from '../i18n/format'
 import { useI18n } from '../i18n/react'
 import { canEditPending, needsCheck, type PendingSend } from '../pendingSends'
@@ -15,7 +15,7 @@ import InlineComposerEditor, { type InlineComposerEditorHandle } from './InlineC
 
 type Queue = ReturnType<typeof pendingQueue>
 type View = ReturnType<Queue['snapshot']>
-const preview = (row: PendingSend) => row.draft.segments.map(segment => segment.type === 'attachment' ? segment.name : segment.text).join(' ')
+const preview = (row: PendingSend) => composerDraftPreview(row.draft)
 const action = 'fw-button fw-button-compact fw-button-ghost shrink-0 [@media(pointer:coarse)]:min-h-11'
 
 /** Shares the composer editor and its attachment controls, with a private set of Files and undo history. */

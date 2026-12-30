@@ -117,6 +117,8 @@ export default {
   'timeline.quote.openBlock': 'Go to quoted summary',
   'timeline.quote.more': 'Show more',
   'timeline.quote.less': 'Show less',
+  'timeline.reference.openSession': 'Open session {name}',
+  'timeline.reference.openFile': 'View {name}',
   'timeline.assistant.invalidCommit': 'Invalid Foxwarm commit marker',
   'timeline.answeredQuestion': 'Answered the question',
   'timeline.source.channel.telegram': 'Telegram',

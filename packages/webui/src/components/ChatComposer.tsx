@@ -36,6 +36,10 @@ import {
 } from './chatShared'
 import { ModelSelector, type ModelOption, type ModelDefaults } from './ModelPicker'
 import type { ChildPolicyChainEntry } from './childModelState'
+import ComposerMentionMenu, { MENTION_LIST_ID, mentionRowId } from './ComposerMentionMenu'
+import ComposerMenu from './ComposerMenu'
+import { useComposerMentions, type MentionFiles } from './useComposerMentions'
+import type { MentionTrigger } from '../composerMentions'
 import InlineComposerEditor, { type DraftEdit, type InlineComposerEditorHandle } from './InlineComposerEditor'
 import NodePicker from './NodePicker'
 import ComposerAttachmentGrid from './ComposerAttachmentGrid'
@@ -124,6 +128,8 @@ interface ChatComposerProps {
   insertQuoteRef?: Ref<InsertQuote>
   /** Opens the Node choices from the phone's Session menu. */
   openNodePickerRef?: Ref<() => void>
+  /** Where the @ menu lists files; null when this viewer or Session has none. */
+  mentionFiles?: MentionFiles | null
   /** Shows the message or summary a quote in the draft came from. */
   onOpenQuote?: (reference: QuoteReference) => void
   /** Offers the delivery choices (without waking, when idle) beside Send. */
@@ -194,6 +200,7 @@ const ChatComposer = memo(function ChatComposer({
   onSend,
   insertQuoteRef,
   openNodePickerRef,
+  mentionFiles = null,
   onOpenQuote,
   sendDeliveryChoices = false,
   onCreateStreamingTranscriber,
@@ -522,6 +529,23 @@ const ChatComposer = memo(function ChatComposer({
     setDismissedSlashQuery(null)
   }, [commitDraft, slashCompletion])
 
+  // The @ menu; a draft that is a slash command keeps its own.
+  const [mention, setMention] = useState<MentionTrigger | null>(null)
+  const mentionMenu = useComposerMentions({
+    mention, sessionId, simple, models: modelOptions, files: mentionFiles,
+    enabled: !webUiIdentityMode && slashCompletion === null,
+    onQuery: useCallback(query => editorRef.current?.replaceMentionQuery(query), []),
+    onPick: useCallback((reference, shown) => editorRef.current?.insertReference(reference, shown), []),
+  })
+  const mentionIndex = mentionMenu.open && mentionMenu.rows.length ? mentionMenu.index : -1
+  useEffect(() => {
+    const editor = rootRef.current?.querySelector('.foxwarm-chat-composer-form .foxwarm-chat-composer-textarea')
+    if (!editor || mentionIndex < 0) return
+    editor.setAttribute('aria-controls', MENTION_LIST_ID)
+    editor.setAttribute('aria-activedescendant', mentionRowId(mentionIndex))
+    return () => { editor.removeAttribute('aria-controls'); editor.removeAttribute('aria-activedescendant') }
+  }, [mentionIndex])
+
   const attachmentSegments = useMemo(
     () => draft.segments.filter((segment): segment is ComposerAttachmentSegment => segment.type === 'attachment'),
     [draft],
@@ -662,6 +686,8 @@ const ChatComposer = memo(function ChatComposer({
       return false
     }
 
+    if (mentionMenu.handleKeyDown(e)) return true
+
     if (showSlashCommandMenu) {
       if (e.key === 'ArrowDown') {
         e.preventDefault()
@@ -717,7 +743,7 @@ const ChatComposer = memo(function ChatComposer({
       return true
     }
     return false
-  }, [applySlashCommand, enterRunsCommand, handleSubmit, highlightSuggestion, highlightedCommandIndex, input, sendDeliveryChoices, sendKeyMode, showSlashCommandMenu, slashCommandSuggestions])
+  }, [applySlashCommand, enterRunsCommand, handleSubmit, highlightSuggestion, highlightedCommandIndex, input, mentionMenu, sendDeliveryChoices, sendKeyMode, showSlashCommandMenu, slashCommandSuggestions])
   commandKeyDownRef.current = handleCommandKeyDown
   const handleCommandKeyDownBridge = useCallback((event: KeyboardEvent) => commandKeyDownRef.current(event), [])
 
@@ -1075,11 +1101,8 @@ const ChatComposer = memo(function ChatComposer({
         )}
         <div className="foxwarm-chat-composer-form-anchor relative">
           {showSlashCommandMenu && (
-            <div className="absolute inset-x-0 bottom-[calc(100%+0.5rem)] z-10 flex max-h-[min(20rem,calc(100vh-1rem))] flex-col overflow-hidden rounded-lg border border-fw-border bg-fw-surface shadow-lg dark:border-fw-border dark:bg-fw-canvas" data-slash-command-overlay="true">
-            <div className="flex items-center justify-between gap-2 border-b border-fw-border px-3 py-2 text-xs font-medium text-fw-text-muted dark:border-fw-border dark:text-fw-text-muted">
-              <span>{t('composer.commands.title')}</span>
-              <span className="text-fw-caption" data-slash-command-keys={enterRunsCommand ? 'run' : 'apply'}>{t(enterRunsCommand ? 'composer.commands.keysRun' : 'composer.commands.keys')}</span>
-            </div>
+            <ComposerMenu data-slash-command-overlay="true" title={<span>{t('composer.commands.title')}</span>}
+              keys={<span className="text-fw-caption" data-slash-command-keys={enterRunsCommand ? 'run' : 'apply'}>{t(enterRunsCommand ? 'composer.commands.keysRun' : 'composer.commands.keys')}</span>}>
             <div ref={slashMenuRef} className="min-h-0 flex-1 overflow-y-auto">
               {commandsLoading && (
                 <div className="px-3 py-2 text-sm text-fw-text-muted">{t('composer.commands.loading')}</div>
@@ -1132,8 +1155,9 @@ const ChatComposer = memo(function ChatComposer({
                 </div>
               ))}
             </div>
-            </div>
+            </ComposerMenu>
           )}
+          {mentionMenu.open && <ComposerMentionMenu menu={mentionMenu} />}
 
           <form
             onSubmit={handleSubmit}
@@ -1192,6 +1216,7 @@ const ChatComposer = memo(function ChatComposer({
           onReattachFile={reattachFile}
           onOpenQuote={onOpenQuote}
           onCompositionPresenceChange={setPendingCompositionText}
+          onMentionChange={setMention}
           onCommandKeyDown={handleCommandKeyDownBridge}
         />
         {draftPersistenceError && <div className="px-3 pb-1 text-xs text-fw-danger" role="alert">{draftPersistenceError}</div>}

@@ -28,6 +28,7 @@ import { normalizeCodePath } from '../vscodeWeb'
 import { ReferenceLinksContext, type ReferenceLinks } from './referenceLinks'
 import TimelineSelectionBar from './SelectionActionBar'
 import { formatQuoteReference, messageQuoteReference, parseQuoteReference, type QuoteReference, type DocumentQuote } from '../messageQuote'
+import { isDirectoryPath, type MessageReference } from '../messageReference'
 import type { ModelDefaults, ModelOption } from './ModelPicker'
 import { ChatTimelineSpace } from '../chatTimelineSpace'
 import ChatTimeline, { EMPTY_TIMELINE_RENDER_WINDOW_STATE, TIMELINE_WINDOW_START, type TimelineRenderWindow, type TimelineRenderWindowState } from './ChatTimeline'
@@ -2453,7 +2454,7 @@ const Chat = memo(function Chat({ sessionId, searchShortcutActive = true, canoni
   }
   const openQuote = useCallback((reference: QuoteReference) => openQuoteRef.current(reference), [])
   // A quoted file opens in the viewer for administrators; a brief where this Chat shows its own.
-  const [quotedFile, setQuotedFile] = useState<{ file: NodeFileRef; reveal: DocumentQuote & { quote: string }; from: HTMLElement } | null>(null)
+  const [quotedFile, setQuotedFile] = useState<{ file: NodeFileRef; reveal?: DocumentQuote & { quote: string }; from: HTMLElement } | null>(null)
   const showBriefRef = useRef(showBrief)
   showBriefRef.current = showBrief
   const opensFiles = !readOnly && !webUiIdentityMode && !isMember()
@@ -2463,7 +2464,16 @@ const Chat = memo(function Chat({ sessionId, searchShortcutActive = true, canoni
     const path = document.file && normalizeCodePath(document.file)
     return opensFiles && path ? (quote: string, from: HTMLElement) => setQuotedFile({ file: { nodeId: document.node ?? AGENT_FILES_WORKSPACE, path }, reveal: { ...document, quote }, from }) : null
   }, [briefId, opensBrief, opensFiles])
-  const quoteController = useMemo<MessageQuoteController>(() => ({ quote: canQuote ? insertQuote : null, open: openQuote, openDocument }), [canQuote, insertQuote, openQuote, openDocument])
+  const openReference = useCallback((reference: MessageReference) => {
+    if (reference.kind === 'session') return onOpenSession ? () => onOpenSession(reference.session) : null
+    const path = reference.kind === 'path' && !isDirectoryPath(reference.path) && normalizeCodePath(reference.path)
+    return opensFiles && reference.kind === 'path' && path ? (from: HTMLElement) => setQuotedFile({ file: { nodeId: reference.node, path }, from }) : null
+  }, [onOpenSession, opensFiles])
+  const quoteController = useMemo<MessageQuoteController>(() => ({ quote: canQuote ? insertQuote : null, open: openQuote, openDocument, openReference }), [canQuote, insertQuote, openQuote, openDocument, openReference])
+  // What the composer's @ menu lists files from: for a member, only a Node its own policy opens.
+  const mentionNode = isMember() ? memberNode?.target.services['vscode-fs'] ? memberNode.target.id : null : sessionRecord ? sessionRecord.currentNode === undefined ? 'master' : sessionRecord.currentNode : null
+  const mentionCwd = sessionRecord?.cwd || memberNode?.cwd || null
+  const mentionFiles = useMemo(() => mentionNode ? { node: mentionNode, cwd: mentionCwd } : null, [mentionNode, mentionCwd])
   // Notes on documents opened from here go to this Session unless the writer picks another.
   const notesHost = useContext(DocNotesContext)
   const notesTitle = sessionDisplayName || sessionDisplayTitle(sessionRecord ?? { id: sessionId })
@@ -3259,6 +3269,7 @@ const Chat = memo(function Chat({ sessionId, searchShortcutActive = true, canoni
         onSend={sendFromComposer}
         insertQuoteRef={insertQuoteRef}
         openNodePickerRef={openNodePickerRef}
+        mentionFiles={mentionFiles}
         onOpenQuote={openQuote}
         sendDeliveryChoices={!webUiIdentityMode && workbench}
         onCreateStreamingTranscriber={handleCreateStreamingTranscriber}

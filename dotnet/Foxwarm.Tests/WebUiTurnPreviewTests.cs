@@ -36,6 +36,16 @@ public sealed class WebUiTurnPreviewTests
         "<quote msg=\"2\">ends &lt;/quote> &amp;lt;quote</quote>",
         "ends </quote> &lt;quote"
     )]
+    [InlineData(
+        "<quote msg=\"2\">x</quote>Ask <ref session=\"main/a\" notify=\"true\">Release &amp; notes</ref> to use <ref model=\"opus\"/> in <ref node=\"box\" path=\"/srv/app/\"/> on <ref node=\"pc\"/>",
+        "Ask Release & notes to use opus in box:/srv/app on pc"
+    )]
+    [InlineData("<ref session=\"main/a\"></ref> <ref node=\"pc\" path=\"C:\\\"/> <ref node=\"pc\" path=\"C:\\w\\\"/>", "main/a pc:C:\\ pc:C:\\w")]
+    [InlineData("<ref node='box'/> <ref other=\"x\"/> <ref session=\"a\">open", "<ref node='box'/> <ref other=\"x\"/> <ref session=\"a\">open")]
+    [InlineData(
+        "<pasted-text><ref model=\"a\"/></pasted-text> <ref model=\"b\"/>",
+        "<pasted-text><ref model=\"a\"/></pasted-text> b"
+    )]
     public void Preview_shows_the_senders_words_without_quotes(string text, string expected)
     {
         var message = new JsonObject

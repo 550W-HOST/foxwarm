@@ -258,7 +258,7 @@ internal static partial class WebUiContract
         if (tag >= 0 && text.IndexOf('>', tag) >= cut && PreviewTag().IsMatch(text, tag))
             cut = tag;
         var result = text[..cut];
-        foreach (var (open, close) in new[] { ("<pasted-text>", "</pasted-text>"), ("<quote ", "</quote>") })
+        foreach (var (open, close) in new[] { ("<pasted-text>", "</pasted-text>"), ("<quote ", "</quote>"), ("<ref session=", "</ref>") })
             if (result.LastIndexOf(open, StringComparison.Ordinal) > result.LastIndexOf(close, StringComparison.Ordinal))
                 result += close;
         // Only references outside pasted blocks name attachments.
@@ -278,7 +278,7 @@ internal static partial class WebUiContract
         return result;
     }
 
-    [GeneratedRegex(@"\G</?(?:pasted-text|quote|attachment-ref|foxwarm-[a-z]+)\b")]
+    [GeneratedRegex(@"\G</?(?:pasted-text|quote|ref|attachment-ref|foxwarm-[a-z]+)\b")]
     private static partial Regex PreviewTag();
 
     [GeneratedRegex("<pasted-text>.*?</pasted-text>", RegexOptions.Singleline)]

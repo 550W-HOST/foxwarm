@@ -239,6 +239,21 @@ const zh: Translation<typeof en> = {
   'composer.node.updateRequired': '需要更新',
   'composer.commands.usage': '用法',
   'composer.node.none': '执行节点：无',
+  'composer.mention.title': '提及',
+  'composer.mention.sessions': '会话',
+  'composer.mention.nodes': '节点',
+  'composer.mention.models': '模型',
+  'composer.mention.files': '文件',
+  'composer.mention.searching': '正在搜索…',
+  'composer.mention.nodeOnly': '只选 {node}',
+  'composer.mention.useFolder': '使用这个目录',
+  'composer.mention.folderLoading': '正在加载目录…',
+  'composer.mention.folderTimeout': '节点响应超时。',
+  'composer.mention.homeUnknown': '更新 {node} 上的 Foxwarm 后才能浏览主目录，也可以从 / 开始。',
+  'composer.mention.noWorkingFolder': '这个会话还没有工作目录。请输入以 / 或 ~/ 开头的路径。',
+  'composer.mention.more': '还有 {count} 项，继续输入可缩小范围。',
+  'composer.mention.back': '返回',
+  'composer.mention.remove': '移除 {name}',
 }
 
 export default zh

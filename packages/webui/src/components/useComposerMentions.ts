@@ -1,0 +1,270 @@
+// State and requests of the composer's @ menu (docs/code-index/units/webui-composer-mentions.md).
+// Every source fails on its own: a Session search, the Node directory or a folder that doesn't
+// answer only leaves its own rows out, and typing never waits for one.
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { API_BASE_PATH } from '../config'
+import {
+  filterEntries, isDriveList, parentMentionDirectory, parseDirectoryEntries, parseMentionQuery, referencePath,
+  resolveMentionDirectory, shownPath, type DirectoryEntry, type MentionTrigger,
+} from '../composerMentions'
+import { readRecentSessions, readSessionsById, searchSessions } from '../globalSearch'
+import { useI18n } from '../i18n/react'
+import { isMember } from '../memberAccess'
+import type { MessageReference, ReferenceIcon } from '../messageReference'
+import { filterNodeLaunchTargets, orderNodeRows } from '../nodeLaunch'
+import { getNodeTargetAvailability } from '../nodeTargets'
+import { sessionDisplayTitle } from '../sessionTitle'
+import { refreshNodeDirectory, useNodeDirectoryState } from '../useNodeDirectory'
+import type { ModelOption } from './ModelPicker'
+import type { Session } from './SessionListCore'
+
+export type MentionGroup = 'sessions' | 'nodes' | 'models' | 'files'
+export type MentionRow = {
+  key: string
+  group: MentionGroup
+  icon: ReferenceIcon
+  label: string
+  detail?: string
+  /** Why the row can't be browsed, such as Offline. */
+  status?: string
+  /** Leads further in rather than ending the mention. */
+  opens?: boolean
+  action: { reference: MessageReference; shown?: string } | { query: string }
+}
+
+/** Where `@/`, `@~/` and `@./` look: the Session's own Node and working directory. */
+export type MentionFiles = { node: string; cwd: string | null }
+
+const EMPTY_ROWS = 4, SEARCH_ROWS = 5, ENTRY_ROWS = 50, SEARCHED_SESSIONS = 20
+const SEARCH_DELAY_MS = 150, FOLDER_TIMEOUT_MS = 15_000
+const HOME = '~'
+
+type Listing = { status: 'loading' } | { status: 'ready'; path: string; entries: DirectoryEntry[] } | { status: 'error'; code: string; message: string }
+
+/** Home directories Nodes have named, for this page. */
+const homes = new Map<string, string>()
+
+async function readFolder(node: string, path: string, memberSession: string | null, signal: AbortSignal): Promise<{ path: string; entries: DirectoryEntry[] }> {
+  const params = new URLSearchParams({ nodeId: node, path, ...(memberSession ? { sessionId: memberSession } : {}) })
+  const response = await fetch(`${API_BASE_PATH}/vscode-web/fs/read-directory?${params}`, { credentials: 'same-origin', signal })
+  const payload = await response.json().catch(() => null)
+  if (!response.ok) throw Object.assign(new Error(typeof payload?.error === 'string' ? payload.error : `HTTP ${response.status}`), { code: String(payload?.code ?? '') })
+  return { path: typeof payload?.path === 'string' ? payload.path : path, entries: parseDirectoryEntries(payload) }
+}
+
+export function useComposerMentions({ mention, enabled, sessionId, simple, models, files, onQuery, onPick }: {
+  mention: MentionTrigger | null
+  enabled: boolean
+  sessionId: string
+  /** Simple mode names no Nodes, models or files. */
+  simple: boolean
+  models: readonly ModelOption[]
+  files: MentionFiles | null
+  onQuery: (query: string) => void
+  onPick: (reference: MessageReference, shown?: string) => void
+}) {
+  const { t } = useI18n()
+  const member = isMember()
+  const [dismissed, setDismissed] = useState<number | null>(null)
+  const active = enabled && mention && mention.from !== dismissed ? mention : null
+  const started = active !== null
+  useEffect(() => { if (mention?.from !== dismissed) setDismissed(null) }, [mention?.from, dismissed])
+
+  const offersNodes = !simple && !member
+  const directory = useNodeDirectoryState(state => state.nodes)
+  const nodes = useMemo(() => offersNodes ? directory : [], [directory, offersNodes])
+  useEffect(() => {
+    if (!started || !offersNodes) return
+    const controller = new AbortController()
+    void refreshNodeDirectory(controller.signal, () => {})
+    return () => controller.abort()
+  }, [started, offersNodes])
+
+  const query = useMemo(() => {
+    if (!active) return null
+    const parsed = parseMentionQuery(active.query, id => nodes.some(node => node.id === id))
+    return simple && parsed.mode === 'path' ? null : parsed
+  }, [active, nodes, simple])
+  const search = query?.mode === 'search' ? query.text : null
+
+  // Sessions: recently opened ones, then the server's own ranking. Rows found for the text so far
+  // stay while the next answer is under way, as long as they still match it.
+  const [found, setFound] = useState<{ text: string; sessions: Session[]; complete: boolean } | null>(null)
+  const nothing = useRef<string | null>(null)
+  useEffect(() => { if (!started) { setFound(null); nothing.current = null } }, [started])
+  useEffect(() => {
+    if (search === null) return
+    const controller = new AbortController()
+    const settle = (sessions: Session[]) => {
+      if (controller.signal.aborted) return
+      if (search && !sessions.length) nothing.current = search
+      setFound({ text: search, sessions: sessions.filter(session => session.id !== sessionId), complete: true })
+    }
+    // Longer text can't match where its beginning didn't.
+    if (search && nothing.current && search.startsWith(nothing.current)) { settle([]); return }
+    const timer = window.setTimeout(() => {
+      const read = search
+        ? searchSessions(search, SEARCHED_SESSIONS, 0, controller.signal, { topics: simple }).then(page => page.sessions.filter(session => {
+          // A mention names a Session; running on a Node or model of that name isn't being called it.
+          const field = page.matches[session.id]?.field
+          return !field || field === 'name' || field === 'id' || field === 'alias' || field === 'agent'
+        }))
+        : readSessionsById(readRecentSessions().filter(id => id !== sessionId).slice(0, EMPTY_ROWS + 2), controller.signal).then(rows => rows.filter(row => row !== null))
+      read.then(settle, () => settle([]))
+    }, search ? SEARCH_DELAY_MS : 0)
+    return () => { window.clearTimeout(timer); controller.abort() }
+  }, [search, sessionId, simple])
+
+  // Folders: one request at a time; what is no longer asked for is aborted.
+  const [listings, setListings] = useState<ReadonlyMap<string, Listing>>(new Map())
+  useEffect(() => { if (!started) setListings(listings => listings.size ? new Map() : listings) }, [started])
+  const path = query?.mode === 'path' ? query : null
+  const folderNode = path ? path.node ?? files?.node ?? null : search && files ? files.node : null
+  const home = folderNode ? homes.get(folderNode) ?? null : null
+  const cwd = folderNode && folderNode === files?.node ? files.cwd : null
+  const place = path ? resolveMentionDirectory(path.directory, home, cwd) : search && cwd ? resolveMentionDirectory('./', home, cwd) : null
+  const folder = place && ('path' in place ? place.path : place.needs === 'home' ? HOME : null)
+  const target = folderNode ? nodes.find(node => node.id === folderNode) : undefined
+  const blocked = target ? getNodeTargetAvailability(target, 'vscode-fs').reason ?? null : null
+  const folderKey = folderNode && folder && !blocked ? `${folderNode}\n${folder}` : null
+  const [attempt, setAttempt] = useState(0)
+  useEffect(() => {
+    if (!started || !folderKey || !folderNode || !folder) return
+    const known = listings.get(folderKey)
+    if (known && known.status !== 'loading') return
+    const controller = new AbortController()
+    let timedOut = false
+    const timer = window.setTimeout(() => { timedOut = true; controller.abort() }, FOLDER_TIMEOUT_MS)
+    const put = (listing: Listing, alias?: string) => setListings(current => new Map([...current, [folderKey, listing], ...(alias ? [[alias, listing] as const] : [])]))
+    readFolder(folderNode, folder, member ? sessionId : null, controller.signal).then(result => {
+      if (controller.signal.aborted) return
+      if (folder === HOME) homes.set(folderNode, result.path)
+      put({ status: 'ready', ...result }, `${folderNode}\n${result.path}`)
+    }, error => {
+      if (timedOut) put({ status: 'error', code: 'NodeTimeout', message: t('composer.mention.folderTimeout') })
+      else if (!controller.signal.aborted) put({ status: 'error', code: error?.code ?? '', message: error instanceof Error ? error.message : String(error) })
+    }).finally(() => window.clearTimeout(timer))
+    return () => { window.clearTimeout(timer); if (!timedOut) controller.abort() }
+    // `listings` is only read for an answer that is already there.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [started, folderKey, attempt])
+  const listing: Listing | null = !folderKey ? null : listings.get(folderKey) ?? { status: 'loading' }
+
+  const { rows, note, retry } = useMemo((): { rows: MentionRow[]; note: string | null; retry: boolean } => {
+    if (!query) return { rows: [], note: null, retry: false }
+    const entryRows = (entries: readonly DirectoryEntry[], base: string, node: string, prefix: string): MentionRow[] => entries.map(entry => {
+      const full = `${base === '/' ? '' : base}/${entry.name}`
+      return {
+        key: `entry:${entry.name}`, group: 'files', icon: entry.directory ? 'directory' : 'file', label: entry.name, opens: entry.directory,
+        action: entry.directory ? { query: `${prefix}${entry.name}/` } : { reference: { kind: 'path', node, path: referencePath(full, false) }, shown: `${node}:${shownPath(full, homes.get(node) ?? null)}` },
+      }
+    })
+
+    if (query.mode === 'path') {
+      const node = folderNode
+      if (!node) return { rows: [], note: null, retry: false }
+      const rows: MentionRow[] = []
+      const atStart = !query.filter && parentMentionDirectory(query.directory) === null
+      if (query.node && atStart) rows.push({ key: 'node-only', group: 'files', icon: 'node', label: t('composer.mention.nodeOnly', { node }), action: { reference: { kind: 'node', node } } })
+      const missing = listing?.status === 'error' && (listing.code === 'FileNotFound' || listing.code === 'FileNotADirectory')
+      if (missing) return { rows, note: null, retry: false }
+      const base = listing?.status === 'ready' ? listing.path : folder && folder !== HOME ? folder : null
+      const known = listing?.status === 'ready' ? listing.entries : []
+      if (base && !query.filter && !isDriveList(base, known)) rows.push({
+        key: 'folder', group: 'files', icon: 'directory', label: t('composer.mention.useFolder'), detail: shownPath(base, homes.get(node) ?? null),
+        action: { reference: { kind: 'path', node, path: referencePath(base, true) }, shown: `${node}:${shownPath(base, homes.get(node) ?? null)}` },
+      })
+      if (listing?.status === 'ready') {
+        const matching = filterEntries(known, query.filter)
+        rows.push(...entryRows(matching.slice(0, ENTRY_ROWS), listing.path, node, query.prefix + query.directory))
+        const more = matching.length - ENTRY_ROWS
+        return { rows, note: more > 0 ? t('composer.mention.more', { count: more }) : null, retry: false }
+      }
+      if (blocked) return { rows, note: blocked, retry: false }
+      if (!folder) return { rows, note: t('composer.mention.noWorkingFolder'), retry: false }
+      if (listing?.status === 'error') {
+        // A Node from before `~` could be asked for: say so and start from the root instead.
+        if (folder === HOME && listing.code === 'InvalidPath') {
+          rows.push({ key: 'root', group: 'files', icon: 'directory', label: '/', opens: true, action: { query: `${query.prefix}/` } })
+          return { rows, note: t('composer.mention.homeUnknown', { node }), retry: false }
+        }
+        return { rows, note: listing.message, retry: true }
+      }
+      return { rows, note: t('composer.mention.folderLoading'), retry: false }
+    }
+
+    const text = query.text, needle = text.toLowerCase(), limit = text ? SEARCH_ROWS : EMPTY_ROWS
+    const current = found?.text === text
+    const sessions = !found ? [] : current ? found.sessions
+      : text && found.text && text.startsWith(found.text) ? found.sessions.filter(session => `${session.displayName ?? ''}\n${session.id}`.toLowerCase().includes(needle)) : []
+    const rows: MentionRow[] = sessions.slice(0, limit).map(session => {
+      const name = sessionDisplayTitle(session)
+      return { key: `session:${session.id}`, group: 'sessions', icon: 'session', label: name, ...(name === session.id ? {} : { detail: session.id }), action: { reference: { kind: 'session', session: session.id, name } } }
+    })
+    for (const node of orderNodeRows(filterNodeLaunchTargets(nodes, text), files?.node ?? null).slice(0, limit)) {
+      const availability = getNodeTargetAvailability(node, 'vscode-fs')
+      rows.push({
+        key: `node:${node.id}`, group: 'nodes', icon: 'node', label: node.id, ...(node.displayName !== node.id ? { detail: node.displayName } : {}),
+        ...(node.online ? {} : { status: t('common.offline') }), opens: availability.available,
+        action: availability.available ? { query: `${node.id}:~/` } : { reference: { kind: 'node', node: node.id } },
+      })
+    }
+    if (!simple) {
+      const alias = (option: ModelOption) => option.isVirtual || option.providerType === 'alias' ? 0 : 1
+      for (const option of models.filter(option => `${option.key}\n${option.label}\n${option.modelId ?? ''}`.toLowerCase().includes(needle)).sort((left, right) => alias(left) - alias(right)).slice(0, limit)) {
+        rows.push({ key: `model:${option.key}`, group: 'models', icon: 'model', label: option.key, ...(option.label && option.label !== option.key ? { detail: option.label } : {}), action: { reference: { kind: 'model', model: option.key } } })
+      }
+      if (files && !text) {
+        if (files.cwd) rows.push({ key: 'start:./', group: 'files', icon: 'directory', label: './', detail: shownPath(files.cwd, home), opens: true, action: { query: './' } })
+        rows.push({ key: 'start:~/', group: 'files', icon: 'directory', label: '~/', detail: files.node, opens: true, action: { query: '~/' } })
+      } else if (files && listing?.status === 'ready') {
+        rows.push(...entryRows(filterEntries(listing.entries, text).slice(0, limit), listing.path, files.node, './'))
+      }
+    }
+    return { rows, note: !current && !rows.length ? t('composer.mention.searching') : null, retry: false }
+  }, [blocked, files, folder, folderNode, found, home, listing, models, nodes, query, simple, t])
+
+  // The highlight belongs to one text. Search answers that arrive later add rows around it, so Enter
+  // takes what was lit; the untyped menu starts at its first row.
+  const [highlight, setHighlight] = useState<{ query: string; key: string } | null>(null)
+  const text = active?.query ?? null
+  const chosen = highlight && highlight.query === text ? rows.findIndex(row => row.key === highlight.key) : -1
+  const index = chosen >= 0 ? chosen : 0
+  const firstKey = rows[0]?.key
+  useEffect(() => {
+    if (text && firstKey && chosen < 0) setHighlight({ query: text, key: firstKey })
+  }, [chosen, firstKey, text])
+
+  const open = !!active && !!query && (rows.length > 0 || note !== null)
+  const choose = useCallback((row: MentionRow) => {
+    if ('query' in row.action) onQuery(row.action.query)
+    else onPick(row.action.reference, row.action.shown)
+  }, [onPick, onQuery])
+  const parent = path && parentMentionDirectory(path.directory)
+  const back = useCallback(() => {
+    if (path) onQuery(parent ? path.prefix + parent : '')
+  }, [onQuery, parent, path])
+  const handleKeyDown = (event: KeyboardEvent): boolean => {
+    if (!open || !active || event.ctrlKey || event.metaKey || event.altKey || event.shiftKey) return false
+    if (event.key === 'Escape') setDismissed(active.from)
+    else if (!rows.length) return false
+    else if (event.key === 'ArrowDown') setHighlight({ query: active.query, key: rows[(index + 1) % rows.length].key })
+    else if (event.key === 'ArrowUp') setHighlight({ query: active.query, key: rows[(index + rows.length - 1) % rows.length].key })
+    else if (event.key === 'Enter' || event.key === 'Tab') choose(rows[index])
+    else return false
+    event.preventDefault()
+    return true
+  }
+  return {
+    open, rows, index, note,
+    /** The folder being browsed, as typed; null while searching. */
+    location: path && folderNode ? `${path.node ?? folderNode}:${path.directory}` : null,
+    back: path ? back : null,
+    retry: retry && folderKey ? () => {
+      setListings(current => { const next = new Map(current); next.delete(folderKey); return next })
+      setAttempt(value => value + 1)
+    } : null,
+    choose, handleKeyDown,
+    highlight: (row: MentionRow) => { if (active) setHighlight({ query: active.query, key: row.key }) },
+  }
+}

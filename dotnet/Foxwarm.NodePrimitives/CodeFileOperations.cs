@@ -283,6 +283,23 @@ internal static class CodeFileOperations
             );
     }
 
+    /// <summary>`read-directory` takes this in place of an absolute path and answers with `path`.</summary>
+    internal const string HomeDirectory = "~";
+
+    /// <summary>
+    /// The home directory of the account this process runs as, with its absolute Code path, so a
+    /// caller elsewhere never has to guess it.
+    /// </summary>
+    internal static JsonObject ReadHomeDirectory()
+    {
+        var home = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
+        if (string.IsNullOrEmpty(home))
+            throw new CodeServiceException("FileNotFound", "This account has no home directory.");
+        var result = ReadDirectory(home);
+        result["path"] = CodeNativePaths.Transport(home);
+        return result;
+    }
+
     internal static JsonObject ReadDirectory(string path)
     {
         if (CodeNativePaths.IsVirtualRoot(path))

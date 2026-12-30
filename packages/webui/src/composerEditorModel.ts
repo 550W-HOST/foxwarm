@@ -1,7 +1,7 @@
 // CodeMirror state model for the composer.
 //
 // The document text is the canonical serialized draft (`serializeComposerDraft`).
-// Pasted-text, quote and attachment segments are chips: ranges in `composerChipField` that own
+// Pasted-text, quote, reference and attachment segments are chips: ranges in `composerChipField` that own
 // the exact wrapper/marker text and carry the segment metadata. Only ranges in
 // the field are chips, so hand-typed or pasted wrapper syntax stays ordinary
 // text. A change never edits inside a chip: it is widened to the whole chip,
@@ -17,9 +17,10 @@ import {
   type ComposerDraftSegment,
   type ComposerPastedTextSegment,
   type ComposerQuoteSegment,
+  type ComposerReferenceSegment,
 } from './composerDraft'
 
-export type ComposerChipSegment = ComposerAttachmentSegment | ComposerPastedTextSegment | ComposerQuoteSegment
+export type ComposerChipSegment = ComposerAttachmentSegment | ComposerPastedTextSegment | ComposerQuoteSegment | ComposerReferenceSegment
 export type ComposerChip = { from: number; to: number; segment: ComposerChipSegment; revision: number }
 type ChipUpdate = { from: number; segment: ComposerChipSegment; previous: ComposerChipSegment }
 
@@ -75,6 +76,18 @@ export function getComposerChips(state: EditorState): readonly ComposerChip[] {
 
 export function findChipAt(state: EditorState, pos: number): ComposerChip | null {
   return getComposerChips(state).find(chip => pos > chip.from && pos < chip.to) || null
+}
+
+/**
+ * The text an @ mention could be written in: from the start of the caret's line, or the end of the
+ * last chip on it, to the caret. Null with a selection.
+ */
+export function textBeforeCaret(state: EditorState): { from: number; text: string } | null {
+  const { empty, head } = state.selection.main
+  if (!empty || state.selection.ranges.length > 1) return null
+  const line = state.doc.lineAt(head).from
+  const from = getComposerChips(state).reduce((start, chip) => chip.to <= head && chip.to > start ? chip.to : start, line)
+  return { from, text: state.doc.sliceString(from, head) }
 }
 
 /** Moves a position that falls inside a chip to the nearer chip edge. */
@@ -210,15 +223,15 @@ export function createComposerState(draft: ComposerDraft, extensions: Extension)
   return chips.length === 0 ? initial : initial.update({ effects: addComposerChips.of(chips), annotations: Transaction.addToHistory.of(false) }).state
 }
 
-/** Transaction spec replacing `from..to` with chips for `segments`, caret after them. */
-export function insertChipsSpec(state: EditorState, segments: ComposerChipSegment[], from: number, to: number): TransactionSpec {
+/** Transaction spec replacing `from..to` with `segments`, those other than text as chips, caret after them. */
+export function insertChipsSpec(state: EditorState, segments: ComposerDraftSegment[], from: number, to: number): TransactionSpec {
   const start = snapOutsideChips(state, Math.min(from, to))
   const end = snapOutsideChips(state, Math.max(from, to))
   let text = ''
   const chips: ComposerChip[] = []
   for (const segment of segments) {
     const piece = serializeComposerSegment(segment)
-    chips.push({ from: start + text.length, to: start + text.length + piece.length, segment: { ...segment }, revision: 0 })
+    if (segment.type !== 'text') chips.push({ from: start + text.length, to: start + text.length + piece.length, segment: { ...segment }, revision: 0 })
     text += piece
   }
   return {

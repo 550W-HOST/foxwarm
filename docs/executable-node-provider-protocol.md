@@ -290,7 +290,7 @@ After confirmation both directions exchange newline-delimited JSON objects (one 
 
 The operations, arguments, results and event shapes of the three services are exactly those of resident Nodes, so a provider implementation maps one-to-one onto them: `vscode-fs` `stat`, `read-directory`, `read-file`, `write-file`, `create-directory`, `delete`, `rename`; `vscode-git` `status`, `commit` (2), `content`. Requests can be outstanding concurrently and replies can arrive in any order; correlate by `requestId`. A reply for an unknown or finished request is ignored. Any other frame type, malformed JSON, or an event for a service the channel did not confirm ends the channel. Service request deadlines are 30 seconds except for browser calls. Core does not retry or replay a request whose outcome is uncertain.
 
-`vscode-fs` requires absolute paths in the target's POSIX-style namespace and rejects relative ones with `InvalidPath`. Code can open a Provider workspace only with a usable absolute root, so a Node that declares services should also give an absolute `defaultCwd`. Content crosses as canonical base64; a file of up to 50 MiB is read or written in a single frame.
+`vscode-fs` requires absolute paths in the target's POSIX-style namespace and rejects relative ones with `InvalidPath`. `read-directory` may also accept exactly `~` for the home directory and then adds its absolute `path` to the result; one that doesn't answers `InvalidPath`. Code can open a Provider workspace only with a usable absolute root, so a Node that declares services should also give an absolute `defaultCwd`. Content crosses as canonical base64; a file of up to 50 MiB is read or written in a single frame.
 
 ### Browser tools
 

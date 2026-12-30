@@ -259,6 +259,18 @@ export function createDemoServer(snapshot: DemoSnapshot) {
       const entry = snapshot.binary[`path:${url.searchParams.get('path') ?? ''}`]
       return entry ? json({ type: 1, ctime: 0, mtime: 0, size: Math.floor(entry.base64.length * 3 / 4) }) : json({ error: 'File unavailable' }, 404)
     }
+    // The @ menu lists the recorded files' folders.
+    if (path === '/vscode-web/fs/read-directory') {
+      const folder = (url.searchParams.get('path') ?? '').replace(/\/$/, '')
+      const names = new Map<string, number>()
+      for (const key of Object.keys(snapshot.binary)) {
+        if (!key.startsWith(`path:${folder}/`)) continue
+        const rest = key.slice(`path:${folder}/`.length)
+        const name = rest.split('/')[0]
+        if (name) names.set(name, rest === name ? 1 : 2)
+      }
+      return names.size ? json({ entries: [...names].map(([name, type]) => ({ name, type })) }) : json({ error: 'Folder unavailable', code: 'FileNotFound' }, 404)
+    }
     if (path === '/vscode-web/fs/read-file') return json({ error: 'File unavailable' }, 404)
     const state = /^\/sessions\/([^/]+)\/state$/.exec(path)
     if (state) {
