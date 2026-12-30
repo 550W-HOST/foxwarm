@@ -13,6 +13,49 @@ internal static class MacWindowAccess
     private const string Accessibility = "/System/Library/Frameworks/ApplicationServices.framework/ApplicationServices";
     private const string Core = "/System/Library/Frameworks/CoreFoundation.framework/CoreFoundation";
 
+    // AppKit can keep a closed window alive and ScreenCaptureKit can still
+    // capture it. A minimized window or one on another desktop still has a Space.
+    // Resolve the optional private API at runtime; unknown membership keeps the window.
+    private delegate int MainConnection();
+    private delegate nint CopySpaces(int connection, int mask, nint windows);
+    private static readonly (MainConnection Main, CopySpaces Copy)? Spaces = LoadSpaces();
+
+    private static (MainConnection, CopySpaces)? LoadSpaces()
+    {
+        if (!NativeLibrary.TryLoad("/System/Library/PrivateFrameworks/SkyLight.framework/SkyLight", out var library)
+            || !NativeLibrary.TryGetExport(library, "CGSMainConnectionID", out var main)
+            || !NativeLibrary.TryGetExport(library, "CGSCopySpacesForWindows", out var copy))
+            return null;
+        return (Marshal.GetDelegateForFunctionPointer<MainConnection>(main), Marshal.GetDelegateForFunctionPointer<CopySpaces>(copy));
+    }
+
+    internal static bool HasNoSpace(uint id)
+    {
+        const int AllSpaces = 7;
+        if (Spaces is not { } api)
+            return false;
+        var connection = api.Main();
+        if (connection <= 0)
+            return false;
+        using var number = NSNumber.FromUInt32(id);
+        using var windows = NSArray.FromNSObjects(number);
+        using var spaces = new Reference(api.Copy(connection, AllSpaces, windows.Handle));
+        return spaces.Value != 0 && CFArrayGetCount(spaces.Value) == 0;
+    }
+
+    internal static bool IsFocused(DesktopWindow window)
+    {
+        using var target = Find(window);
+        if (target.Value == 0)
+            return false;
+        using var app = new Reference(AXUIElementCreateApplication(window.ProcessId));
+        if (app.Value == 0)
+            return false;
+        AXUIElementSetMessagingTimeout(app.Value, 0.25f);
+        using var focused = app.Attribute("AXFocusedWindow");
+        return focused.Value != 0 && CFEqual(target.Value, focused.Value);
+    }
+
     internal static bool HasSheet(DesktopWindow window)
     {
         using var element = Find(window);
@@ -125,6 +168,9 @@ internal static class MacWindowAccess
     [DllImport(Core)]
     [return: MarshalAs(UnmanagedType.I1)]
     private static extern bool CFBooleanGetValue(nint value);
+    [DllImport(Core)]
+    [return: MarshalAs(UnmanagedType.I1)]
+    private static extern bool CFEqual(nint left, nint right);
     [DllImport(Core)]
     private static extern nint CFRetain(nint value);
     [DllImport(Core)]
