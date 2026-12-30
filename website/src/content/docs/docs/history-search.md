@@ -21,6 +21,8 @@ llm:
 
 `compactThresholdPercent` sets the automatic trigger relative to the selected model's context window. `compactKeepPercent` sets how much recent history stays unsummarized after a compaction, in estimated tokens, as a share of the automatic compaction threshold, or of the unsummarized history when that is smaller. Both take a number greater than 0 and at most 1. A Session-specific threshold-token override takes precedence over the global trigger.
 
+If a model refuses a request because the context is too long, Foxwarm compacts the conversation and tries again. When the tool results of one step would take up more than a quarter of the context, Foxwarm shortens the longest ones and saves the full text to files the agent can read. Neither needs any setup. Sessions with an external runtime manage their own context.
+
 ## Enable semantic search
 
 Vector search is disabled by default. It requires an embedding service in addition to your chat model endpoint, plus the bundled LanceDB native library's platform dependencies:

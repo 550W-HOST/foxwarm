@@ -92,7 +92,7 @@ const buttonsInView = () => page.evaluate(() => ['approve', 'reject'].every(name
   const button = document.querySelector(`[data-approval-decision="${name}"]`), box = button.getBoundingClientRect()
   const body = document.querySelector('[data-question-dock-body]').getBoundingClientRect()
   // The request must not show through under the buttons.
-  if (Math.abs(document.querySelector('[data-approval-actions]').getBoundingClientRect().bottom - body.bottom) > 1) return false
+  if (Math.abs(document.querySelector('[data-dock-actions]').getBoundingClientRect().bottom - body.bottom) > 1) return false
   return box.top >= body.top && box.bottom <= body.bottom && button.contains(document.elementFromPoint(box.left + box.width / 2, box.top + box.height / 2))
 }))
 
@@ -201,7 +201,7 @@ test('on a phone the buttons stay in view above a long file that folds', async (
   await visible('[data-approval-change]')
   assert.equal(await buttonsInView(), true)
   assert.equal((await text('[data-approval-change]')).includes('rate60 ='), false)
-  assert.ok(await page.$('[data-approval-actions][data-more-above]'))
+  assert.ok(await page.$('[data-dock-actions][data-more-above]'))
   await shoot('phone-write')
   await page.$eval('[data-approval-change] [data-output-gap]', element => element.click())
   await page.waitForFunction(() => document.querySelector('[data-approval-change]').innerText.includes('rate60 ='))
@@ -209,20 +209,20 @@ test('on a phone the buttons stay in view above a long file that folds', async (
   assert.equal(scrolls, true)
   assert.equal(await buttonsInView(), true)
   await page.$eval('[data-question-dock-body]', element => { element.scrollTop = element.scrollHeight })
-  await page.waitForFunction(() => !document.querySelector('[data-approval-actions][data-more-above]'))
+  await page.waitForFunction(() => !document.querySelector('[data-dock-actions][data-more-above]'))
   // The rule form keeps its buttons in view too.
   await decide('[data-rule-add]')
   await visible('[data-rule-save]:enabled')
   await shoot('phone-rule')
   assert.equal(await page.$eval('[data-rule-save]', element => element.getBoundingClientRect().bottom <= document.querySelector('[data-question-dock-body]').getBoundingClientRect().bottom), true)
-  await page.$eval('[data-approval-actions] button', element => element.click())
+  await page.$eval('[data-dock-actions] button', element => element.click())
   await decide('[data-approval-decision="reject"]')
   await finished('long')
   // Folding shortens a file's text and never hides what happens to another file.
   await send('deletes')
   await visible('[data-approval-file="delete"]')
   assert.match(await text('[data-approval-file="delete"]'), /refunds\.js/)
-  assert.equal(await page.$eval('[data-approval-file="delete"]', element => element.getBoundingClientRect().bottom < document.querySelector('[data-approval-actions]').getBoundingClientRect().top), true)
+  assert.equal(await page.$eval('[data-approval-file="delete"]', element => element.getBoundingClientRect().bottom < document.querySelector('[data-dock-actions]').getBoundingClientRect().top), true)
   assert.match(await text('[data-approval-file="add"]'), /new\.js\s*\+90/)
   await shoot('phone-patch-delete')
   await decide('[data-approval-decision="reject"]')

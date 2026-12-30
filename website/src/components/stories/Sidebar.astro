@@ -1,0 +1,15 @@
+---
+import UiIcon from './UiIcon.astro';
+import type { StoriesStrings } from '../../i18n/stories.zh';
+interface Props { ui: StoriesStrings['ui']; session: string; others: string[]; child?: { title: string; at: string; open: string; spot: string } }
+const { ui, session, others, child } = Astro.props;
+---
+<div class="w-side">
+  <div class="w-brand"><img src="/favicon.svg" width="24" height="24" alt="" loading="lazy" /><b>Foxwarm</b><span><UiIcon name="gear" size={16} /></span><span><UiIcon name="panel" size={16} /></span></div>
+  <div class="w-nav">{ui.sidebar.map(label => <span>{label}</span>)}</div>
+  <div class="w-search"><span><UiIcon name="search" />{ui.search}<kbd>Ctrl+K</kbd></span><span><UiIcon name="plus" /></span><span><UiIcon name="filter" /></span></div>
+  <div class="w-group">{ui.pinned}</div>
+  <div class="w-row" data-active={child ? `0-${child.open.replace('-', ',')}-` : '0-'}>{session}</div>
+  {child && <div class="w-row is-child" data-at={child.at} data-active={child.open} data-spot={child.spot}>{child.title}<UiIcon name="node" /></div>}
+  <div class="w-others">{others.map(name => <div class="w-row">{name}</div>)}</div>
+</div>

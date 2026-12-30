@@ -186,7 +186,7 @@ code, pre, time { font-family: var(--font-mono); }
 @media (max-width: 720px) {
   .container { width: min(var(--container), 100% - 32px); }
   .primary-nav { gap: 14px; }
-  .primary-nav a[href*='github'], .primary-nav .nav-download { display: none; }
+  .primary-nav a[href*='github'], .primary-nav .nav-download, .primary-nav .nav-blog { display: none; }
   .footer-inner nav { margin-left: 0; }
   .steps { grid-template-columns: minmax(0, 1fr); gap: 24px; }
   .download-options { grid-template-columns: minmax(0, 1fr); }

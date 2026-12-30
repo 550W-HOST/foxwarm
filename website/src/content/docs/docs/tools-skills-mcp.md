@@ -7,7 +7,7 @@ Tools perform actions such as reading files, running commands, or searching hist
 
 ## Use tools
 
-Ask the agent for the task you want done. It can discover available tools and call them with the needed arguments. Availability depends on the Agent, selected Node, configured servers, and authorization rules.
+Ask the agent for the task you want done. It can discover available tools and call them with the needed arguments. Availability depends on the Agent, selected Node, configured servers, and authorization rules. When an agent makes several independent calls in one reply, such as a few commands, they run at the same time; commands wait for earlier file edits to finish.
 
 Check the current Node before working on files or running commands. Review access before giving an agent a workspace or service containing private data. Tool authorization controls the call; the chosen environment determines what the command or external service can reach.
 

@@ -43,8 +43,9 @@
 .rec-toggle:not([data-playing]) .rec-icon-pause, .rec-toggle[data-playing] .rec-icon-play { display: none; }
 .rec :is(button):focus-visible { outline: 3px solid var(--brand); outline-offset: 3px; }
 
-/* The deployment sizes, moved below the hero. */
-.scale-chapter { overflow: clip; }
+/* The deployment sizes, at the head of the downloads. The stage's backdrop reaches past the page edge. */
+.landing .downloads { overflow: clip; }
+.landing .downloads .deck { margin-top: 18px; color: var(--ink-soft); }
 .scale-intro { display: grid; grid-template-columns: 1fr 1fr; align-items: center; gap: 4%; }
 .scale-intro > * { min-width: 0; }
 

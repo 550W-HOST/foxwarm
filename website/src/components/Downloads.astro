@@ -5,10 +5,11 @@ import InstallCommands, { type InstallTab } from './InstallCommands.astro';
 import PlatformMark from './PlatformMark.astro';
 import DownloadSchematic from './DownloadSchematic.astro';
 import { strings, installCommands, downloadFiles, latestReleaseUrl, type Lang } from '../i18n/home';
+import ScaleTopology from './landing/ScaleTopology.astro';
 import type { LandingStrings } from '../i18n/landing.zh';
 
-interface Props { lang: Lang; download: LandingStrings['download'] }
-const { lang, download } = Astro.props;
+interface Props { lang: Lang; download: LandingStrings['download']; scale: LandingStrings['scale'] }
+const { lang, download, scale } = Astro.props;
 const { cloud } = download;
 const guides = [download.desktop, download.server, download.cloudName, download.android];
 const anchors = ['desktop', 'server', 'cloud', 'android'];
@@ -25,12 +26,16 @@ const desktopDownloads = [
 ---
 <section class="downloads" id="download" aria-labelledby="download-title">
   <div class="container">
-    <header>
+    <header class="scale-intro" id="scale">
+      <div>
       <p class="kicker">{download.eyebrow}</p>
-      <h2 id="download-title">{download.title}</h2>
+      <h2 id="download-title">{scale.heading[0]}<br />{scale.heading[1]}</h2>
+      <p class="deck">{scale.lede}</p>
       <nav class="anchor-list" aria-label={download.eyebrow}>
         {guides.map((guide, index) => <a href={`#download-${anchors[index]}`}>{guide} ↓</a>)}
       </nav>
+      </div>
+      <ScaleTopology t={scale} />
     </header>
     <div class="download-row" id="download-desktop">
       <div class="download-kind">

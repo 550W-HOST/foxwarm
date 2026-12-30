@@ -1,5 +1,5 @@
 import { useEffect, useLayoutEffect, useRef, useState, type MouseEvent, type MutableRefObject } from 'react'
-import ApprovalActions from './ApprovalActions'
+import DockActions from './DockActions'
 import ApprovalRuleForm from './ApprovalRuleForm'
 import { ChevronRight, Trash2 } from 'lucide-react'
 import { approvalFileEffects } from '../approvalFileEffects'
@@ -169,7 +169,7 @@ function useApprovalGuard(lastView: MutableRefObject<string | null>, view: strin
   return {
     blocked,
     onClickCapture(event: MouseEvent) {
-      if (event.timeStamp < readyAt.current && (event.target as Element).closest('[data-approval-actions]')) {
+      if (event.timeStamp < readyAt.current && (event.target as Element).closest('[data-dock-actions]')) {
         event.preventDefault()
         event.stopPropagation()
       }
@@ -320,7 +320,7 @@ export function ApprovalDecisionForm({ record, sessionId, onDecide, adding, setA
           {record.ruleUnavailable === 'multipleAsks' && <p className="mt-2 text-fw-small text-fw-text-muted">{t('approvals.rules.multiple')}</p>}
           {adding && record.ruleOffer && loaded.ready ? <ApprovalRuleForm offer={record.ruleOffer} approvalId={record.id} sessionId={sessionId} pending={pending} approvalBlocked={approvalBlocked}
             back={() => setAdding(false)} submit={rule => void send('approve', rule)} error={error} /> : (
-            <ApprovalActions className="mt-3">
+            <DockActions className="mt-3">
               {error && <div role="alert" className="w-full text-xs text-fw-danger">{error}</div>}
               <button type="button" data-approval-decision="reject" disabled={pending || approvalBlocked} onClick={() => void send('reject')}
                 className="fw-button foxwarm-touch-target">{remaining ? t('approvals.rejectOne') : t('approvals.reject')}</button>
@@ -329,7 +329,7 @@ export function ApprovalDecisionForm({ record, sessionId, onDecide, adding, setA
               <button type="button" data-approval-decision="approve" disabled={pending || approvalBlocked || !loaded.ready} onClick={() => void send('approve')} className="fw-button fw-button-primary foxwarm-touch-target">
                 {pending ? t('approvals.sending') : remaining ? t('approvals.approveOne', { count: remaining }) : t('approvals.approve')}
               </button>
-            </ApprovalActions>
+            </DockActions>
           )}
         </>
       )}

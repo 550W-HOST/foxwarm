@@ -1,0 +1,45 @@
+---
+// One open Session: tab and header, conversation and message box. On narrow screens it takes the WebUI's phone layout.
+import UiIcon from './UiIcon.astro';
+import type { StoriesStrings } from '../../i18n/stories.zh';
+interface Props {
+  ui: StoriesStrings['ui']; title: string; id: string; node: string; at?: string;
+  parent?: { title: string; spot: string };
+  /** Text typed into the message box: what, while it is typed, and when it is sent. */
+  draft?: { text: string; type: string; at: string };
+  /** The message box while a question is open. */
+  answer?: string;
+  /** Moves the conversation to an element at a time. */
+  jump?: string;
+}
+const { ui, title, id, node, at, parent, draft, answer, jump } = Astro.props;
+const hidden = answer ?? draft?.at;
+---
+<div class="w-view" data-at={at} data-off={at && !at.endsWith('-') ? '' : undefined}>
+  <div class="w-tabs"><span><UiIcon name="tab" /><em>{title}</em><UiIcon name="close" /></span></div>
+  <div class="w-head">
+    {parent && <span class="w-parent" data-spot={parent.spot}><UiIcon name="up" /><b>{parent.title}</b><i>·</i></span>}
+    <span class="w-id">{ui.session} <code>{id}</code></span><i>·</i><span class="w-node"><UiIcon name="node" size={12} /><code>{node}</code></span>
+    <span class="w-views"><b><UiIcon name="views" /></b><b><UiIcon name="layers" /></b><b><UiIcon name="list" /></b></span><UiIcon name="menu" size={16} /><UiIcon name="side" size={16} />
+  </div>
+  <div class="w-phone-head">
+    <span data-spot={parent?.spot}><UiIcon name="back" size={16} /></span><b>{title}</b><span><UiIcon name="pen" size={16} /><UiIcon name="more" size={16} /></span>
+  </div>
+  <div class="w-scroll" data-scroll data-jump={jump}><div class="w-flow" data-flow><slot /></div></div>
+  <div class="w-foot">
+    <slot name="dock" />
+    <div class="w-composer">
+      <div class="w-input">
+        <span class="w-placeholder" data-at={hidden && `0-${hidden.split('-')[0]},${hidden.split('-')[1]}-`}>{ui.placeholder}</span>
+        {answer && <span class="w-placeholder is-over" data-at={answer} data-off>{ui.answerPlaceholder}</span>}
+        {draft && <span class="w-draft" data-at={draft.at} data-off data-type={draft.type}>{draft.text}</span>}
+      </div>
+      <div class="w-tools">
+        <UiIcon name="plus" size={16} /><span class="w-model"><b>demo-model</b><i></i>{ui.effort}<UiIcon name="down" /></span>
+        <span class="w-pick"><UiIcon name="node" /><span>{node}</span></span>
+        <span class="w-options"><UiIcon name="chevron" /></span>
+        <span class="w-send" data-spot={draft && 'send'} data-active={draft?.at}><UiIcon name="up" size={18} /></span>
+      </div>
+    </div>
+  </div>
+</div>

@@ -62,7 +62,7 @@ const active = sides.flatMap(({ name, rows }) => rows.map(({ id }) =>
   </div>
 </div>
 <script>
-  const presets = document.querySelector<HTMLElement>('.rx-presets')!;
+  const presets = document.querySelector<HTMLElement>('.rx .rx-presets')!;
   presets.hidden = false;
   for (const button of presets.querySelectorAll('button')) {
     button.addEventListener('click', () => {

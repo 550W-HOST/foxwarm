@@ -51,17 +51,20 @@ internal sealed partial class MacDesktop
                 if (title is null)
                     continue;
             }
-            using var filter = new SCContentFilter(source);
-            // A system file panel can be shared individually. Never grant every
-            // client's file panels through the shared service's bundle identifier.
+            // AppKit exposes the same panel under the client and its XPC service.
+            // Only the client window owns focus and participates in the app grant.
             var bundle = app.BundleIdentifier ?? "";
             if (bundle.Equals("com.apple.appkit.xpc.openAndSavePanelService", StringComparison.OrdinalIgnoreCase))
-                bundle = "";
+                continue;
+            var visibleNow = onScreen.Contains(source.WindowId);
+            if (!visibleNow && MacWindowAccess.HasNoSpace(source.WindowId))
+                continue;
+            using var filter = new SCContentFilter(source);
             var window = new DesktopWindow(source.WindowId, app.ProcessId, app.ApplicationName, title, null,
                 (int)rect.X, (int)rect.Y, (int)rect.Width, (int)rect.Height, filter.PointPixelScale, bundle);
             // A window on another Space can still be captured; off-screen alone doesn't
             // distinguish that case from a minimized window.
-            bool? minimized = onScreen.Contains(source.WindowId) ? false : trusted ? MacWindowAccess.Minimized(window) : null;
+            bool? minimized = visibleNow ? false : trusted ? MacWindowAccess.Minimized(window) : null;
             windows.Add(window with { Minimized = minimized });
         }
         return windows;
@@ -174,6 +177,7 @@ internal sealed partial class MacDesktop
         if (!active)
             return false;
         using var visible = OnScreenWindows();
+        var needsFocusCheck = false;
         for (nuint i = 0; i < visible.Count; i++)
         {
             var info = visible.GetItem<NSDictionary>(i);
@@ -186,7 +190,18 @@ internal sealed partial class MacDesktop
                 menus.Add(number);
                 continue;
             }
-            return number == window.Handle && (hit == window.Handle || menus.Contains(hit))
+            if (number != window.Handle)
+            {
+                // Chrome puts its link status and address suggestions in untitled
+                // normal windows. Require positive AX focus on the document below
+                // them, and still reject any point that hits the overlay itself.
+                if ((NSWindowLevel)layer.Int32Value != NSWindowLevel.Normal || info["kCGWindowName"] is NSString { Length: > 0 })
+                    return false;
+                needsFocusCheck = true;
+                continue;
+            }
+            return (hit == window.Handle || menus.Contains(hit))
+                && (!needsFocusCheck || MacWindowAccess.IsFocused(window))
                 && info["kCGWindowBounds"] is NSDictionary bounds
                 && (bounds["X"] as NSNumber)?.Int32Value == window.Left
                 && (bounds["Y"] as NSNumber)?.Int32Value == window.Top

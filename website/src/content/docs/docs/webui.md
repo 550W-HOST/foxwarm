@@ -19,7 +19,7 @@ The **Foxwarm** menu also has **Model**, **Chat apps**, the color mode and the l
 ## Layout in Full mode
 
 - **Sidebar:** at the top, the gear button opens a menu with **Appearance settings…**, the color mode, **Reload WebUI**, **Open logs** and **Switch to simple mode**. Below it are **Manage** (the Management Center), **Proposals** and **Nodes**. Then **Search** (<kbd>Ctrl</kbd>+<kbd>K</kbd>) for Sessions and messages, **New session** (**+**; the arrow next to it opens the New session dialog) and the Session list, grouped as a tree so child Sessions appear under their parents. A **New result** mark shows Sessions with a result you haven't seen; once you open it, the mark also clears on your other devices. On a narrow sidebar these buttons show only their icons.
-- **Tabs:** Sessions and the Management Center open as tabs, which you can split to the right or below.
+- **Tabs:** Sessions and the Management Center open as tabs. The tab strip is always there, even with a single tab. To see tabs side by side, choose **Split right** or **Split down** in the pane menu.
 - **Session header:** the Session name, and below it the Session ID, the current Node and the working directory. Select the Node to open Code or a new terminal in that directory. When the Node is offline, the header says so next to it. Select the directory to change it; leave it empty to use the Node's default directory. On the right are the three [timeline view](#timeline-views) buttons, the Session options menu (☰), which includes **Find in chat**, and the **Show session panel** button.
 - **Timeline:** the conversation, including the agent's tool calls and results.
 - **Message box:** **+** for attachments, the model and reasoning-effort picker, and the **Execution node** picker for the Session's current [Node](/docs/nodes/). Selecting a Node changes where the Session's tools run next, without sending a message, and sets the working directory to that Node's default directory. When the current Node is offline, the picker says so.
@@ -31,6 +31,8 @@ While the agent is working, the send button turns into Stop. If you type a new m
 
 While the agent is busy, messages from other Sessions, Task notices, finished commands and other events wait in a queue. A line at the end of the conversation sums them up, such as "3 queued: …"; select it to read each one. If you don't want to wait, choose **Run queued**: the reply in progress is interrupted, and finished tool results are kept.
 
+If you send a message without a connection, it waits in a list above the message box, and you can keep writing. Foxwarm sends it when the connection returns. When that takes more than two minutes, or you closed the page meanwhile, choose **Send in order** to send what is waiting; you can also edit or delete it there. Unsent messages stay in this browser for seven days.
+
 Type `/` to see the commands. The menu highlights a suggestion:
 
 - When what you typed is already a whole command and the highlight is on that command, <kbd>Enter</kbd> runs it.
@@ -38,6 +40,19 @@ Type `/` to see the commands. The menu highlights a suggestion:
 - <kbd>Shift</kbd>+<kbd>Enter</kbd> starts a new line.
 
 The line at the top of the menu shows what <kbd>Enter</kbd> will do. Commands that create a Session, such as `/session new`, `/session create` and `/session fork --attach`, open it in a new tab. In Simple mode the view switches to it only when it is a topic.
+
+## Mention Sessions, Nodes, models and files
+
+Type `@` in the message box to pick a Session, a Node, a model, or a file or folder, instead of copying its ID or path. Keep typing to narrow the list. One message can name several:
+
+```text
+Start two sessions on @fast-model to test the invoice change in @build-box:~/projects/tidepool
+```
+
+- **Files and folders:** type `@./` for the Session's working directory, `@~/` for the home folder or `@/` for the root of its current Node. For another Node, pick the Node first, then a folder on it. Choosing a folder opens it; **Use this folder** picks it.
+- **Sessions:** a mention only tells the agent which Session you mean. To send your message there too, check **Also send to it**. Both Sessions then read it, and the other one replies to the Session you wrote in. If it can't receive the message, for example because it is archived, nothing is sent and the message box says why.
+
+After sending, select a mentioned Session or file to open it. A mention doesn't give the agent any new permissions. Simple mode offers Sessions only, members see what they have access to, and guests have no `@` menu.
 
 ## Timeline views
 
@@ -49,17 +64,34 @@ Switch views with the three buttons in the Session header; each one shows its na
 | **Grouped** | Replies with consecutive tool calls grouped together. | A balance of outcome and process |
 | **Detailed** | Every tool call, its arguments and output, inline. | Reviewing exactly what the agent did |
 
-In the Conversation view, a reply started by a [timer](/docs/timers/) has a line **Timer · &lt;message&gt;** above its activity summary.
+In the Conversation view, a reply started by a [timer](/docs/timers/) or [webhook](/docs/webhooks/) has a line above its activity summary that says which one. Select its name to open it in the Management Center.
+
+When the agent changed files, the Conversation view lists them below the activity summary, such as **Changed 3 files: …**. Select the line to see all of them, then a file to open it. Documents and images come first, and code is folded. Files changed by commands aren't included.
 
 Inline code in a reply that names a file, such as `src/cart.js:18`, becomes a link when Foxwarm can find the file. Select it to view the file at that line, open it in Code, download it or copy its path.
 
+When [Node previews](/docs/node-previews/) are on, an address such as `http://localhost:5173` in a reply opens that page from the Node.
+
 Message numbers (`msg#18`), context block numbers (`B#2`) and Task IDs in a reply are links too: select one to go to that message, that part of the history or that Task. With a Session ID in front, as in `review/main msg#18`, the link goes to that Session. Numbers inside code blocks don't become links.
+
+When you expand a tool call, a long result shows only its start and end, and a long file, argument or diff only its start. **Show all** opens the rest in place, and **Collapse** shortens it again. **Find in chat** also searches the part that isn't shown.
 
 The Session options menu also shows or hides inter-agent messages, the agent's commentary, usage badges and the turn scrollbar, and switches to full width. On a desktop in Full mode it also opens the Session panel.
 
 ## Quote a message
 
 Select text in the conversation and choose **Quote**, or choose **Quote message** in a message's actions. The quote appears as a chip in the message box, and you can add several. After sending, select a quote to go back to its source. The agent sees which message each quote came from.
+
+## Comment on a document
+
+When an agent has written a document, you can mark what should change right in it:
+
+1. Open the file from a reply, from the list of changed files or from the Session panel.
+2. Select some text and choose **Comment**, or choose **Comment** at the top and then select a paragraph. On an image, select a spot or drag an area.
+3. Write what should change and choose **Add**. Repeat for other places.
+4. Choose **Send**. The Session gets all your comments in one message, each with the text it is about. With **Send to**, you can choose another Session.
+
+If you close the document first, the comments wait in the message box and go with your next message. If the file changes meanwhile, Foxwarm offers the new version and tells you which comments no longer match the text. You can comment on a [Session brief](#session-brief) the same way. To comment on a file you have open in Code, choose **Open in Viewer** in its menu.
 
 ## Session brief
 
@@ -93,6 +125,22 @@ When older parts of a Session are [compacted](/docs/history-search/), the Detail
 
 Use **Find in chat** in the Session options menu to search the current conversation. In a long Session it searches the loaded messages first; choose **Search the whole session** to cover the rest, without semantic search. Use **Search** in the sidebar to find Sessions across the instance; searching inside messages there needs [semantic search](/docs/history-search/#enable-semantic-search).
 
+## Get notified when the page is closed
+
+Foxwarm can notify a phone or computer about questions, approvals and finished work, even when the page is closed. Set this up on each device:
+
+1. Open Foxwarm over HTTPS. On an iPhone or iPad, add it to the Home Screen first and open it from there.
+2. Open **Management › Notifications** (**Settings › Notifications** in Simple mode; members find it in their menu) and choose **Enable push notifications**.
+3. Choose which Sessions may notify you about questions and approvals, and whether to **Notify me when work I started here is done**. **Send test notification** checks that it works.
+
+Notifications travel through your browser's push service and show only the Session name. **Show content previews** adds a short excerpt of the question or reply. Selecting a notification opens the conversation; you decide there, not in the notification. **My devices** lists your devices, and you can remove one.
+
+## Switch a Session's runtime
+
+If Claude Code or another external agent is set up on your server, a Session can move between it and Foxwarm's own model loop. Open the model picker in the message box, choose **Runtime: …** at the bottom and pick the other one. The dialog shows how much of the conversation carries over. The change takes effect with your next message.
+
+Only an administrator can switch, and only while the Session is idle. With an external runtime the Session can't use `wait` or `run_script`, and Foxwarm can't compact or fork it. To set one up, see [Claude Code](https://github.com/550W-HOST/foxwarm/blob/main/docs/claude-code-sessions.md) or [other agents](https://github.com/550W-HOST/foxwarm/blob/main/docs/acp-sessions.md).
+
 ## Terminal and code
 
 **Terminal panel** in the status bar opens a real shell below the tabs, on `master` or another Node that supports terminals. The **Nodes** button in the sidebar lists running terminals and can open a Node's terminal in a new browser tab. Terminals run with your administrator access, not through an agent's tool rules.
@@ -101,7 +149,7 @@ Use **Find in chat** in the Session options menu to search the current conversat
 
 ## See where time went
 
-In **Management › Sessions**, choose **Timeline**, then **Waterfall**. It draws every model call and tool call as a bar on a shared time axis, with child Sessions under their parents, and shows time, tokens and estimated cost. Long idle stretches are folded. Select a row for details; zoom with <kbd>Ctrl</kbd> and the mouse wheel. **Columns** shows the same activity as text, one column per Session.
+Open **Management › Timeline** and choose **Waterfall**. It draws every model call and tool call as a bar on a shared time axis, with child Sessions under their parents, and shows time, tokens and estimated cost. Long idle stretches are folded. Select a row for details; zoom with <kbd>Ctrl</kbd> and the mouse wheel. **Columns** shows the same activity as text, one column per Session.
 
 ## Management Center
 
@@ -109,10 +157,10 @@ In **Management › Sessions**, choose **Timeline**, then **Waterfall**. It draw
 
 | Group | Sections |
 | --- | --- |
-| Runtime | **Overview** (what Foxwarm is doing now), **Sessions** (including archived ones), **Session tasks**, **Proposals** |
+| Runtime | **Overview** (what Foxwarm is doing now; waits with no activity for three days are left out), **Sessions** (including archived ones), **Session tasks**, **Proposals** |
 | Resources | **Agents** (workspaces, memory, skills and rules), **Nodes**, **Models** |
 | Connections and automation | **Channels**, **MCP**, **Timers**, and **Webhooks** once one is configured |
-| Monitoring | **Usage** (requests, tokens and estimated cost), **Activity** (tool calls), **Logs** |
+| Monitoring | **Timeline** (each Session's model and tool calls), **Usage** (requests, tokens and estimated cost), **Activity** (tool calls), **Logs** |
 | Security | **Tool authorization**, **Secrets** |
 | Instance | **Agent transfers**, **Config file** (`state/config.yaml`) |
 | Preferences | **Appearance** (theme, language, instance name), **Notifications** |

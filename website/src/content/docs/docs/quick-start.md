@@ -66,7 +66,7 @@ providers:
 
 ## 3. Give an agent a task
 
-After the first save, Foxwarm creates the `main` Agent's default Session `main` and opens it. It starts with a short welcome that explains Agents and Sessions and asks what to call you. Reply to it: your answer is also the first live test of the provider connection, and the Agent remembers what you tell it. Then give it something real, in a directory you are happy for it to work in:
+After the first save, Foxwarm creates the `main` Agent's default Session `main` and opens it. It starts with a short welcome that explains Agents and Sessions and asks what to call you. Reply to it: your answer is also the first live test of the provider connection, and the Agent remembers what you tell it. When you say what you want to use Foxwarm for, it suggests a way to start, such as an Agent for a long project or a timer for something regular, and sets it up only if you agree. In Simple mode it keeps to this one conversation. You can also skip that and give it something real, in a directory you are happy for it to work in:
 
 ```text
 Look at ~/projects/my-app. Run the tests and tell me which ones fail and why. Don't change anything yet.

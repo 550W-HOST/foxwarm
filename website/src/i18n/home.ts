@@ -48,8 +48,8 @@ export const demoSession = (sessionId: string) => `${demoUrl}#session/${encodeUR
 export const demoLinks = {
   hero: demoSession('tidepool/fix-ci'),
   memory: demoSession('tidepool/support'),
-  devices: demoSession('tidepool/runner'),
   team: demoSession('tidepool/proration-v2'),
+  question: demoSession('gallery/questions'),
   automation: demoSession('gallery/automation')
 };
 
@@ -62,7 +62,7 @@ export type DesktopDownloadOption = DownloadOption & { alternative: string };
 export type HomeStrings = {
   htmlLang: string;
   path: string;
-  nav: { docs: string; demo: string; blog: string; download: string; github: string; theme: string; language: string; languageLabel: string; languageMenu: string; skip: string };
+  nav: { features: string; docs: string; demo: string; blog: string; download: string; github: string; theme: string; language: string; languageLabel: string; languageMenu: string; skip: string };
   install: {
     tabs: { linux: string; windows: string };
     copy: string;
@@ -92,6 +92,7 @@ export type HomeStrings = {
 };
 
 export const docsPath = (lang: Lang, page = '') => `${lang === 'zh' ? '/zh' : ''}/docs/${page}`;
+export const featuresPath = (lang: Lang) => `${lang === 'zh' ? '/zh' : ''}/features/`;
 export const blogPath = (lang: Lang, slug = '') => `${lang === 'zh' ? '/zh' : ''}/blog/${slug ? `${slug}/` : ''}`;
 
 export const strings: Record<Lang, HomeStrings> = { en, zh };

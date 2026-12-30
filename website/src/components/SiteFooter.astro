@@ -1,5 +1,5 @@
 ---
-import { strings, githubUrl, docsPath, blogPath, type Lang } from '../i18n/home';
+import { strings, githubUrl, docsPath, blogPath, featuresPath, type Lang } from '../i18n/home';
 
 interface Props {
   lang: Lang;
@@ -14,6 +14,7 @@ const other: Lang = lang === 'en' ? 'zh' : 'en';
     <a class="brand" href={t.path}><img src="/favicon.svg" alt="" width="24" height="24" /><span>Foxwarm</span></a>
     <p>{t.footer.tagline}</p>
     <nav aria-label="Footer">
+      <a href={featuresPath(lang)}>{t.nav.features}</a>
       <a href={docsPath(lang)}>{t.footer.docs}</a>
       <a href={`${t.path}#download`}>{t.footer.download}</a>
       <a href={blogPath(lang)}>{t.footer.blog}</a>

@@ -1,6 +1,6 @@
 ---
 name: agent-management
-description: "Configure Foxwarm Agents: creation, local tool rules, inheritance, placement, memory layout and templates for restricted workers or channel assistants; plan migration or cleanup. Use for Agent lifecycle, not routine edits to a known memory file."
+description: "Configure Foxwarm Agents: creation, also from the built-in purpose templates (project lead, weekly check, channel assistant, topic watch), local tool rules, inheritance, placement and memory layout; lead and worker setups, restricted workers; plan migration or cleanup. Use for Agent lifecycle, not routine edits to a known memory file."
 ---
 
 # Agent management
@@ -23,6 +23,7 @@ Use this entry to choose an operation, then read only the linked section. Routin
 | Task | Read when needed |
 | --- | --- |
 | Create an Agent | [Create an Agent](references/OPERATIONS.md#create-an-agent) |
+| Create an Agent from a purpose template | [Create an Agent from a template](references/AGENT-TEMPLATES.md#create-an-agent-from-a-template) |
 | Write or change a template that New agent offers | [Agent templates](references/AGENT-TEMPLATES.md) |
 | Restrict an Agent, for example a delegated worker or a chat-facing assistant | [Restrict an Agent](references/OPERATIONS.md#restrict-an-agent) and its [templates](#templates) |
 | Run delegated work in a disposable environment | `node-setup`: the container Provider and the development workflow |
@@ -33,6 +34,7 @@ Use this entry to choose an operation, then read only the linked section. Routin
 | Rename or move Sessions, or replace an Agent | [Moves and migration](references/OPERATIONS.md#moves-and-migration) |
 | Remove a Session or an Agent | [Deletion](references/OPERATIONS.md#deletion) |
 | Handle an existing isolated Agent | [Legacy isolated Agents](references/OPERATIONS.md#legacy-isolated-agents) |
+| Set up a lead Agent with workers, shared memory or roles such as product and testing | [A lead with workers, shared memory and roles](references/LEAD-AND-WORKERS.md) |
 | Set up collaboration rules for Agents that delegate | [Collaboration patterns](references/COLLABORATION-PATTERNS.md) |
 
 ## Templates

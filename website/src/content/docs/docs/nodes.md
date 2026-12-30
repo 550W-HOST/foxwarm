@@ -55,7 +55,32 @@ Browser Node uses the same `browser_*` tools as a machine's headless browser (`b
 
 ## Let an agent use the desktop
 
-The Foxwarm Node app and the Foxwarm desktop app, on Windows and macOS, let agents take screenshots, click and type on that computer, or draw marks on the screen to show you where to click. **Allow desktop control** in the app's menu turns this off and on; it is on by default. On macOS, also allow the app under **Screen & System Audio Recording** and **Accessibility** in **System Settings → Privacy & Security**; until then, agents can't see or control the screen. If the permission still seems missing after an update, remove the app from both lists, add it again and reopen it.
+The Foxwarm Node app and the Foxwarm desktop app, on Windows and macOS, let agents take screenshots, click and type on that computer. Choose how much they can use under **Desktop control** in the app's menu:
+
+| Setting | What agents can do |
+| --- | --- |
+| **Off** | They can't use desktop tools. |
+| **Selected windows** | They can see and control only the windows you share. |
+| **Entire desktop** | They can see and control all displays and windows, and draw marks on the screen to show you where to click. |
+
+You can change this setting only on that computer. The default is **Entire desktop**. When the app is connected to several servers, each has its own setting; if one of them already has less access, a new connection starts at **Selected windows** with nothing shared.
+
+### Share windows
+
+With **Selected windows** chosen, you can share from two places:
+
+- **On that computer:** open **Desktop control › Share…** in the app's menu, pick a window, then choose **This window** or all windows of its app.
+- **In the WebUI:** open **Management › Nodes**, expand the computer and choose **Share…** under **Desktop control**. Only an administrator can do this, and the app on that computer must be recent enough to support it.
+
+A single window stays shared until it closes. Sharing a whole app includes its dialogs, file pickers and any windows it opens later, and lasts across restarts. Both places list what is shared, and you can stop sharing at any time.
+
+When an agent needs a window you haven't shared, it asks in the conversation. Its reason and the list of windows appear above the message box: share what it needs and choose **Done**, or choose **Skip**.
+
+To work in a window, the agent brings it to the front and uses the real mouse and keyboard, which can interrupt what you are doing. On macOS, it may not reach a window in another Space while the same app also has a window in the current one. It then refuses to act; move the window to the current Space and try again. These settings limit desktop tools only. An agent that can run commands on the computer may still reach other windows that way; use [tool rules](/docs/access-control/) to limit commands.
+
+### Permissions on macOS
+
+On macOS, also allow the app under **Screen & System Audio Recording** and **Accessibility** in **System Settings → Privacy & Security**; until then, agents can't see or control the screen. If the permission still seems missing after an update, remove the app from both lists, add it again and reopen it.
 
 ## Select the execution Node
 

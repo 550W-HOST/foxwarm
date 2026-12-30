@@ -89,6 +89,8 @@ To share collaboration choices across several Agents:
 2. Create domain Agents that inherit from it, such as development, research or operations Agents, starting from the matching template.
 3. Keep only domain-specific memory in each domain Agent.
 
+An Agent created by a model can inherit only from Agents above it on its creator chain, so a model creates domain Agents from a Session of the base Agent. [A lead with workers, shared memory and roles](LEAD-AND-WORKERS.md) has the commands.
+
 Inheritance changes do not rebuild existing Session prompts; see [inheritance](OPERATIONS.md#inheritance).
 
 ## Choices to make
