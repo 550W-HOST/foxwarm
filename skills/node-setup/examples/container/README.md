@@ -10,9 +10,9 @@ It drives the Docker or Podman CLI on Linux; rootless engines are recommended. T
 
 - **One container per Node.** `create` and `ensure` start a container from an administrator-defined profile; `destroy` removes it with everything written inside it. `inspect` reports the profile, image and state.
 - **Models choose only a profile name.** Images, users, resource limits and every security setting come from the private profile file. Lifecycle requests carry no other parameters.
-- **No network.** Every container runs with `--network none`. The adapter has no network option.
+- **Offline by default.** Ordinary profiles always use `--network none`. [Delegated trees](#delegated-trees) can explicitly opt into a dedicated network.
 - **Fixed hardening.** `--cap-drop ALL`, `--security-opt no-new-privileges`, `--init`, `--restart no` and `--pull never` are always applied.
-- **No state of its own.** Container labels (`net.foxwarm.provider`, `net.foxwarm.node`, `net.foxwarm.profile` and a few more) are the inventory. Container names start with `foxwarm-` followed by a digest of the Provider ID; leave that prefix to this adapter. Labels identify containers by Provider ID only, so installations that share one engine account must use distinct Provider IDs, or separate engine accounts.
+- **Label-based inventory.** Container labels (`net.foxwarm.provider`, `net.foxwarm.node`, `net.foxwarm.profile` and a few more) are the inventory. Container names start with `foxwarm-` followed by a digest of the Provider ID; leave that prefix to this adapter. Labels identify containers by Provider ID only, so installations that share one engine account must use distinct Provider IDs, or separate engine accounts.
 - **Command records survive** the request process and Main server restarts, like the SSH adapter's, and live in the container at `/var/tmp/foxwarm-provider`. Stopping or removing a container ends its commands, and Foxwarm then reports them as `lost`. Pausing only suspends them.
 - **Stored secrets as environment variables.** Nodes declare `execEnv`, so a command can receive stored secrets through `exec`'s `secretEnv`. The values travel on the engine's standard input and reach only the command's process environment, not its script, records or log.
 - **Stopping background commands.** Nodes declare `execStop`. The command shell runs in its own process group, so `exec-stop` signals the command (TERM, then KILL after the grace period) while the supervisor still records its real exit status.
@@ -49,7 +49,54 @@ Each profile accepts:
 | `runtime` | Optional OCI runtime such as `runsc` (gVisor) or `kata`, if installed. Register `runsc` with `"runtimeArgs": ["--overlay2=none"]` in Docker's `daemon.json`: its default rootfs overlay discards file changes when the container stops, so a Node started again with `ensure` would come back with an empty workspace. |
 | `services` | Optional `true` to offer Code and Terminal; the image must provide `foxwarm-node` on `PATH`. |
 
-Unknown fields are rejected, including `network`.
+Unknown fields are rejected, including per-profile `network`.
+
+## Delegated trees
+
+Enable this mode on a **dedicated local Linux Docker host**. It lets a lead create a team root and a coordinator create children there. Every Node is a peer container. The Main server owns authorization ancestry; Docker labels persist the parent ID and the budget paid at creation. The adapter never mounts the Docker socket. A team needing its own Docker Compose stack should get a separate VM.
+
+1. Use rootful Docker with cgroup v2, no user namespace remapping and an image without `VOLUME` declarations. Use the default OCI runtime. From this directory run `docker build -t foxwarm-sandbox --target base -f Containerfile .`. Tree profiles require a numeric non-root `uid:gid`, `/workspace`, CPU, memory in `m`, a PID limit and `diskMiB`. Code services are unavailable in this mode.
+2. On an XFS filesystem mounted with project quotas enforced (`prjquota`), check `sudo xfs_quota -x -c 'state -p' <mount>` for `Enforcement: ON`. Reserve an unused range of **200 project IDs** starting at `firstProject`. Create a dedicated empty directory owned by the adapter account. Never share the directory, project range or Provider ID with another installation. Keep these settings fixed while any resources exist. The trusted adapter account needs `findmnt`, `flock` support, and noninteractive `sudo -n` access to `xfs_quota`, `chown` and `rm` for this storage. Treat this account like a host administrator. Do not install the adapter inside the worker.
+3. Use a private profile file like this, with your own storage directory and image:
+
+```json
+{
+  "engine": ["docker"], "maxNodes": 12,
+  "tree": {"directory": "/srv/sandboxes/workspaces", "firstProject": 20000},
+  "profiles": {
+    "team": {
+      "image": "foxwarm-sandbox", "user": "1000:1000", "description": "Team root with room for two leaves.",
+      "cpus": 1, "memory": "512m", "pids": 128, "diskMiB": 512,
+      "children": {"milliCpu": 1000, "memoryMiB": 1024, "diskMiB": 1024, "nodes": 2}
+    },
+    "leaf": {
+      "image": "foxwarm-sandbox", "user": "1000:1000", "description": "Worker, no children.",
+      "cpus": 0.5, "memory": "512m", "pids": 96, "diskMiB": 512
+    }
+  }
+}
+```
+
+The `team` container itself gets 1 CPU, 512 MiB RAM and 512 MiB disk. Another 1 CPU, 1024 MiB RAM, 1024 MiB disk and two Node slots are reserved for descendants. Each child is charged its own limits **plus its entire child reservation**. An idle parent cannot borrow the reserve. Stopped containers keep their charges and workspaces. Destroy children before parents; Main can do that with `cascade`. `maxNodes` counts root reservations including descendants. Set the number and sizes of roots to fit the host: there is no global CPU, memory or disk reservation across roots, nor guaranteed throughput. Docker enforces CPU, memory and PID ceilings per container. XFS applies `diskMiB` to `/workspace`. Budget an additional 64 MiB per Node for `/var/tmp` (command records, project number plus 100). This lets a worker run cleanup commands even with a full workspace. Avoid writing other data or large logs there: filling the command volume can still block new commands. The root filesystem is read-only. `/tmp` is a 32 MiB memory-backed filesystem. Image layers, engine metadata and external shared data are outside the project quota.
+
+Networking defaults to `none`. At Provider scope, `tree.network` may name a dedicated Docker network; all profiles on that Provider then share its connectivity and may reach one another. `tree.sharedReadOnly` may name a trusted absolute directory to expose at `/shared` to **every** Node of that Provider. Keep separate trust domains on separate Providers. Outside these options, transfer selected files explicitly with `ctl node copy` under both endpoint permissions. Rootless Podman remains available for ordinary profiles; its UID mapping, delegated controllers and disk quota setup differ, so the Docker tree mode rejects it.
+
+After a timeout, refresh the inventory. If creation reached Docker, the immutable labels count the full charge even without a receipt. The next `ensure` can start a stopped Node. **Removing a container by hand discards its files.** On the next allocation the adapter takes the workspace lock, obtains a full Docker inventory including stopped containers and deletes project directories without corresponding containers. This also recovers space after an interrupted allocation or removal. A failed inventory aborts allocation. Never point this directory at another engine or change the Provider ID: even a successful empty inventory authorizes cleanup. Keep the directory and registry together with the engine when restoring backups.
+
+Containers use `--restart no`. After a Docker or host restart, `ensure` each stopped Node with its original ID and profile. The lead restores the root; the coordinator can restore workers. Files survive a stop. Processes do not resume automatically.
+
+### Example sudoers scope
+
+For sudo 1.9.10 or newer, the following argument expressions match the example's mount `/srv/sandboxes`, project pool 20000–20199 and UID/GID 1000. Replace `sandboxsvc`, paths and ranges together; check binary locations and validate the file with `visudo -cf` before installing. Keep the directory private to this one Provider. Docker access still grants administrator authority.
+
+```sudoers
+Cmnd_Alias FW_STATE = /usr/bin/xfs_quota ^-x -c state -p /srv/sandboxes$
+Cmnd_Alias FW_SET = /usr/bin/xfs_quota ^-x -c project -s -p /srv/sandboxes/workspaces/foxwarm-200[0-9][0-9]/(work|state) 20[01][0-9][0-9] -c limit -p bhard\=[0-9]+m 20[01][0-9][0-9] /srv/sandboxes$
+Cmnd_Alias FW_CLEAR = /usr/bin/xfs_quota ^-x -c limit -p bhard\=0 200[0-9][0-9] -c limit -p bhard\=0 201[0-9][0-9] /srv/sandboxes$
+Cmnd_Alias FW_OWNER = /usr/bin/chown ^1000\:1000 /srv/sandboxes/workspaces/foxwarm-200[0-9][0-9]/(work|state)$
+Cmnd_Alias FW_REMOVE = /usr/bin/rm ^-rf --one-file-system -- /srv/sandboxes/workspaces/foxwarm-200[0-9][0-9]$
+sandboxsvc ALL=(root) NOPASSWD: FW_STATE, FW_SET, FW_CLEAR, FW_OWNER, FW_REMOVE
+```
 
 ## Foxwarm configuration
 
@@ -96,7 +143,7 @@ Node IDs use letters, digits, dots, underscores and hyphens. `create` generates 
 - **Everything inside is untrusted.** Command output, logs and status files are written inside the container, so its workload can forge them. Verify deliverables, for example by checking a Git bundle and rerunning tests, before relying on them.
 - **No network does not mean no data.** Files you copy into a container are visible to anything running there.
 - **Model-hosted tools bypass the container.** Web search or image generation built into a model come from the model configuration, not from the Node, so give restricted Agents a model without them.
-- **Disk use is not limited** by the adapter. Container writable layers grow until `destroy`; set storage quotas in the engine if needed. With Docker, the classic `overlay2` storage driver on an xfs filesystem mounted with `pquota` accepts `"storage-opts": ["overlay2.size=20G"]` in `daemon.json` as a per-container limit; the containerd image store, Docker's default since version 29, doesn't support it.
+- **Ordinary profiles have no adapter-enforced disk limit.** Container writable layers grow until `destroy`; set storage quotas in the engine if needed. With Docker, the classic `overlay2` storage driver on an xfs filesystem mounted with `pquota` accepts `"storage-opts": ["overlay2.size=20G"]` in `daemon.json` as a per-container limit; the containerd image store, Docker's default since version 29, doesn't support it.
 
 ## Code and Terminal
 

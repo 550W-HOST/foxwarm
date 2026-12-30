@@ -2,7 +2,7 @@
 """Reference executable Node provider for disposable Docker or Podman containers.
 
 Requires Python 3 and a container engine CLI on the Main host. It keeps no state of its
-own: container labels are the inventory, and each Node is one container.
+own in ordinary mode. Optional tree profiles use a dedicated XFS workspace mount.
 """
 import argparse
 import hashlib
@@ -15,6 +15,9 @@ import subprocess
 import sys
 import threading
 import uuid
+
+import tree
+from tree import ProviderError
 
 PROTOCOL = "foxwarm-node-provider"
 LABEL = "net.foxwarm."
@@ -49,12 +52,6 @@ DATA_RETENTION = (
 )
 
 
-class ProviderError(Exception):
-    def __init__(self, code, message):
-        super().__init__(message)
-        self.code = code
-
-
 def fail(message):
     raise ProviderError("ConfigurationError", message)
 
@@ -66,7 +63,7 @@ def load_config(path):
         fail("The provider configuration file cannot be read as JSON.")
     if not isinstance(config, dict):
         fail("The provider configuration must be a JSON object.")
-    unknown = set(config) - {"engine", "engineEnv", "maxNodes", "profiles"}
+    unknown = set(config) - {"engine", "engineEnv", "maxNodes", "profiles", "tree"}
     if unknown:
         fail("Unsupported configuration fields: " + ", ".join(sorted(unknown)) + ".")
     engine = config.get("engine")
@@ -85,16 +82,18 @@ def load_config(path):
     if not isinstance(profiles, dict) or not profiles:
         fail("profiles must define at least one profile.")
     for name, profile in profiles.items():
-        validate_profile(name, profile)
+        validate_profile(name, profile, 'tree' in config)
+    if 'tree' in config:
+        tree.validate(config)
     return config
 
 
-def validate_profile(name, profile):
+def validate_profile(name, profile, hierarchical=False):
     if not PROFILE_NAME.match(name):
         fail("Profile names use letters, digits, dots, underscores and hyphens.")
     if not isinstance(profile, dict):
         fail("Profile " + name + " must be an object.")
-    unknown = set(profile) - PROFILE_FIELDS
+    unknown = set(profile) - PROFILE_FIELDS - ({'diskMiB', 'children'} if hierarchical else set())
     if "network" in unknown:
         fail("Profile " + name + ": this adapter always runs containers without a network.")
     if unknown:
@@ -139,7 +138,7 @@ def describe(config):
         "required": ["profile"],
         "additionalProperties": False,
     }
-    return {"label": "Containers", "description": DESCRIPTION, "lifecycle": ["create", "ensure", "inspect", "destroy"],
+    return {**({'dynamicParent': True} if 'tree' in config else {}), "label": "Containers", "description": DESCRIPTION, "lifecycle": ["create", "ensure", "inspect", "destroy"],
             "createParameters": schema, "ensureParameters": schema,
             "lifecycleDescription": LIFECYCLE_DESCRIPTION, "dataRetention": DATA_RETENTION}
 
@@ -153,9 +152,14 @@ class Engine:
         self.environment = dict(os.environ)
         self.environment.update(config["engineEnv"])
         self.children = []
+        self.tree = config.get('tree')
+        self.lock_fd = None
+        self.new_project = None
 
     def start(self, args, **options):
         try:
+            if self.lock_fd is not None:
+                options['pass_fds'] = (self.lock_fd,)
             child = subprocess.Popen(self.prefix + args, env=self.environment, **options)
         except OSError:
             raise ProviderError("EngineUnavailable", "The container engine command could not be started.")
@@ -219,6 +223,15 @@ def inventory(engine, provider_id, node_id=None):
             "created": row.get("Created"),
             "name": str(row.get("Name", "")).lstrip("/"),
         })
+        if engine.tree:
+            item = items[-1]
+            project = int(labels[LABEL + 'project'])
+            tree.check(engine.tree['firstProject'] <= project < engine.tree['firstProject'] + 100,
+                       'Unexpected workspace project. Check the Provider configuration.')
+            item.update(project=project, parent=labels[LABEL + 'parent'],
+                        reserve=json.loads(labels[LABEL + 'reserve']), charge=json.loads(labels[LABEL + 'charge']))
+        elif LABEL + 'project' in labels:
+            fail('Restore the tree configuration before accessing this Provider.')
     return [item for item in items if isinstance(item["node"], str) and NODE_ID.match(item["node"])]
 
 
@@ -275,7 +288,8 @@ def create(engine, config, provider_id, request):
     profile_name, node_id = lifecycle_input(config, request, ensure=False)
     if inventory(engine, provider_id, node_id):
         raise ProviderError("NodeExists", "A container for this Node ID already exists.")
-    count = len(inventory(engine, provider_id))
+    existing = inventory(engine, provider_id)
+    count = len(existing)
     if count >= config["maxNodes"]:
         raise ProviderError("NodeLimit", "This provider already has its configured maximum of " + str(config["maxNodes"]) + " containers.")
     profile = config["profiles"][profile_name]
@@ -288,9 +302,11 @@ def create(engine, config, provider_id, request):
     if isinstance(request.get("sourceSessionId"), str):
         labels["source-session"] = request["sourceSessionId"]
     args = ["run", "-d", "--name", name]
+    if engine.tree:
+        args += tree.prepare(engine, config, provider_id, request, profile, existing, labels)
     for key, value in labels.items():
         args += ["--label", LABEL + key + "=" + value]
-    args += ["--init", "--restart", "no", "--pull", "never", "--network", "none",
+    args += ["--init", "--restart", "no", "--pull", "never", "--network", config.get('tree', {}).get('network', 'none'),
              "--cap-drop", "ALL", "--security-opt", "no-new-privileges", "--workdir", profile["workdir"]]
     if profile.get("user"):
         args += ["--user", profile["user"]]
@@ -328,6 +344,8 @@ def ensure(engine, config, provider_id, request):
     if not items:
         return create(engine, config, provider_id, request)
     item = items[0]
+    if engine.tree and item['parent'] != (request['context'].get('parentNode') or ''):
+        raise ProviderError('ParentMismatch', 'The container belongs to another parent.')
     if item["profile"] != profile_name:
         raise ProviderError("ProfileMismatch", "This Node uses profile " + str(item["profile"]) + "; ensure never changes an existing container's profile.")
     effect = "The container was already running."
@@ -356,7 +374,9 @@ def inspect(engine, provider_id, request):
         raise ProviderError("NotFound", "No container exists for this Node.")
     item = items[0]
     details = {"profile": item["profile"], "image": item["image"], "state": item["status"], "createdAt": item["created"],
-               "container": item["name"], "network": "none"}
+               "container": item["name"], "network": (engine.tree or {}).get('network', 'none')}
+    if engine.tree:
+        details.update(allocation=item['charge'], children=item['reserve'])
     return {"node": descriptor(item), "dataRetention": DATA_RETENTION, "details": details}
 
 
@@ -365,10 +385,14 @@ def destroy(engine, provider_id, request):
     items = inventory(engine, provider_id, node_id)
     if not items:
         return {"nodeId": node_id, "effect": "No container existed for this Node."}
+    if engine.tree and any(child['parent'] == provider_id + '/' + node_id for child in inventory(engine, provider_id)):
+        raise ProviderError('HasChildren', 'Destroy the child containers first.')
     status, _ = engine.run(["rm", "-f", "-v", items[0]["name"]])
     # A container removed concurrently makes rm fail, but the Node is gone all the same.
     if status and inventory(engine, provider_id, node_id):
         raise ProviderError("DestroyFailed", "The container could not be removed.")
+    if engine.tree:
+        tree.release(engine.tree, items[0]['project'])
     return {"nodeId": node_id, "effect": "Removed the container with its workspace and command logs.",
             "dataRetention": "Nothing from this container remains in the engine except its image."}
 
@@ -451,6 +475,23 @@ def connect(engine, provider_id, request, reply):
     child.wait()
 
 
+def lifecycle(engine, config, provider_id, operation, request):
+    if operation == 'list':
+        return {'nodes': [descriptor(item) for item in inventory(engine, provider_id)]}
+    if operation == 'inspect':
+        return inspect(engine, provider_id, request)
+    if operation == 'destroy':
+        return destroy(engine, provider_id, request)
+    if not engine.tree:
+        return (create if operation == 'create' else ensure)(engine, config, provider_id, request)
+    try:
+        return (create if operation == 'create' else ensure)(engine, config, provider_id, request)
+    except ProviderError:
+        if engine.new_project is not None and not any(item['project'] == engine.new_project for item in inventory(engine, provider_id)):
+            tree.release(engine.tree, engine.new_project)
+        raise
+
+
 def read_envelope():
     first = sys.stdin.buffer.readline()
     try:
@@ -479,16 +520,12 @@ def main():
         engine = Engine(config)
         if operation == "describe":
             result = describe(config)
-        elif operation == "list":
-            result = {"nodes": [descriptor(item) for item in inventory(engine, provider_id)]}
-        elif operation == "create":
-            result = create(engine, config, provider_id, request)
-        elif operation == "ensure":
-            result = ensure(engine, config, provider_id, request)
-        elif operation == "inspect":
-            result = inspect(engine, provider_id, request)
-        elif operation == "destroy":
-            result = destroy(engine, provider_id, request)
+        elif operation in ('list', 'create', 'ensure', 'inspect', 'destroy'):
+            if engine.tree:
+                with tree.locked(engine, config):
+                    result = lifecycle(engine, config, provider_id, operation, request)
+            else:
+                result = lifecycle(engine, config, provider_id, operation, request)
         elif operation in ("filesystem", "exec-start", "exec-poll", "exec-stop"):
             response = primitive(engine, provider_id, operation, request)
             if not response.get("ok"):
