@@ -111,6 +111,16 @@ Saving in **Management › Config file** applies Channel changes, access identit
 
 With Docker, changing the port also means updating the port mapping (and, with Compose, the healthcheck). See [Docker](/docs/installing/#docker).
 
+### How do I check that everything is in order?
+
+In Full or Simple mode, tell the `main` Agent: "Check Foxwarm." It looks at:
+
+- **Memory:** notes that are outdated, repeated or belong to another Agent.
+- **How it is running:** the version, failed timers and model requests, Channel errors, offline Nodes, disk space and whether there is a backup.
+- **Permissions:** what Agents can do when people other than you can talk to them.
+
+It lists what needs attention, most serious first, along with what it couldn't check. Then it asks which problems to fix and changes nothing before you agree. To get a report every week, ask for that too. On Foxwarm Cloud, the operator looks after the server.
+
 ### How do I update?
 
 Back up the data directory, then run `./foxwarmctl update` (`.\foxwarmctl.cmd update` on Windows) in the program directory, or pull the new container image. See [Update a release installation](/docs/data-upgrades-backups/#update-a-release-installation).

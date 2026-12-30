@@ -111,6 +111,16 @@ QQ 机器人在群里默认需要 @ 才会回复，设置 `requireMention: false
 
 使用 Docker 时，修改端口还需要同步修改端口映射（使用 Compose 时还有健康检查），见 [Docker](/zh/docs/installing/#docker)。
 
+### 怎么检查 Foxwarm 是否一切正常？
+
+在完整模式或简洁模式里，对 `main` Agent 说“检查一下 Foxwarm”。它会看这几方面：
+
+- **记忆**：过时的、重复的，或者应该放到别的 Agent 里的内容。
+- **运行情况**：版本、失败的定时器和模型请求、渠道错误、离线的节点、磁盘空间，以及有没有备份。
+- **权限**：别人也能与之对话的 Agent，能做哪些事。
+
+它先列出要处理的问题，最严重的排在前面，也会说明哪些没能查到。然后问你要改哪几项，你同意之前不会改动。想每周收到一份报告，也可以直接告诉它。使用 Foxwarm Cloud 时，服务器由运营方照看。
+
 ### 怎么升级？
 
 先备份数据目录，然后在程序目录里运行 `./foxwarmctl update`（Windows 上是 `.\foxwarmctl.cmd update`），或者拉取新的容器镜像。见[更新预编译安装](/zh/docs/data-upgrades-backups/#更新预编译安装)。
