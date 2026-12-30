@@ -361,7 +361,16 @@ internal static partial class OperationDeclarations
         Control("compact_session", "compact"),
         Control("refresh_session_snapshot", "snapshot"),
         Control("set_session_model", "settings"),
-        Control("set_session_runtime", "settings"),
+        Declare(
+            "builtin:set_session_runtime",
+            [
+                Call(
+                    Op("session.control", "targetSession=target-session", "with.change==settings"),
+                    OpIf("arg:runtime", "session.create", "targetSession=target-session", "with.runtime=creation-runtime")
+                ),
+            ],
+            [Primary()]
+        ),
         Control("set_session_child_model", "settings"),
         Declare(
             "builtin:set_session_brief",

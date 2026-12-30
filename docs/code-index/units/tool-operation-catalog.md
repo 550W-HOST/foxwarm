@@ -26,7 +26,7 @@ This is the reference table for [tool operation authorization](./tool-operation-
 | `session.view` | target Session (`targetSession`) | — | `session` family (an omitted target is the caller), `view_session`, external read, `create_agent` source defaults |
 | `session.send` | target Session | — | send family: aliases, `<parent>`, `<main>`; external send (canonical) |
 | `session.deliver` | target Session | — | file family: an omitted target is the caller when no channel target is given |
-| `session.create` | target Agent (`targetAgent`), Node, parent (`parent`), prospective target (`targetSession`: its Agent, fixed ID when known, child relation) | `kind: session\|child\|timer\|source`, `placement: inherited\|explicit`, `runtime`, `fork` | `create_session`, `create_child_session`, a timer's creation-target probe (`kind: timer`), and `create_agent` main and missing-source Sessions |
+| `session.create` | target Agent (`targetAgent`), Node, parent (`parent`), prospective target (`targetSession`: its Agent, fixed ID when known, child relation) or existing target for a runtime switch | `kind: session\|child\|timer\|source`, `placement: inherited\|explicit`, `runtime`, `fork` | `create_session`, `create_child_session`, a timer's creation-target probe (`kind: timer`), `create_agent` main and missing-source Sessions, and the target runtime of `set_session_runtime` |
 | `session.control` | target Session | `change: stop\|rename\|archive\|compact\|snapshot\|settings` | the per-tool `sessionId` |
 | `session.manage` | target Session, new parent, new Agent | `change: reparent\|move\|delete` | `update-parent`, `move_session`, `delete_session`, `create_agent` `convertSession` |
 | `history.read` | target Session | `mode: exact\|vector` | archive tools, exact recall, Session-scoped vector recall |
@@ -110,7 +110,8 @@ Notation:
 | `task` (one branch per action) | `task.create(assigned)` with `[task.assign]` / `task.list` / `task.read` / `task.assign(caller)` for claim / `task.assign` / `task.update` / `task.complete` / `task.cancel` | P. Subsumed: notifications. |
 | `session` (one branch per action) | status: `session.view` / list: `session.list` / rename: `session.control(rename)` / archive, unarchive: `session.control(archive)` / set-parent, clear-parent: `session.manage(reparent)` | P |
 | `view_session` | `session.view` | P |
-| `stop_session`, `compact_session`, `refresh_session_snapshot`, `set_session_model`, `set_session_runtime`, `set_session_child_model`, `set_session_compact_threshold` | `session.control(stop\|compact\|snapshot\|settings)` | P |
+| `stop_session`, `compact_session`, `refresh_session_snapshot`, `set_session_model`, `set_session_child_model`, `set_session_compact_threshold` | `session.control(stop\|compact\|snapshot\|settings)` | P |
+| `set_session_runtime` | `session.control(settings)`; `[session.create(targetSession, runtime)]` for a named destination, including preview | P |
 | `move_session` / `delete_session` | `session.manage(move)`, `[agent.create]`, `[env.read]`/`[env.write]` memory legs / `session.manage(delete)` | P |
 | `recall` | `history.read(target, mode)`, or `history.search` for Agent scope | P |
 | `get_archived_messages/blocks` | `history.read(exact)` | P |

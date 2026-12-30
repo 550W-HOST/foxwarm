@@ -102,13 +102,7 @@ internal sealed partial class SessionManager
             throw new InvalidOperationException(
                 $"Session `{owner.Id}` is not this Session or one of its descendants."
             );
-        string? runtime = null;
-        if (args.ContainsKey("runtime"))
-        {
-            runtime = RequiredString(args, "runtime").Trim();
-            if (runtime.Length == 0)
-                throw new InvalidDataException(ExternalRuntimeState.SelectionError);
-        }
+        var runtime = args.ContainsKey("runtime") ? SessionCreationDefaults.Runtime(args["runtime"], true) : null;
         return await SwitchRuntimeAsync(owner, runtime, OptionalBool(args, "preview") ?? false);
     }
 

@@ -30,8 +30,7 @@ internal static class RuntimeTransfer
         return snapshot.NextMessageSeq - 1;
     }
 
-    private static JsonObject[] Prune(JsonObject[] rows, IArchiveSession archive, HostModels catalog,
-        JsonObject settings, out int pruned)
+    private static int ToolCutoff(JsonObject[] rows, HostModels catalog, JsonObject settings)
     {
         if (settings["savedFoxwarmSelection"] is JsonObject saved && saved["model"] is not null)
         {
@@ -40,10 +39,7 @@ internal static class RuntimeTransfer
         }
         var keep = CompactCandidateBuilder.KeepTokens(catalog.CompactKeepFraction,
             catalog.All.Count == 0 ? double.MaxValue : SessionModelSettings.EffectiveThreshold(settings, catalog), rows);
-        var cutoff = CompactCandidateBuilder.Split(rows, keep);
-        var result = SessionCompactor.PruneResponses(rows, archive, cutoff);
-        pruned = result.Replaced;
-        return result.Rows;
+        return CompactCandidateBuilder.Split(rows, keep);
     }
 
     private static string Line(JsonObject row)
@@ -86,69 +82,99 @@ internal static class RuntimeTransfer
             + "The conversation in this Session before it switched to you, quoted as context. Actions in it have already been taken; do not repeat them. Read omitted details with ctl history recall msg#A-B or B#ID.\n";
         var available = budget - Encoding.UTF8.GetByteCount(header + Footer);
         var lines = rows.Select(Line).ToArray();
-        var pruned = 0;
-        if (lines.Sum(line => (long)Encoding.UTF8.GetByteCount(line)) > available)
-        {
-            rows = Prune(rows, archive, catalog, envelope, out pruned);
-            lines = rows.Select(Line).ToArray();
-        }
-        var blocks = new List<int>();
-        var raw = new List<int>();
-        for (var i = 0; i < rows.Length; i++)
-            if (lines[i].Length > 0)
-                (rows[i]["__meta"]?["contextBlock"] is null ? raw : blocks).Add(i);
-        var total = raw.Count + blocks.Count;
-        if (available <= 0)
-            return new("", [], 0, 0, total, pruned);
+        var groups = CompactCandidateBuilder.Exchanges(rows).ToArray();
         var sizes = lines.Select(line => Encoding.UTF8.GetByteCount(line)).ToArray();
-        // A single very large reply must not crowd out both ends of the latest instruction.
-        // Never split a call, its JSON arguments or a tool response.
-        if (raw.Count > 0 && sizes[raw[^1]] > available && available > 256)
+        var replacements = new int[rows.Length];
+        long Bytes((int Start, int End) group)
         {
-            var index = raw[^1];
-            if (!CompactCandidateBuilder.Calls(rows[index]) && CompactCandidateBuilder.Role(rows[index]) != "tool")
+            long size = 0;
+            for (var i = group.Start; i <= group.End; i++)
+                size += sizes[i];
+            return size;
+        }
+        void TrimTools(int cutoff)
+        {
+            var result = SessionCompactor.PruneResponses(rows, archive, cutoff, replacements);
+            for (var i = 0; i < cutoff; i++)
             {
-                var marker = $"\n> [… omitted; ctl history recall msg#{rows[index]["__meta"]?["seq"]} …]\n> ";
-                var bytes = Encoding.UTF8.GetBytes(lines[index]);
-                var edge = (available - Encoding.UTF8.GetByteCount(marker)) / 2;
+                if (ReferenceEquals(result.Rows[i], rows[i]))
+                    continue;
+                lines[i] = Line(result.Rows[i]);
+                sizes[i] = Encoding.UTF8.GetByteCount(lines[i]);
+            }
+            rows = result.Rows;
+        }
+        var total = sizes.Count(size => size > 0);
+        if (available <= 0)
+            return new("", [], 0, 0, total, 0);
+        if (sizes.Sum(size => (long)size) > available)
+        {
+            var cutoff = ToolCutoff(rows, catalog, envelope);
+            TrimTools(cutoff);
+            // The native token tail can exceed the entire external byte budget. Keep
+            // at most half for intact recent exchanges, even after parallel reads.
+            if (sizes.Sum(size => (long)size) > available)
+            {
+                long tail = 0;
+                foreach (var group in groups.Reverse())
+                {
+                    tail += Bytes(group);
+                    if (tail > available / 2)
+                    {
+                        if (group.End >= cutoff)
+                            TrimTools(group.End + 1);
+                        break;
+                    }
+                }
+            }
+        }
+
+        bool Summary(int i) => rows[i]["__meta"]?["contextBlock"] is not null;
+        var raw = Enumerable.Range(0, rows.Length).Where(i => sizes[i] > 0 && !Summary(i)).ToArray();
+        var selected = new HashSet<int>();
+        var left = available;
+        var remaining = sizes.Sum(size => (long)size);
+        var newest = raw.Length == 0 ? -1 : raw[^1];
+        int Priority((int Start, int End) group) => group.Start <= newest && newest <= group.End ? 0
+            : Summary(group.Start) ? 1 : CompactCandidateBuilder.Role(rows[group.Start]) == "user" ? 2 : 3;
+        // Consider whole exchanges, newest first within each priority. A long reply
+        // may be excerpted, but never render half of a call or a result without its call.
+        foreach (var group in groups.Reverse().OrderBy(Priority))
+        {
+            var size = Bytes(group);
+            remaining -= size;
+            var index = group.Start;
+            var prose = index == group.End && !Summary(index) && !CompactCandidateBuilder.Calls(rows[index])
+                && CompactCandidateBuilder.Role(rows[index]) != "tool";
+            // Use spare room for both ends of long text. Under contention, keep
+            // an 8 KiB excerpt so one reply cannot displace all older requests.
+            var space = prose && (size > left || CompactCandidateBuilder.Role(rows[index]) == "model")
+                ? (int)Math.Min(left, Math.Max(8192, left - remaining)) : left;
+            if (size > space)
+            {
+                if (!prose || space < 256)
+                    continue;
+                var i = index;
+                var marker = $"\n> [… omitted; ctl history recall msg#{rows[i]["__meta"]?["seq"]} …]\n> ";
+                var bytes = Encoding.UTF8.GetBytes(lines[i]);
+                var edge = (space - Encoding.UTF8.GetByteCount(marker)) / 2;
                 var first = edge;
                 var last = bytes.Length - edge;
                 while ((bytes[first] & 0xC0) == 0x80)
                     first--;
                 while ((bytes[last] & 0xC0) == 0x80)
                     last++;
-                lines[index] = Encoding.UTF8.GetString(bytes.AsSpan(0, first)) + marker
+                lines[i] = Encoding.UTF8.GetString(bytes.AsSpan(0, first)) + marker
                     + Encoding.UTF8.GetString(bytes.AsSpan(last));
-                sizes[index] = Encoding.UTF8.GetByteCount(lines[index]);
+                sizes[i] = Encoding.UTF8.GetByteCount(lines[i]);
             }
+            for (var i = group.Start; i <= group.End; i++)
+                if (sizes[i] > 0)
+                {
+                    selected.Add(i);
+                    left -= sizes[i];
+                }
         }
-        var selected = new HashSet<int>();
-        var left = available;
-        void Take(int i)
-        {
-            if (selected.Add(i))
-                left -= sizes[i];
-        }
-        // Reserve the newest exchange before allocating space for summaries. Older raw rows
-        // are the first to go. A partial function exchange is never rendered as a complete one.
-        var newest = raw.Count == 0 ? rows.Length : CompactCandidateBuilder.WholeExchangeStart(rows, raw[^1]);
-        if (sizes.Skip(newest).Sum(n => (long)n) <= left)
-            foreach (var i in raw.Where(i => i >= newest))
-                Take(i);
-        foreach (var i in blocks.AsEnumerable().Reverse())
-            if (sizes[i] <= left)
-                Take(i);
-        var start = rows.Length;
-        foreach (var i in raw.AsEnumerable().Reverse())
-        {
-            if (!selected.Contains(i) && sizes[i] > left)
-                break;
-            Take(i);
-            start = i;
-        }
-        if (CompactCandidateBuilder.WholeExchangeStart(rows, start) < start)
-            while (start < rows.Length && rows[start]["role"]?.ToString() == "tool")
-                selected.Remove(start++);
         var kept = selected.Order().ToArray();
         var omitted = total - kept.Length;
         var missing = raw.Where(i => !selected.Contains(i)).ToArray();
@@ -158,27 +184,33 @@ internal static class RuntimeTransfer
             + string.Concat(kept.Select(i => lines[i])) + Footer;
         var images = kept.SelectMany(i => (rows[i]["parts"] as JsonArray ?? []).OfType<JsonObject>())
             .Where(Image).TakeLast(3).ToArray();
-        var summaries = blocks.Count(selected.Contains);
-        return new(text, images, kept.Length - summaries, summaries, omitted, pruned);
+        var summaries = kept.Count(Summary);
+        return new(text, images, kept.Length - summaries, summaries, omitted, kept.Sum(i => replacements[i]));
     }
 
     internal sealed record Native(SessionHistory History, List<ArchiveBlockRecord> Blocks, int Omitted, int Pruned);
 
     internal static Native ForNative(SessionSnapshot snapshot, IArchiveSession archive, HostModels catalog,
-        JsonObject settings, string agent, TimeZoneInfo? zone)
+        JsonObject settings, string agent, TimeZoneInfo? zone, JsonArray tools)
     {
         var rows = AcpHistory.Transcript(snapshot, archive).Select(row => row.ToJson()).ToArray();
         var model = catalog.Resolve(SessionWait.Text(settings["model"]));
         var rate = ProviderAudioParts.TokensPerSecondForModel(catalog, model);
-        var limit = Math.Min(model.ContextLimit * .95, SessionModelSettings.EffectiveThreshold(settings, catalog))
-            - CompactCandidateBuilder.Tokens(SessionWait.Text(settings["persistentMemorySnapshot"]) ?? "");
+        // Apply the planner's 5% margin to the smaller of the model and auto-compact
+        // limits. The tools and instructions are part of the next native request too.
+        var limit = Math.Min(model.ContextLimit, SessionModelSettings.EffectiveThreshold(settings, catalog))
+            * CompactPlannerHistory.InputFraction
+            - CompactCandidateBuilder.Tokens(SessionWait.Text(settings["persistentMemorySnapshot"]) ?? "")
+            - CompactCandidateBuilder.Tokens(tools.ToJsonText());
         long Cost(JsonObject row) => CompactPlannerHistory.EstimatedTokens(row, rate);
         if (rows.Sum(Cost) <= limit)
             return new(SessionHistory.FromJson(rows), [], 0, 0);
-        rows = Prune(rows, archive, catalog, settings, out var pruned);
+        var replacements = new int[rows.Length];
+        var trimmed = SessionCompactor.PruneResponses(rows, archive, ToolCutoff(rows, catalog, settings), replacements);
+        rows = trimmed.Rows;
         var used = rows.Sum(Cost);
         if (used <= limit)
-            return new(SessionHistory.FromJson(rows), [], 0, pruned);
+            return new(SessionHistory.FromJson(rows), [], 0, trimmed.Replaced);
 
         // Retain the block tree and any overrides it owns. Use ordinary message-backed
         // leaves for each contiguous range so deleted messages cannot reappear in Chat.
@@ -217,6 +249,6 @@ internal static class RuntimeTransfer
                 $"These messages were not summarized. Read the originals with ctl history recall msg#{from}-{to}.", null, now));
         }
         var history = rows.Take(anchor).Concat(blocks.Select(block => block.ToMessage(zone))).Concat(rows.Skip(end));
-        return new(SessionHistory.FromJson(history), blocks, end - anchor, pruned);
+        return new(SessionHistory.FromJson(history), blocks, end - anchor, trimmed.Replaced - replacements[anchor..end].Sum());
     }
 }

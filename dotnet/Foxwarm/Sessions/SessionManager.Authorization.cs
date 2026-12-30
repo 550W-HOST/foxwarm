@@ -1063,13 +1063,15 @@ internal sealed partial class SessionManager
 
     // BTW captures these policy-visible candidates before its detached retry loop.
     // Model-dependent capabilities are decided only after routing selects an attempt.
-    private RegisteredTool[] CaptureModelTools(SessionOwner owner)
+    private RegisteredTool[] CaptureModelTools(SessionOwner owner, bool returningToNative = false)
     {
         if (!IsCurrentOwner(owner))
             throw new InvalidOperationException(
                 "Model request source is no longer the current Session owner."
             );
-        var visibility = VisibilityFor(owner);
+        var visibility = returningToNative
+            ? new ToolVisibilityContext(this, owner.Agent, owner.Id, CurrentNode(owner), externalRuntime: false)
+            : VisibilityFor(owner);
         // Default Node declarations describe the framework interface, not the selected
         // environment's capabilities or permission grant. Concrete dispatch checks both.
         return tools

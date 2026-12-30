@@ -332,7 +332,8 @@ public sealed partial class AcpRuntimeTests
     public async Task Switch_overflow_blocks_survive_rolling_and_restore_without_duplicate_rows()
     {
         await using var f = await AcpRuntimeFixture.CreateAsync();
-        f.Owner.Entry.WithState(state => state.AuthorityEnvelope["compactThresholdTokens"] = 9000);
+        // Leave room for the native tool definitions while forcing the history to overflow.
+        f.Owner.Entry.WithState(state => state.AuthorityEnvelope["compactThresholdTokens"] = 20000);
         await AppendAsync(f, Enumerable.Range(1, 400).Select(i => InputRow($"row-{i}:" + new string('x', 300))));
         await f.RunAsync("tail", async peer => await Play(peer, "first", "answer"));
         var native = await Switch(f, "foxwarm");

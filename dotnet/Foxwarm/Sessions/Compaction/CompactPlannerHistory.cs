@@ -7,6 +7,7 @@ namespace Foxwarm.Sessions;
 // The inherited prefix is never part of the planner transcript or its completion diagnostic.
 internal sealed class CompactPlannerHistory(CompactCandidates candidates)
 {
+    internal const double InputFraction = .95;
     private long? snapshotTokens;
     internal List<JsonObject> PlannerMessages { get; } = [];
     internal bool IncludesTail { get; private set; } = candidates.Split < candidates.History.Count;
@@ -38,7 +39,7 @@ internal sealed class CompactPlannerHistory(CompactCandidates candidates)
             + (tools is { Count: > 0 } ? CompactCandidateBuilder.Tokens(tools.ToJsonText()) : 0)
             + PlannerMessages.Sum(row => EstimatedTokens(row, rate));
         // Leave 5% for estimation error, wire overhead and the planner's response.
-        return estimate > leaf.ContextLimit * .95;
+        return estimate > leaf.ContextLimit * InputFraction;
     }
 
     internal static long EstimatedTokens(JsonObject row, int audioTokensPerSecond)

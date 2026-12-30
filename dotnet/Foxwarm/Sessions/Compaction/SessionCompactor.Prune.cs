@@ -206,7 +206,8 @@ internal sealed partial class SessionCompactor
     internal static (JsonObject[] Rows, HashSet<long> Affected, int Replaced) PruneResponses(
         JsonObject[] originalRows,
         IArchiveSession archive,
-        int cutoff
+        int cutoff,
+        int[]? replacementsByRow = null
     )
     {
         var counts = originalRows
@@ -258,6 +259,8 @@ internal sealed partial class SessionCompactor
                 NormalizeArchiveComparison(row), NormalizeArchiveComparison(records[0].Message)))
                 continue;
             replaced += changes;
+            if (replacementsByRow is not null)
+                replacementsByRow[index] = changes;
             rewritten[index] = (JsonObject)row.DeepClone();
             rewritten[index]["parts"] = nextParts;
             affected.Add(seq.Value);

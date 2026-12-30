@@ -14,7 +14,8 @@ internal sealed partial class SessionManager
     ];
 
     private static readonly string[] RuntimeBaselines =
-        ["lastEffectiveRequest", "lastRuntimeNode", "lastRuntimeCwd", "llmFailed"];
+        // The next native attempt still compares against its last adopted placement.
+        ["lastRuntimeNode", "lastRuntimeCwd", "llmFailed"];
 
     internal async Task<JsonObject> SwitchRuntimeAsync(SessionOwner owner, string? runtime, bool preview,
         string? from = null, long? historyVersion = null, long? nextMessageSeq = null)
@@ -141,7 +142,7 @@ internal sealed partial class SessionManager
             if (!external)
             {
                 var native = RuntimeTransfer.ForNative(snapshot, owner.Archive, catalog, envelope,
-                    owner.Agent, Clock.TenantZone);
+                    owner.Agent, Clock.TenantZone, ModelDefinitions(CaptureModelTools(owner, returningToNative: true), model!));
                 history = native.History;
                 blocks = native.Blocks;
                 if (blocks.Count > 0)
