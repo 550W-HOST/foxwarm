@@ -66,7 +66,6 @@ export default {
   'sessionList.children.loadFailed': 'Failed to load child sessions',
   'sessionList.children.retry': 'Failed to load child sessions. Retry',
   'sessionList.children.retryMore': 'Failed to load more child sessions. Retry',
-  'sessionList.children.retryNotLoaded': 'Child sessions are not loaded. Retry',
 
   'sessionList.menu.pin': 'Pin to top',
   'sessionList.menu.unpin': 'Unpin from top',

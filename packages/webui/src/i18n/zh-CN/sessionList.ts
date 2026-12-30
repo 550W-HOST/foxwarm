@@ -67,7 +67,6 @@ const zh: Translation<typeof en> = {
   'sessionList.children.loadFailed': '无法加载子会话',
   'sessionList.children.retry': '无法加载子会话，点击重试',
   'sessionList.children.retryMore': '无法加载更多子会话，点击重试',
-  'sessionList.children.retryNotLoaded': '子会话尚未加载，点击重试',
 
   'sessionList.menu.pin': '置顶',
   'sessionList.menu.unpin': '取消置顶',

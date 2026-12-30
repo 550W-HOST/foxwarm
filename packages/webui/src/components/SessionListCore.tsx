@@ -827,6 +827,19 @@ export default function SessionListCore({ sessions, currentSession, onSelectSess
 
   }, [resolvedCurrentSessionId, normalizedParentMap, normalizedFilterQuery, viewMode])
 
+  // An expanded branch that had no children when it was opened gets its first child later:
+  // load that branch once, without reopening rows the user collapsed or retrying failures.
+  useEffect(() => {
+    if (normalizedFilterQuery || viewMode === 'flat-time') return
+    const needsLoad: string[] = []
+    for (const session of sessions) {
+      if (!expandedSessions.has(session.id)) continue
+      if (bounded.childPages.has(session.id) || bounded.branchLoadStates.has(session.id)) continue
+      if (typeof session.childTotal === 'number' && session.childTotal > 0) needsLoad.push(session.id)
+    }
+    if (needsLoad.length) bounded.onExpandBranches(needsLoad)
+  }, [sessions, expandedSessions, normalizedFilterQuery, viewMode, bounded.childPages, bounded.branchLoadStates, bounded.onExpandBranches])
+
   useEffect(() => {
     if (!resolvedCurrentSessionId) {
       previousCurrentSessionIdRef.current = undefined
@@ -1344,8 +1357,9 @@ export default function SessionListCore({ sessions, currentSession, onSelectSess
     const emptyWindow = !!boundedChildPage && !branchLoadState && children.length === 0
     const isExpanded = isFiltering || (expandedSessions.has(session.id) && !emptyWindow)
     const hiddenCount = childTotal === null ? 0 : Math.max(0, childTotal - children.length)
-    const showBranchLoading = branchLoadState?.status === 'loading' && children.length === 0
-    const showBranchRetry = branchLoadState?.status === 'error' || (!boundedChildPage && !branchLoadState)
+    const branchAwaitingLoad = !boundedChildPage && !branchLoadState
+    const showBranchLoading = (branchLoadState?.status === 'loading' || branchAwaitingLoad) && children.length === 0
+    const showBranchRetry = branchLoadState?.status === 'error'
     const showMoreChildren = hiddenCount > 0 && !!boundedChildPage && !showBranchLoading && !showBranchRetry
     const contentPaddingLeft = `${12 + level * 16}px`
 
@@ -1546,7 +1560,7 @@ export default function SessionListCore({ sessions, currentSession, onSelectSess
               >
                 {branchLoadState?.status === 'error'
                   ? children.length ? t('sessionList.children.retryMore') : t('sessionList.children.retry')
-                  : t('sessionList.children.retryNotLoaded')}
+                  : null}
               </button>
             ))}
             {showMoreChildren && branchRow('more', (
