@@ -2309,6 +2309,13 @@
           "help": "Configured Provider that creates the Node. The IDs of its Nodes start with `<provider-id>/`."
         },
         {
+          "name": "parentNode",
+          "type": "string",
+          "kind": "flag",
+          "ingress": ["model"],
+          "help": "Existing Node to place the new Node under. Access granted to that Node also covers the new one. Required for delegated callers when no parent is configured. Not every Provider supports it."
+        },
+        {
           "name": "parameters",
           "type": "object",
           "kind": "flag",
@@ -2344,6 +2351,13 @@
           "help": "Configured Provider that creates or reconnects the Node. The IDs of its Nodes start with `<provider-id>/`."
         },
         {
+          "name": "parentNode",
+          "type": "string",
+          "kind": "flag",
+          "ingress": ["model"],
+          "help": "Existing Node to place the new Node under. Access granted to that Node also covers the new one. Required for delegated callers when no parent is configured. Not every Provider supports it. An existing Node keeps its parent."
+        },
+        {
           "name": "parameters",
           "type": "object",
           "kind": "flag",
@@ -2377,6 +2391,13 @@
           "type": "string",
           "kind": "flag",
           "help": "Exactly `destroy node <node-id>`."
+        },
+        {
+          "name": "cascade",
+          "type": "boolean",
+          "kind": "flag",
+          "ingress": ["model"],
+          "help": "Also destroy the Nodes below this one, deepest first. Requires permission for each of them; if any is refused, nothing is destroyed. Without it, a Node that has Nodes below it cannot be destroyed."
         }
       ]
     },

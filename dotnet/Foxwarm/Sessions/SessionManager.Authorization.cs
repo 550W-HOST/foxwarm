@@ -429,7 +429,8 @@ internal sealed partial class SessionManager
             nodeEffects = await NodeProviders.EnsureAuthorizationTargetsAsync(
                 RequiredNodeArgument(resolved.Args, "providerId", 64).Trim(),
                 RequiredNodeArgument(resolved.Args, "nodeId", 193, exact: true),
-                token
+                token,
+                SessionWait.Text(resolved.Args["parentNode"])
             );
         var request = AuthorizationRequest(
             owner,

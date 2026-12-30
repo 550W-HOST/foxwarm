@@ -20,6 +20,59 @@ public sealed partial class NodeAuthorizationTreeTests
 
     private static void Denied(JsonNode? result) => Assert.NotNull(result?["error"]);
 
+    [Fact]
+    public async Task Dynamic_children_recover_lost_receipts_and_cascade_after_full_authorization()
+    {
+        await using var f = await Fixture.Create(provider: true);
+        Directory.CreateDirectory(f.Target);
+        await File.WriteAllTextAsync(Path.Combine(f.Target, "description.json"),
+            """{"label":"Tree","description":"Test","dynamicParent":true,"lifecycle":["create","ensure","destroy"]}""");
+        var create = Obj("""{"action":"create","providerId":"fixture","nodeId":"fixture/team","parentNode":"fixture/target","parameters":{"lostReceipt":true}}""");
+        Denied(await f.Call("node", create));
+        Assert.Single(await f.Effects());
+        var reopened = new ApprovedNodeRegistry(f.Data);
+        reopened.ConfigureProviders(Obj("""{"fixture":{"parentNode":"parent"}}"""));
+        Assert.Equal("fixture/target", reopened.Forest().Parent("fixture/team"));
+        Success(await f.Call("node", Obj("""{"action":"list"}""")));
+        var forest = f.Manager.Nodes.Registry.Forest();
+        Assert.Equal("fixture/target", forest.Parent("fixture/team"));
+        create["action"] = "ensure";
+        create.Remove("parameters");
+        create["parentNode"] = "fixture/readonly";
+        Denied(await f.Call("node", create));
+        Assert.Single(await f.Effects());
+        create.Remove("parentNode");
+        Success(await f.Call("node", create));
+        Success(await f.Call("node", Obj("""{"action":"create","providerId":"fixture","nodeId":"fixture/leaf","parentNode":"fixture/team"}""")));
+        var destroy = Obj("""{"action":"destroy","nodeId":"fixture/team","confirmation":"destroy node fixture/team","cascade":true}""");
+        await f.Policy("""
+            version: 1
+            rules:
+              - { tool: node, args: { action: destroy }, node: fixture/leaf, action: deny }
+            """);
+        Denied(await f.Call("node", destroy));
+        Assert.Equal(3, (await f.Effects()).Length);
+        await f.Policy("version: 1\nrules: []");
+        Success(await f.Call("node", destroy));
+        Assert.Equal(new[] { "leaf", "team" }, (await f.Effects()).Skip(3).Select(e => SessionWait.Text(e["nodeId"])));
+        Assert.False(f.Manager.Nodes.Registry.Forest().Contains("fixture/team"));
+
+        // Losing the parent outside Main leaves a retained edge until the leaf is gone.
+        Success(await f.Call("node", Obj("""{"action":"create","providerId":"fixture","nodeId":"fixture/team","parentNode":"fixture/target"}""")));
+        Success(await f.Call("node", Obj("""{"action":"create","providerId":"fixture","nodeId":"fixture/leaf","parentNode":"fixture/team"}""")));
+        File.Delete(Path.Combine(f.Target, "environments", "team.json"));
+        var removed = await f.Call("node", destroy);
+        Success(removed);
+        Assert.Equal(new[] { "fixture/leaf", "fixture/team" }, removed!["destroyed"]!.AsArray().Select(SessionWait.Text));
+        Assert.Equal("leaf", SessionWait.Text((await f.Effects()).Last()["nodeId"]));
+        Assert.False(f.Manager.Nodes.Registry.Forest().Contains("fixture/team"));
+
+        // A request that did not leave an environment consumes no slot after reconciliation.
+        Denied(await f.Call("node", Obj("""{"action":"create","providerId":"fixture","nodeId":"fixture/missing","parentNode":"fixture/target","parameters":{"refuseBeforeCreate":true}}""")));
+        await f.Manager.NodeProviders.ListAsync(default, fresh: true);
+        Assert.False(f.Manager.Nodes.Registry.Forest().Contains("fixture/missing"));
+    }
+
     private sealed class Fixture : IAsyncDisposable
     {
         internal readonly TempDirectory Temp = new();

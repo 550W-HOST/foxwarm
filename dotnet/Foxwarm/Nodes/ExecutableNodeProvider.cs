@@ -93,6 +93,7 @@ internal sealed partial class ExecutableNodeProvider(string id, JsonObject confi
                 "lifecycle",
                 "createParameters",
                 "ensureParameters",
+                "dynamicParent",
                 "createTimeZone",
                 "portPublishing",
                 "lifecycleDescription",
@@ -103,7 +104,7 @@ internal sealed partial class ExecutableNodeProvider(string id, JsonObject confi
         );
         if (value.ContainsKey("tenancy") && SessionWait.Text(value["tenancy"]) != "per-tenant")
             throw new NodeProviderException("NODE_PROVIDER_TENANCY_MISMATCH", $"Provider '{id}' reported tenancy '{value["tenancy"]}'; only per-tenant is supported.");
-        foreach (var key in new[] { "createTimeZone", "portPublishing" })
+        foreach (var key in new[] { "dynamicParent", "createTimeZone", "portPublishing" })
             if (value.ContainsKey(key)
                 && (value[key] is not JsonValue flag || !flag.TryGetValue<bool>(out _)))
                 throw Invalid($"Provider {key} must be a boolean.");

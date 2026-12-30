@@ -84,7 +84,7 @@ The [programmatic consumer](./automation-and-scheduled-work.md#what-does-the-pro
 
 ### Parent relationships
 
-`parentNode` describes delegated tool scope, not physical hosting or isolation. Roots have no parent; `master` has no implicit children. Native parents are assigned through `node_create_auth_token(parentNode:P)` and can be changed through the administrator Node parent endpoint. Executable Node parents come from startup-only `nodeProviders.<id>.parentNode`. Model tools and Node clients cannot reparent existing identities. Missing parents, cycles and malformed ancestry are rejected; known offline ancestors remain valid.
+`parentNode` describes delegated tool scope, not physical hosting or isolation. Roots have no parent; `master` has no implicit children. Native parents are assigned through `node_create_auth_token(parentNode:P)` and can be changed through the administrator Node parent endpoint. Executable Node parents default to startup-only `nodeProviders.<id>.parentNode`. An opt-in dynamic Provider can accept an explicit same-Provider parent at creation; Main persists that edge across restarts. Model tools and Node clients cannot reparent existing identities. Missing parents, cycles and malformed ancestry are rejected; known offline ancestors remain valid.
 
 ### Selectors
 
@@ -108,7 +108,7 @@ Rules retain ordered first-match evaluation and the original initiator's facts. 
 
 ### Removal and limits
 
-- Descendants block ordinary native revocation and executable destroy. Native `node_remove(cascade:true)` requires removal permission for every member before any revocation or disconnect; one denial leaves the whole subtree unchanged. Cascades containing executable-provider Nodes are rejected.
+- Descendants block ordinary native revocation and executable destroy. Native `node_remove(cascade:true)` requires removal permission for every member before any revocation or disconnect; one denial leaves the whole subtree unchanged. Native cascades containing executable-provider Nodes are rejected. The caller can request `destroy(cascade:true)` within a single executable Provider after authorizing every member, deepest first for effects. External failures stop the sequence with a list of confirmed removals.
 - Native revocation disconnects approved connections; it does not terminate clients, destroy environments or rebind Sessions. External effects are not rolled back or automatically replayed.
 - Referenced parent names remain reserved. Unclaimed pairings cannot be parents; native rename requires a detached, descendant-free identity. Disappeared provider parents remain known offline while referenced and are pruned once unreferenced.
 - `nodeTree.maxDepth` defaults to 16, with root depth zero; `nodeTree.maxChildren` defaults to 256 direct children. Both are nonnegative admission limits. Lowering them does not invalidate unchanged existing edges.

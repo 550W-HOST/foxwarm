@@ -13,6 +13,7 @@ internal sealed partial class ExecutableNodeProvider
     private (JsonArray Nodes, long At, long Listing)? inventory;
     private Flight? flight;
     private long listings;
+    private long invalidThrough;
     private int changing;
 
     private sealed class Flight
@@ -147,13 +148,25 @@ internal sealed partial class ExecutableNodeProvider
         return new NodeChange(this);
     }
 
+    // An earlier list can finish after a lifecycle request. It must not prune the durable
+    // parent reservation before the first post-effect inventory can reconcile it.
+    internal bool CanObserve(long listing)
+    {
+        lock (inventoryGate)
+            return listing > invalidThrough;
+    }
+
     private sealed class NodeChange(ExecutableNodeProvider provider) : IDisposable
     {
         public void Dispose()
         {
-            provider.InvalidateInventory();
             lock (provider.inventoryGate)
+            {
+                provider.inventory = null;
+                provider.flight = null;
+                provider.invalidThrough = provider.listings;
                 provider.changing--;
+            }
         }
     }
 
