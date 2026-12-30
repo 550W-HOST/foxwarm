@@ -211,7 +211,7 @@ export const getToolCallSearchText = (stored: FunctionCall): string => {
   }
   if (call.name === 'exec' || call.name === 'run_script') return executionArgumentsSearchText(call)
   if (call.name === 'send_to_session') return [args.sessionId, formatToolArgumentValue(args.message)].join('\u0000')
-  if (call.name === 'create_child_session') return [args.suffix, args.taskId, args.agentName, args.displayName, args.node, args.currentSessionTurnAction ?? args.afterSend, typeof args.model === 'object' ? formatToolArgumentValue(args.model) : args.model, typeof args.forceModel === 'object' ? formatToolArgumentValue(args.forceModel) : args.forceModel, args.message].filter(value => typeof value === 'string').join('\u0000')
+  if (call.name === 'create_child_session') return [args.suffix, args.taskId, args.agentName, args.displayName, args.node, args.cwd, args.currentSessionTurnAction ?? args.afterSend, typeof args.model === 'object' ? formatToolArgumentValue(args.model) : args.model, typeof args.forceModel === 'object' ? formatToolArgumentValue(args.forceModel) : args.forceModel, args.message].filter(value => typeof value === 'string').join('\u0000')
   return formatToolArguments(call.name === 'session' ? call.args || { action: 'status' } : mcpToolArgs(call) ?? call.args)
 }
 
@@ -568,6 +568,7 @@ const renderToolCallExpandedContent = (call: FunctionCall, diffViewMode: 'unifie
       ['Agent', call.args.agentName],
       [t('tools.child.displayName'), call.args.displayName],
       [t('runtimeStatus.detail.node'), call.args.node],
+      [t('sessionList.field.cwd'), call.args.cwd],
       [t('runtimeStatus.detail.model'), call.args.model],
       [t('tools.child.forceModel'), call.args.forceModel],
       // Calls persisted before the rename recorded afterSend.

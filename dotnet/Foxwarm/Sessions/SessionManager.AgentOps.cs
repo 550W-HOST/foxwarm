@@ -424,7 +424,8 @@ internal sealed partial class SessionManager
         JsonObject? model = null,
         string? scriptRootCallId = null,
         Action<SessionDelivery>? delivered = null,
-        string? listener = null
+        string? listener = null,
+        string? initialCwd = null
     )
     {
         var instructed = !string.IsNullOrEmpty(initialMessage);
@@ -487,7 +488,8 @@ internal sealed partial class SessionManager
                     creatorCallId: creatorCallId,
                     instructed: instructed,
                     suggestedModel: model,
-                    scriptRootCallId: scriptRootCallId
+                    scriptRootCallId: scriptRootCallId,
+                    initialCwd: initialCwd
                 );
             else
             {
@@ -524,6 +526,7 @@ internal sealed partial class SessionManager
                         CurrentNode(parent)
                     ),
                     runtime: runtime,
+                    initialCwd: initialCwd,
                     commitOpening: owner => AppendChildOpeningAsync(owner, parentId, taskId, runtime)
                 );
             }

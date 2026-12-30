@@ -825,9 +825,7 @@ internal sealed partial class WebUIChannel
                         }
                         // A chosen working directory is part of the Session from its creation, so
                         // its opening rows and first request already name it.
-                        var cwd = SessionWait.Text(body["cwd"])?.Trim() is { Length: > 0 } chosen
-                            ? chosen
-                            : null;
+                        var cwd = SessionCreationDefaults.InitialCwd(SessionWait.Text(body["cwd"]));
                         hosted =
                             parentId is not null
                                 ? await sessions.CreateUserChildAsync(

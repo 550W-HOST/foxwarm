@@ -610,6 +610,12 @@
           "help": "Node for the new Session. If omitted, use the target Agent's default Node, then the installation default, then master; a recorded parent does not affect placement."
         },
         {
+          "name": "cwd",
+          "type": "string",
+          "kind": "flag",
+          "help": "Working directory for the new Session, as an absolute path on its Node. Omit to use the default for its Agent and Node."
+        },
+        {
           "name": "systemPromptFiles",
           "type": "array",
           "items": "string",

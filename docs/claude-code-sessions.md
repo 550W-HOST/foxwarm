@@ -27,7 +27,7 @@ create_child_session({"suffix":"cli", "runtime":"claude-code",
   "message":"List the files in the current workspace."})
 ```
 
-Supply the handoff fields required by your tool schema when confirmation is enabled. Runtime is chosen only at creation; omission selects Foxwarm, including for children of Claude Code Sessions.
+Supply the handoff fields required by your tool schema when confirmation is enabled. Omitting `runtime` selects Foxwarm, including for children of Claude Code Sessions.
 
 ## Restrict Agent and Node access
 

@@ -114,7 +114,9 @@ internal sealed partial class SessionManager
         bool instructed = false,
         JsonObject? suggestedModel = null,
         // The model call whose script created this fork, when a script did (D-lifecycle-fork-dual-return).
-        string? scriptRootCallId = null
+        string? scriptRootCallId = null,
+        // As in CreateNamedLockedAsync, a chosen directory replaces the Agent's default.
+        string? initialCwd = null
     )
     {
         ExternalRuntimeState.RequireFoxwarm(parent, "Fork");
@@ -193,6 +195,8 @@ internal sealed partial class SessionManager
                     { } defaultCwd
                 )
                     envelope["cwd"] = defaultCwd;
+                if (initialCwd is not null)
+                    envelope["cwd"] = initialCwd;
                 if (displayName is not null)
                     envelope["displayName"] = displayName;
                 // The child reads its instruction from the copied call instead of a delivered

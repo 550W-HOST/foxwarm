@@ -369,6 +369,7 @@ internal sealed partial class SessionManager
                             "displayName",
                             "parentSessionId",
                             "node",
+                            "cwd",
                             "runtime",
                             "forceModel",
                             "model",
@@ -416,7 +417,8 @@ internal sealed partial class SessionManager
                         inherited: modelPlan.Inherited,
                         selectedFiles: selection,
                         parentSessionId: OptionalString(args, "parentSessionId"),
-                        runtime: runtime
+                        runtime: runtime,
+                        initialCwd: CreationCwd(args)
                     );
                     var createdText = $"Created Session {created.Id} under Agent {created.Agent}.";
                     if (DescribeCreationModel(modelPlan, created) is { } modelText)
@@ -425,7 +427,7 @@ internal sealed partial class SessionManager
                 }
                 case "create_child_session":
                 {
-                    var (forceModel, suggestedModel, after, taskId, initialMessage, initialNode, fork, runtime) =
+                    var (forceModel, suggestedModel, after, taskId, initialMessage, initialNode, initialCwd, fork, runtime) =
                         ChildArguments(args);
                     var targetAgent = args.ContainsKey("newAgent")
                         ? ToolApprovalScope.Current?.CreatedChildAgent
@@ -453,7 +455,8 @@ internal sealed partial class SessionManager
                             model: suggestedModel,
                             scriptRootCallId: scriptRootCallId,
                             listener: listener,
-                            delivered: sessionMessageDelivered
+                            delivered: sessionMessageDelivered,
+                            initialCwd: initialCwd
                         );
                     if (taskId is null)
                     {
@@ -648,10 +651,10 @@ internal sealed partial class SessionManager
     }
 
     private static (JsonObject? Force, JsonObject? Suggested, string After, string? TaskId,
-        string? Message, string? Node, bool Fork, string Runtime) ChildArguments(JsonObject args)
+        string? Message, string? Node, string? Cwd, bool Fork, string Runtime) ChildArguments(JsonObject args)
     {
         Keys(args, ["agentName", "newAgent", "suffix", "displayName", "message", "currentSessionTurnAction",
-            "runtime", "forceModel", "model", "node", "fork", "taskId", .. RemovedHandoffFields], ["suffix"]);
+            "runtime", "forceModel", "model", "node", "cwd", "fork", "taskId", .. RemovedHandoffFields], ["suffix"]);
         var after = CurrentSessionTurnAction(args);
         var taskId = OptionalString(args, "taskId");
         var message = OptionalString(args, "message");
@@ -663,7 +666,7 @@ internal sealed partial class SessionManager
         if (args.ContainsKey("newAgent") && (args.ContainsKey("agentName") || fork))
             throw new InvalidDataException("newAgent cannot be combined with agentName or fork: true.");
         return (OptionalModelRequest(args, "forceModel"), OptionalModelRequest(args, "model"), after,
-            taskId, message, CreationNode(args), fork,
+            taskId, message, CreationNode(args), CreationCwd(args), fork,
             ExternalRuntimeState.ValidateSelection(args["runtime"], args.ContainsKey("runtime")));
     }
 
@@ -723,6 +726,9 @@ internal sealed partial class SessionManager
             );
         return SessionCreationDefaults.ExplicitNode(node);
     }
+
+    private static string? CreationCwd(JsonObject args) =>
+        SessionCreationDefaults.InitialCwd(OptionalString(args, "cwd"));
 
     private static string CurrentSessionTurnAction(JsonObject args)
     {

@@ -134,7 +134,8 @@ internal sealed partial class MessageRouter
                 : manager.PlanCreationModel(parentSettings, force, null).Inherited,
             selectedFiles: files.Length == 0 ? null : files,
             parentSessionId: command.Text("parentSessionId"),
-            initialNode: command.Text("node")
+            initialNode: command.Text("node"),
+            initialCwd: SessionCreationDefaults.InitialCwd(command.Text("cwd"))
         );
         command.Attach(created);
         var createdDto = created.BuildDto();

@@ -353,7 +353,7 @@ internal static class AgentToolDefinitions
                     new JsonObject
                     {
                         ["runtime"] = String(
-                            "Model loop for the new Session: foxwarm (default), claude-code using the installed Claude Code configuration, or the name of an ACP runtime configured on the Main server. Choose the runtime when creating the Session."
+                            "Model loop for the new Session: foxwarm (default), claude-code using the installed Claude Code configuration, or the name of an ACP runtime configured on the Main server."
                         ),
                         ["agentName"] = String("Existing agent that will own the session."),
                         ["sessionName"] = String(
@@ -365,6 +365,9 @@ internal static class AgentToolDefinitions
                         ),
                         ["node"] = String(
                             "Node for the new Session. If omitted, use the target Agent's default Node, then the installation default, then master; a recorded parent does not affect placement."
+                        ),
+                        ["cwd"] = String(
+                            "Working directory for the new Session, as an absolute path on its Node. Omit to use the default for its Agent and Node."
                         ),
                         ["systemPromptFiles"] = new JsonObject
                         {
@@ -426,6 +429,9 @@ internal static class AgentToolDefinitions
                         ),
                         ["node"] = String(
                             "Node for the new child Session. If omitted, a child in this Session's Agent uses this Session's current Node; a child in another Agent uses that Agent's default Node, then the installation default, then master."
+                        ),
+                        ["cwd"] = String(
+                            "Working directory for the new child Session, as an absolute path on its Node. Omit to use the default for its Agent and Node."
                         ),
                         ["model"] = ModelRequest(),
                         ["forceModel"] = ForceModel(),
