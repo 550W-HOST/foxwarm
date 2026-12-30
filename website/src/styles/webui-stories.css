@@ -45,8 +45,7 @@
 .w-brand b { flex: 1; color: var(--w-ink); font-size: 19px; }
 .w-brand span, .w-search span { display: grid; place-items: center; width: 32px; height: 32px; border: 1px solid var(--w-line); border-radius: 8px; }
 .w-nav { display: flex; justify-content: space-between; margin: 0 -9px; padding: 0 14px 12px; border-bottom: 1px solid var(--w-line); font-size: 13px; }
-.w-nav span { display: flex; align-items: center; gap: 5px; }
-.w-nav svg { width: 13px; }
+.w-nav span { padding: 0 9px; }
 .w-search { display: flex; gap: 7px; margin: 9px 0 12px; }
 .w-search span:first-child { flex: 1; display: flex; gap: 8px; padding: 0 9px; color: var(--w-muted); }
 .w-search span { height: 29px; width: 29px; }
@@ -73,7 +72,9 @@
 .w-id { overflow: hidden; text-overflow: ellipsis; }
 .w-node { display: inline-flex; align-items: center; gap: 4px; padding: 0 6px; border: 1px solid var(--w-line); border-radius: 6px; line-height: 19px; }
 .w-node code { font-size: 11px; color: var(--w-text); }
-.w-menu { margin-left: auto; }
+.w-views { display: flex; margin: 0 4px 0 auto; padding: 2px; border-radius: 7px; background: var(--w-edge); }
+.w-views b { display: grid; place-items: center; width: 26px; height: 24px; border-radius: 5px; }
+.w-views b:first-child { background: var(--w-surface); color: var(--w-ink); }
 .w-phone-head { display: none; }
 .w-scroll { position: relative; flex: 1; min-height: 0; overflow: hidden; }
 .w-flow { display: grid; grid-template-columns: minmax(0, 1fr); padding: 14px 16px 0; transition: transform .45s cubic-bezier(.3, .7, .3, 1); }
@@ -123,7 +124,8 @@
 .w-model b { font-weight: 500; color: var(--w-ink); }
 .w-model i { width: 1px; height: 13px; background: var(--w-line); }
 .w-pick { display: inline-flex; align-items: center; gap: 6px; }
-.w-send { display: grid; place-items: center; width: 38px; height: 38px; margin-left: auto; border-radius: 50%; background: var(--w-send); }
+.w-send { display: grid; place-items: center; width: 38px; height: 38px; border-radius: 50%; background: var(--w-send); }
+.w-options { display: grid; margin-left: auto; }
 .w-send.is-active { background: var(--w-accent); color: var(--w-surface); }
 .w-dock { margin-bottom: 7px; border: 1px solid var(--w-warn-line); border-radius: 8px; background: var(--w-surface); }
 .w-dock[data-off] { display: none; }

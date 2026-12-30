@@ -192,7 +192,7 @@ export const featuresEn: FeaturesStrings = {
   transfer: {
     id: 'transfer',
     title: 'Move a build without giving the model your SSH keys.',
-    lede: 'Once machines are connected to Foxwarm, one command copies a file from one to another. They don’t need SSH access to each other. The model gives the order and gets a receipt. It never reads a 200 MB installer and writes it out again, so the file takes no context and picks up no typos. Rules decide who may copy and between which machines: allow it, refuse it, or ask you first.',
+    lede: 'Once machines are connected to Foxwarm, one command copies a file from one to another. They don’t need SSH access to each other. The model gives the order and gets a receipt. It never reads a 200 MB installer and writes it out again, so the file takes no context and picks up no typos. Rules decide who may copy, and between which folders on which machines: allow it, refuse it, or ask you first.',
     art: { allow: 'Allowed', ask: 'Asks you', model: 'On the model’s side', command: 'Command', result: 'Receipt' }
   },
 
