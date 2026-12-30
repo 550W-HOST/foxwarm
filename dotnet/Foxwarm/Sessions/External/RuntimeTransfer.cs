@@ -84,52 +84,6 @@ internal static class RuntimeTransfer
 
     private static bool Image(JsonObject part) => part["inlineDataRef"] is not null || part["inlineData"] is not null;
 
-    // Use /compact --tools eligibility and Archive checks, then apply candidates oldest
-    // first. A final parallel batch shares the reduction in proportion to what each
-    // result can spare. The call and all its results still travel together.
-    private static long TrimTools(JsonObject[] rows, IArchiveSession archive, string[] lines, int[] sizes,
-        int[] replacements, int lastStart, long remaining, int available)
-    {
-        var candidates = SessionCompactor.PruneResponses(rows, archive, rows.Length, replacements).Rows;
-        long spare = 0;
-        for (var i = lastStart; i < rows.Length; i++)
-            if (replacements[i] > 0)
-                spare += Math.Max(0, sizes[i] - Encoding.UTF8.GetByteCount(Line(candidates[i])));
-        for (var i = 0; i < rows.Length; i++)
-        {
-            if (remaining <= available)
-            {
-                Array.Clear(replacements, i, rows.Length - i);
-                break;
-            }
-            if (replacements[i] == 0)
-                continue;
-            var shorter = Line(candidates[i]);
-            var bytes = Encoding.UTF8.GetByteCount(shorter);
-            var saving = sizes[i] - bytes;
-            if (saving <= 0)
-            {
-                replacements[i] = 0;
-                continue;
-            }
-            if (i >= lastStart)
-            {
-                // Only expand single-result rows; other parts can be exempt.
-                if (spare > remaining - available && rows[i]["parts"] is JsonArray { Count: 1 })
-                {
-                    var reduction = (int)Math.Ceiling((remaining - available) * (double)saving / spare);
-                    shorter = Excerpt(lines[i], rows[i], sizes[i] - reduction, tool: true);
-                    bytes = Encoding.UTF8.GetByteCount(shorter);
-                }
-                spare -= saving;
-            }
-            remaining -= sizes[i] - bytes;
-            lines[i] = shorter;
-            sizes[i] = bytes;
-        }
-        return remaining;
-    }
-
     internal static Handoff ForExternal(SessionSnapshot snapshot, IArchiveSession archive, HostModels catalog,
         long through, int budget, bool masterNode)
     {
@@ -142,10 +96,35 @@ internal static class RuntimeTransfer
         var header = $"<foxwarm-handoff currentSessionId=\"{LocalSessionTurnHost.EscapeFoxwarmAttribute(snapshot.Id)}\"{parent}{SessionBoundary.Placement(envelope, masterNode)}>\n"
             + "The conversation in this Session before it switched to you, quoted as context. Actions in it have already been taken; do not repeat them. Read omitted details with ctl history recall msg#A-B or B#ID.\n";
         var available = budget - Encoding.UTF8.GetByteCount(header + Footer);
-        var lines = rows.Select(Line).ToArray();
-        var groups = CompactCandidateBuilder.Exchanges(rows).ToArray();
-        var sizes = lines.Select(line => Encoding.UTF8.GetByteCount(line)).ToArray();
+        var original = rows.Select(Line).ToArray();
+        var sizes = original.Select(line => Encoding.UTF8.GetByteCount(line)).ToArray();
+        var visible = Enumerable.Range(0, rows.Length).Where(i => sizes[i] > 0).ToArray();
+        if (available <= 0)
+            return new("", [], 0, 0, visible.Length, 0);
+        bool Summary(int i) => rows[i]["__meta"]?["contextBlock"] is not null;
+        Handoff Finish(string body, int[] kept, int pruned)
+        {
+            var images = kept.SelectMany(i => (rows[i]["parts"] as JsonArray ?? []).OfType<JsonObject>())
+                .Where(Image).TakeLast(3).ToArray();
+            var summaries = kept.Count(Summary);
+            return new(header + body + Footer, images, kept.Length - summaries, summaries, visible.Length - kept.Length, pruned);
+        }
+        if (sizes.Sum(size => (long)size) <= available)
+            return Finish(string.Concat(original), visible, 0);
+
+        var lines = original.ToArray();
+        var kept = new bool[rows.Length];
         var replacements = new int[rows.Length];
+        var left = available;
+        foreach (var i in visible.Reverse())
+            if (Summary(i) && sizes[i] <= left)
+            {
+                kept[i] = true;
+                left -= sizes[i];
+            }
+
+        bool Prose((int Start, int End) group) => group.Start == group.End
+            && !CompactCandidateBuilder.Calls(rows[group.Start]) && CompactCandidateBuilder.Role(rows[group.Start]) != "tool";
         long Bytes((int Start, int End) group)
         {
             long size = 0;
@@ -153,82 +132,161 @@ internal static class RuntimeTransfer
                 size += sizes[i];
             return size;
         }
-        var total = sizes.Count(size => size > 0);
-        if (available <= 0)
-            return new("", [], 0, 0, total, 0);
-        bool Summary(int i) => rows[i]["__meta"]?["contextBlock"] is not null;
-        var raw = Enumerable.Range(0, rows.Length).Where(i => sizes[i] > 0 && !Summary(i)).ToArray();
-        var newest = raw.Length == 0 ? -1 : raw[^1];
-        var remaining = sizes.Sum(size => (long)size);
-        if (remaining > available)
+        void Take((int Start, int End) group)
         {
-            var lastStart = newest < 0 ? rows.Length : groups.Last(group => group.Start <= newest).Start;
-            remaining = TrimTools(rows, archive, lines, sizes, replacements, lastStart, remaining, available);
+            for (var i = group.Start; i <= group.End; i++)
+            {
+                kept[i] = true;
+                left -= sizes[i];
+            }
         }
 
-        // Reserve summaries, then a contiguous recent suffix regardless of role.
-        // Prefer a turn boundary when it falls within the half-budget suffix.
-        var recentSpace = Math.Max(0, available - groups.Where(g => Summary(g.Start)).Sum(Bytes)) / 2;
-        var recent = rows.Length;
-        var turn = rows.Length;
-        foreach (var group in groups.Reverse())
+        // Protect a contiguous suffix at original size, even within a single long turn.
+        var groups = CompactCandidateBuilder.Exchanges(rows)
+            .Where(group => !Summary(group.Start) && Bytes(group) > 0).ToArray();
+        var half = left / 2;
+        var recent = groups.Length;
+        long tail = 0;
+        while (recent > 0 && tail + Bytes(groups[recent - 1]) <= half)
         {
-            if (Summary(group.Start) || (recentSpace -= Bytes(group)) < 0)
-                break;
-            recent = group.Start;
-            if (CompactCandidateBuilder.Role(rows[recent]) == "user")
-                turn = recent;
+            var group = groups[--recent];
+            tail += Bytes(group);
+            Take(group);
         }
-        if (turn < rows.Length)
-            recent = turn;
-        int Priority((int Start, int End) group)
+        var cutoff = recent == groups.Length ? rows.Length : groups[recent].Start;
+        var candidates = SessionCompactor.PruneResponses(rows, archive, cutoff, replacements).Rows;
+        for (var i = 0; i < cutoff; i++)
         {
-            var row = rows[group.Start];
-            if (Summary(group.Start))
-                return 0;
-            if (group.Start >= recent || group.Start <= newest && newest <= group.End)
-                return 1;
+            if (replacements[i] == 0)
+                continue;
+            var shortened = Line(candidates[i]);
+            var size = Encoding.UTF8.GetByteCount(shortened);
+            if (size >= sizes[i])
+            {
+                replacements[i] = 0;
+                continue;
+            }
+            lines[i] = shortened;
+            sizes[i] = size;
+        }
+        var remaining = groups.Take(recent).Sum(Bytes);
+        if (recent > 0 && recent == groups.Length)
+        {
+            // Only the newest exchange can exceed the protected half. Share spare
+            // bytes across its eligible results, allowing a lone batch to fill R.
+            var last = groups[^1];
+            var minimum = Bytes(last);
+            remaining -= minimum;
+            var limit = Math.Max(half, left - remaining);
+            var spare = Math.Max(0, limit - minimum);
+            long capacity = 0;
+            for (var i = last.Start; i <= last.End; i++)
+                if (replacements[i] > 0)
+                    capacity += Encoding.UTF8.GetByteCount(original[i]) - sizes[i];
+            for (var i = last.Start; i <= last.End && spare > 0; i++)
+            {
+                if (replacements[i] == 0)
+                    continue;
+                var full = Encoding.UTF8.GetByteCount(original[i]);
+                var extra = full - sizes[i];
+                var share = (int)Math.Min(extra, spare * extra / capacity);
+                capacity -= extra;
+                if (share == extra)
+                {
+                    lines[i] = original[i];
+                    replacements[i] = 0;
+                }
+                else if (rows[i]["parts"] is JsonArray { Count: 1 })
+                    lines[i] = Excerpt(original[i], rows[i], sizes[i] + share, tool: true);
+                var bytes = Encoding.UTF8.GetByteCount(lines[i]);
+                spare -= bytes - sizes[i];
+                sizes[i] = bytes;
+            }
+            if (Prose(last) && sizes[last.Start] > limit && limit >= 256)
+            {
+                lines[last.Start] = Excerpt(lines[last.Start], rows[last.Start], (int)limit);
+                sizes[last.Start] = Encoding.UTF8.GetByteCount(lines[last.Start]);
+            }
+            if (Bytes(last) <= left)
+            {
+                Take(last);
+                recent--;
+            }
+            else
+                remaining += Bytes(last);
+        }
+
+        // A hole needs one range notice, even when earlier human requests make the
+        // selection discontinuous. Filling a hole gives its reserved bytes back.
+        string Notice(long first, long last) => $"Earlier messages omitted; use ctl history recall msg#{first}-{last}.\n";
+        var markerSize = Encoding.UTF8.GetByteCount(Notice(through, through));
+        bool Missing(int g) => g >= 0 && g < recent && !kept[groups[g].Start];
+        bool Human(int g)
+        {
+            var row = rows[groups[g].Start];
             return CompactCandidateBuilder.Role(row) == "user"
-                && TurnInitiator.FromInput(0, row)?.Kind is "user" or "administrator" or "identity" or "channel" ? 2 : 3;
+                && TurnInitiator.FromInput(0, row)?.Kind is "user" or "administrator" or "identity" or "channel";
         }
-        var selected = new HashSet<int>();
-        var left = available;
-        foreach (var group in groups.Reverse().OrderBy(Priority))
+        var allFit = remaining <= left;
+        var gaps = recent > 0 ? 1 : 0;
+        foreach (var g in Enumerable.Range(0, recent).Reverse().OrderByDescending(Human))
         {
+            var group = groups[g];
             var size = Bytes(group);
             remaining -= size;
-            var index = group.Start;
-            var prose = index == group.End && !Summary(index) && !CompactCandidateBuilder.Calls(rows[index])
-                && CompactCandidateBuilder.Role(rows[index]) != "tool";
-            // Use spare room for both ends of long text. Under contention, keep
-            // an 8 KiB excerpt so one reply cannot displace all older requests.
-            var space = prose && (size > left || index < recent)
-                ? (int)Math.Min(left, Math.Max(8192, left - remaining)) : left;
+            var nextGaps = gaps - 1 + (Missing(g - 1) ? 1 : 0) + (Missing(g + 1) ? 1 : 0);
+            var space = allFit ? left : left - nextGaps * markerSize;
+            var i = group.Start;
+            var prose = Prose(group);
+            if (prose && remaining + size > left)
+                space = (int)Math.Min(space, Math.Max(8192, left - remaining));
             if (size > space)
             {
                 if (!prose || space < 256)
                     continue;
-                lines[index] = Excerpt(lines[index], rows[index], space);
-                sizes[index] = Encoding.UTF8.GetByteCount(lines[index]);
+                lines[i] = Excerpt(lines[i], rows[i], space);
+                sizes[i] = Encoding.UTF8.GetByteCount(lines[i]);
             }
-            for (var i = group.Start; i <= group.End; i++)
-                if (sizes[i] > 0)
-                {
-                    selected.Add(i);
-                    left -= sizes[i];
-                }
+            Take(group);
+            gaps = nextGaps;
         }
-        var kept = selected.Order().ToArray();
-        var omitted = total - kept.Length;
-        var missing = raw.Where(i => !selected.Contains(i)).ToArray();
-        var notice = missing.Length == 0 ? "" :
-            $"Earlier messages omitted; use ctl history recall msg#{rows[missing[0]]["__meta"]?["seq"]}-{rows[missing[^1]]["__meta"]?["seq"]}.\n";
-        var text = header + (Encoding.UTF8.GetByteCount(notice) <= left ? notice : "")
-            + string.Concat(kept.Select(i => lines[i])) + Footer;
-        var images = kept.SelectMany(i => (rows[i]["parts"] as JsonArray ?? []).OfType<JsonObject>())
-            .Where(Image).TakeLast(3).ToArray();
-        var summaries = kept.Count(Summary);
-        return new(text, images, kept.Length - summaries, summaries, omitted, kept.Sum(i => replacements[i]));
+
+        var notices = new Dictionary<int, string>();
+        for (var g = 0; g < recent; g++)
+        {
+            if (!Missing(g))
+                continue;
+            var start = groups[g].Start;
+            while (Missing(g + 1))
+                g++;
+            if (SessionWait.Number(rows[start]["__meta"]?["seq"]) is not { } first
+                || SessionWait.Number(rows[groups[g].End]["__meta"]?["seq"]) is not { } last)
+                continue;
+            var notice = Notice((long)first, (long)last);
+            var size = Encoding.UTF8.GetByteCount(notice);
+            if (size <= left)
+            {
+                notices[start] = notice;
+                left -= size;
+            }
+        }
+        // Restore the newest included older results that still fit, skipping large ones.
+        for (var i = recent > 0 ? groups[recent - 1].End : -1; i >= 0; i--)
+        {
+            if (!kept[i] || replacements[i] == 0)
+                continue;
+            var extra = Encoding.UTF8.GetByteCount(original[i]) - sizes[i];
+            if (extra > left)
+                continue;
+            lines[i] = original[i];
+            left -= extra;
+            replacements[i] = 0;
+        }
+        var included = visible.Where(i => kept[i]).ToArray();
+        var body = new StringBuilder();
+        for (var i = 0; i < rows.Length; i++)
+            body.Append(kept[i] ? lines[i] : notices.GetValueOrDefault(i));
+        return Finish(body.ToString(), included, included.Sum(i => replacements[i]));
     }
 
     internal sealed record Native(SessionHistory History, List<ArchiveBlockRecord> Blocks, int Omitted, int Pruned);

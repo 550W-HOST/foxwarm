@@ -132,7 +132,7 @@ public sealed partial class AcpRuntimeTests
     [Theory]
     [InlineData("chat", 100, 1500, 3000)]
     [InlineData("coordinator", 60, 3500, 2000)]
-    [InlineData("reports", 60, 3500, 2000)]
+    [InlineData("reports", 60, 3500, 1500)]
     [InlineData("pasted-log", 12, 800, 3000)]
     public async Task Switch_keeps_recent_work_before_older_human_requests(string kind, int turns, int user, int answer)
     {
@@ -143,7 +143,7 @@ public sealed partial class AcpRuntimeTests
         {
             var input = $"USER-{i} " + new string('u', kind == "pasted-log" && i == 1 ? 130000 : user);
             if (kind == "reports" && i != 0)
-                input = $"<foxwarm-message type=\"inter-agent\" sourceSessionId=\"main/kid\">{input}</foxwarm-message>";
+                input = $"<foxwarm-message type=\"inter-agent\" sourceSessionId=\"main/worker\" time=\"2026-01-01 10:00:00 +0800\">\n{input}\n</foxwarm-message>";
             rows.Add(InputRow(input));
             if (kind != "chat")
                 for (var k = 0; k < 3; k++)
@@ -158,7 +158,7 @@ public sealed partial class AcpRuntimeTests
         var t = RuntimeTransfer.ForExternal(snapshot, f.Owner.Archive, f.Main.Manager.Models.Capture(),
             RuntimeTransfer.Boundary(snapshot), RuntimeTransfer.PromptBytes, true);
         Assert.True(Encoding.UTF8.GetByteCount(t.Text) <= RuntimeTransfer.PromptBytes);
-        var recent = kind switch { "chat" => 16, "reports" => 10, _ => 5 };
+        var recent = kind switch { "chat" => 16, "reports" => 10, _ => 4 };
         for (var i = turns - recent; i < turns; i++)
         {
             Assert.Contains($"USER-{i} " + new string('u', user), t.Text);
@@ -167,10 +167,57 @@ public sealed partial class AcpRuntimeTests
                 for (var k = 0; k < 3; k++)
                     Assert.Contains($"result t{i}-{k} ", t.Text);
         }
+        if (kind == "chat")
+        {
+            // A gap belongs between the quoted messages it separates.
+            var next = 1;
+            foreach (var line in t.Text.Split('\n'))
+            {
+                var match = System.Text.RegularExpressions.Regex.Match(line, @"^(?:\[msg#|Earlier .*?msg#)(\d+)(?:-(\d+))?");
+                if (!match.Success)
+                    continue;
+                Assert.Equal(next, int.Parse(match.Groups[1].Value));
+                next = (match.Groups[2].Success ? int.Parse(match.Groups[2].Value) : next) + 1;
+            }
+            Assert.Equal(rows.Count + 1, next);
+        }
         if (kind == "reports")
             Assert.Contains("USER-0 ", t.Text);
         if (kind == "pasted-log")
             Assert.Contains("ctl history recall msg#9", t.Text);
+    }
+
+    [Theory]
+    [InlineData(20, 8, 2500)]
+    [InlineData(12, 8, 6000)]
+    [InlineData(14, 8, 6000)]
+    [InlineData(1, 100, 5000)]
+    public async Task Switch_keeps_recent_tool_exchanges_intact_before_shortening_older_results(int turns, int calls, int size)
+    {
+        await using var f = await NativeFixture();
+        var rows = new List<JsonObject>();
+        for (var i = 0; i < turns; i++)
+        {
+            rows.Add(InputRow($"USER-{i} " + new string('u', 500)));
+            for (var k = 0; k < calls; k++)
+            {
+                rows.Add(CallRow($"t{i}-{k}"));
+                rows.Add(ResultRow($"t{i}-{k}", size));
+            }
+            rows.Add(TranscriptRow("model", new JsonObject { ["text"] = $"ANSWER-{i} " + new string('a', 1500) }));
+        }
+        await AppendAsync(f, rows);
+        var snapshot = f.Owner.Entry.Snapshot();
+        var t = RuntimeTransfer.ForExternal(snapshot, f.Owner.Archive, f.Main.Manager.Models.Capture(),
+            RuntimeTransfer.Boundary(snapshot), RuntimeTransfer.PromptBytes, true);
+        Assert.True(Encoding.UTF8.GetByteCount(t.Text) <= RuntimeTransfer.PromptBytes);
+        for (var i = 0; i < turns; i++)
+            Assert.Contains($"USER-{i} ", t.Text);
+        var quoted = Code(size).TrimEnd('\n').Replace("\n", "\n> ", StringComparison.Ordinal);
+        for (var k = calls - (turns == 1 ? 12 : 8); k < calls; k++)
+            Assert.Contains($"result t{turns - 1}-{k} exec: " + quoted, t.Text);
+        Assert.True(t.Pruned > 0);
+        Assert.Equal(t.Text.Split("] > call t").Length, t.Text.Split("] > result t").Length);
     }
 
     [Fact]
