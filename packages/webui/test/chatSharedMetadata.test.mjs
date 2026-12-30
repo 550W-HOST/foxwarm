@@ -25,7 +25,6 @@ await esbuild.build({
 const {
   formatStructuredSystemText,
   isHeavySystemTextLine,
-  isCollapsibleSystemText,
   isLightweightStructuredSystem,
   isSystemLikeText,
   getSystemMessagePreviewDescriptor,
@@ -35,7 +34,6 @@ test('new and persisted external-input headers are heavy system cards, not direc
   for (const header of ['<foxwarm-system kind="external-input">', '<foxwarm-system kind="external-input" />']) {
     assert.equal(isLightweightStructuredSystem(header), false)
     assert.equal(isHeavySystemTextLine(header), true)
-    assert.equal(isCollapsibleSystemText(header), true)
     assert.deepEqual(getSystemMessagePreviewDescriptor({ role: 'user', parts: [{ system: header }, { text: 'external body' }] }), {
       kind: 'external-input', source: 'foxwarm-system', previewPrefix: '',
     })
@@ -54,6 +52,6 @@ test('legacy system prefixes remain supported', () => {
   assert.equal(isSystemLikeText('[SYSTEM: current time = now]'), true)
   assert.equal(isSystemLikeText('[FROM: telegram:chat]'), true)
   assert.equal(isHeavySystemTextLine('[SYSTEM: snapshot]'), true)
-  assert.equal(isCollapsibleSystemText('[SYSTEM: snapshot]\nfull system prompt body'), true)
+  assert.equal(isHeavySystemTextLine('[SYSTEM: snapshot]\nfull system prompt body'), true)
   assert.equal(formatStructuredSystemText('current session ID = demo'), '[SYSTEM: current session ID = demo]')
 })

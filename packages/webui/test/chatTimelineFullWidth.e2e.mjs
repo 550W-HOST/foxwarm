@@ -60,6 +60,16 @@ before(async () => {
         row('user', [{ system: '<foxwarm-message type="channel" channelType="webui">\\nThanks\\n</foxwarm-message>' }]),
       )
     }
+    if (params.has('folds')) {
+      messages.length = 0
+      const direct = body => row('user', [{ system: '<foxwarm-message type="channel" channelType="webui">\\n' + body + '\\n</foxwarm-message>' }])
+      messages.push(
+        direct('<quote msg="1">Earlier words</quote>AFTER-QUOTE'), direct('<quote msg="1">Earlier words</quote>\\nAFTER-QUOTE-LINE'),
+        direct('<pasted-text>pasted words</pasted-text>AFTER-PASTE'), direct('<ref node="laptop"/> AFTER-MENTION'),
+        direct('<attachment-ref ref="attachment1" /> AFTER-ATTACHMENT'), direct('<quote msg="1">Earlier words</quote>' + 'LONG-LINE\\n'.repeat(9)),
+        row('user', [{ system: '<foxwarm-message type="inter-agent" sourceSessionId="fixture/worker">\\nLONG-EVENT\\n' + 'event line\\n'.repeat(30) + 'END-EVENT\\n</foxwarm-message>' }]),
+      )
+    }
     if (params.has('media')) {
       const media = (type, sender, descriptor, part) => row('user', [
         { system: '<foxwarm-message type="channel" channelType="' + type + '" sender="' + sender + '">' },
@@ -98,7 +108,7 @@ before(async () => {
       window.searchText = () => projectSessionSearchFields(messages, params.get('view')).map(field => field.text).join('\\n')
     }
     // Static prepared Conversation rows. Activity facts, usage and attribution are declared explicitly.
-    const simpleUsers = params.has('media') || params.has('sources')
+    const simpleUsers = params.has('media') || params.has('sources') || params.has('folds')
     const conversationRows = simpleUsers
       ? messages.map(message => ({ key: message.__meta.seq + ':0:user:0', kind: 'user', seq: message.__meta.seq, lastSeq: message.__meta.seq, literalUserText: true, message }))
       : [
@@ -255,6 +265,23 @@ for (const view of ['conversation', 'grouped', 'detailed']) test(`channel source
   assert.doesNotMatch(searchText, /foxwarm-(?:image|audio|file|qqbot-context)/)
   assert.equal((await page.$$('.foxwarm-history-attachment-grid img')).length, 3)
   if (shots) await page.screenshot({ path: join(shots, `${view}-channel-media.png`), captureBeyondViewport: false })
+})
+
+for (const [view, lang] of [['grouped', 'en'], ['detailed', 'zh-CN'], ['conversation', 'en']]) test(`a message starting with a quote or chip never folds; one from the system still does (${view})`, async () => {
+  await page.setViewport({ width: 820, height: 1400 })
+  await page.goto(`${fixtureUrl}/?view=${view}&folds=1&lang=${lang}`)
+  await page.waitForFunction(() => document.querySelector('[data-chat-timeline="committed"]')?.textContent.includes('LONG-EVENT'))
+  await wait(300)
+  if (shots) await page.screenshot({ path: join(shots, `${view}-folds.png`), captureBeyondViewport: false })
+  for (const text of ['AFTER-QUOTE', 'AFTER-QUOTE-LINE', 'AFTER-PASTE', 'AFTER-MENTION', 'AFTER-ATTACHMENT', 'LONG-LINE']) {
+    const buttons = await (await rowWith(text)).$$eval('button', nodes => nodes.map(node => node.textContent))
+    assert(!buttons.some(label => /Show more|展开/.test(label)), `${text}: ${buttons}`)
+  }
+  if (view === 'conversation') return
+  const height = async () => (await rowWith('LONG-EVENT')).evaluate(node => node.getBoundingClientRect().height)
+  const folded = await height()
+  await (await (await rowWith('LONG-EVENT')).$('[aria-expanded="false"]')).click(); await wait(500)
+  assert(await height() > folded + 60)
 })
 
 test('escaped history and authored examples stay literal, including within QQ platform context', async () => {

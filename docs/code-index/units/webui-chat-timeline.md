@@ -37,7 +37,7 @@ Row derivation, timing, and thread-card families are documented in [webui-timeli
 | `formatMessageReference` / `getMessageReference` / `MessageReferenceButton` | `ChatTimeline.tsx` | The shared `sessionId=<id> msg#<target>` form of every copy action; the reference of a persisted message and its hover action ([D-webui-message-reference-action](#d-webui-message-reference-action)). |
 | `MarkdownContent` / `MessageMarkdownSurface` | `AssistantMarkdown.tsx` | Memoized assistant Markdown renderer (sanitized, with math, Mermaid, artifacts and Code file links) and its message typography surface; shared with the `ask_user` context ([structured user questions](./session-questions.md#webui)) and the [file viewer](./webui-file-viewer.md)'s Rendered Markdown view. With `onCodeLink`, file links open the [file-link menu](./webui-tool-timeline.md#d-webui-file-link-menu); without it they render as ordinary links. |
 | `InlineMetaPart` | ~143 | Renders system text inline with reduced opacity |
-| `CollapsibleUserText` | ~153 | User message text with expand/collapse for system content |
+| `UserMessageText` | ~130 | User message text with its quotes, chips and pasted blocks. It never folds; heavy system messages are `SystemLikeMessageCard`s |
 | `SystemLikeMessageCard` | ~181 | Compact kind-tagged thread card for heavy system-like messages with a collapsible body |
 | `RuntimeSwitchLine` | RuntimeSwitchLine.tsx | One localized muted `Runtime: A → B` line for structured runtime-switch history rows |
 | `ConversationUsage` | `ChatTimeline.tsx` | Full-width statistics row whose right-aligned token total toggles the aggregate usage panel (`TimelineUsagePopover`, opening below it). |

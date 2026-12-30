@@ -578,9 +578,6 @@ export const isHeavySystemTextLine = (text: string): boolean => (
   (text.startsWith('[SYSTEM:') || isFoxwarmMetadataLine(text)) && !isLightweightSystemTextLine(text)
 )
 
-/** Same predicate as `isHeavySystemTextLine`, named for the user-text collapse caller. */
-export const isCollapsibleSystemText = isHeavySystemTextLine
-
 const normalizeSystemMessageKind = (value: unknown): string | null => {
   if (typeof value !== 'string') return null
   const normalized = value.trim().toLowerCase()
