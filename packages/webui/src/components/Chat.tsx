@@ -10,6 +10,7 @@ import { confirmDelivered, recoverPendingSend, useSessionSendState } from '../co
 import { CONVERSATION_PAGE, CONVERSATION_WINDOW, useConversationPages } from './useConversationPages'
 import { CONTINUOUS_HISTORY_PAGE_SIZE, CONTINUOUS_HISTORY_WINDOW_SIZE, type Following, type HistoryMode, type ReaderRange } from '../continuousHistory'
 import { useContentBeforeResize } from '../contentResize'
+import { useConnectionNotice } from '../useConnectionNotice'
 import { holdReadingPlace, readingPlaceChange, type MeasuredRow, type ReadingPlace } from '../chatReadingPlace'
 import { findReadingLine, readingLineInPlace, restoreReadingLine, type ReadingLine } from '../chatReadingLine'
 import { historyModeForTimelineView, useMobileChatViewport, type TimelineView } from '../chatPreferences'
@@ -397,6 +398,7 @@ const Chat = memo(function Chat({ sessionId, searchShortcutActive = true, canoni
     historyLoaded, isFullHistoryLoaded, earlierHistoryError, connectionState, reconnectCountdown, stateUnavailableReason,
     pendingControl, controlFeedback, loading, retryEarlierHistory, sendMessage, sendSessionCommand, changeQueuedMessage, mergeConfirmedSettings, changeAcpSelection,
   } = sync
+  const showConnectionNotice = useConnectionNotice(connectionState, stateUnavailableReason !== null)
   const memberNode = useMemberNode(sessionId, isMember() && workbench && !noControls && canWork(sessionRecord?.agent) ? sessionRecord?.currentNode : null, sessionRecord?.cwd)
   const headerLaunch = !isMember() ? nodeLaunch : nodeLaunch && memberNode ? {
     ...nodeLaunch, resolveNode: () => memberNode.target, onRefresh: memberNode.refresh,
@@ -3014,7 +3016,7 @@ const Chat = memo(function Chat({ sessionId, searchShortcutActive = true, canoni
 
       {!webUiIdentityMode && workbench && sessionRecord?.archived && <ArchivedSessionBar key={`archived:${sessionRecord.id}`} sessionId={sessionRecord.id} />}
 
-      {!sessionMissing && connectionState !== 'connected' && (
+      {!sessionMissing && showConnectionNotice && (
         <div data-chat-connection-status className={`sticky top-0 z-20 px-4 py-2 text-sm ${
           connectionState === 'connecting' ? 'bg-fw-warning-surface dark:bg-fw-warning-surface-strong/20 text-fw-warning dark:text-fw-warning' :
           connectionState === 'reconnecting' ? 'bg-fw-warning-surface dark:bg-fw-warning-surface-strong/20 text-fw-warning dark:text-fw-warning' :

@@ -1,6 +1,6 @@
 # Unit: WebUI realtime transport
 
-Files: packages/webui/src/realtime.ts, packages/webui/test/realtimeTransport.test.mjs
+Files: packages/webui/src/realtime.ts, packages/webui/src/useConnectionNotice.ts, packages/webui/test/realtimeTransport.test.mjs
 Secondary files: packages/webui/src/boundedSessionList.ts, packages/webui/src/components/SystemView.tsx, packages/webui/src/components/Chat.tsx, packages/webui/src/components/useChatConversationSync.ts
 
 ## Purpose
@@ -21,6 +21,8 @@ Owns the authenticated page-scoped WebUI WebSocket and the server-side multiplex
 - derives `/api/webui/stream` through `makeWebSocketUrl`, preserving deployment prefixes and WS/WSS selection.
 
 Chat records such a frame's `message` and replaces its connection banner with the unavailable text plus that reason until the next accepted registration.
+
+The banner doesn't report an ordinary opening: each Chat starts as `connecting` until its subscription effect reports the transport's status, and a page's first connection takes a moment. `useConnectionNotice` shows it at once for a lost or refused connection and after one second for a first connection still pending; once shown it stays through further attempts until connected.
 
 `subscriptions-accepted` is the registration boundary: the server has installed subscriptions but has not yet emitted the asynchronous initial snapshots. The mounted Chat synchronization hook begins history at this point, preserving the register-before-history/live-event ordering contract. `subscriptions-applied` marks completion of initial snapshots and buffered events but does not re-bootstrap existing logical subscribers.
 

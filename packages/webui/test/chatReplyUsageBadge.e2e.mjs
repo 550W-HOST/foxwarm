@@ -227,3 +227,35 @@ test('the hover toolbar is clear of the badge, and copied text leaves the badge 
   await page.keyboard.down('Control'); await page.keyboard.press('c'); await page.keyboard.up('Control')
   assert.equal((await page.evaluate(() => navigator.clipboard.readText())).trim(), 'LAST-REPLY: all passed.')
 })
+
+test('the connection banner waits for a slow first connection and shows a lost one at once', async () => {
+  const banner = () => page.$eval('[data-chat-connection-status]', element => element.textContent).catch(() => null)
+  // An ordinary connection: no frame shows the banner.
+  await page.evaluateOnNewDocument(() => {
+    window.banners = 0
+    const tick = () => { if (document.querySelector('[data-chat-connection-status]')) window.banners++; requestAnimationFrame(tick) }
+    requestAnimationFrame(tick)
+  })
+  await mount('connect=300')
+  await page.waitForSelector('[data-chat-connection-state="connected"]')
+  await wait(1200)
+  assert.equal(await page.evaluate(() => window.banners), 0)
+  // Lost afterwards: at once.
+  await page.evaluate(() => { window.holdConnection = true; window.socket.onclose({ code: 1006 }) })
+  await page.waitForSelector('[data-chat-connection-status]', { timeout: 500 })
+  assert.equal(await banner(), 'Reconnecting...')
+  // The next attempt keeps it until it is accepted.
+  await page.waitForFunction(() => document.querySelector('[data-chat-connection-status]')?.textContent === 'Connecting...', { polling: 'raf' })
+  await page.waitForFunction(() => window.socket.revision)
+  await page.evaluate(() => window.socket.accept())
+  await page.waitForFunction(() => !document.querySelector('[data-chat-connection-status]'))
+
+  // A first connection that stays open without an answer.
+  await page.setViewport({ width: 1200, height: 700 })
+  await page.goto(`${origin}/?hold=1`, { waitUntil: 'load' })
+  await page.waitForSelector('[data-chat-connection-state="connecting"]')
+  await wait(400)
+  assert.equal(await banner(), null)
+  await page.waitForSelector('[data-chat-connection-status]', { timeout: 2000 })
+  assert.equal(await banner(), 'Connecting...')
+})
