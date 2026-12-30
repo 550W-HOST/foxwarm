@@ -5,6 +5,7 @@ import assert from 'node:assert/strict'
 import { writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { chooseManagementSection, createHostFixture, until } from './mainHostFixture.mjs'
+import { shot } from './screenshots.mjs'
 
 test('an example works before main exists, also when clicked twice or in two tabs', async () => {
   const fixture = await createHostFixture('timer-examples')
@@ -19,6 +20,7 @@ test('an example works before main exists, also when clicked twice or in two tab
     await page.click('[data-sidebar-nav="management"]')
     await chooseManagementSection(page, 'timers')
     await page.waitForSelector('[data-system-timer-example="disks"]')
+    await shot(page, { journey: 'J17', step: 'timer-examples', caption: 'Timers start from an example when none exist: each card names its schedule' })
     // Another tab creates main between this page's check and its request, which then gets a 409.
     const creations = [], alerts = []
     page.on('dialog', dialog => { alerts.push(dialog.message()); void dialog.dismiss() })
@@ -33,6 +35,7 @@ test('an example works before main exists, also when clicked twice or in two tab
     await page.click('[data-system-timer-example="disks"]', { count: 2 })
     const shown = text => page.waitForFunction(start => [...document.querySelectorAll('.foxwarm-chat-composer-form .cm-content')].some(editor => editor.getClientRects().length && editor.textContent.startsWith(start)), {}, text)
     await shown('Check disks and backups')
+    await shot(page, { journey: 'J17', step: 'timer-examples', caption: 'Choosing an example opens a chat with the timer request ready to send' })
     assert.equal(creations.length, 1)
     assert.equal(creations[0].response()?.status(), 409)
     assert.deepEqual(alerts, [])

@@ -117,7 +117,7 @@ async function screenshot(page, name, selector) {
   if (tall) await handle.evaluate(element => element.scrollIntoView({ block: 'start', behavior: 'instant' }))
   await sleep(200)
   const box = await handle.boundingBox()
-  await page.screenshot({ path: join(shots, name + '.png'), clip: { x: Math.max(0, box.x - 8), y: Math.max(0, box.y - 8), width: box.width + 16, height: box.height + 16 } })
+  await page.screenshot({ path: join(shots, name + '.png'), clip: { x: Math.max(0, box.x - 8), y: Math.max(0, box.y - 8), width: box.width + 16, height: box.height + 16 }, captureBeyondViewport: false })
   if (tall) { await page.setViewport({ width: 1100, height: 900 }); await sleep(300) }
 }
 
