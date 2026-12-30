@@ -1,7 +1,7 @@
 // New agent's first step: choose what the Agent is for, seeing a sample result, its permissions
 // and what is still missing before anything is created. Loaded when New agent opens.
 import { Fragment, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from 'react'
-import { AlertTriangle, ArrowLeft, BookOpenCheck, Bot, ChevronRight, CircleCheck, Copy, GitPullRequest, MessagesSquare, Newspaper, Plus, Stethoscope, X, type LucideIcon } from 'lucide-react'
+import { AlertTriangle, ArrowLeft, BookOpenCheck, Bot, ChevronRight, CircleCheck, Copy, GitPullRequest, MessagesSquare, Newspaper, Plus, Stethoscope, Workflow, X, type LucideIcon } from 'lucide-react'
 import { readAgentTemplates, type AgentTemplate, type AgentTemplateEntry, type AgentTemplateNeed } from '../agentTemplates'
 import { makeApiUrl } from '../config'
 import type { ManagementSection } from '../management/sections'
@@ -13,9 +13,9 @@ import { TimerMessage } from './AgentSettingsFields'
 import SetupLoadState from './SetupLoadState'
 
 const ICONS: Record<AgentTemplate['icon'], LucideIcon> = {
-  'git-pull-request': GitPullRequest, stethoscope: Stethoscope, 'book-open-check': BookOpenCheck, 'messages-square': MessagesSquare, newspaper: Newspaper, bot: Bot,
+  workflow: Workflow, 'git-pull-request': GitPullRequest, stethoscope: Stethoscope, 'book-open-check': BookOpenCheck, 'messages-square': MessagesSquare, newspaper: Newspaper, bot: Bot,
 }
-const PRESET_LABEL = { readOnly: 'agentCreation.permissions.readOnly', restrictedWorker: 'agentCreation.permissions.restrictedWorker', channelAssistant: 'agentCreation.permissions.channelAssistant' } as const
+const PRESET_LABEL = { none: 'agentCreation.permissions.none', readOnly: 'agentCreation.permissions.readOnly', restrictedWorker: 'agentCreation.permissions.restrictedWorker', channelAssistant: 'agentCreation.permissions.channelAssistant' } as const
 const NEEDS = {
   node: { label: 'agentCreation.templates.need.node', missing: 'agentCreation.templates.missing.node', action: 'agentCreation.templates.addNode', section: 'nodes' },
   channel: { label: 'agentCreation.templates.need.channel', missing: 'agentCreation.templates.missing.channel', action: 'agentCreation.templates.addChannel', section: 'channels' },
