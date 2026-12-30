@@ -1,0 +1,26 @@
+---
+// A fox drafting a den for another fox: the parts of a sandbox as notes on a plan.
+import type { FeaturesStrings } from '../../i18n/features.zh';
+import foxDrawing from '../../../../packages/webui/src/components/foxDrawing.json';
+
+interface Props { art: FeaturesStrings['sandbox']['art'] }
+const { art } = Astro.props;
+const { eyeLeft, eyeRight, back, haunch, tailTop, tailTip, head, chest } = foxDrawing.paths;
+const notes = [[art.network, 'n'], [art.files, 'f'], [art.secrets, 's'], [art.life, 'l']];
+---
+<div class="plan" role="img" aria-label={`${art.alt} ${notes.map(([text]) => text).join(', ')}`}>
+  <svg viewBox="0 0 560 400" aria-hidden="true">
+    <defs><pattern id="plan-grid" width="20" height="20" patternUnits="userSpaceOnUse"><path d="M20 0H0V20" /></pattern></defs>
+    <rect class="plan-sheet" x="70" y="14" width="476" height="330" rx="6" /><rect class="plan-grid" x="70" y="14" width="476" height="330" rx="6" fill="url(#plan-grid)" />
+    <path class="plan-wall" d="M190 276V158L318 82l128 76v118z" /><path class="plan-wall thin" d="M202 266V165L318 96l116 69v101" />
+    <path class="plan-wall thin" d="M446 214h26v62h-26M456 214v62" />
+    <path class="plan-size" d="M190 296h256M190 290v12M446 290v12M170 158v118M164 158h12M164 276h12" />
+    <g class="plan-fox" transform="translate(262 168) scale(1.02)">{[eyeLeft, eyeRight, back, haunch, tailTop, tailTip, head, chest].map(d => <path d={d} />)}<ellipse cx="51" cy="64.5" rx="4.6" ry="3.4" transform="rotate(-20 51 64.5)" /></g>
+    <g class="plan-fox big" transform="translate(-8 236) scale(2.3)">
+      <path class="fur" d="M50 64 C40 58 26 52 8 49 L14 36 C10 26 10 16 14 6 C19 11 24 17 28 22 C33 21 37 21 41 22 C44 15 47 9 51 3 C55 12 55 22 52 31 L58 43 C54 50 51 57 50 64" />
+      <circle cx="29" cy="41" r="2.1" /><circle cx="45" cy="39.500" r="2.1" /><ellipse cx="50" cy="62.500" rx="4.200" ry="3.200" transform="rotate(-20 50 62.500)" />
+    </g>
+    <g class="plan-pencil" transform="translate(190 276) rotate(28)"><path d="M0 0l-6 16v64h12V16z" /><path d="M-6 16h12M-6 68h12" /></g>
+  </svg>
+  {notes.map(([text, key]) => <span class={`note-${key}`} aria-hidden="true">{text}</span>)}
+</div>

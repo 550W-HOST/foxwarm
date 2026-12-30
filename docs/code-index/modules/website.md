@@ -15,6 +15,7 @@ Owns the static public project homepage, user documentation, blog, root installe
 - `/docs/` — English user documentation with the standard Starlight article layout and navigation sidebar.
 - `/blog/` and `/zh/blog/` — blog indexes, with articles at `/blog/<slug>/` (English) and `/zh/blog/<slug>/` (Chinese) and an RSS feed per language at `rss.xml` under each index ([D-website-blog](#d-website-blog)).
 - `/install-foxwarm.sh` and `/install-foxwarm.ps1` — byte-exact build copies of the repository-root installers.
+- `/features/`, `/zh/features/` — selected capabilities told as scenarios, with interactive illustrations; linked from the shared header and the homepage.
 - `/demo/` — unindexed static [WebUI demo](../units/webui-demo.md) replaying recorded data; it has no server and accepts no writes. The homepage links to it, including `/demo/#session/<id>` links that open one recorded Session ([D-website-public-demo](#d-website-public-demo)).
 - `npm ci`, `npm run build`, and `npm run check` from `website/` — standalone dependency, production-build, and validation boundaries.
 

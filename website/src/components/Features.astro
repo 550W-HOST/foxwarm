@@ -1,0 +1,174 @@
+---
+import HomeFrame from './HomeFrame.astro';
+import OwnSession from './features/OwnSession.astro';
+import LongHistory from './features/LongHistory.astro';
+import InterruptDemo from './features/InterruptDemo.astro';
+import NightWatch from './features/NightWatch.astro';
+import SmallPicture from './features/SmallPicture.astro';
+import BackgroundStory from './features/BackgroundStory.astro';
+import CrossReview from './features/CrossReview.astro';
+import TransferPicture from './features/TransferPicture.astro';
+import Screenshot from './Screenshot.astro';
+import ForkPicture from './features/ForkPicture.astro';
+import SandboxPlan from './features/SandboxPlan.astro';
+import MoreFeatures from './features/MoreFeatures.astro';
+import { demoLinks, docsPath, featuresPath, strings, type Lang } from '../i18n/home';
+import { featuresZh } from '../i18n/features.zh';
+import { featuresEn } from '../i18n/features.en';
+import { landingZh } from '../i18n/landing.zh';
+import { landingEn } from '../i18n/landing.en';
+import teamLight from '../assets/screens/team-light.png';
+import teamDark from '../assets/screens/team-dark.png';
+import '../styles/landing.css';
+import '../styles/features.css';
+
+interface Props { lang: Lang }
+const { lang } = Astro.props;
+const t = lang === 'en' ? featuresEn : featuresZh;
+const { team } = lang === 'en' ? landingEn : landingZh;
+const gap = lang === 'en' ? ' ' : '';
+const { history, keep, interrupt, background, watch, review, transfer, fork, sandbox, redo } = t;
+---
+<HomeFrame lang={lang} meta={t.meta} paths={{ en: featuresPath('en'), zh: featuresPath('zh') }} current="features">
+  <header class="container features-head">
+    <h1>{t.title[0]}<br />{t.title[1]}</h1>
+    <p>{t.lede}</p>
+  </header>
+
+  <nav class="page-toc" aria-label={t.toc.label} data-toc>
+    <div class="container">{t.toc.items.map(item => <a href={`#${item.id}`}>{item.label}</a>)}</div>
+  </nav>
+
+  <section class="story story-history" id={history.id} aria-labelledby="history-title">
+    <div class="container">
+      <div class="history-open">
+        <div><h2 id="history-title">{history.title}</h2><p class="deck">{history.lede}</p></div>
+        <OwnSession t={history} />
+      </div>
+      <div class="tree-intro"><h3>{history.figure}</h3><p>{history.rule}</p></div>
+      <LongHistory t={history} speakers={t.speakers} />
+      <p class="story-links">{history.links.map(link => <a class="more" href={link.href}>{link.label} →</a>)}</p>
+    </div>
+  </section>
+
+  <section class="story story-watch" id={watch.id} aria-labelledby="watch-title">
+    <div class="container">
+      <div class="story-head">
+        <h2 id="watch-title">{watch.title}</h2>
+        <p class="deck">{watch.lede + gap + watch.ours}</p>
+      </div>
+      <NightWatch t={watch} />
+      <p class="story-links"><a class="more" href={watch.link.href}>{watch.link.label} →</a></p>
+    </div>
+  </section>
+
+  <section class="story container" id={keep.id} aria-labelledby="keep-title" data-part={history.id}>
+    <h2 id="keep-title">{keep.title}</h2>
+    <div class="small-list is-five">
+      {keep.items.map(item => <article><SmallPicture id={item.id} keep={keep.art} redo={redo.art} /><h3>{item.title}</h3><p>{item.body}</p></article>)}
+    </div>
+  </section>
+
+  <section class="story container" id={background.id} aria-labelledby="background-title">
+    <div class="story-head"><h2 id="background-title">{background.title}</h2><p class="deck">{background.lede}</p></div>
+    <BackgroundStory art={background.art} />
+  </section>
+
+  <section class="story container story-interrupt" id={interrupt.id} aria-labelledby="interrupt-title">
+    <div class="story-head">
+      <h2 id="interrupt-title">{interrupt.title}</h2>
+      <p class="deck">{interrupt.lede}</p>
+    </div>
+    <InterruptDemo t={interrupt} />
+  </section>
+
+  <section class="story story-team" id="collaboration" aria-labelledby="team-title">
+    <div class="container">
+      <div class="story-head">
+        <h2 id="team-title">{team.title}</h2>
+        <p class="deck">{team.lede} <a class="more" href={`${strings[lang].path}#swarm`}>{fork.lead} →</a></p>
+      </div>
+      <div class="feature-split team">
+        <div>
+          <ol class="points">{team.points.map(point => <li><h3>{point.title}</h3><p>{point.body}</p>{point.links?.map(link => <a class="more" href={link.href}>{link.label} →</a>)}</li>)}</ol>
+          <a class="more" href={team.docs.href}>{team.docs.label} →</a>
+        </div>
+        <figure>
+          <a href={demoLinks.team} aria-label={team.shot.link}>
+            <Screenshot light={teamLight} dark={teamDark} alt={team.shot.alt} widths={[640,960,1360,1800]} sizes="(min-width: 1200px) 720px, (min-width: 980px) 58vw, 100vw" />
+          </a>
+          <figcaption>
+            <p>{team.shot.caption}</p>
+            <div class="shot-meta"><small>{team.shot.note}</small><a class="more" href={demoLinks.team}>{team.shot.link} ↗</a></div>
+          </figcaption>
+        </figure>
+      </div>
+    </div>
+  </section>
+
+  <section class="story container story-side is-flipped" id={fork.id} aria-labelledby="fork-title">
+    <div><h2 id="fork-title">{fork.title}</h2><p class="deck">{fork.lede}</p></div>
+    <ForkPicture art={fork.art} />
+  </section>
+
+  <section class="story container story-side" id={review.id} aria-labelledby="review-title">
+    <div><h2 id="review-title">{review.title}</h2><p class="deck">{review.lede}</p></div>
+    <CrossReview art={review.art} />
+  </section>
+
+  <section class="story story-sandbox" id={sandbox.id} aria-labelledby="sandbox-title">
+    <div class="container story-side is-flipped">
+      <div><h2 id="sandbox-title">{sandbox.title}</h2><p class="deck">{sandbox.lede}</p></div>
+      <SandboxPlan art={sandbox.art} />
+    </div>
+  </section>
+
+  <section class="story container story-side" id={transfer.id} aria-labelledby="transfer-title">
+    <div><h2 id="transfer-title">{transfer.title}</h2><p class="deck">{transfer.lede}</p></div>
+    <TransferPicture art={transfer.art} />
+  </section>
+
+  <section class="story container" id={redo.id} aria-labelledby="redo-title">
+    <h2 id="redo-title">{redo.title}</h2>
+    <div class="small-list is-three">
+      {redo.items.map(item => <article><SmallPicture id={item.id} keep={keep.art} redo={redo.art} /><h3>{item.title}</h3><p>{item.body}</p></article>)}
+    </div>
+  </section>
+
+  <section class="story story-more" id="more" aria-labelledby="more-title">
+    <div class="container">
+      <h2 id="more-title">{t.moreTitle}</h2>
+      <MoreFeatures t={t.more} />
+    </div>
+  </section>
+
+  <section class="features-close">
+    <div class="container">
+      <h2>{t.close.title}</h2>
+      <a class="cta primary" href={`${strings[lang].path}#download`}>{t.close.download}</a>
+      <a class="cta" href={docsPath(lang, 'quick-start/')}>{t.close.docs} →</a>
+    </div>
+  </section>
+</HomeFrame>
+
+<script>
+  // Marks the part of the page being read. A story without an entry of its own belongs to the entry before it,
+  // or to the one named in data-part.
+  const links = [...document.querySelectorAll<HTMLAnchorElement>('[data-toc] a')];
+  let part = -1;
+  const stories = [...document.querySelectorAll<HTMLElement>('.story[id]')].map(story => {
+    const own = links.findIndex(link => link.hash === `#${story.id}`);
+    if (own >= 0) part = own;
+    return { story, part: story.dataset.part ? links.findIndex(link => link.hash === `#${story.dataset.part}`) : part };
+  });
+  let current = -1;
+  const mark = () => {
+    const next = stories.findLast(({ story }) => story.getBoundingClientRect().top < innerHeight * .4)?.part ?? -1;
+    if (next === current) return;
+    links[current]?.removeAttribute('aria-current');
+    links[next]?.setAttribute('aria-current', 'true');
+    current = next;
+  };
+  addEventListener('scroll', mark, { passive: true });
+  mark();
+</script>

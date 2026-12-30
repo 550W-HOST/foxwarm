@@ -5,7 +5,7 @@ const docs = (page = '') => `/zh/docs/${page}`;
 export const zh: HomeStrings = {
   htmlLang: 'zh-CN',
   path: '/zh/',
-  nav: { docs: '文档', demo: '演示', blog: '博客', download: '下载', github: 'GitHub', theme: '切换配色', language: 'English', languageLabel: 'Switch to English', languageMenu: '选择语言', skip: '跳到正文' },
+  nav: { features: '功能', docs: '文档', demo: '演示', blog: '博客', download: '下载', github: 'GitHub', theme: '切换配色', language: 'English', languageLabel: 'Switch to English', languageMenu: '选择语言', skip: '跳到正文' },
   install: {
     tabs: { linux: 'Linux / macOS', windows: 'Windows' },
     copy: '复制',

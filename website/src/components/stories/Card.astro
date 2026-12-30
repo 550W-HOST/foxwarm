@@ -1,0 +1,10 @@
+---
+// A message between two Sessions, as Conversation view shows it.
+import UiIcon from './UiIcon.astro';
+interface Props { dir: 'to' | 'from'; label: string; session: string; at?: string; spot?: string }
+const { dir, label, session, at, spot } = Astro.props;
+---
+<div class="w-card" data-at={at}>
+  <div class="w-card-head"><UiIcon name="message" /><UiIcon name={dir === 'to' ? 'out' : 'in'} size={12} />{label} <b data-spot={spot}>{session}</b></div>
+  <p><slot /></p>
+</div>

@@ -1,0 +1,16 @@
+---
+// The WebUI's live status line with its fox: walking while a tool runs, asleep while waiting.
+import drawing from '../../../../packages/webui/src/components/foxDrawing.json';
+interface Props { at: string; kind?: 'tool' | 'waiting' }
+const { at, kind = 'tool' } = Astro.props;
+const fox = Object.entries(drawing.paths).filter(([name]) => name !== 'loop').map(([, d]) => d);
+---
+<div class:list={['w-status', kind]} data-at={at} data-off>
+  {kind === 'waiting'
+    ? <svg viewBox={drawing.viewBox} width="24" height="22" stroke-width="5">{fox.map(d => <path d={d} />)}</svg>
+    : <svg viewBox="2.54 -9.32 117.27 117.27" width="24" height="24" stroke-width="4.5">
+        <path d="M84 44C101 42 103 21 113 17 117 40 108 57 91 60M109 36l-7 3 2 6M45 42q19-13 36 0 13 9 6 24l15 14H89L74 65M66 64 52 83H38l11-18M30 58l-6 18H12l7-21" />
+        <g transform="translate(29 41) rotate(-9) scale(.82)"><path d="M-19-5Q-23-18-19-28L-6-15Q0-17 6-15L19-28Q23-18 19-5L21 2Q10 8 0 17-10 8-21 2ZM-12-1l5 3M7 2l5-3M-3 10q3-2 6 0l-3 3Z" /></g>
+      </svg>}
+  <span><slot /></span>
+</div>

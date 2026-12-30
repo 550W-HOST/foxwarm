@@ -1,0 +1,71 @@
+---
+// One day of five-minute checks as a dot grid: a column per hour, a row per five minutes.
+import type { FeaturesStrings } from '../../i18n/features.zh';
+import foxDrawing from '../../../../packages/webui/src/components/foxDrawing.json';
+
+interface Props { t: FeaturesStrings['watch'] }
+const { t } = Astro.props;
+const rerun = 2 * 12 + 7;
+const wake = 3 * 12 + 8;
+const kind = (i: number) => i === rerun ? 'rerun' : i === wake ? 'wake' : 'quiet';
+const time = (i: number) => `${String(Math.floor(i / 12)).padStart(2, '0')}:${String(i % 12 * 5).padStart(2, '0')}`;
+const fox = foxDrawing.paths;
+---
+<div class="watch" data-watch data-kind="wake" data-rerun={rerun} data-wake={wake} data-scripts={JSON.stringify({ quiet: t.states.quiet.script, rerun: t.states.rerun.script, wake: t.states.wake.script })}>
+  <div class="watch-day">
+    <p class="watch-title">{t.grid}</p>
+    <div class="watch-grid" data-grid aria-hidden="true">
+      {Array.from({ length: 288 }, (_, i) => <i class={`is-${kind(i)}${i === wake ? ' is-picked' : ''}`} data-i={i}></i>)}
+    </div>
+    <input type="range" min="0" max="287" value={wake} aria-label={t.slider} aria-valuetext={`${time(wake)} ${t.states.wake.script}`} data-range />
+    <div class="watch-hours" aria-hidden="true">{[0, 6, 12, 18, 24].map(h => <span>{String(h).padStart(2, '0')}:00</span>)}</div>
+    <p class="watch-line"><time data-time>{time(wake)}</time><span data-line>{t.states.wake.script}</span></p>
+    <ul class="watch-legend">{(['quiet', 'rerun', 'wake'] as const).map((id, i) => <li class={`is-${id}`}><span>{t.legend[id]}</span><b>{t.totals[i]}</b></li>)}</ul>
+    <p class="watch-jumps">{[rerun, wake, 14 * 12].map(i => <button type="button" data-go={i}>{t.jump.replace('{time}', time(i))}</button>)}</p>
+  </div>
+  <div class="watch-session" aria-live="polite">
+    {(['quiet', 'rerun'] as const).map(id => (
+      <div class="watch-asleep" data-state={id}>
+        <svg viewBox={foxDrawing.viewBox} aria-hidden="true">
+          {[fox.back, fox.haunch, fox.tailTop, fox.tailTip, fox.head, fox.chest, fox.eyeLeft, fox.eyeRight].map(d => <path d={d} />)}
+          <ellipse cx="51" cy="64.5" rx="4.6" ry="3.4" transform="rotate(-20 51 64.5)" />
+        </svg>
+        <h3>{t.states[id].title}</h3>
+        <p>{t.states[id].body}</p>
+      </div>
+    ))}
+    <div class="ui watch-awake" data-state="wake">
+      <h3>{t.states.wake.title}</h3>
+      <p class="ui-event">{t.chat.event}<time>{time(wake)}</time></p>
+      <p class="ui-worked">{t.chat.worked}</p>
+      <p class="ui-say">{t.chat.reply}</p>
+    </div>
+  </div>
+</div>
+
+<script>
+  const root = document.querySelector<HTMLElement>('[data-watch]')!;
+  const find = <T extends HTMLElement>(name: string) => root.querySelector<T>(`[data-${name}]`)!;
+  const [grid, range, time, line] = [find('grid'), find<HTMLInputElement>('range'), find('time'), find('line')];
+  const scripts = JSON.parse(root.dataset.scripts!);
+  const pick = (i: number) => {
+    const kind = i === Number(root.dataset.rerun) ? 'rerun' : i === Number(root.dataset.wake) ? 'wake' : 'quiet';
+    grid.querySelector('.is-picked')?.classList.remove('is-picked');
+    grid.children[i].classList.add('is-picked');
+    const clock = `${String(Math.floor(i / 12)).padStart(2, '0')}:${String(i % 12 * 5).padStart(2, '0')}`;
+    root.dataset.kind = kind;
+    range.value = String(i);
+    range.setAttribute('aria-valuetext', `${clock} ${scripts[kind]}`);
+    time.textContent = clock;
+    line.textContent = scripts[kind];
+  };
+  range.addEventListener('input', () => pick(Number(range.value)));
+  grid.addEventListener('click', event => {
+    const dot = (event.target as HTMLElement).closest<HTMLElement>('[data-i]');
+    if (dot) pick(Number(dot.dataset.i));
+  });
+  root.addEventListener('click', event => {
+    const go = (event.target as HTMLElement).closest<HTMLElement>('[data-go]');
+    if (go) pick(Number(go.dataset.go));
+  });
+</script>

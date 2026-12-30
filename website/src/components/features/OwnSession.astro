@@ -1,0 +1,20 @@
+---
+// The real session behind the first story: its context before and after one compaction, to scale.
+import type { FeaturesStrings } from '../../i18n/features.zh';
+
+interface Props { t: FeaturesStrings['history'] }
+const { t } = Astro.props;
+---
+<div class="own-session">
+  <div class="own" role="img" aria-label={t.own.label + t.own.levels.map(level => `L${level}`).join(' ')}>
+    {t.own.bars.map(([label, total]) => (
+      <div class="own-row">
+        <small>{label}</small>
+        <div class="ctx" style={`width:${Number(total) / 267 * 100}%`}><span class="c-blocks" style={`width:${22 / Number(total) * 100}%`}>{t.own.levels.map(level => <i style={`flex:1;--l:${level}`}></i>)}</span><span class="c-raw" style="flex:1"></span></div>
+      </div>
+    ))}
+    <div class="tree-lead"><svg viewBox="0 0 100 100" preserveAspectRatio="none"><path d={`M0 0V100M${22 / 116 * 116 / 267 * 100} 0L100 100`} /></svg><span>{t.zoom}</span></div>
+    <div class="own-zoom">{t.own.levels.map(level => <i style={`--l:${level}`}>{level}</i>)}</div>
+  </div>
+  <p>{t.own.body}</p>
+</div>

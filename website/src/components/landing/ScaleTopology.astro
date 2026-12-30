@@ -11,6 +11,8 @@ import type { LandingStrings } from '../../i18n/landing.zh';
 interface Props { t: LandingStrings['scale'] }
 const { t } = Astro.props;
 const a = t.art;
+// The download row for each scale, in the order of the states.
+const guides = ['desktop', 'server', 'cloud'];
 
 type State = 'solo' | 'multi' | 'cloud';
 type Layout = 'w' | 'n';
@@ -337,10 +339,11 @@ const tenants = [
   </fieldset>
 
   <div class="tp-captions" aria-live="polite">
-    {t.states.map((state) => (
+    {t.states.map((state, index) => (
       <div class="tp-cap" data-cap={state.id}>
         <p class="tp-cap-title">{state.title}</p>
         <p class="tp-cap-body">{state.body}</p>
+        <a class="cta" href={`#download-${guides[index]}`}>{state.action} ↓</a>
         <p class="visually-hidden">{state.description}</p>
       </div>
     ))}
@@ -397,5 +400,7 @@ const tenants = [
     // A pointer or key press on the switch is a choice even when it lands on the scale already shown.
     root.querySelector('.tp-switch')?.addEventListener('pointerdown', stopAuto);
     root.querySelector('.tp-switch')?.addEventListener('focusin', stopAuto);
+    captions?.addEventListener('focusin', stopAuto);
+    captions?.addEventListener('pointerenter', stopAuto);
   }
 </script>

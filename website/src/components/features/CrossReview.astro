@@ -1,0 +1,18 @@
+---
+// A change written by one model, with the line another provider's model objected to.
+import type { FeaturesStrings } from '../../i18n/features.zh';
+
+interface Props { art: FeaturesStrings['review']['art'] }
+const { art } = Astro.props;
+---
+<div class="cross">
+  <p class="cross-who">{art.writer}</p>
+  <pre class="ui cross-code"><span>function credit(price, start, end, changedAt) &#123;</span>
+<span class="del">-  const left = Math.round((end - changedAt) / DAY)</span>
+<span class="add">+  const left = <mark>end - changedAt</mark></span>
+<span>   return price * left / (end - start)</span></pre>
+  <p class="cross-who is-second">{art.reviewer}</p>
+  <div class="ui cross-note"><small>{art.from} <u>{art.session}</u></small><p>{art.finding}</p></div>
+  <p class="cross-who">{art.fixed}</p>
+  <pre class="ui cross-code"><span class="add">+  const left = Math.max(0, end - changedAt)</span></pre>
+</div>

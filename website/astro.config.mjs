@@ -59,6 +59,7 @@ export default defineConfig({
         ] },
         { label: 'Control and security', translations: { 'zh-CN': '权限与安全' }, items: [
           { label: 'Access control', translations: { 'zh-CN': '访问控制' }, slug: 'docs/access-control' },
+          { label: 'What Foxwarm enforces', translations: { 'zh-CN': '哪些真正拦得住' }, slug: 'docs/what-is-enforced' },
           { label: 'Secrets and privacy', translations: { 'zh-CN': '密钥与隐私' }, slug: 'docs/secrets' },
           { label: 'External MCP clients', translations: { 'zh-CN': '外部 MCP 客户端' }, slug: 'docs/mcp-inbound' }
         ] },

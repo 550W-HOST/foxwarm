@@ -1,0 +1,95 @@
+---
+// The small drawings of the "keep it going" and "less redoing" groups. Gray stands for what already
+// exists, orange for what is new or needs attention, as in the summary tree.
+import type { FeaturesStrings } from '../../i18n/features.zh';
+
+interface Props { id: string; keep: FeaturesStrings['keep']['art']; redo: FeaturesStrings['redo']['art'] }
+const { id, keep, redo } = Astro.props;
+const requests = [[0, 110], [110, 70], [180, 80]];
+const context = [['talk', 80], ['thinking', 74], ['result', 92], ['talk', 80]] as const;
+const chips = context.map(([kind, w], i) => ({ kind, w, x: context.slice(0, i).reduce((sum, [, width]) => sum + width + 8, 4) }));
+const written = '"Q4" - Tidepool\'s plan';
+const inFile = '“Q4” – Tidepool’s plan';
+const paper = (x: number, y: number, w: number, h: number) => `M${x} ${y}h${w}v${h}h${-w}z`;
+const lines = (x: number, y: number, widths: number[], gap = 9) => widths.map((w, i) => `M${x} ${y + i * gap}h${w}`).join('');
+---
+<svg class={`small-art art-${id}`} viewBox="0 0 360 170" aria-hidden="true">
+  {id === 'append' && <>
+    {requests.map(([old, fresh], i) => <g transform={`translate(0 ${8 + i * 30})`}>
+      {old > 0 && <rect class="p-old" width={old - 2} height="22" rx="4" />}
+      <rect class="p-new" x={old} width={fresh} height="22" rx="4" />
+    </g>)}
+    <text x="90" y="83" class="mid">{keep.reused}</text><text x="220" y="83" class="mid on-new">{keep.added}</text>
+    <path class="p-dash" d="M0 112H360" /><text x="360" y="106" class="end soft">{keep.after}</text>
+    <rect class="p-old" y="126" width="52" height="22" rx="4" /><rect class="p-new" x="54" y="126" width="96" height="22" rx="4" />
+  </>}
+
+  {id === 'async' && <>
+    <text x="0" y="30" class="soft">{keep.working}</text><text x="0" y="132" class="soft">{keep.writing}</text>
+    {[62, 104, 146].map(x => <rect class="p-old" x={x} y="12" width="38" height="28" rx="4" />)}
+    {[188, 230].map(x => <rect class="p-new" x={x} y="12" width="38" height="28" rx="4" />)}
+    <rect class="p-soft" x="276" y="12" width="20" height="28" rx="4" />{[300, 330].map(x => <rect class="p-new" x={x} y="12" width="26" height="28" rx="4" />)}
+    <path class="p-arrow" d="M62 48v8h122v-8M123 56v46q0 25 24 25h8" />
+    <rect class="p-soft" x="158" y="113" width="104" height="28" rx="4" /><path class="p-lines" d="M170 123h78M170 131h52" />
+    <path class="p-link" d="M264 127h8q14 0 14-16V48m-6 8 6-8 6 8" /><text x="298" y="84" class="hot">{keep.merged}</text>
+  </>}
+
+  {id === 'images' && [0, 1].map(row => <g transform={`translate(0 ${row * 84})`}>
+    <text x="0" y="14">{row ? keep.batch : keep.oneByOne}</text>
+    <text x="360" y="14" class:list={['end', 'strong', { hot: !row }]}>{keep.edits[row]}</text>
+    {Array.from({ length: 8 }, (_, i) => <g transform={`translate(${i * 45.7} 24)`}>
+      <rect class={!row || i === 2 ? 'p-new' : 'p-old'} width="40" height="42" rx="4" />
+      <path class:list={['p-photo', { 'on-new': !row || i === 2 }]} d="M6 33l9-12 7 8 5-5 7 9zM28 12a3 3 0 1 0 .1 0" />
+    </g>)}
+  </g>)}
+
+  {id === 'trim' && <>
+    <path class="p-paper" d={paper(8, 5, 104, 160)} />
+    <path class="p-lines" d={lines(18, 17, Array.from({ length: 16 }, (_, i) => 44 + (i * 37) % 40))} />
+    <path class="p-arrow" d="M130 85h34m-8-7 8 7-8 7" />
+    <path class="p-paper" d="M186 22h166v36l-12 7-12-7-12 7-12-7-12 7-12-7-12 7-12-7-12 7-12-7-12 7-12-7-12 7-10-7z" />
+    <path class="p-paper" d="M186 148h166v-42l-12 7-12-7-12 7-12-7-12 7-12-7-12 7-12-7-12 7-12-7-12 7-12-7-12 7-10-7z" />
+    <path class="p-lines" d={lines(200, 35, [110, 134]) + lines(200, 121, [92])} />
+    <text x="269" y="89" class="mid soft">{keep.cut}</text><text x="200" y="142" class="hot">{keep.recall}</text>
+  </>}
+
+  {id === 'switch' && [0, 1].map(row => <g transform={`translate(0 ${row * 96})`}>
+    <text x="8" y="14" class="soft">{row ? keep.sent : keep.record}</text>
+    {chips.map(({ kind, w, x }) => <g transform={`translate(${x} 24)`}>
+      <rect class={kind === 'thinking' ? (row ? 'p-gap' : 'p-thought') : row ? 'p-soft' : 'p-old'} width={w} height="34" rx={kind === 'thinking' ? 17 : 5} />
+      {!(row && kind === 'thinking') && <text x={w / 2} y="22" class="mid">{keep[kind]}</text>}
+    </g>)}
+    {!row && <path class="p-dash hot-line" d="M0 78H360" />}
+  </g>)}
+
+  {id === 'patch' && <>
+    <text x="8" y="18" class="soft">{redo.model}</text><text x="8" y="162" class="soft">{redo.file}</text>
+    {[...written].map((char, i) => {
+      const differs = char !== [...inFile][i];
+      const x = 16 + i * 15.6;
+      return <g>
+        {differs && <><path class="p-link" d={`M${x} 68V104`} /><rect class="p-soft" x={x - 8} y="38" width="16" height="30" rx="4" /><rect class="p-soft" x={x - 8} y="104" width="16" height="30" rx="4" /></>}
+        <text class="mono" x={x} y="59">{char}</text><text class="mono" x={x} y="125">{[...inFile][i]}</text>
+      </g>;
+    })}
+  </>}
+
+  {id === 'write' && <>
+    <path class="p-paper" d={paper(8, 5, 108, 134)} />
+    <path class="p-lines" d={lines(20, 18, Array.from({ length: 13 }, (_, i) => 48 + (i * 29) % 36))} />
+    <text x="62" y="160" class="mid strong">{redo.lines}</text>
+    <path class="p-arrow" d="M130 52h58" /><path class="p-cross" d="M200 45l14 14m0-14-14 14" /><text x="226" y="57" class="soft">{redo.missing}</text>
+    <path class="p-soft" d="M196 96h132v14a6 6 0 0 0 0 12v14H196v-14a6 6 0 0 0 0-12z" /><text x="262" y="121" class="mid strong hot">{redo.ticket}</text>
+    <text x="262" y="160" class="mid soft">{redo.second}</text>
+  </>}
+
+  {id === 'guard' && <>
+    <rect class="p-paper" x="8" y="5" width="212" height="160" rx="6" />
+    {[['exitCode', '1'], ['duration', '48s'], ['node', 'build-box']].map(([key, value], i) => <><text x="22" y={29 + i * 21} class="code soft">{key}</text><text x="104" y={29 + i * 21} class="code">{value}</text></>)}
+    <path class="p-rule" d="M8 82H220" />
+    <path class="p-fold" d="M22 96h184l-8 9h-168l-8 9h184l-8 9h-168l-8 9h184l-8 9h-168l-8 9h184" />
+    <path class="p-arrow" d="M230 122h30m-8-7 8 7-8 7" />
+    <path class="p-paper" d="M276 78h44l16 16v62h-60zM320 78v16h16" /><path class="p-lines" d={lines(286, 104, [38, 30, 40, 26, 36])} />
+    <text x="306" y="66" class="mid soft">{redo.saved}</text>
+  </>}
+</svg>
