@@ -212,7 +212,7 @@ internal sealed partial class ProposalService
         if (ledger.All(fact => fact.State != FactStates.Pending))
         {
             var idle = Store.StartRun("facts", agent, null);
-            Store.FinishRun(idle.Id, "done", "No new facts.", 0);
+            Store.FinishRun(idle.Id, "done", "No new facts.", 0, new("noFacts", 0, 0, 0));
             return $"Fact promotion for `{agent}`: no new facts.";
         }
         var owner = await FactSessionAsync(agent);
@@ -220,25 +220,36 @@ internal sealed partial class ProposalService
         var created = 0;
         var matched = 0;
         var decided = 0;
-        var batches = 0;
-        var pending = ledger
-            .Where(f => f.State == FactStates.Pending)
-            .Select(f => f.Hash)
-            .Distinct()
-            .Count();
-        string Finish(string? failure, bool cancelled = false)
+        var seen = new HashSet<string>(StringComparer.Ordinal);
+        string Finish(string? failure = null, string reason = "completed")
         {
+            var pending = Store
+                .Ledger(ledger, register: false)
+                .Where(f => f.State == FactStates.Pending)
+                .Select(f => f.Hash)
+                .Distinct()
+                .Count();
             var status =
-                cancelled ? "cancelled"
+                reason == "cancelled" ? "cancelled"
                 : failure is null && pending == 0 ? "done"
-                : decided > 0 || created + matched > 0 ? "partial"
+                : failure is null || decided > 0 ? "partial"
                 : "failed";
-            var detail = $"{decided} facts reviewed, {pending} pending.";
+            var detail =
+                $"{decided} {(decided == 1 ? "fact" : "facts")} reviewed, {pending} pending.";
             if (failure is not null)
                 detail = failure + " " + detail;
             else if (pending > 0)
+            {
+                reason = "limit";
                 detail += " Run limit reached. Run again to continue.";
-            Store.FinishRun(run.Id, status, detail, created);
+            }
+            Store.FinishRun(
+                run.Id,
+                status,
+                detail,
+                created,
+                new(reason, matched, decided, pending, failure)
+            );
             return $"Fact promotion for `{agent}`: {detail} {created} new proposal(s), {matched} matched.";
         }
         try
@@ -292,10 +303,16 @@ internal sealed partial class ProposalService
                         : $"- {member}"
                 )
             );
-            while (pending > 0)
+            for (var batch = 0; batch < FactPromotion.MaxBatches; batch++)
             {
                 token.ThrowIfCancellationRequested();
-                var (factText, shown) = FactPromotion.Render(ledger, memoryFiles);
+                // Keep the archive snapshot fixed. Deferred hashes return only on the next run.
+                if (batch > 0)
+                    ledger = Store.Ledger(ledger, register: false);
+                if (!ledger.Any(f => f.State == FactStates.Pending && !seen.Contains(f.Hash)))
+                    break;
+                var (factText, shown) = FactPromotion.Render(ledger, memoryFiles, seen);
+                seen.UnionWith(shown.Keys);
                 var limit = FactPromotion.MaxProposals - created - matched;
                 var instruction = ReviewPrompts.Facts(
                     agent,
@@ -335,35 +352,20 @@ internal sealed partial class ProposalService
                     created += saved.Created;
                     matched += saved.Matched;
                     decided += saved.Decided;
-                    pending -= saved.Decided;
                 }
                 if (outcome.Failure is not null)
-                    return Finish(outcome.Failure);
-                batches++;
-                if (
-                    pending == 0
-                    || batches == FactPromotion.MaxBatches
-                    || created + matched == FactPromotion.MaxProposals
-                )
-                    break;
-                // Refresh the ledger between batches. The archive snapshot stays fixed for this run.
-                ledger = Store.Ledger(ledger, register: false);
-                pending = ledger
-                    .Where(f => f.State == FactStates.Pending)
-                    .Select(f => f.Hash)
-                    .Distinct()
-                    .Count();
+                    return Finish(outcome.Failure, outcome.Reason);
             }
-            return Finish(null);
+            return Finish();
         }
         catch (OperationCanceledException)
         {
-            Finish("Cancelled.", cancelled: true);
+            Finish("Cancelled.", "cancelled");
             throw;
         }
         catch (Exception error)
         {
-            Finish("Fact promotion failed: " + error.Message);
+            Finish("Fact promotion failed: " + error.Message, "failed");
             throw;
         }
     }
@@ -397,6 +399,7 @@ internal sealed partial class ProposalService
     internal sealed record ValidatedOutcome(
         ProposalAnswer? Answer,
         string? Failure,
+        string Reason,
         int Rounds,
         JsonObject? Usage
     );
@@ -424,22 +427,26 @@ internal sealed partial class ProposalService
                         return null;
                     // Exact-edit repair hints may include current file contents after the first line.
                     var reason = last.Errors[0].Split('\n', 2)[0].TrimEnd();
-                    var failure =
+                    var (code, failure) =
                         string.IsNullOrWhiteSpace(text)
-                            ? "No final answer: the model returned empty text."
-                        : last.FormatError ? "Invalid review format: " + reason
-                        : reason.StartsWith("Missing decisions for:", StringComparison.Ordinal)
-                            ? "The model left facts unclassified. They remain pending."
-                        : "Review answer failed validation: " + reason;
+                            ? ("noAnswer", "No final answer: the model returned empty text.")
+                        : last.FormatError ? ("invalidFormat", "Invalid review format: " + reason)
+                        : last.MissingDecisions && last.Errors.Count == 1
+                            ? (
+                                "missingDecisions",
+                                "The model left facts unclassified. They remain pending."
+                            )
+                        : ("invalidAnswer", "Review answer failed validation: " + reason);
                     return new ReviewCorrection(
                         ReviewPrompts.Repair(last.Errors),
-                        failure[..Math.Min(400, failure.Length)]
+                        failure[..Math.Min(400, failure.Length)],
+                        code
                     );
                 }
             ),
             token
         );
-        return new(last, result.Failure, result.Rounds, result.Usage);
+        return new(last, result.Failure, result.Reason, result.Rounds, result.Usage);
     }
 
     private List<(Proposal Proposal, bool Created)> FileAll(

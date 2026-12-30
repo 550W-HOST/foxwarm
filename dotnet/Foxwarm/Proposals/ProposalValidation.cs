@@ -175,6 +175,7 @@ internal sealed record ProposalAnswer(
 {
     internal bool Valid => Errors.Count == 0;
     internal bool FormatError { get; init; }
+    internal bool MissingDecisions { get; init; }
 }
 
 // Host-side checks for a producer's final answer: one fenced json block with `proposals` and
@@ -308,12 +309,13 @@ internal sealed class ProposalValidator
         }
         var covered = Decisions("covered", "where");
         var dropped = Decisions("dropped", "reason");
-        if (remaining.Count > 0)
+        var missing = remaining.Count > 0 && drafts.Count < MaxProposals;
+        if (missing)
             errors.Add(
                 "Missing decisions for: "
                     + string.Join(", ", remaining.Select(hash => "fact:" + hash))
             );
-        return new(drafts, errors, none, covered, dropped);
+        return new(drafts, errors, none, covered, dropped) { MissingDecisions = missing };
     }
 
     private async Task<ProposalDraft?> DraftAsync(

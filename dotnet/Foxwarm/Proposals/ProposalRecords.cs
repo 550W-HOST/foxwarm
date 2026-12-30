@@ -37,8 +37,38 @@ internal sealed record ReviewRun(
     long? FinishedAt,
     string Status,
     string? Detail,
-    int Proposals
+    int Proposals,
+    JsonObject? Outcome = null
 );
+
+internal sealed record ReviewOutcome(
+    string Reason,
+    int Matched = 0,
+    int? Reviewed = null,
+    int? Pending = null,
+    string? Diagnostic = null
+)
+{
+    // The existing text column travels unchanged through hosted import and export.
+    internal const string Prefix = "foxwarm-review-v1:";
+
+    internal string Encode(string? detail)
+    {
+        var data = new JsonObject
+        {
+            ["reason"] = Reason,
+            ["matched"] = Matched,
+            ["detail"] = detail,
+        };
+        if (Reviewed is not null)
+            data["reviewed"] = Reviewed;
+        if (Pending is not null)
+            data["pending"] = Pending;
+        if (Diagnostic is not null)
+            data["diagnostic"] = Diagnostic;
+        return Prefix + data.ToJsonText();
+    }
+}
 
 internal sealed partial class ProposalStore
 {

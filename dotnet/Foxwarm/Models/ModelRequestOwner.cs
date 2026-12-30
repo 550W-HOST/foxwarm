@@ -109,6 +109,7 @@ internal sealed partial class ModelRequestOwner(
         internal int Iteration { get; init; }
         internal int MaxAttempts { get; init; } = DefaultMaxAttempts;
         internal Func<ConcreteHostModel, JsonArray>? Definitions { get; init; }
+        internal bool DisableToolCalls { get; init; }
         internal SessionHistory? FullActiveHistory { get; init; }
         internal CompactPlannerHistory? PlannerHistory { get; init; }
         internal Func<ConcreteHostModel, (string Effort, string? Baseline)>? FastThreadEffort { get; init; }

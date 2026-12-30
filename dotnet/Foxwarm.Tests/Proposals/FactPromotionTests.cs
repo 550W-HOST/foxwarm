@@ -193,7 +193,7 @@ public sealed class FactPromotionTests
                 .ToArray();
         Assert.Contains("exec", Tools(bodies[0]));
         Assert.Equal(Tools(bodies[0]), Tools(bodies[1]));
-        Assert.Empty(Tools(bodies[2]));
+        Assert.Equal(bodies[0]["tools"]!.ToJsonString(), bodies[2]["tools"]!.ToJsonString());
         Assert.Equal("none", bodies[2]["tool_choice"]?.GetValue<string>());
         var second = bodies[1].ToJsonString();
         Assert.False(File.Exists(marker));
@@ -237,7 +237,9 @@ public sealed class FactPromotionTests
     [Theory]
     [InlineData(true)]
     [InlineData(false)]
-    public async Task Repeated_reads_leave_a_tool_free_final_request_and_two_repairs(bool succeeds)
+    public async Task Repeated_reads_leave_an_answer_only_final_request_and_two_repairs(
+        bool succeeds
+    )
     {
         var bodies = new List<JsonObject>();
         var hash = VectorRows.FactHash("environment", Recurring);
@@ -284,7 +286,7 @@ public sealed class FactPromotionTests
             bodies.Skip(9),
             body =>
             {
-                Assert.Empty(body["tools"]!.AsArray());
+                Assert.Equal(bodies[0]["tools"]!.ToJsonString(), body["tools"]!.ToJsonString());
                 Assert.Equal("none", body["tool_choice"]!.GetValue<string>());
             }
         );
@@ -431,8 +433,12 @@ public sealed class FactPromotionTests
         );
     }
 
-    [Fact]
-    public async Task A_partly_valid_answer_commits_only_reviewed_evidence_and_leaves_omissions_pending()
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task A_partly_valid_answer_commits_only_reviewed_evidence_and_leaves_omissions_pending(
+        bool conflict
+    )
     {
         var recurring = VectorRows.FactHash("environment", Recurring);
         var oneOff = VectorRows.FactHash("fact", OneOff);
@@ -440,13 +446,15 @@ public sealed class FactPromotionTests
             new JsonObject
             {
                 ["proposals"] = new JsonArray(MemoryProposal(recurring)),
-                ["dropped"] = new JsonArray(
-                    new JsonObject
-                    {
-                        ["facts"] = new JsonArray(recurring, oneOff),
-                        ["reason"] = "Conflicts with promoted evidence.",
-                    }
-                ),
+                ["dropped"] = !conflict
+                    ? new JsonArray()
+                    : new JsonArray(
+                        new JsonObject
+                        {
+                            ["facts"] = new JsonArray(recurring, oneOff),
+                            ["reason"] = "Conflicts with promoted evidence.",
+                        }
+                    ),
             }
         );
         await using var server = new ScriptedResponsesSequenceServer(
@@ -474,6 +482,13 @@ public sealed class FactPromotionTests
         await service.RunFactPromotionAsync("worker", default);
         var saved = service.Store.LastRun("facts", "worker")!;
         Assert.Equal("partial", saved.Status);
+        Assert.Equal(3, server.RequestCount);
+        Assert.Equal(
+            conflict ? "invalidAnswer" : "missingDecisions",
+            saved.Outcome!["reason"]!.GetValue<string>()
+        );
+        Assert.Equal(1, saved.Outcome["pending"]!.GetValue<int>());
+        Assert.NotNull(saved.Outcome["diagnostic"]);
         Assert.Equal(1, saved.Proposals);
         Assert.Single(service.Store.ByRuns([saved.Id]));
         Assert.All(
@@ -545,6 +560,11 @@ public sealed class FactPromotionTests
             var start = batches.Count;
             await service.RunFactPromotionAsync("worker", deadline.Token);
             Assert.InRange(batches.Count - start, 1, FactPromotion.MaxBatches);
+            if (run == 0)
+            {
+                Assert.Equal(8, batches.Count);
+                Assert.True(batches.Sum(batch => batch.Length) > 192);
+            }
             var saved = service.Store.LastRun("facts", "worker")!;
             if (saved.Status == "done")
                 break;
@@ -561,7 +581,7 @@ public sealed class FactPromotionTests
     }
 
     [Fact]
-    public async Task Historical_empty_fact_runs_display_the_round_failure_without_changing_real_partial_results()
+    public async Task Historical_run_details_and_statuses_are_preserved_verbatim()
     {
         await using var f = await Fixture();
         var store = f.Manager.Proposals.Store;
@@ -570,10 +590,147 @@ public sealed class FactPromotionTests
             "Fact promotion for `worker`: no new proposals. Invalid proposals were dropped: No final answer within 12 rounds.";
         store.FinishRun(run.Id, "partial", error, 0);
         var row = store.LastRun("facts", "worker")!;
-        Assert.Equal("failed", row.Status);
-        Assert.Equal("No final answer within 12 rounds.", row.Detail);
-        store.FinishRun(run.Id, "partial", error + " Facts recorded as covered: 1, dropped: 0.", 0);
-        Assert.Equal("partial", store.LastRun("facts", "worker")!.Status);
+        Assert.Equal("partial", row.Status);
+        Assert.Equal(error, row.Detail);
+        Assert.Null(row.Outcome);
+    }
+
+    [Fact]
+    public async Task Matching_uses_a_slot_and_deferred_facts_wait_until_the_next_run()
+    {
+        var batches = new List<string[]>();
+        await using var server = new ScriptedResponsesSequenceServer(
+            4,
+            (index, stream, request) =>
+            {
+                var facts = System
+                    .Text.RegularExpressions.Regex.Matches(
+                        request.Body,
+                        @"fact:([0-9a-f]{24}) \[pending\]"
+                    )
+                    .Select(m => m.Groups[1].Value)
+                    .ToArray();
+                batches.Add(facts);
+                var proposals = new JsonArray();
+                var answer = new JsonObject { ["proposals"] = proposals };
+                if (index is 0 or 1)
+                {
+                    for (var i = 0; i < (index == 0 ? 1 : 5); i++)
+                    {
+                        var proposal = MemoryProposal(facts[i]);
+                        proposal["rule"] = $"Standing preference {i}.";
+                        proposals.Add(proposal);
+                    }
+                }
+                else
+                    answer["none"] = "No proposals this batch.";
+                // Leave one valuable fact in each of the two batches for the next run.
+                var covered = index switch
+                {
+                    0 => Array.Empty<string>(),
+                    1 => facts[5..^1],
+                    2 => facts[..^1],
+                    _ => facts,
+                };
+                if (covered.Length > 0)
+                    answer["covered"] = new JsonArray(
+                        new JsonObject
+                        {
+                            ["where"] = "README.md",
+                            ["facts"] = new JsonArray(covered.Select(x => (JsonNode?)x).ToArray()),
+                        }
+                    );
+                return LoopbackResponsesServer.WriteResponseAsync(
+                    stream,
+                    200,
+                    "text/event-stream",
+                    ExternalChannelFixture.Complete(
+                        new JsonArray(ExternalChannelFixture.Output(Answer(answer)))
+                    )
+                );
+            }
+        );
+        await using var f = await Fixture(server.BaseUri);
+        var service = f.Manager.Proposals;
+        InsertFacts(f, "worker/a", 1, ("preference", "Initial preference.", "user"));
+        await service.RunFactPromotionAsync("worker", default);
+        InsertFacts(
+            f,
+            "worker/b",
+            1,
+            Enumerable
+                .Range(0, 66)
+                .Select(i => ("preference", $"Preference {i}.", "user"))
+                .ToArray()
+        );
+        await service.RunFactPromotionAsync("worker", default);
+        var saved = service.Store.LastRun("facts", "worker")!;
+        Assert.Equal("partial", saved.Status);
+        Assert.Equal(4, saved.Proposals);
+        Assert.Equal(1, saved.Outcome!["matched"]!.GetValue<int>());
+        Assert.Equal(64, saved.Outcome["reviewed"]!.GetValue<int>());
+        Assert.Equal(2, saved.Outcome["pending"]!.GetValue<int>());
+        Assert.Equal("limit", saved.Outcome["reason"]!.GetValue<string>());
+        Assert.Equal(3, batches.Count);
+        Assert.Empty(batches[1].Intersect(batches[2]));
+        await service.RunFactPromotionAsync("worker", default);
+        Assert.Equal(new[] { batches[1][^1], batches[2][^1] }.Order(), batches[3].Order());
+        Assert.Equal("done", service.Store.LastRun("facts", "worker")!.Status);
+    }
+
+    [Fact]
+    public async Task Concurrent_family_reviews_file_only_once_for_the_same_pending_evidence()
+    {
+        var hash = VectorRows.FactHash("decision", Recurring);
+        var bothReading = new TaskCompletionSource(
+            TaskCreationOptions.RunContinuationsAsynchronously
+        );
+        var readers = 0;
+        await using var server = new ConcurrentResponsesServer(
+            async (request, stream) =>
+            {
+                if (await AutomaticTitleRequests.AnswerAsync(stream, request))
+                    return;
+                var index = Interlocked.Increment(ref readers);
+                if (index == 2)
+                    bothReading.TrySetResult();
+                await bothReading.Task.WaitAsync(TimeSpan.FromSeconds(15));
+                var proposal = MemoryProposal(hash);
+                proposal["rule"] = $"Reviewer {index} wording.";
+                var answer = Answer(new JsonObject { ["proposals"] = new JsonArray(proposal) });
+                await LoopbackResponsesServer.WriteResponseAsync(
+                    stream,
+                    200,
+                    "text/event-stream",
+                    ExternalChannelFixture.Complete(
+                        new JsonArray(ExternalChannelFixture.Output(answer))
+                    )
+                );
+            }
+        );
+        await using var f = await Fixture(server.BaseUri);
+        InsertFacts(f, "worker/a", 1, ("decision", Recurring, "user"));
+        var service = f.Manager.Proposals;
+        using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(30));
+        await Task.WhenAll(
+            service.RunFactPromotionAsync("worker", deadline.Token),
+            service.RunFactPromotionAsync("shared", deadline.Token)
+        );
+        var proposal = Assert.Single(service.Store.List(["shared"], [ProposalStatuses.Open]));
+        Assert.Equal(proposal.Id, Assert.Single(service.Store.FactStatesOf(hash)).StateRef);
+        var runs = service.Store.Runs(null, null, "facts", 2);
+        Assert.Equal(2, runs.Count);
+        Assert.Equal(1, runs.Sum(run => run.Proposals));
+        Assert.Equal(1, runs.Sum(run => run.Outcome!["reviewed"]!.GetValue<int>()));
+        Assert.All(
+            runs,
+            run =>
+            {
+                Assert.Equal("done", run.Status);
+                Assert.Equal(0, run.Outcome!["pending"]!.GetValue<int>());
+                Assert.Equal(0, run.Outcome["matched"]!.GetValue<int>());
+            }
+        );
     }
 
     [Fact]

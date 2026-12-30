@@ -12,7 +12,8 @@ internal static class ConfiguredModelRequests
         string instructions,
         string cacheKey,
         string turnId,
-        string purpose = "normal-turn"
+        string purpose = "normal-turn",
+        bool disableToolCalls = false
     )
     {
         if (model.IsVirtual)
@@ -96,7 +97,7 @@ internal static class ConfiguredModelRequests
         if (review)
         {
             // Review owns its declarations. Provider overrides must not restore hosted tools
-            // or force another call during the final, tool-free request.
+            // or force another call during finalization.
             foreach (
                 var key in new[]
                 {
@@ -108,8 +109,10 @@ internal static class ConfiguredModelRequests
                 }
             )
                 extraFields?.Remove(key);
-            if (responses && defaults.Tools is { Count: 0 })
-                (extraFields ??= new JsonObject())["tool_choice"] = "none";
+            if (disableToolCalls)
+                (extraFields ??= new JsonObject())["tool_choice"] = model.ProviderType == "anthropic"
+                    ? new JsonObject { ["type"] = "none" }
+                    : "none";
         }
         var options = defaults with
         {

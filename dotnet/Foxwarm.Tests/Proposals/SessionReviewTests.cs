@@ -40,9 +40,17 @@ public sealed class SessionReviewTests
             )
             .Resolve("p");
         leaf.Configuration["extraFields"] = JsonNode.Parse(
-            """{"tools":[{"name":"forced"}],"tool_choice":"required","functions":[{"name":"forced"}],"function_call":"auto"}"""
+            """{"tools":[{"type":"web_search"},{"type":"image_generation"},{"name":"forced"}],"tool_choice":"required","functions":[{"name":"forced"}],"function_call":"auto"}"""
         );
         leaf.Configuration["webSearch"] = new JsonObject { ["enabled"] = true };
+        var localTools = JsonNode
+            .Parse(
+                """
+                [{"type":"function","name":"local_read","description":"Read a local file.",
+                  "parameters":{"type":"object","properties":{"path":{"type":"string"}}}}]
+                """
+            )!
+            .AsArray();
         var defaults = new ResponsesClientOptions(
             new Uri("https://example.invalid"),
             "wire",
@@ -50,40 +58,105 @@ public sealed class SessionReviewTests
             "",
             "",
             5000,
-            Tools: []
+            Tools: localTools
         );
-        var options = ConfiguredModelRequests.Plan(
-            leaf,
-            defaults,
-            "none",
-            "instructions",
-            "cache",
-            "turn",
-            "review-facts"
-        );
-        JsonObject[] history =
-        [
-            JsonNode.Parse("""{"role":"user","parts":[{"text":"prompt"}]}""")!.AsObject(),
-        ];
-        var body = protocol switch
+        var configuredExtraFields = leaf.Configuration["extraFields"]!.ToJsonString();
+        var history = JsonNode
+            .Parse(
+                """
+                [
+                  {"role":"user","parts":[{"text":"prompt"}]},
+                  {"role":"model","parts":[{"functionCall":{"id":"call-1","name":"local_read","args":{"path":"MEMORY.md"}}}]},
+                  {"role":"tool","parts":[{"functionResponse":{"tool_use_id":"call-1","name":"local_read","response":{"output":"file contents"}}}]},
+                  {"role":"user","parts":[{"system":"Give the final answer now."}]}
+                ]
+                """
+            )!
+            .AsArray()
+            .OfType<JsonObject>()
+            .ToArray();
+        JsonObject Build(bool finalizing)
         {
-            "anthropic" => AnthropicRequestSerializer.BuildRequest(history, options),
-            "openai-completions" => CompletionsRequestSerializer.BuildRequest(
-                history,
-                options,
-                "reasoning_content",
-                "cache"
-            ),
-            _ => ResponsesRequestPlan.Build(history, options),
-        };
-        Assert.Empty(body["tools"] as JsonArray ?? []);
-        Assert.Null(body["functions"]);
-        Assert.Null(body["function_call"]);
-        Assert.True(SessionWait.Text(body["tool_choice"]) is null or "none");
-        Assert.Equal(
-            "required",
-            leaf.Configuration["extraFields"]!["tool_choice"]!.GetValue<string>()
-        );
+            var options = ConfiguredModelRequests.Plan(
+                leaf,
+                defaults,
+                "none",
+                "instructions",
+                "cache",
+                "turn",
+                "review-facts",
+                disableToolCalls: finalizing
+            );
+            return protocol switch
+            {
+                "anthropic" => AnthropicRequestSerializer.BuildRequest(history, options),
+                "openai-completions" => CompletionsRequestSerializer.BuildRequest(
+                    history,
+                    options,
+                    "reasoning_content",
+                    "cache"
+                ),
+                _ => ResponsesRequestPlan.Build(history, options),
+            };
+        }
+        var active = Build(false);
+        var final = Build(true);
+        Assert.Equal(active["tools"]!.ToJsonString(), final["tools"]!.ToJsonString());
+        Assert.Contains("local_read", Assert.Single(final["tools"]!.AsArray())!.ToJsonString());
+        Assert.Null(final["functions"]);
+        Assert.Null(final["function_call"]);
+        Assert.False(SessionWait.Text(active["tool_choice"]) is "none" or "required");
+        Assert.Equal(configuredExtraFields, leaf.Configuration["extraFields"]!.ToJsonString());
+        AssertHistory(final);
+        if (protocol == "anthropic")
+            Assert.Equal("""{"type":"none"}""", final["tool_choice"]!.ToJsonString());
+        else
+            Assert.Equal("none", SessionWait.Text(final["tool_choice"]));
+
+        void AssertHistory(JsonObject body)
+        {
+            if (protocol == "anthropic")
+            {
+                var blocks = body["messages"]!
+                    .AsArray()
+                    .OfType<JsonObject>()
+                    .SelectMany(message => message["content"] as JsonArray ?? [])
+                    .OfType<JsonObject>()
+                    .ToArray();
+                var toolUse = blocks.Single(block => SessionWait.Text(block["type"]) == "tool_use");
+                var toolResult = blocks.Single(block =>
+                    SessionWait.Text(block["type"]) == "tool_result"
+                );
+                Assert.Equal("call-1", SessionWait.Text(toolUse["id"]));
+                Assert.Equal("call-1", SessionWait.Text(toolResult["tool_use_id"]));
+                Assert.Equal("local_read", SessionWait.Text(toolUse["name"]));
+            }
+            else if (protocol == "openai-completions")
+            {
+                var messages = body["messages"]!.AsArray().OfType<JsonObject>().ToArray();
+                var callMessage = Assert.Single(
+                    messages,
+                    message => message["tool_calls"] is not null
+                );
+                var call = Assert.Single(callMessage["tool_calls"]!.AsArray().OfType<JsonObject>());
+                var tool = messages.Single(message => SessionWait.Text(message["role"]) == "tool");
+                Assert.Equal("call-1", SessionWait.Text(call["id"]));
+                Assert.Equal("call-1", SessionWait.Text(tool["tool_call_id"]));
+                Assert.Equal("local_read", SessionWait.Text(call["function"]?["name"]));
+            }
+            else
+            {
+                var input = body["input"]!.AsArray().OfType<JsonObject>().ToArray();
+                var call = input.Single(item => SessionWait.Text(item["type"]) == "function_call");
+                var output = input.Single(item =>
+                    SessionWait.Text(item["type"]) == "function_call_output"
+                );
+                Assert.Equal("call-1", SessionWait.Text(call["call_id"]));
+                Assert.Equal("call-1", SessionWait.Text(output["call_id"]));
+                Assert.Equal("local_read", SessionWait.Text(call["name"]));
+            }
+            Assert.Contains("Give the final answer now.", body.ToJsonString());
+        }
     }
 
     [Fact]
@@ -231,6 +304,7 @@ public sealed class SessionReviewTests
             review["instructions"]?.ToJsonString()
         );
         Assert.Equal(normal["tools"]!.ToJsonString(), review["tools"]!.ToJsonString());
+        Assert.Equal(normal["tools"]!.ToJsonString(), bodies[2]["tools"]!.ToJsonString());
         var normalInput = normal["input"]!.AsArray();
         var reviewInput = review["input"]!.AsArray();
         for (var index = 0; index < normalInput.Count; index++)

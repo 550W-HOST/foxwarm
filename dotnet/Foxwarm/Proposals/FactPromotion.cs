@@ -16,7 +16,7 @@ internal static partial class FactPromotion
     // Bound both input and the number of evidence IDs a reviewer must return.
     internal const int BatchSize = 64;
     internal const int FactBudget = 32_000;
-    internal const int MaxBatches = 3;
+    internal const int MaxBatches = 8;
 
     // Level-1 blocks only: a merged block's facts repeat facts of its sources.
     internal static IReadOnlyList<FactOccurrence> ReadArchive(
@@ -73,7 +73,8 @@ internal static partial class FactPromotion
         IReadOnlyDictionary<string, IReadOnlyList<FactOccurrence>> Shown
     ) Render(
         IReadOnlyList<FactOccurrence> occurrences,
-        IReadOnlyList<(string Agent, string File, string Text)> memory
+        IReadOnlyList<(string Agent, string File, string Text)> memory,
+        IReadOnlySet<string> seen
     )
     {
         var groups = occurrences
@@ -96,7 +97,7 @@ internal static partial class FactPromotion
         {
             var first = group[0];
             var pending = group.Any(f => f.State == FactStates.Pending);
-            if (pending && shown.Count >= BatchSize)
+            if (pending && (shown.Count >= BatchSize || seen.Contains(first.Hash)))
                 continue;
             if (!pending && ++references > 8)
                 break;

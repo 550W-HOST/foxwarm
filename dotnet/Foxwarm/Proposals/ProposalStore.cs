@@ -180,7 +180,13 @@ internal sealed partial class ProposalStore(ProposalDatabase database) : IDispos
             rows =>
             {
                 var created = 0;
+                var matched = 0;
                 var decided = 0;
+                // Another family member may have committed while this reviewer was reading.
+                var pending = Ledger(rows, shown.Values.SelectMany(group => group).ToList(), false)
+                    .Where(f => f.State == FactStates.Pending)
+                    .Select(f => f.Hash)
+                    .ToHashSet(StringComparer.Ordinal);
                 var now = Clock();
                 void Mark(string hash, string state, string? reason)
                 {
@@ -200,6 +206,8 @@ internal sealed partial class ProposalStore(ProposalDatabase database) : IDispos
                 }
                 foreach (var draft in answer.Proposals)
                 {
+                    if (!draft.Evidence.Any(locator => pending.Contains(locator[5..])))
+                        continue;
                     var (item, added) = File(
                         rows,
                         draft,
@@ -210,6 +218,8 @@ internal sealed partial class ProposalStore(ProposalDatabase database) : IDispos
                     );
                     if (added)
                         created++;
+                    else
+                        matched++;
                     var rejected = item.Status == ProposalStatuses.Rejected;
                     foreach (var locator in draft.Evidence)
                         Mark(
@@ -236,7 +246,7 @@ internal sealed partial class ProposalStore(ProposalDatabase database) : IDispos
                     created,
                     run.Id
                 );
-                return (created, answer.Proposals.Count - created, decided);
+                return (created, matched, decided);
             }
         );
         Notify();
@@ -380,7 +390,13 @@ internal sealed partial class ProposalStore(ProposalDatabase database) : IDispos
         return run;
     }
 
-    internal void FinishRun(string id, string status, string? detail, int proposals)
+    internal void FinishRun(
+        string id,
+        string status,
+        string? detail,
+        int proposals,
+        ReviewOutcome? outcome = null
+    )
     {
         database.Run(
             true,
@@ -389,7 +405,7 @@ internal sealed partial class ProposalStore(ProposalDatabase database) : IDispos
                     "UPDATE review_runs SET finished_at=$1,status=$2,detail=$3,proposals=$4 WHERE id=$5",
                     Clock(),
                     status,
-                    detail,
+                    outcome?.Encode(detail) ?? detail,
                     proposals,
                     id
                 )
@@ -445,18 +461,24 @@ internal sealed partial class ProposalStore(ProposalDatabase database) : IDispos
             }
         );
 
-    // Older releases stored this exact empty run as partial. Do not rewrite history or
-    // reclassify runs that also report a saved proposal or fact disposition.
     private static ReviewRun ReadRun(ReviewRun run)
     {
-        if (
-            run.Status == "partial"
-            && run.Proposals == 0
-            && run.Kind == "facts"
-            && run.Detail
-                == $"Fact promotion for `{run.Agent}`: no new proposals. Invalid proposals were dropped: No final answer within 12 rounds."
-        )
-            return run with { Status = "failed", Detail = "No final answer within 12 rounds." };
+        if (run.Detail?.StartsWith(ReviewOutcome.Prefix, StringComparison.Ordinal) == true)
+        {
+            try
+            {
+                if (
+                    JsonNode.Parse(run.Detail[ReviewOutcome.Prefix.Length..]) is JsonObject data
+                    && data["reason"] is JsonValue
+                )
+                {
+                    var detail = data["detail"]?.ToString();
+                    data.Remove("detail");
+                    return run with { Detail = detail, Outcome = data };
+                }
+            }
+            catch (System.Text.Json.JsonException) { } // Legacy details are unrestricted text.
+        }
         return run;
     }
 
@@ -465,8 +487,9 @@ internal sealed partial class ProposalStore(ProposalDatabase database) : IDispos
             true,
             rows =>
                 rows.Execute(
-                    "UPDATE review_runs SET status='cancelled',detail='Main server stopped during the run.',finished_at=$1 WHERE status='running'",
-                    Clock()
+                    "UPDATE review_runs SET status='cancelled',detail=$2,finished_at=$1 WHERE status='running'",
+                    Clock(),
+                    new ReviewOutcome("interrupted").Encode("Main server stopped during the run.")
                 )
         );
 
@@ -497,58 +520,59 @@ internal sealed partial class ProposalStore(ProposalDatabase database) : IDispos
     internal IReadOnlyList<FactOccurrence> Ledger(
         IReadOnlyList<FactOccurrence> occurrences,
         bool register = true
-    ) =>
-        database.Run(
-            register,
-            rows =>
+    ) => database.Run(register, rows => Ledger(rows, occurrences, register));
+
+    private IReadOnlyList<FactOccurrence> Ledger(
+        ProposalRows rows,
+        IReadOnlyList<FactOccurrence> occurrences,
+        bool register
+    )
+    {
+        var states = new Dictionary<(string, long, string), (string State, string? Reference)>();
+        foreach (var hashes in occurrences.Select(f => f.Hash).Distinct().Chunk(500))
+        {
+            var parameters = new List<object?>();
+            var filter = In(parameters, "hash", hashes);
+            foreach (
+                var row in rows.Query(
+                    "SELECT session_id,block_id,hash,state,state_ref FROM fact_ledger WHERE "
+                        + filter,
+                    r =>
+                        (
+                            Key: (r.GetString(0), r.GetInt64(1), r.GetString(2)),
+                            State: (r.GetString(3), Text(r, 4))
+                        ),
+                    parameters.ToArray()
+                )
+            )
+                states[row.Key] = row.State;
+        }
+        var result = new List<FactOccurrence>(occurrences.Count);
+        var now = Clock();
+        foreach (var f in occurrences)
+        {
+            if (states.TryGetValue((f.SessionId, f.BlockId, f.Hash), out var saved))
+                result.Add(f with { State = saved.State, StateRef = saved.Reference });
+            else if (register)
             {
-                var states =
-                    new Dictionary<(string, long, string), (string State, string? Reference)>();
-                foreach (var hashes in occurrences.Select(f => f.Hash).Distinct().Chunk(500))
-                {
-                    var parameters = new List<object?>();
-                    var filter = In(parameters, "hash", hashes);
-                    foreach (
-                        var row in rows.Query(
-                            "SELECT session_id,block_id,hash,state,state_ref FROM fact_ledger WHERE "
-                                + filter,
-                            r =>
-                                (
-                                    Key: (r.GetString(0), r.GetInt64(1), r.GetString(2)),
-                                    State: (r.GetString(3), Text(r, 4))
-                                ),
-                            parameters.ToArray()
-                        )
-                    )
-                        states[row.Key] = row.State;
-                }
-                var result = new List<FactOccurrence>(occurrences.Count);
-                var now = Clock();
-                foreach (var f in occurrences)
-                {
-                    if (states.TryGetValue((f.SessionId, f.BlockId, f.Hash), out var saved))
-                        result.Add(f with { State = saved.State, StateRef = saved.Reference });
-                    else if (register)
-                    {
-                        rows.Execute(
-                            "INSERT INTO fact_ledger(session_id,block_id,hash,agent,kind,text,context,attributed_to,created_at,state,updated_at) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,'pending',$10) ON CONFLICT DO NOTHING",
-                            f.SessionId,
-                            f.BlockId,
-                            f.Hash,
-                            f.Agent,
-                            f.Kind,
-                            f.Text,
-                            f.Context,
-                            f.AttributedTo,
-                            f.CreatedAt,
-                            now
-                        );
-                        result.Add(f with { State = FactStates.Pending, StateRef = null });
-                    }
-                }
-                return result;
+                rows.Execute(
+                    "INSERT INTO fact_ledger(session_id,block_id,hash,agent,kind,text,context,attributed_to,created_at,state,updated_at) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,'pending',$10) ON CONFLICT DO NOTHING",
+                    f.SessionId,
+                    f.BlockId,
+                    f.Hash,
+                    f.Agent,
+                    f.Kind,
+                    f.Text,
+                    f.Context,
+                    f.AttributedTo,
+                    f.CreatedAt,
+                    now
+                );
+                result.Add(f with { State = FactStates.Pending, StateRef = null });
             }
-        );
+        }
+        return result;
+    }
 
     internal int MarkFacts(
         IEnumerable<string> hashes,

@@ -20,14 +20,15 @@ internal sealed record ReviewJobRequest(
     double InputBudget = 3
 );
 
-internal sealed record ReviewCorrection(string Prompt, string Failure);
+internal sealed record ReviewCorrection(string Prompt, string Failure, string Reason);
 
 internal sealed record ReviewJobResult(
     string? FinalText,
     bool Accepted,
     int Rounds,
     JsonObject? Usage,
-    string? Failure
+    string? Failure,
+    string Reason
 );
 
 internal static class ReviewGate
@@ -185,7 +186,8 @@ internal sealed partial class SessionManager
                     job.JournalPurpose
                 )
                 {
-                    Definitions = leaf => canRead ? ModelDefinitions(visibleTools, leaf) : new JsonArray(),
+                    Definitions = leaf => ModelDefinitions(visibleTools, leaf),
+                    DisableToolCalls = !canRead,
                     Iteration = round,
                 },
                 new()
@@ -234,7 +236,8 @@ internal sealed partial class SessionManager
                         false,
                         round + 1,
                         usage,
-                        "No final answer: the model requested another step with tools disabled."
+                        "No final answer: the model requested another step with tools disabled.",
+                        "noAnswer"
                     );
                 var responses = new JsonArray();
                 foreach (var planned in ToolCallControls.Plan(calls, ToolCallConfirmation))
@@ -272,9 +275,9 @@ internal sealed partial class SessionManager
             lastText = assistant is null ? "" : AssistantText(assistant).Trim();
             var repair = await job.Check(lastText, token);
             if (repair is null)
-                return new(lastText, true, round + 1, usage, null);
+                return new(lastText, true, round + 1, usage, null, "completed");
             if (repairs >= job.MaxRepairs)
-                return new(lastText, false, round + 1, usage, repair.Failure);
+                return new(lastText, false, round + 1, usage, repair.Failure, repair.Reason);
             repairs++;
             readsLeft = 0;
             Instruct(repair.Prompt + "\nTools are disabled. Return the corrected JSON now.");

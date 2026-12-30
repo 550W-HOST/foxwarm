@@ -58,7 +58,8 @@ internal static class ReviewPrompts
             2. Keep a group only if it contains at least one pending fact and comes from at least two different Sessions, or it is a standing preference or decision the user stated.
             3. Drop a group that is already stated somewhere (see "Do not propose"), and groups of work state, environment-dependent failures, negative tool claims, transient errors or one-off narratives.
             4. Choose one place for each remaining group, and write the lesson as one rule with the working command or condition, not the story of the failure.
-            5. Account for each [pending] fact in this batch: cite it in a proposal, mark it covered (already stated), or mark it dropped with a reason. Group hashes with the same disposition. Reference facts are only for recurrence. Copy the exact fact:<hash> IDs. Prioritize the strongest groups before checking files; do not explore unrelated documents.
+            5. Account for each [pending] fact in this batch: cite it in a proposal, mark it covered (already stated), or mark it dropped with a reason. When all proposal slots are used (or the limit is 0), leave facts that deserve a proposal out of all three lists; they stay pending for the next run. Still list the covered and dropped ones.
+            6. Group hashes with the same disposition. Reference facts are only for recurrence. Copy the exact fact:<hash> IDs. Prioritize the strongest groups before checking files; do not explore unrelated documents.
 
 
             """

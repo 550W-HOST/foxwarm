@@ -154,18 +154,25 @@ internal sealed partial class ProposalService
                     : filed.Count > 0 ? "partial"
                     : "failed",
                 summary,
-                filed.Count(item => item.Created)
+                filed.Count(item => item.Created),
+                new(outcome.Reason, filed.Count(item => !item.Created), Diagnostic: outcome.Failure)
             );
             return summary;
         }
         catch (OperationCanceledException)
         {
-            Store.FinishRun(run.Id, "cancelled", null, 0);
+            Store.FinishRun(run.Id, "cancelled", null, 0, new("cancelled"));
             throw;
         }
         catch (Exception error)
         {
-            Store.FinishRun(run.Id, "failed", error.Message, 0);
+            Store.FinishRun(
+                run.Id,
+                "failed",
+                error.Message,
+                0,
+                new("failed", Diagnostic: error.Message)
+            );
             throw;
         }
     }

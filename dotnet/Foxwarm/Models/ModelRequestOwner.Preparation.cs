@@ -128,7 +128,8 @@ internal sealed partial class ModelRequestOwner
             instructions,
             providerCache,
             spec.TurnId,
-            spec.Purpose
+            spec.Purpose,
+            spec.DisableToolCalls
         );
         if (MessageEffort.Applies(options))
         {
