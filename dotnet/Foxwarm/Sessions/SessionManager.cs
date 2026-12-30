@@ -252,7 +252,7 @@ internal sealed partial class SessionManager : IAsyncDisposable
                 () => LocalProjections()
                     .Concat(Catalog.QuestionRows(Foxwarm.Overview.OverviewFeed.MaxRows))
                     .Concat(Catalog.WaitAndFailureRows(
-                        Foxwarm.Overview.OverviewState.FailureCutoff,
+                        AttentionWindow.Current,
                         Foxwarm.Overview.OverviewFeed.MaxRows
                     ))
                     .DistinctBy(row => SessionCatalog.Text(row["id"]))

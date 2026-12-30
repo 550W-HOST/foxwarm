@@ -490,7 +490,7 @@ internal sealed partial class PgSessionCatalog
         return result;
     }
 
-    public Dictionary<string, (int Total, int Active, int Queued, int Waiting)> AgentActivityCounts()
+    public Dictionary<string, (int Total, int Active, int Queued, int Waiting)> AgentActivityCounts(AttentionWindow window)
     {
         using (ReadGate())
             return Read(tx =>
@@ -526,7 +526,13 @@ internal sealed partial class PgSessionCatalog
                         var value = result[agent];
                         result[agent] = (value.Total, value.Active, checked((int)reader.GetInt64(1)), 0);
                     }
-                using (var command = Command(tx, "SELECT agent,COUNT(*) FROM session_catalog WHERE (question_open>0 OR wait_present) AND busy=0 GROUP BY agent"))
+                using (
+                    var command = Command(tx,
+                        $"SELECT agent,COUNT(*) FROM session_catalog WHERE (question_open>0 OR {ShownWaitSql}) AND busy=0 GROUP BY agent",
+                        (double)window.Since,
+                        (double)window.Now
+                    )
+                )
                 using (var reader = command.ExecuteReader())
                     while (reader.Read())
                     {

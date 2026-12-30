@@ -377,17 +377,27 @@ internal sealed partial class SessionCatalog : ISessionCatalogStore, ICatalogRow
                 .ToArray();
     }
 
-    public JsonObject[] WaitAndFailureRows(long since, int limit)
+    // AttentionWindow.ShowsWait over a row: $p0 is the window's start, $p1 is now.
+    private const string ShownWaitSql = """
+        (json_type(metadata_json,'$.meta.wait.id')='text'
+         AND (last_message_time>=$p0
+              OR json_type(metadata_json,'$.meta.wait.waitExecIds')='array'
+              OR json_extract(metadata_json,'$.meta.wait.startedAt')+json_extract(metadata_json,'$.meta.wait.timeoutSeconds')*1000>=$p1))
+        """;
+
+    /// <summary>Sessions whose wait or failure is within the window; waits come first.</summary>
+    public JsonObject[] WaitAndFailureRows(AttentionWindow window, int limit)
     {
         using (ReadGate())
             return Rows(
                     $"""
                     SELECT {Columns} FROM session_catalog
-                    WHERE json_type(metadata_json,'$.meta.wait.id')='text'
+                    WHERE {ShownWaitSql}
                        OR (archived=0 AND last_message_time>=$p0 AND json_extract(metadata_json,'$.meta.llmFailed')=1)
-                    ORDER BY json_type(metadata_json,'$.meta.wait.id') IS NULL, recent_rank,session_id LIMIT $p1
+                    ORDER BY json_type(metadata_json,'$.meta.wait.id') IS NULL, recent_rank,session_id LIMIT $p2
                     """,
-                    since,
+                    window.Since,
+                    window.Now,
                     limit
                 )
                 .ToArray();

@@ -628,7 +628,7 @@ internal sealed class OverviewFeed : IAsyncDisposable
             topology = state.Topology ?? new JsonObject();
         }
         state.SetTopology(topology);
-        state.ExpireFailures();
+        state.ExpireAttention();
         state.SetCooldowns(sources.Cooldowns());
         // Counts also leave the window while nothing happens.
         state.SetCounters(Counters.Snapshot());

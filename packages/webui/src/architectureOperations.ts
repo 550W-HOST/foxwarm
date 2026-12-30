@@ -1,4 +1,4 @@
-import { getSessionRuntimeStateName, isSessionRuntimeActive, type SessionRuntimeState } from './sessionRuntimeState'
+import { countsAsWaiting, isSessionRuntimeActive, type SessionRuntimeState } from './sessionRuntimeState'
 import { getSessionPlacementNodeId } from './sessionNode'
 
 export type ArchitectureStatusFilter = 'all' | 'active' | 'waiting' | 'queued' | 'archived'
@@ -15,6 +15,8 @@ export interface ArchitectureSessionLike {
   busy?: boolean
   queueLength?: number
   runtimeState?: SessionRuntimeState
+  lastMessageTime?: number
+  questions?: { open?: number } | null
 }
 
 /** The Node a Session is on in the Sessions view and its counts (`getSessionPlacementNodeId`). */
@@ -25,7 +27,7 @@ export const matchesArchitectureStatus = (session: ArchitectureSessionLike, filt
   if (filter === 'all') return true
   if (filter === 'archived') return !!session.archived
   if (filter === 'active') return isSessionRuntimeActive(session)
-  if (filter === 'waiting') return getSessionRuntimeStateName(session) === 'waiting'
+  if (filter === 'waiting') return countsAsWaiting(session)
   return Number(session.runtimeState?.queueLength ?? session.queueLength ?? 0) > 0
 }
 

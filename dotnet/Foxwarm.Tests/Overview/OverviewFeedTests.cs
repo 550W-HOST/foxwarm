@@ -1,6 +1,7 @@
 using System.Diagnostics;
 using System.Text.Json.Nodes;
 using Foxwarm.Overview;
+using Foxwarm.Sessions;
 using Foxwarm.Tools;
 
 namespace Foxwarm.Tests;
@@ -21,6 +22,95 @@ public sealed class OverviewFeedTests
         Assert.Equal(state, projected["state"]!.GetValue<string>());
         Assert.Equal(approval, projected["awaitingApproval"]?.GetValue<bool>() ?? false);
         Assert.Equal(row["meta"]!["questions"] is not null && !approval, projected["hasOpenQuestion"]?.GetValue<bool>() ?? false);
+    }
+
+    private static JsonObject WaitingRow(string meta, double lastMessageTime, bool live = false)
+    {
+        var row = new JsonObject { ["id"] = "main/wait", ["agent"] = "main", ["meta"] = JsonNode.Parse(meta) };
+        row["meta"]!["lastMessageTime"] = lastMessageTime;
+        if (live)
+            row["_runtimeState"] = new JsonObject { ["state"] = "waiting" };
+        return row;
+    }
+
+    [Theory]
+    [InlineData("{\"wait\":{\"id\":\"w\",\"startedAt\":1}}", false)]
+    [InlineData("{\"wait\":{\"id\":\"w\",\"startedAt\":1,\"timeoutSeconds\":60}}", false)]
+    [InlineData("{\"wait\":{\"id\":\"w\",\"startedAt\":1,\"timeoutSeconds\":9000000000}}", true)]
+    [InlineData("{\"wait\":{\"id\":\"w\",\"startedAt\":1,\"waitExecIds\":[\"calm-otter\"]}}", true)]
+    [InlineData("{\"wait\":{\"id\":\"w\",\"startedAt\":1},\"questions\":{\"open\":1}}", true)]
+    [InlineData("{\"questions\":{\"open\":1,\"approvals\":1}}", true)]
+    public void Old_waits_show_only_when_they_resume_by_themselves_or_need_the_user(string meta, bool shown)
+    {
+        var old = DateTimeOffset.UtcNow.AddDays(-4).ToUnixTimeMilliseconds();
+        foreach (var live in new[] { false, true })
+            Assert.Equal(shown, OverviewState.Project(WaitingRow(meta, old, live))!["active"]!.GetValue<bool>());
+    }
+
+    [Fact]
+    public void An_old_wait_stays_while_the_Session_runs_commands_or_compacts()
+    {
+        var old = DateTimeOffset.UtcNow.AddDays(-4).ToUnixTimeMilliseconds();
+        var row = WaitingRow("{\"wait\":{\"id\":\"w\",\"startedAt\":1}}", old, live: true);
+        row["_runningExecs"] = 1;
+        Assert.True(OverviewState.Project(row)!["active"]!.GetValue<bool>());
+        row.Remove("_runningExecs");
+        row["_compacting"] = true;
+        Assert.True(OverviewState.Project(row)!["active"]!.GetValue<bool>());
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task A_wait_leaves_when_its_time_passes_and_returns_with_a_new_message(bool live)
+    {
+        const string meta = "{\"wait\":{\"id\":\"w\",\"startedAt\":1}}";
+        double Now() => DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
+        var row = WaitingRow(meta, Now() - AttentionWindow.Length.TotalMilliseconds + 1_000, live);
+        var reads = 0;
+        JsonObject Read(string _)
+        {
+            reads++;
+            return row;
+        }
+        var state = new OverviewState();
+        state.Initialize([row]);
+        state.ExpireAttention();
+        state.RefreshRows(Read);
+        Assert.Equal(0, reads);
+        Assert.Single(state.Snapshot(0)["sessions"]!.AsArray());
+
+        await Task.Delay(1_100);
+        state.ExpireAttention();
+        state.RefreshRows(Read);
+        Assert.False(state.TakeDelta(0)["sessions"]![0]!["active"]!.GetValue<bool>());
+        Assert.Empty(state.Snapshot(0)["sessions"]!.AsArray());
+
+        row = WaitingRow(meta, Now(), live);
+        state.Apply(new OverviewFeed.Dirty("main/wait"));
+        state.RefreshRows(Read);
+        Assert.Equal("waiting", state.TakeDelta(0)["sessions"]![0]!["state"]!.GetValue<string>());
+        reads = 0;
+        state.ExpireAttention();
+        state.RefreshRows(Read);
+        Assert.Equal(0, reads);
+    }
+
+    [Fact]
+    public async Task A_new_message_before_the_end_keeps_the_wait()
+    {
+        const string meta = "{\"wait\":{\"id\":\"w\",\"startedAt\":1}}";
+        double Now() => DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
+        var row = WaitingRow(meta, Now() - AttentionWindow.Length.TotalMilliseconds + 1_000);
+        var state = new OverviewState();
+        state.Initialize([row]);
+        row = WaitingRow(meta, Now());
+        state.Apply(new OverviewFeed.Dirty("main/wait"));
+        state.RefreshRows(_ => row);
+        await Task.Delay(1_100);
+        state.ExpireAttention();
+        Assert.False(state.Pending);
+        Assert.Single(state.Snapshot(0)["sessions"]!.AsArray());
     }
 
     private static OverviewSources Sources(

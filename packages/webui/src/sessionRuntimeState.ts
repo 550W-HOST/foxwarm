@@ -97,6 +97,8 @@ export interface SessionRuntimeActivity {
 }
 
 export interface RuntimeStateSessionLike {
+  lastMessageTime?: number
+  questions?: { open?: number } | null
   busy?: boolean
   runtimeState?: SessionRuntimeState
 }
@@ -127,6 +129,25 @@ export function getSessionRuntimeStateName(session: RuntimeStateSessionLike): Se
     return session.runtimeState.state
   }
   return session.busy ? 'requesting-model' : 'idle'
+}
+
+const WAITING_COUNT_WINDOW_MS = 3 * 24 * 60 * 60 * 1000
+
+/**
+ * Whether waiting counts and filters include the Session, by the server's `AttentionWindow` rule:
+ * a wait counts until three days after the last message, or while it will resume by itself (a wake
+ * time ahead, a background command or script). A request to the user counts however old it is.
+ * A Session's own row keeps showing its wait.
+ */
+export function countsAsWaiting(session: RuntimeStateSessionLike, now = Date.now()): boolean {
+  if (getSessionRuntimeStateName(session) !== 'waiting') return false
+  const wait = session.runtimeState?.waiting
+  return !!session.runtimeState?.awaitingApproval
+    || (session.questions?.open ?? 0) > 0
+    || session.lastMessageTime === undefined
+    || session.lastMessageTime >= now - WAITING_COUNT_WINDOW_MS
+    || !!wait?.waitExecIds?.length
+    || (wait?.timeoutAt ?? 0) >= now
 }
 
 const RUNTIME_STATE_LABELS = {

@@ -26,7 +26,7 @@ import { agentDisplayNames, type AgentCreationRequest, type SessionRuntimeSelect
 import { deleteAgent } from '../temporaryAgents'
 import { useNodeDirectory } from '../useNodeDirectory'
 import { missingNodeTarget, type NodeStartUse, type WebUiNodeTarget } from '../nodeTargets'
-import { getSessionRuntimeStateName, isSessionRuntimeActive } from '../sessionRuntimeState'
+import { countsAsWaiting, isSessionRuntimeActive } from '../sessionRuntimeState'
 import { API_BASE_PATH } from '../config'
 import { AGENTS_CHANGED_EVENT } from '../agentTransfers'
 import { createSessionListRefreshScheduler, requestSessionListStreamOpenResync } from '../sessionListRefresh'
@@ -368,7 +368,7 @@ export default function SystemView({
     agentCount: agentCounts.length,
     sessionCount: globalSummary.total,
     activeCount: globalSummary.busy,
-    waitingCount: sessions.filter(session => getSessionRuntimeStateName(session) === 'waiting').length,
+    waitingCount: sessions.filter(session => countsAsWaiting(session)).length,
     queuedSessions: globalSummary.queued,
     managedCount: globalSummary.managed,
     totalCachedTokens: globalSummary.cachedTokens,

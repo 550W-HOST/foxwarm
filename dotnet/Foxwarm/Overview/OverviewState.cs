@@ -13,6 +13,9 @@ internal sealed class OverviewState
     internal const int MaxInFlight = 500;
 
     private readonly Dictionary<string, JsonObject> rows = new(StringComparer.Ordinal);
+
+    // When waiting and failed rows leave the attention window; rows without a limit have no entry.
+    private readonly Dictionary<string, double> leaves = new(StringComparer.Ordinal);
     private readonly HashSet<string> dirty = new(StringComparer.Ordinal);
     private readonly Dictionary<long, JsonObject> attempts = [];
     private readonly Dictionary<long, JsonObject> tools = [];
@@ -27,7 +30,6 @@ internal sealed class OverviewState
     private bool countersChanged;
 
     internal bool Initialized { get; private set; }
-    internal static long FailureCutoff => DateTimeOffset.UtcNow.AddDays(-3).ToUnixTimeMilliseconds();
 
     // A flight was dropped at the in-flight cap. Clients still hold it, and its end would be
     // dropped as unknown, so everyone resynchronizes from a snapshot (see TakeEvicted).
@@ -49,6 +51,7 @@ internal sealed class OverviewState
     internal void Reset()
     {
         rows.Clear();
+        leaves.Clear();
         dirty.Clear();
         attempts.Clear();
         tools.Clear();
@@ -93,7 +96,7 @@ internal sealed class OverviewState
             {
                 if (rows.Count >= OverviewFeed.MaxRows)
                     break;
-                rows[SessionWait.Text(projected["id"])!] = projected;
+                Keep(SessionWait.Text(projected["id"])!, projected, row);
             }
         Initialized = true;
     }
@@ -362,11 +365,33 @@ internal sealed class OverviewState
         countersChanged = true;
     }
 
-    internal void ExpireFailures()
+    private void Keep(string id, JsonObject projected, JsonObject source)
     {
-        var cutoff = FailureCutoff;
-        foreach (var (id, row) in rows)
-            if (SessionWait.Text(row["state"]) == "llm-failed" && SessionWait.Number(row["since"]) < cutoff)
+        rows[id] = projected;
+        if (LeavesAt(projected, source) is double at)
+            leaves[id] = at;
+        else
+            leaves.Remove(id);
+    }
+
+    private static double? LeavesAt(JsonObject projected, JsonObject source)
+    {
+        var state = SessionWait.Text(projected["state"]);
+        var window = AttentionWindow.Current;
+        var lastMessage = LastMessageTime(source);
+        if (state == "llm-failed")
+            return lastMessage + (window.Now - window.Since);
+        return state == "waiting" && !HasOpenRequest(source) && source["meta"]?["wait"] is JsonObject wait
+            ? window.WaitLeavesAt(wait, lastMessage)
+            : null;
+    }
+
+    /// <summary>Marks the waiting and failed rows whose time is over; the next flush reads them again.</summary>
+    internal void ExpireAttention()
+    {
+        var now = AttentionWindow.Current.Now;
+        foreach (var (id, at) in leaves)
+            if (at < now)
                 dirty.Add(id);
     }
 
@@ -375,7 +400,8 @@ internal sealed class OverviewState
     {
         foreach (var id in dirty)
         {
-            var projected = read(id) is { } row ? Project(row) : null;
+            var row = read(id);
+            var projected = row is null ? null : Project(row);
             projected ??= new JsonObject
             {
                 ["id"] = id,
@@ -384,15 +410,23 @@ internal sealed class OverviewState
             };
             var active = projected["active"]?.GetValue<bool>() == true;
             if (rows.TryGetValue(id, out var prior) && JsonNode.DeepEquals(prior, projected))
+            {
+                // A new message can move the row's end without changing what it shows.
+                Keep(id, projected, row!);
                 continue;
+            }
             if (active)
             {
                 if (!rows.ContainsKey(id) && rows.Count >= OverviewFeed.MaxRows)
                     continue;
-                rows[id] = projected;
+                Keep(id, projected, row!);
             }
-            else if (!rows.Remove(id) && !Referenced(id))
-                continue;
+            else
+            {
+                leaves.Remove(id);
+                if (!rows.Remove(id) && !Referenced(id))
+                    continue;
+            }
             changedRows.Add(projected);
         }
         dirty.Clear();
@@ -456,6 +490,12 @@ internal sealed class OverviewState
         return slash > 0 ? id[..slash] : "main";
     }
 
+    private static double LastMessageTime(JsonObject row) =>
+        SessionCatalog.Number(row["meta"]?["lastMessageTime"]) ?? 0;
+
+    private static bool HasOpenRequest(JsonObject row) =>
+        SessionCatalog.Number(row["meta"]?["questions"]?["open"]) > 0;
+
     /// <summary>
     /// The Overview row of one visible overlay row: identity, state, model, Node and the
     /// running tool's name and target. Never arguments, messages or queue contents.
@@ -467,13 +507,24 @@ internal sealed class OverviewState
         var runtime = row["_runtimeState"] as JsonObject;
         var questions = row["meta"]?["questions"];
         var catalogWait = row["meta"]?["wait"] as JsonObject;
-        var waiting = catalogWait is not null || SessionCatalog.Number(questions?["open"]) > 0;
+        var lastMessage = LastMessageTime(row);
+        var window = AttentionWindow.Current;
+        var expired = catalogWait is not null && !HasOpenRequest(row) && !window.ShowsWait(catalogWait, lastMessage);
+        var waiting = HasOpenRequest(row) || catalogWait is not null && !expired;
+        // An old wait leaves the view, but not while the Session compacts or runs background commands.
+        if (
+            expired
+            && SessionWait.Text(runtime?["state"]) == "waiting"
+            && runtime!["compaction"] is null
+            && !SessionCatalog.Flag(row["_compacting"])
+            && !(SessionWait.Number(row["_runningExecs"]) > 0)
+        )
+            runtime = null;
         var failed = SessionCatalog.Flag(row["meta"]?["llmFailed"]);
         if ((runtime is null || SessionWait.Text(runtime["state"]) == "idle") && (waiting || failed))
             runtime = new JsonObject { ["state"] = waiting ? "waiting" : "llm-failed" };
         var failure = SessionWait.Text(runtime?["state"]) == "llm-failed";
-        var lastMessage = SessionCatalog.Number(row["meta"]?["lastMessageTime"]) ?? 0;
-        if (failure && (SessionCatalog.Flag(row["archived"]) || lastMessage < FailureCutoff))
+        if (failure && (SessionCatalog.Flag(row["archived"]) || lastMessage < window.Since))
             return null;
         var projected = new JsonObject
         {

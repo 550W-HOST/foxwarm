@@ -129,7 +129,7 @@ Owned by [webui-system-agents](./webui-system-agents.md): the creator-tree list 
 
 - `App` provides Session navigation/creation callbacks, Sidebar refresh, and embedded Code folder/file opening. The embedded Agents editor falls back to authenticated Agent/Session APIs and a new-window Code target.
 - `SessionListCore.Session` remains the shared bounded projection DTO.
-- `sessionRuntimeState.ts` owns canonical active/waiting/idle interpretation.
+- `sessionRuntimeState.ts` owns canonical active/waiting/idle interpretation. Waiting counts and the Waiting filter use its `countsAsWaiting`, which leaves out [old waits](./live-overview.md#d-attention-window).
 - `nodeTargets.ts` owns tolerant `/nodes` response normalization.
 - The Sidebar remains the canonical surface for compact navigation, pinning, drag ordering, and branch disclosure; System intentionally does not duplicate those controls.
 

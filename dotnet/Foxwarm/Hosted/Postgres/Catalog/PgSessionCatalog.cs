@@ -332,16 +332,25 @@ internal sealed partial class PgSessionCatalog(TenantDb database)
                 .ToArray();
     }
 
-    public JsonObject[] WaitAndFailureRows(long since, int limit)
+    // AttentionWindow.ShowsWait over a row: $1 is the window's start, $2 is now.
+    private const string ShownWaitSql = """
+        (wait_present
+         AND (last_message_time>=$1
+              OR metadata_json::json#>'{meta,wait,waitExecIds}' IS NOT NULL
+              OR (metadata_json::json#>>'{meta,wait,startedAt}')::float8+(metadata_json::json#>>'{meta,wait,timeoutSeconds}')::float8*1000>=$2))
+        """;
+
+    public JsonObject[] WaitAndFailureRows(AttentionWindow window, int limit)
     {
         using (ReadGate())
             return Read(tx => Rows(tx,
                 $"""
                 SELECT {Columns} FROM session_catalog
-                WHERE wait_present OR (archived=0 AND last_message_time>=$1 AND metadata_json::json->'meta'->>'llmFailed'='true')
-                ORDER BY wait_present DESC, recent_rank,session_id LIMIT $2
+                WHERE {ShownWaitSql} OR (archived=0 AND last_message_time>=$1 AND metadata_json::json->'meta'->>'llmFailed'='true')
+                ORDER BY wait_present DESC, recent_rank,session_id LIMIT $3
                 """,
-                (double)since,
+                (double)window.Since,
+                (double)window.Now,
                 (long)limit
             )).ToArray();
     }

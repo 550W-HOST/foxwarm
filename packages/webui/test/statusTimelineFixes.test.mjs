@@ -16,6 +16,7 @@ async function load(relativePath) {
 
 const { statusBarWaiting } = await load('../src/statusBarWaiting.ts')
 const { getSessionRuntimeSummary } = await load('../src/sessionRuntimeState.ts')
+const { matchesArchitectureStatus } = await load('../src/architectureOperations.ts')
 const { getLegacyEditLineCounts } = await load('../src/components/legacyEditCounts.ts')
 const { inlineCodeFileHref } = await load('../src/inlineCodePaths.ts')
 const { renderAssistantMarkdownSegmentsWithSanitizer } = await load('../src/components/markdownRenderer.ts')
@@ -40,6 +41,23 @@ test('a question wait says it waits for the answer, and every pending approval c
   assert.equal(getSessionRuntimeSummary(command), 'Waiting for command')
   assert.equal(getSessionRuntimeSummary(held), 'Waiting for approval · exec')
   assert.equal(getSessionRuntimeSummary(batch), 'Waiting for approval')
+})
+
+test('waiting counts and the Waiting filter leave out waits without a message for three days', () => {
+  const day = 86_400_000, now = Date.now(), old = now - 4 * day
+  const wait = (id, lastMessageTime, extra = {}, session = {}) => ({ id, lastMessageTime, runtimeState: runtime('waiting', { waiting: { waitId: 'w', waitingFor: 'any-session', ...extra } }), ...session })
+  const sessions = [
+    wait('old', old), wait('recent', now - 2 * day),
+    wait('wake', old, { timeoutAt: now + day }), wait('woken', old, { timeoutAt: now - day }),
+    wait('command', old, { waitingFor: 'exec', waitExecIds: ['e1'] }),
+    wait('question', old, { waitingFor: 'question' }, { questions: { open: 1 } }),
+    { id: 'approval', lastMessageTime: old, runtimeState: runtime('running-tool', { awaitingApproval: true }) },
+  ]
+  const shown = ['recent', 'wake', 'command', 'question', 'approval']
+  assert.deepEqual(statusBarWaiting(sessions).map(session => session.id), shown)
+  assert.deepEqual(sessions.filter(session => matchesArchitectureStatus(session, 'waiting')).map(session => session.id), shown)
+  // Its own row still says that it waits.
+  assert.equal(getSessionRuntimeSummary(sessions[0]), 'Waiting for a session reply')
 })
 
 test('edit counts follow the line diff, not the sizes of the replaced blocks', () => {

@@ -324,7 +324,7 @@ public abstract class SessionCatalogContractTests(ITestOutputHelper output)
             "[{\"agent\":\"beta\",\"count\":1},{\"agent\":\"main\",\"count\":2}]",
             catalog.AgentCounts().ToJsonString()
         );
-        Assert.Equal((2, 0, 0, 0), catalog.AgentActivityCounts()["main"]);
+        Assert.Equal((2, 0, 0, 0), catalog.AgentActivityCounts(AttentionWindow.Current)["main"]);
         Assert.Equal(["one", "three", "two"], catalog.SequenceSessions().Select(row => row.Id).Order(StringComparer.Ordinal));
         Assert.Throws<InvalidDataException>(() =>
             catalog.GetMany(Enumerable.Range(0, 201).Select(index => "s" + index))
@@ -532,9 +532,13 @@ public abstract class SessionCatalogContractTests(ITestOutputHelper output)
         var failed = Row("failed", 65);
         failed["meta"]!["llmFailed"] = true;
         catalog.Upsert([busy, queued, managed, waiting, asking, approving, old, failed]);
-        Assert.Equal(["waiting", "old-wait", "failed"], Ids(catalog.WaitAndFailureRows(60, 10)));
-        Assert.Equal(["waiting", "old-wait"], Ids(catalog.WaitAndFailureRows(70, 10)));
-        Assert.Equal(4, catalog.AgentActivityCounts()["main"].Waiting);
+        // Old waits and failures leave by the same cutoff; questions and approvals keep counting.
+        Assert.Equal(["waiting", "failed"], Ids(catalog.WaitAndFailureRows(new(40, 100), 10)));
+        Assert.Equal(3, catalog.AgentActivityCounts(new(40, 100))["main"].Waiting);
+        Assert.Equal(["failed"], Ids(catalog.WaitAndFailureRows(new(60, 100), 10)));
+        Assert.Empty(catalog.WaitAndFailureRows(new(70, 100), 10));
+        Assert.Equal(2, catalog.AgentActivityCounts(new(70, 100))["main"].Waiting);
+        Assert.Equal(["waiting", "old-wait", "failed"], Ids(catalog.WaitAndFailureRows(new(5, 100), 10)));
         Assert.Equal(["busy", "managed", "queued"], catalog.RestartIds());
         Assert.Equal(["approving"], catalog.PendingApprovalIds());
         Assert.Equal(["approving", "asking"], Ids(catalog.QuestionRows(10)));
@@ -552,6 +556,48 @@ public abstract class SessionCatalogContractTests(ITestOutputHelper output)
         Assert.Equal(1, summary["queued"]!.GetValue<long>());
         Assert.Equal(1, summary["managed"]!.GetValue<long>());
         AssertMaintained(subject);
+    }
+
+    [Fact]
+    public void Old_waits_stay_only_while_they_resume_by_themselves()
+    {
+        using var subject = Create();
+        var catalog = subject.Store;
+        JsonObject Waiting(string id, int at, string fields)
+        {
+            var row = Row(id, at);
+            var wait = (JsonObject)JsonNode.Parse(fields)!;
+            wait["id"] = "w-" + id;
+            row["meta"]!["wait"] = wait;
+            return row;
+        }
+        JsonObject[] rows =
+        [
+            Waiting("recent", 5_000, "{\"startedAt\":5000,\"waitForInput\":true}"),
+            Waiting("expired", 4_999, "{\"startedAt\":5000,\"waitForInput\":true}"),
+            Waiting("wake-ahead", 40, "{\"startedAt\":1000,\"timeoutSeconds\":9.5}"),
+            Waiting("wake-passed", 30, "{\"startedAt\":1000,\"timeoutSeconds\":5}"),
+            Waiting("command", 20, "{\"startedAt\":20,\"waitExecIds\":[\"calm-otter\"]}"),
+        ];
+        catalog.Upsert(rows);
+        var window = new AttentionWindow(5_000, 10_000);
+        string[] shown = ["recent", "wake-ahead", "command"];
+        Assert.Equal(shown, Ids(catalog.WaitAndFailureRows(window, 10)));
+        Assert.Equal(["recent"], Ids(catalog.WaitAndFailureRows(window, 1)));
+        Assert.Equal(3, catalog.AgentActivityCounts(window)["main"].Waiting);
+        // The rule applied to single rows agrees with the queries.
+        Assert.Equal(
+            shown,
+            rows.Where(row => window.ShowsWait(
+                    (JsonObject)row["meta"]!["wait"]!,
+                    SessionCatalog.Number(row["meta"]!["lastMessageTime"])!.Value
+                ))
+                .Select(row => row["id"]!.GetValue<string>())
+        );
+        // A new message brings an old wait back.
+        catalog.Upsert([Waiting("expired", 6_000, "{\"startedAt\":5000,\"waitForInput\":true}")]);
+        Assert.Equal(["expired", .. shown], Ids(catalog.WaitAndFailureRows(window, 10)));
+        Assert.Equal(4, catalog.AgentActivityCounts(window)["main"].Waiting);
     }
 
     [Fact]

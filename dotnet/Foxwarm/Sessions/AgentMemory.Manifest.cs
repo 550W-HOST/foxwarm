@@ -134,8 +134,9 @@ internal sealed partial class SessionManager
 
     internal AgentListEntry[] AgentListEntries()
     {
-        var counts = Catalog.AgentActivityCounts();
-        OverlayLiveAgentSessions(counts);
+        var window = AttentionWindow.Current;
+        var counts = Catalog.AgentActivityCounts(window);
+        OverlayLiveAgentSessions(counts, window);
         return Agents()
             .Select(name =>
             {
@@ -162,6 +163,7 @@ internal sealed partial class SessionManager
 
     private void OverlayLiveAgentSessions(
         Dictionary<string, (int Total, int Active, int Queued, int Waiting)> counts,
+        AttentionWindow window,
         Dictionary<string, double>? lastActivity = null
     )
     {
@@ -192,8 +194,8 @@ internal sealed partial class SessionManager
                     - (previous?.QueueLength > 0 ? 1 : 0),
                 count.Waiting
                     + (SessionCatalog.Flag(row["_runtimeState"]?["awaitingApproval"])
-                        || !current.Busy && (current.Wait is not null || SessionCatalog.Number(current.Questions?["open"]) > 0) ? 1 : 0)
-                    - (previous is { Busy: false } && (previous.Wait is not null || SessionCatalog.Number(previous.Questions?["open"]) > 0) ? 1 : 0)
+                        || window.CountsAsWaiting(current) ? 1 : 0)
+                    - (previous is not null && window.CountsAsWaiting(previous) ? 1 : 0)
             );
         }
     }
@@ -265,9 +267,10 @@ internal sealed partial class SessionManager
 
     internal object[] AgentRegistry()
     {
-        var counts = Catalog.AgentActivityCounts();
+        var window = AttentionWindow.Current;
+        var counts = Catalog.AgentActivityCounts(window);
         var lastActivity = Catalog.AgentLastActivity();
-        OverlayLiveAgentSessions(counts, lastActivity);
+        OverlayLiveAgentSessions(counts, window, lastActivity);
         return Agents()
             .Select(name =>
             {
