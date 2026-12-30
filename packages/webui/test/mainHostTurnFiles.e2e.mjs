@@ -2,14 +2,14 @@
 // when opened, documents first and code folded; a document opens in the file viewer.
 import assert from 'node:assert/strict'
 import { once } from 'node:events'
-import { mkdir, writeFile } from 'node:fs/promises'
+import { writeFile } from 'node:fs/promises'
 import { createServer } from 'node:http'
 import { join } from 'node:path'
 import { createHostFixture, sleep, until } from './mainHostFixture.mjs'
 import { functionCall, responsesHistory } from './ctlModelCalls.mjs'
+import { screenshotDir } from './screenshots.mjs'
 
-const shots = process.env.FOXWARM_SCREENSHOT_DIR ? join(process.env.FOXWARM_SCREENSHOT_DIR, 'turn-files') : null
-if (shots) await mkdir(shots, { recursive: true })
+const shots = screenshotDir(import.meta.url)
 
 const write = (id, filePath, content = 'text\n') => functionCall(id, 'write', { filePath, content, createDirs: true })
 const say = text => ({ type: 'message', role: 'assistant', content: [{ type: 'output_text', text }] })

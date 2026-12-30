@@ -12,7 +12,7 @@ const MODELS = url => JSON.stringify({ default: 'tidepool-ai/demo-model', provid
 async function saveModels(page, url) {
   await page.waitForSelector('[data-models-view="yaml"]')
   await page.click('[data-models-view="yaml"]')
-  const editor = '[aria-label="Models YAML editor"] [role="textbox"]'
+  const editor = '[data-setup-first-run] .cm-editor [role="textbox"]'
   await page.waitForSelector(editor, { visible: true })
   await page.focus(editor)
   await page.keyboard.down('Control'); await page.keyboard.press('A'); await page.keyboard.up('Control')

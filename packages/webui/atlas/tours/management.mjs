@@ -90,6 +90,16 @@ export default async function management(t) {
       if (first) { await first.click(); await settle(page, 600) }
       await shot(page, { journey: 'J17', step: 'timers', caption: 'Timers created by Agents, with their schedule, next run and action' })
     })
+    await step(`timer-examples ${locale}`, async () => {
+      await section(page, 'timers')
+      const trigger = await page.$('[data-system-timers-new]')
+      if (!trigger) throw new Error('New timer button not found')
+      await trigger.click()
+      await settle(page, 700)
+      await shot(page, { journey: 'J17', step: 'timer-examples', caption: 'New timer offers ready-made examples, each with its schedule' })
+      await page.keyboard.press('Escape')
+      await settle(page, 300)
+    })
     await step(`webhooks ${locale}`, async () => {
       await section(page, 'webhooks')
       await shot(page, { journey: 'J17', step: 'webhooks', caption: 'Webhooks: events from outside services and the Session each one reaches' })
@@ -98,8 +108,7 @@ export default async function management(t) {
       await section(page, 'appearance')
       await shot(page, { journey: 'J10', step: 'appearance', caption: 'Appearance: instance name and icon, language, and the theme used for light and dark' })
     })
-    if (zh) continue
-    await step('manage-search', async () => {
+    if (!zh) await step('manage-search', async () => {
       await section(page, 'overview')
       await page.click('[data-management-search]')
       await page.keyboard.type('theme')
@@ -107,10 +116,11 @@ export default async function management(t) {
       await shot(page, { journey: 'J10', step: 'manage-search', caption: 'Searching the Management Center finds sections and individual settings' })
       await page.keyboard.press('Escape')
     })
-    await step('notifications', async () => {
+    await step(`notifications ${locale}`, async () => {
       await section(page, 'notifications')
-      await shot(page, { journey: 'J10', step: 'notifications', caption: 'Notifications for questions and finished work in this browser' })
+      await shot(page, { journey: 'J10', step: 'notifications', caption: 'Notifications for questions and finished work in this browser and with push' })
     })
+    if (zh) continue
     await step('secrets', async () => {
       await section(page, 'secrets')
       await shot(page, { journey: 'J10', step: 'secrets', caption: 'Secrets: stored keys that settings refer to by name' })

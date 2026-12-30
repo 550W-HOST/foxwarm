@@ -152,7 +152,12 @@ try {
   const marks = await page.$$eval('[data-sent-version-dialog] mark', items => items.map(item => [item.childNodes[0].textContent, item.getAttribute('data-sent-version-range'), item.getAttribute('title')]))
   assert.deepEqual(marks, [[PERSON, 'literal', 'person · known value'], [EMAIL, 'detected', 'email · detected']])
   assert.match(await page.$eval('[data-sent-version-summary]', item => item.textContent), /2 ranges were replaced before sending/)
-  await shot(await page.$('[data-sent-version-dialog]'), 'sent-version.png')
+  if (shots) {
+    // Clip a page screenshot: scrolling an element into view would scroll the chat and unmount its row with the dialog.
+    const dialog = await page.$('[data-sent-version-dialog]')
+    const box = await dialog.boundingBox()
+    await page.screenshot({ path: join(shots, 'sent-version.png'), clip: { x: Math.max(0, box.x), y: Math.max(0, box.y), width: Math.min(box.width, 1280), height: Math.min(box.height, 900) }, captureBeyondViewport: false })
+  }
   // Tab and Shift+Tab stay inside the dialog.
   for (const shift of [true, false, false, true, true]) {
     if (shift) await page.keyboard.down('Shift')

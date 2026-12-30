@@ -2,16 +2,16 @@
 // a completed Task shows what it delivered and the files changed while it was worked on.
 import assert from 'node:assert/strict'
 import { once } from 'node:events'
-import { appendFile, mkdir, writeFile } from 'node:fs/promises'
+import { appendFile, writeFile } from 'node:fs/promises'
 import { createServer } from 'node:http'
 import { join } from 'node:path'
 import { chooseManagementSection, createHostFixture, sleep, until } from './mainHostFixture.mjs'
 import { functionCall, responsesHistory } from './ctlModelCalls.mjs'
 import { waitForWebUiReady } from './webuiReadiness.mjs'
 import { chooseSelectOption } from './selectDriver.mjs'
+import { screenshotDir } from './screenshots.mjs'
 
-const shots = process.env.FOXWARM_SCREENSHOT_DIR ? join(process.env.FOXWARM_SCREENSHOT_DIR, 'task-work') : null
-if (shots) await mkdir(shots, { recursive: true })
+const shots = screenshotDir(import.meta.url)
 const say = text => ({ type: 'message', role: 'assistant', content: [{ type: 'output_text', text }] })
 let calls = 0
 const model = createServer(async (request, response) => {

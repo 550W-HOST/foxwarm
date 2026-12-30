@@ -137,11 +137,15 @@ async function shareWithGuest(browser, front, admin, adminId) {
   const openOptions = async (page, id, locale) => {
     const menu = await catalog('sessionMenu', locale)
     await page.evaluate(id => window.foxwarmTest.switchToSession(id), id)
-    await (await page.waitForSelector(`[data-chat-session-id="${id}"] button[aria-label="${menu.text('sessionMenu.open')}"]`, { visible: true })).click()
+    const trigger = await page.waitForSelector(`[data-chat-session-id="${id}"] button[aria-label="${menu.text('sessionMenu.open')}"]`, { visible: true })
+    // Click in the page: a relayout while the Chat loads after a reload moves the button between
+    // Puppeteer's coordinate lookup and the click.
+    await trigger.evaluate(element => element.click())
     await page.waitForSelector('[data-session-action="share"]', { visible: true })
   }
   const openShare = async page => {
-    await page.click('[data-session-action="share"]')
+    const share = await page.waitForSelector('[data-session-action="share"]', { visible: true })
+    await share.evaluate(element => element.click())
     await page.waitForSelector('[data-member-dialog="share"] #member-recipient')
   }
   const saved = async page => {

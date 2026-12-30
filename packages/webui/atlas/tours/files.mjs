@@ -42,8 +42,12 @@ export default async function files(t) {
   })
 
   await step('code', async () => {
-    const code = (await page.evaluateHandle(() => [...document.querySelectorAll('.foxwarm-chat-root button, .foxwarm-chat-root a')].find(node => node.textContent?.trim() === 'Code') || null)).asElement()
-    if (!code) throw new Error('Code button not found')
+    const node = await page.$('[data-session-header-node][aria-haspopup="menu"]')
+    if (!node) throw new Error('Session Node menu not found')
+    await node.click()
+    await settle(page, 500)
+    const code = (await page.evaluateHandle(() => [...document.querySelectorAll('[role="menuitem"]')].find(node => /Code/.test(node.textContent || '')) || null)).asElement()
+    if (!code) throw new Error('Code menu item not found')
     await code.click()
     await sleep(8000)
     await settle(page, 1500)

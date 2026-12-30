@@ -87,12 +87,18 @@ journeys:
           - tour: conversation
           - test: mainHostModelPicker.e2e.mjs
             shots: ['*']
+      - id: runtime-switch
+        title: Switch a Session's runtime
+        titleZh: 切换会话的运行方式
+        sources:
+          - test: mainHostRuntimeSwitch.e2e.mjs
+            shots: ['*']
       - id: platform-models
         title: Platform models and budget (hosted)
         titleZh: 平台模型与额度（托管版）
         sources:
           - test: setupPlatformModels.e2e.mjs
-            shots: ['models-*']
+            shots: ['models-*', 'defaults-*', 'platform-refusal-*']
 
   - id: J03
     slug: conversation
@@ -108,6 +114,12 @@ journeys:
           - tour: conversation
           - test: mainHostTextRedaction.e2e.mjs
             shots: ['sent-version*']
+      - id: mentions
+        title: Mention a Session, Node, model or file with @
+        titleZh: 用 @ 引用会话、节点、模型或文件
+        sources:
+          - test: mainHostComposerMentions.e2e.mjs
+            shots: ['*']
       - id: streaming
         title: Reply streams in
         titleZh: 回复流式输出
@@ -118,14 +130,20 @@ journeys:
         titleZh: 完成的回复（富文本）
         sources:
           - tour: conversation
+      - id: turn-files
+        title: Files a turn changed
+        titleZh: 每轮改动的文件
+        sources:
+          - test: mainHostTurnFiles.e2e.mjs
+            shots: ['*']
       - id: stop-continue
         title: Stop a turn and continue
         titleZh: 停止与继续
         sources:
           - tour: conversation
       - id: send-failed
-        title: A message that could not be sent
-        titleZh: 消息没有发出去
+        title: Pending messages and a message that could not be sent
+        titleZh: 待发消息与未发出的消息
         sources:
           - test: mainHostSendFailure.e2e.mjs
             shots: ['send-failed-*']
@@ -221,6 +239,18 @@ journeys:
           - tour: background
           - test: mainHostManagement.e2e.mjs
             shots: ['tasks']
+      - id: task-answer
+        title: Answer a Task's question in place
+        titleZh: 在任务里回答提问
+        sources:
+          - test: mainHostTaskWork.e2e.mjs
+            shots: ['answer-*']
+      - id: task-delivery
+        title: What a completed Task delivered
+        titleZh: 查看任务的交付
+        sources:
+          - test: mainHostTaskWork.e2e.mjs
+            shots: ['done-*']
       - id: overview
         title: Live Overview of all work
         titleZh: 实时总览
@@ -311,8 +341,13 @@ journeys:
         sources:
           - tour: agents
       - id: create-agent
-        title: Create an Agent
-        titleZh: 创建 Agent
+        title: Create an Agent from a purpose template
+        titleZh: 从用途模板创建 Agent
+        sources:
+          - tour: sessions
+      - id: agent-template-form
+        title: A template fills in the Agent form
+        titleZh: 模板填好的 Agent 表单
         sources:
           - tour: sessions
       - id: agent-choices
@@ -477,7 +512,14 @@ journeys:
         sources:
           - tour: simple
           - test: mainHostSimpleMode.e2e.mjs
-            shots: ['*-simple-page', '*-child-view', '*-finished-chip*']
+            shots: ['*-simple-page', '*-child-view*', '*-finished-chip*']
+            mode: simple
+      - id: simple-sidebar
+        title: Simple sidebar with topics, reminders and background work
+        titleZh: 简洁侧栏：话题、提醒与后台工作
+        sources:
+          - test: mainHostSimpleMode.e2e.mjs
+            shots: ['*-sidebar-*']
             mode: simple
       - id: progress-cards
         title: Progress of background work
@@ -493,7 +535,14 @@ journeys:
         sources:
           - tour: simple
           - test: mainHostSimpleMode.e2e.mjs
-            shots: ['*-topic-list-menu']
+            shots: ['*-topic-list-menu', '*-account-menu', '*-phone-drawer']
+            mode: simple
+      - id: simple-settings
+        title: Settings in simple mode
+        titleZh: 简洁模式里的设置
+        sources:
+          - test: mainHostSimpleMode.e2e.mjs
+            shots: ['*-phone-settings', '*-settings-chat-apps']
             mode: simple
       - id: switch-mode
         title: Switch between modes
@@ -532,9 +581,15 @@ journeys:
         titleZh: 预览节点上的端口
         sources:
           - test: mainHostNodePreview.e2e.mjs
-            shots: ['*']
+            shots: ['main-host-node-ports*']
           - test: nodePorts.e2e.mjs
             shots: ['*']
+      - id: web-previews
+        title: Web previews from a Session
+        titleZh: 会话里的网页预览
+        sources:
+          - test: mainHostNodePreview.e2e.mjs
+            shots: ['session-preview-*', 'main-host-preview-enter-*']
       - id: desktop-sharing
         title: Choose which windows agents can use
         titleZh: 选择 Agent 能使用的窗口
@@ -555,6 +610,12 @@ journeys:
         sources:
           - tour: files
           - test: mainHostFileViewer.e2e.mjs
+            shots: ['*']
+      - id: document-notes
+        title: Comment on documents and send the notes
+        titleZh: 文档批注
+        sources:
+          - test: mainHostDocumentNotes.e2e.mjs
             shots: ['*']
       - id: patch
         title: Review a change
@@ -659,7 +720,7 @@ journeys:
         sources:
           - tour: workbench
           - test: mainHostSessionPanel.e2e.mjs
-            shots: ['wide-*', 'split-*', 'narrow-*', 'caps-*', 'frame-*', 'dock-card-in-panel']
+            shots: ['wide-*', 'split-*', 'narrow-*', 'caps-*', 'frame-*', 'dock-card-in-panel', 'manage-light']
 
   - id: J17
     slug: automation
@@ -673,6 +734,12 @@ journeys:
         titleZh: 定时任务
         sources:
           - tour: management
+      - id: timer-examples
+        title: Start a timer from an example
+        titleZh: 从例子创建定时器
+        sources:
+          - tour: management
+          - test: mainHostTimerExamples.e2e.mjs
       - id: webhooks
         title: Webhooks
         titleZh: Webhook
@@ -696,7 +763,7 @@ journeys:
         titleZh: 账户登录
         sources:
           - test: login.e2e.mjs
-            shots: ['login-accounts-*', 'login-hosted-*']
+            shots: ['login-accounts-*', 'login-hosted-*', 'login-cloud-*']
       - id: account-pages
         title: Account pages
         titleZh: 账户页面

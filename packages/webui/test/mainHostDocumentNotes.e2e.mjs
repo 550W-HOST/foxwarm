@@ -3,14 +3,14 @@
 // new version of the file; and a sent note opens its place again.
 import assert from 'node:assert/strict'
 import { once } from 'node:events'
-import { mkdir, readFile, writeFile } from 'node:fs/promises'
+import { readFile, writeFile } from 'node:fs/promises'
 import { createServer } from 'node:http'
 import { join } from 'node:path'
 import { createHostFixture, sleep, until } from './mainHostFixture.mjs'
 import { functionCall, responsesHistory } from './ctlModelCalls.mjs'
+import { screenshotDir } from './screenshots.mjs'
 
-const shots = process.env.FOXWARM_SCREENSHOT_DIR ? join(process.env.FOXWARM_SCREENSHOT_DIR, 'document-notes') : null
-if (shots) await mkdir(shots, { recursive: true })
+const shots = screenshotDir(import.meta.url)
 
 const GUIDE = `# Release 0.5.0
 
