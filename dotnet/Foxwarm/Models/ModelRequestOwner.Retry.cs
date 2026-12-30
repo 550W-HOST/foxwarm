@@ -100,9 +100,9 @@ internal sealed partial class ModelRequestOwner
             && failure.Kind != "text-redaction"
             && (
                 spec.PlannerHistory.IncludesTail
-                    && (bodyLimit || RequestSizeDiagnostics.IsSizeFailure(failure))
+                    && (bodyLimit || failed.ContextRejected || RequestSizeDiagnostics.IsSizeFailure(failure))
                 || bodyLimit && failed.CanOmitImages
-                || !bodyLimit && failed.RequestCause == "context-length-exceeded"
+                || failed.ContextRejected
                     && spec.PlannerHistory.TryShortenPrefix()
             )
         )
@@ -116,7 +116,7 @@ internal sealed partial class ModelRequestOwner
         {
             var first = run.RejectedAccess is null;
             run.RejectedAccess ??= planAccess;
-            if (first && !send.PlanOutput)
+            if (first && !send.HasOutput)
             {
                 return (failed, true);
             }
@@ -144,7 +144,8 @@ internal sealed partial class ModelRequestOwner
         string? RequestCause,
         bool BodyLimit,
         bool HistoryOverridden,
-        bool CanOmitImages
+        bool CanOmitImages,
+        bool ContextRejected
     );
 
     private readonly record struct RetryDecision(bool Final, bool Cooldown, string? Cause);
@@ -295,6 +296,7 @@ internal sealed partial class ModelRequestOwner
             )
             {
                 TerminalNoticeDelivered = delivered,
+                ContextRejected = failed.ContextRejected,
                 Stop = failure.Stop,
             };
         try

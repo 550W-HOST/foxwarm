@@ -22,7 +22,7 @@ internal sealed partial class ModelRequestOwner
         internal string? ResponseEffort { get; init; }
         internal Foxwarm.ChatGpt.ChatGptAccess? PlanAccess { get; init; }
         internal ModelAttemptFailure? AccessFailure { get; init; }
-        internal bool PlanOutput { get; private set; }
+        internal bool HasOutput { get; private set; }
 
         // A plan must also notice partial output when no progress consumer is attached.
         internal Action<string, ResponsesStreamProgress>? ObserveProgress(
@@ -32,15 +32,15 @@ internal sealed partial class ModelRequestOwner
         {
             var progress = Hooks.Progress;
             var watched = progress is not null && feed is { Active: true };
-            if (!watched && PlanAccess is null)
+            if (!watched && PlanAccess is null && Hooks.Turn?.RecoverContext is null)
                 return progress;
             var firstOutput = false;
             return (id, value) =>
             {
-                if (value.Text.Length > 0 || value.Reasoning.Length > 0 || value.ToolCalls.Count > 0)
+                if (value.Text.Length > 0 || value.Reasoning.Length > 0 || value.ToolCalls.Count > 0
+                    || value.Parts is { Count: > 0 })
                 {
-                    if (PlanAccess is not null)
-                        PlanOutput = true;
+                    HasOutput = true;
                     if (watched && !firstOutput && overview.Flight != 0)
                     {
                         firstOutput = true;

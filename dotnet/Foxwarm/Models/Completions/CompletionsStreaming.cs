@@ -26,6 +26,10 @@ internal sealed class CompletionsEventAccumulator(
             var message = SessionWait.Text((item["error"] as JsonObject)?["message"]) is { Length: > 0 } error
                 ? error
                 : "OpenAI chat stream error.";
+            if (item["error"] is JsonObject detail &&
+                (RequestSizeDiagnostics.ContextRejected(SessionWait.Text(detail["code"]))
+                    || RequestSizeDiagnostics.ContextRejected(SessionWait.Text(detail["type"]))))
+                throw new ModelAttemptFailure(message, "request-error", false, false) { ContextRejected = true };
             if (RequestSizeDiagnostics.LimitCode(item) is { } code)
                 throw new ModelAttemptFailure(message, "request-error", true, true) { LimitCode = code };
             throw new InvalidDataException(message);

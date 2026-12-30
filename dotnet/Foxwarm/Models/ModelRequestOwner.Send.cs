@@ -23,8 +23,8 @@ internal sealed partial class ModelRequestOwner
         var sizeAware = spec.Scope != ModelRequestScope.LowLevel && leaf.ProviderType != "anthropic";
         if (sizeAware)
             options = options with { WireSize = new() };
-        var historyOverridden = sizeAware && options.ExtraFields?.ContainsKey(
-            leaf.ProviderType == "openai-completions" ? "messages" : "input"
+        var historyOverridden = options.ExtraFields?.ContainsKey(
+            leaf.ProviderType is "openai-completions" or "anthropic" ? "messages" : "input"
         ) == true;
         var (prepared, imageBudget) = await PrepareMessagesAsync(
             send, sizeAware, historyOverridden, cancellationToken
@@ -39,6 +39,7 @@ internal sealed partial class ModelRequestOwner
         string? sizeDiagnostic = null;
         string? requestCause = null;
         var bodyLimit = false;
+        var contextRejected = false;
         ChatResult? result = null;
         var succeeded = false;
         try
@@ -137,12 +138,21 @@ internal sealed partial class ModelRequestOwner
             bodyLimit = sizeAware && failure.Cause is null
                 && (failure.Status == "413" || limitCode is not null and not "too_many_images");
             requestCause = failure.RequestCause(error, bodyLimit);
-            if (bodyLimit && (failure.Retryable || failure.Countable))
+            contextRejected = (spec.PlannerHistory is not null || hooks.Turn?.RecoverContext is not null)
+                && !historyOverridden && failure.Cause is null && !failure.PolicyRefusal
+                && failure.Status is null or "400" or "413" or "422" or "500"
+                && (failure.ContextRejected || RequestSizeDiagnostics.ContextRejected(failure.Message)
+                    || error is OpenAiResponsesTerminalException terminalError
+                        && RequestSizeDiagnostics.ContextRejected(terminalError.Code));
+            if (contextRejected)
+                requestCause = "context-length-exceeded";
+            if ((bodyLimit || contextRejected) && (failure.Retryable || failure.Countable))
                 failure = new ModelAttemptFailure(
                     failure.Message, failure.Kind, false, false, failure.Status
                 );
             if (
                 spec.Purpose == "compact-plan"
+                || contextRejected
                 || limitCode is not null
                 || RequestSizeDiagnostics.IsSizeFailure(failure)
             )
@@ -179,7 +189,7 @@ internal sealed partial class ModelRequestOwner
         }
         return (null, new FailedSend(
             failure, sizeDiagnostic, requestCause, bodyLimit, historyOverridden,
-            imageBudget is { LabelsOnly: false, HasImages: true }
+            imageBudget is { LabelsOnly: false, HasImages: true }, contextRejected
         ));
     }
 }

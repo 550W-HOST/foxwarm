@@ -20,6 +20,8 @@ internal sealed partial class SessionCompactor
     )
     {
         var history = new CompactPlannerHistory(candidates, store.Archive);
+        if (run.OmitTail)
+            history.OmitTail();
         var detached = history.PlannerMessages;
         var plannerToolCalls = new List<string>();
         JsonObject? plannerUsage = null;

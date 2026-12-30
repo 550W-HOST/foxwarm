@@ -6,6 +6,46 @@ namespace Foxwarm.Tests;
 
 public sealed class HttpErrorClassificationTests
 {
+    [Theory]
+    [InlineData("openai-responses", "data: {\"type\":\"response.failed\",\"response\":{\"error\":{\"code\":\"context_length_exceeded\",\"message\":\"invalid\"}}}\n\n", true)]
+    [InlineData("openai-completions", "data: {\"error\":{\"code\":\"context_length_exceeded\"}}\n\n", true)]
+    [InlineData("anthropic", "event: error\ndata: {\"type\":\"error\",\"error\":{\"type\":\"invalid_request_error\",\"message\":\"prompt is too long: 40000 tokens > 32000 maximum\"}}\n\n", true)]
+    [InlineData("openai-completions", "data: {\"choices\":[{\"delta\":{\"content\":\"Answer\"}}]}\n\ndata: {\"error\":{\"message\":\"prompt is too long\"}}\n\n", false)]
+    [InlineData("openai-completions", "data: {\"error\":{\"message\":\"rate limit: too many tokens per minute\"}}\n\n", false)]
+    public async Task Streaming_context_recovery_requires_a_pre_output_rejection(string protocol, string body, bool expected)
+    {
+        await using var peer = new ScriptedResponsesSequenceServer(1, (_, stream, _) =>
+            LoopbackResponsesServer.WriteResponseAsync(stream, 200, "text/event-stream", Encoding.UTF8.GetBytes(body)));
+        using var http = ProviderHttpRequest.CreateClient(Foxwarm.Net.EgressPolicy.Unguarded);
+        var owner = TestModelOwners.Create(http, ResponsesWsTests.Options(peer.BaseUri), new());
+        var catalog = HostModels.Parse(new JsonObject { ["providers"] = new JsonObject
+        {
+            ["p"] = new JsonObject { ["providerType"] = protocol, ["baseUrl"] = peer.BaseUri.ToString(), ["models"] = new JsonArray("m") },
+        }}, new());
+        var attempts = 0;
+        var failure = await Assert.ThrowsAsync<ModelRequestException>(() => owner.RequestAsync(
+            new("s", owner.Capture(catalog, "p/m", null), "cache", "turn",
+                RequestHistory.FromMutable([ResponsesWsTests.Message("user", "question")]),
+                (_, _) => Task.FromResult("prompt"), ModelRequestScope.Canonical, "normal-turn") { MaxAttempts = 1 },
+            new() { Turn = new() { RecoverContext = (_, _) =>
+            {
+                attempts++;
+                return Task.FromResult<RequestHistory?>(null);
+            }}}, CancellationToken.None));
+        Assert.True(attempts == (expected ? 1 : 0), failure.Message);
+    }
+
+    [Theory]
+    [InlineData("the prompt is longer than the context length currently available to the model", null)]
+    [InlineData("prompt is too long: 35100 tokens > 32000 maximum", 32000)]
+    [InlineData("This model's maximum context length is 32000 tokens. However, your prompt contains 34000 input tokens.", 32000)]
+    [InlineData("input (34000 tokens) is larger than the max context size (32000 tokens). skipping", 32000)]
+    public void Local_context_rejections_preserve_the_reported_limit(string message, int? limit)
+    {
+        Assert.True(RequestSizeDiagnostics.ContextRejected(message));
+        Assert.Equal(limit, RequestSizeDiagnostics.ReportedLimit(message));
+    }
+
     [Fact]
     public void Connection_failures_identify_the_transport_without_changing_retry_policy()
     {

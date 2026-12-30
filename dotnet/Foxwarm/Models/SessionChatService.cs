@@ -86,6 +86,7 @@ internal sealed partial class SessionChatService(
         var notice = new ModelRetryNotice(hosted);
         var attempts = 0;
         var committedPrefix = false;
+        var recovery = new SessionCompactor.ContextRecovery(hosted.Compactor);
         string? capturedSnapshot = null;
 
         RequestHistory? RefreshHistory(bool force)
@@ -177,6 +178,14 @@ internal sealed partial class SessionChatService(
                     RetryWake = hosted.RetryWake,
                     Turn = new()
                     {
+                        RecoverContext = prepareRetry is null ? null : async (available, token) =>
+                        {
+                            if (committedPrefix || hosted.Entry.ProviderContinuationPending
+                                || !await recovery.TryRecoverAsync(available, token))
+                                return null;
+                            await prepareRetry(token);
+                            return RefreshHistory(force: true);
+                        },
                         PrepareRetry = prepareRetry is null
                             ? null
                             : async token =>

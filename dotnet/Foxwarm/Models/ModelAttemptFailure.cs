@@ -24,6 +24,7 @@ internal sealed class ModelAttemptFailure(
     internal bool Countable { get; } = countable;
     internal string? Status { get; } = status;
     internal string? LimitCode { get; init; }
+    internal bool ContextRejected { get; init; }
     internal ModelStop? Stop { get; init; }
 
     /// <summary>The attempt ended before its request was prepared, so nothing was sent.</summary>
@@ -71,7 +72,7 @@ internal sealed class ModelAttemptFailure(
             countable,
             status.ToString(CultureInfo.InvariantCulture),
             cause: ConfigurationCause(status, body)
-        );
+        ) { ContextRejected = RequestSizeDiagnostics.ContextRejected(body) };
     }
 
     /// <summary>
@@ -334,5 +335,6 @@ internal sealed class ModelRequestException(
     internal ModelRetryEvent Final { get; } = final;
     internal ModelRequestScope Scope { get; } = scope;
     internal bool TerminalNoticeDelivered { get; set; }
+    internal bool ContextRejected { get; init; }
     internal ModelStop? Stop { get; init; }
 }

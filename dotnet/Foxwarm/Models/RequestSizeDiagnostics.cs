@@ -85,6 +85,24 @@ internal static class RequestSizeDiagnostics
         + wire.Summary()
         + (planner is null ? "" : $" Planner tail: {planner.IncludesTail}, labels only: {planner.OmitImages}.");
 
+    // A body-size rejection or a rate limit cannot be repaired by rewriting history.
+    // Match provider context signals separately from the broader diagnostic heuristic.
+    internal static bool ContextRejected(string? message) => message is not null && Regex.IsMatch(
+        message,
+        @"context[_ -](?:length|window|limit)[_ -]exceeded|exceed_context_size|maximum context length is"
+            + @"|(?:prompt|input) (?:is )?too long|too many tokens in (?:the )?(?:input|prompt)"
+            + @"|(?:request|input|prompt|tokens?).{0,100}(?:exceeds?|larger than|longer than).{0,40}context (?:size|length|window|limit)",
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant
+    );
+
+    internal static int? ReportedLimit(string message)
+    {
+        var match = Regex.Match(message,
+            @"(?:maximum context length is |(?:available|max) context size \(|tokens >\s*)([0-9]+) (?:tokens|maximum)\b",
+            RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+        return int.TryParse(match.Groups[1].Value, out var limit) && limit > 0 ? limit : null;
+    }
+
     internal static bool IsSizeFailure(ModelAttemptFailure failure) =>
         failure.Status == "413"
         || Regex.IsMatch(

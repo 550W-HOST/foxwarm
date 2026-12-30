@@ -51,6 +51,8 @@ Outside [compaction planning](./image-blob-lifecycle.md#d-image-request-budget),
 
 Attempt-start persistence is required before provider transport; failure to make it durable is `LlmJournalPreparationException` and prevents sending that attempt. Result-write failure after a successful provider result is diagnostic-only: the result is returned and provider retry is not duplicated. Journal records are not active Session authority or child-handoff receipts.
 
+`ModelRequestOwner` offers a pre-output context rejection to the ordinary Session's `RecoverContext` hook before normal backoff or final notification. A committed rewrite starts a fresh manifest under the same routing and redaction constraints. The two steps, limits and exclusions are in [context overflow recovery](./context-compaction.md#d-context-overflow-recovery).
+
 Compact-plan failures and context-length/too-large request rejections append the existing-estimator [fixed-prefix breakdown](./context-compaction.md#request-size-failure-diagnostics) to retry/error and journal diagnostics.
 
 Raw request/response/error/stream diagnostics remain a separate best-effort debugging surface with existing recent-file housekeeping, not a second journal. Their producer/redaction contract belongs to [raw diagnostics](../units/model-raw-diagnostics.md).

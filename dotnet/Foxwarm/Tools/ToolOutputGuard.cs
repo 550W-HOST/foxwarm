@@ -186,6 +186,7 @@ internal static class ToolOutputGuard
                 var response = item.Function["response"];
                 var execution = results[item.Index]!;
                 var saved = execution.SavedOutput;
+                var originalLength = saved is null ? null : response?["outputOriginalLengthChars"]?.GetValue<int>();
                 string? failure = null;
                 try
                 {
@@ -195,9 +196,7 @@ internal static class ToolOutputGuard
                 {
                     failure = error.Message;
                 }
-                var summary = Summary(response, item.Text, saved, failure, Math.Max(0, ceiling));
-                if (execution.SavedOutput is not null && response?["outputOriginalLengthChars"] is { } original)
-                    summary["outputOriginalLengthChars"] = original.DeepClone();
+                var summary = Summary(response, item.Text, saved, failure, Math.Max(0, ceiling), originalLength);
                 var size = CompactCandidateBuilder.Tokens(ToolResponseFormatting.Format(summary));
                 if (size >= item.Tokens)
                     continue;
@@ -216,7 +215,8 @@ internal static class ToolOutputGuard
         string text,
         SavedOutput? saved,
         string? saveError,
-        int? budget = null
+        int? budget = null,
+        int? originalLength = null
     )
     {
         var result = new JsonObject();
@@ -259,7 +259,7 @@ internal static class ToolOutputGuard
                 result["output"] = excerpt;
         }
         if (saved is not null)
-            AddLocation(result, saved, text.Length);
+            AddLocation(result, saved, originalLength ?? text.Length);
         else
         {
             result["outputOriginalLengthChars"] = text.Length;

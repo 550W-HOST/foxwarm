@@ -207,7 +207,8 @@ internal sealed partial class SessionCompactor
         JsonObject[] originalRows,
         IArchiveSession archive,
         int cutoff,
-        int[]? replacementsByRow = null
+        int[]? replacementsByRow = null,
+        int start = 0
     )
     {
         var counts = originalRows
@@ -225,7 +226,7 @@ internal sealed partial class SessionCompactor
         var replaced = 0;
         var rewritten = originalRows.ToArray();
         var affected = new HashSet<long>();
-        for (var index = 0; index < cutoff; index++)
+        for (var index = start; index < cutoff; index++)
         {
             var row = originalRows[index];
             var seq = CompactCandidateBuilder.Number(CompactCandidateBuilder.Meta(row)?["seq"]);
@@ -272,11 +273,14 @@ internal sealed partial class SessionCompactor
         SessionSnapshot snapshot,
         CancellationToken token,
         double keep,
-        bool automatic
+        bool automatic,
+        bool lastBatch = false
     )
     {
         var originalRows = snapshot.History.Materialize();
-        var cutoff = CompactCandidateBuilder.Split(
+        var start = lastBatch ? Array.FindLastIndex(originalRows, row =>
+            CompactCandidateBuilder.Visible(row) && SessionWait.Text(row["role"]) == "tool") : 0;
+        var cutoff = lastBatch ? start + 1 : CompactCandidateBuilder.Split(
             originalRows,
             KeepTokens(snapshot, originalRows, models, keep)
         );
@@ -296,7 +300,7 @@ internal sealed partial class SessionCompactor
         );
         if (cutoff <= 0)
             return result;
-        var (rewritten, affected, replaced) = PruneResponses(originalRows, store.Archive, cutoff);
+        var (rewritten, affected, replaced) = PruneResponses(originalRows, store.Archive, cutoff, start: start);
         if (affected.Count == 0)
             return result;
         var after = EstimateHistory(rewritten, persistentSnapshot);
