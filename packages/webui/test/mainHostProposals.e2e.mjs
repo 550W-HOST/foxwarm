@@ -25,7 +25,7 @@ const fixture = await createHostFixture('proposals', {
   },
 })
 const failures = [], reviews = []
-let holdReviews = false
+let holdReviews = false, invalidReview = false
 const textOf = item => (item.content || []).map(part => part.text || '').join('')
 const final = text => [{ type: 'message', role: 'assistant', content: [{ type: 'output_text', text }] }]
 const route = id => '/api/sessions/' + encodeURIComponent(id)
@@ -54,7 +54,7 @@ const provider = createServer(async (request, response) => {
       // The second review waits until it is cancelled.
       if (holdReviews) { request.on('close', () => response.end()); return }
       await new Promise(done => setTimeout(done, shots ? 1500 : 300))
-      complete(final('```json\n' + JSON.stringify({ proposals }) + '\n```'))
+      complete(final(invalidReview ? 'Invalid review' : '```json\n' + JSON.stringify({ proposals }) + '\n```'))
       return
     }
     if (input.includes('PROP-TASK:shared') && body.tools?.length && !body.input.some(item => item.call_id === 'file-shared')) {
@@ -240,13 +240,36 @@ try {
   const status = (await fixture.api('GET', route(SESSION) + '/review')).body
   assert.equal(status.running, false); assert.equal(status.runs[0].status, 'cancelled')
 
-  // The Agent's settings show both runs.
+  // A rejected final answer leaves the range available and shows the reason in both views.
+  holdReviews = false; invalidReview = true
+  await page.click(`[data-session-id="${SESSION}"]`, { button: 'right' })
+  await click('[data-context-menu-key="review"]')
+  await page.waitForSelector('[data-session-review-result="failed"]', { visible: true })
+  const failed = (await fixture.api('GET', route(SESSION) + '/review')).body
+  assert.equal(failed.reviewedThrough, status.reviewedThrough)
+  assert.ok(failed.runs[0].detail)
+  assert((await textIn('[data-session-review-result="failed"]')).includes(failed.runs[0].detail))
+  holdReviews = true; invalidReview = false
+
+  // The Agent's settings show all three runs.
   await click('[data-sidebar-nav="proposals"]')
   await click('[data-proposal-status="accepted"]')
   await page.waitForSelector(`[data-proposal-row="${build}"]`, { visible: true })
   await click('[data-proposal-settings-open]')
   await page.waitForSelector('[data-proposal-agent-panel] [data-proposal-runs]', { visible: true })
-  assert.equal(await page.$$eval('[data-proposal-run]', rows => rows.length), 2)
+  assert.equal(await page.$$eval('[data-proposal-run]', rows => rows.length), 3)
+  const reason = '[data-proposal-run="failed"] .proposals-run-detail'
+  assert.equal(await textIn(reason), failed.runs[0].detail)
+  assert(await page.$eval(reason, el => el.scrollHeight <= el.clientHeight + 1))
+  // A completed fact run without work must explain why the proposal count is zero.
+  await click('[data-proposal-facts-run]')
+  const factDetail = '[data-proposal-run="done"] .proposals-run-detail'
+  await page.waitForSelector(factDetail, { visible: true })
+  const facts = (await fixture.api('GET', '/api/proposals/agents/harbor-docs')).body.runs.find(run => run.kind === 'facts')
+  assert.equal(facts.status, 'done')
+  assert.equal(facts.proposals, 0)
+  assert.ok(facts.detail)
+  assert.equal(await textIn(factDetail), facts.detail)
   await shot('08-agent-settings')
   await send('shared')
   await click('[data-proposal-status="open"]')

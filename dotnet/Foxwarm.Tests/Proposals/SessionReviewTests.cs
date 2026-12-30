@@ -1,5 +1,6 @@
 using System.Text.Json.Nodes;
 using Foxwarm.Channels;
+using Foxwarm.Models;
 using Foxwarm.Proposals;
 using Foxwarm.Sessions;
 
@@ -16,6 +17,74 @@ public sealed class SessionReviewTests
             ["name"] = name,
             ["arguments"] = args.ToJsonString(),
         };
+
+    [Theory]
+    [InlineData("openai-ws")]
+    [InlineData("openai-responses")]
+    [InlineData("openai-completions")]
+    [InlineData("anthropic")]
+    public void Final_review_requests_cannot_restore_tools_through_provider_configuration(
+        string protocol
+    )
+    {
+        var provider = new JsonObject
+        {
+            ["providerType"] = protocol,
+            ["baseUrl"] = "https://example.invalid/v1",
+            ["models"] = new JsonArray("wire"),
+        };
+        var leaf = HostModels
+            .Parse(
+                new JsonObject { ["providers"] = new JsonObject { ["p"] = provider } },
+                new JsonObject()
+            )
+            .Resolve("p");
+        leaf.Configuration["extraFields"] = JsonNode.Parse(
+            """{"tools":[{"name":"forced"}],"tool_choice":"required","functions":[{"name":"forced"}],"function_call":"auto"}"""
+        );
+        leaf.Configuration["webSearch"] = new JsonObject { ["enabled"] = true };
+        var defaults = new ResponsesClientOptions(
+            new Uri("https://example.invalid"),
+            "wire",
+            "p/wire",
+            "",
+            "",
+            5000,
+            Tools: []
+        );
+        var options = ConfiguredModelRequests.Plan(
+            leaf,
+            defaults,
+            "none",
+            "instructions",
+            "cache",
+            "turn",
+            "review-facts"
+        );
+        JsonObject[] history =
+        [
+            JsonNode.Parse("""{"role":"user","parts":[{"text":"prompt"}]}""")!.AsObject(),
+        ];
+        var body = protocol switch
+        {
+            "anthropic" => AnthropicRequestSerializer.BuildRequest(history, options),
+            "openai-completions" => CompletionsRequestSerializer.BuildRequest(
+                history,
+                options,
+                "reasoning_content",
+                "cache"
+            ),
+            _ => ResponsesRequestPlan.Build(history, options),
+        };
+        Assert.Empty(body["tools"] as JsonArray ?? []);
+        Assert.Null(body["functions"]);
+        Assert.Null(body["function_call"]);
+        Assert.True(SessionWait.Text(body["tool_choice"]) is null or "none");
+        Assert.Equal(
+            "required",
+            leaf.Configuration["extraFields"]!["tool_choice"]!.GetValue<string>()
+        );
+    }
 
     [Fact]
     public async Task Review_runs_on_the_Session_snapshot_without_changing_it_and_files_proposals()
@@ -63,7 +132,11 @@ public sealed class SessionReviewTests
                                         new JsonObject
                                         {
                                             ["kind"] = "skill",
-                                            ["target"] = new JsonObject { ["agent"] = "@skills", ["skill"] = "build" },
+                                            ["target"] = new JsonObject
+                                            {
+                                                ["agent"] = "@skills",
+                                                ["skill"] = "build",
+                                            },
                                             ["rule"] = "Share the build sequence.",
                                             ["reason"] = "It applies to every Agent.",
                                             ["create"] = true,
@@ -132,7 +205,9 @@ public sealed class SessionReviewTests
         lock (replies)
             summary = Assert.Single(replies.Skip(1));
         Assert.Contains("2 new proposal", summary);
-        var shared = Assert.Single(f.Manager.Proposals.Store.List(["@skills"], [ProposalStatuses.Open]));
+        var shared = Assert.Single(
+            f.Manager.Proposals.Store.List(["@skills"], [ProposalStatuses.Open])
+        );
         Assert.Equal("Build before testing.", shared.Draft.Content);
 
         // The reviewed Session is unchanged: history, version, cache key.

@@ -75,14 +75,17 @@ internal sealed partial class ProposalStore(ProposalDatabase database) : IDispos
                 )
                 .Select(Parse)
                 .FirstOrDefault(item =>
-                    item.Draft.Content == draft.Content && item.Draft.Edits.SequenceEqual(draft.Edits)
+                    item.Draft.Content == draft.Content
+                    && item.Draft.Edits.SequenceEqual(draft.Edits)
                 );
 
-        return rows.Scalar(
+        return
+            rows.Scalar(
                 "SELECT payload FROM proposals WHERE target_key=$1 AND rule_key=$2 AND status IN ('open','stale','rejected') ORDER BY created_at LIMIT 1",
                 draft.TargetKey,
                 draft.RuleKey
-            ) is string payload
+            )
+                is string payload
             ? Parse(payload)
             : null;
     }
@@ -97,58 +100,143 @@ internal sealed partial class ProposalStore(ProposalDatabase database) : IDispos
     {
         var result = database.Run(
             true,
+            rows => File(rows, draft, source, sourceAgent, sourceSessionId, runId)
+        );
+        Notify();
+        return result;
+    }
+
+    private (Proposal Proposal, bool Created) File(
+        ProposalRows rows,
+        ProposalDraft draft,
+        string source,
+        string sourceAgent,
+        string? sourceSessionId,
+        string? runId
+    )
+    {
+        if (Duplicate(rows, draft, source) is { } existing)
+        {
+            if (existing.Status is ProposalStatuses.Open or ProposalStatuses.Stale)
+            {
+                var occurrences = (existing.Occurrences ?? []).ToList();
+                occurrences.Add(
+                    new JsonObject
+                    {
+                        ["at"] = Clock(),
+                        ["source"] = source,
+                        ["sessionId"] = sourceSessionId,
+                        ["evidence"] = new JsonArray(
+                            draft.Evidence.Select(item => (JsonNode?)item).ToArray()
+                        ),
+                    }
+                );
+                existing = existing with { Occurrences = occurrences, UpdatedAt = Clock() };
+                rows.Execute(
+                    "UPDATE proposals SET payload=$1,updated_at=$2 WHERE id=$3",
+                    Serialize(existing).ToJsonText(),
+                    existing.UpdatedAt,
+                    existing.Id
+                );
+            }
+            return (existing, false);
+        }
+        var now = Clock();
+        var proposal = new Proposal(
+            NewId("prop_"),
+            ProposalStatuses.Open,
+            source,
+            sourceAgent,
+            sourceSessionId,
+            runId,
+            draft,
+            now,
+            now
+        );
+        rows.Execute(
+            "INSERT INTO proposals(id,target_agent,status,source,target_key,rule_key,created_at,updated_at,payload) VALUES($1,$2,$3,$4,$5,$6,$7,$7,$8)",
+            proposal.Id,
+            proposal.TargetAgent,
+            proposal.Status,
+            source,
+            draft.TargetKey,
+            draft.RuleKey,
+            now,
+            Serialize(proposal).ToJsonText()
+        );
+        return (proposal, true);
+    }
+
+    // A committed batch survives cancellation, a later provider failure or a restart. Scope
+    // status changes to the occurrences actually reviewed, including across Agent families.
+    internal (int Created, int Matched, int Decided) SaveFactBatch(
+        ReviewRun run,
+        ProposalAnswer answer,
+        IReadOnlyDictionary<string, IReadOnlyList<FactOccurrence>> shown
+    )
+    {
+        var result = database.Run(
+            true,
             rows =>
             {
-                if (Duplicate(rows, draft, source) is { } existing)
-                {
-                    if (existing.Status is ProposalStatuses.Open or ProposalStatuses.Stale)
-                    {
-                        var occurrences = (existing.Occurrences ?? []).ToList();
-                        occurrences.Add(
-                            new JsonObject
-                            {
-                                ["at"] = Clock(),
-                                ["source"] = source,
-                                ["sessionId"] = sourceSessionId,
-                                ["evidence"] = new JsonArray(
-                                    draft.Evidence.Select(item => (JsonNode?)item).ToArray()
-                                ),
-                            }
-                        );
-                        existing = existing with { Occurrences = occurrences, UpdatedAt = Clock() };
-                        rows.Execute(
-                            "UPDATE proposals SET payload=$1,updated_at=$2 WHERE id=$3",
-                            Serialize(existing).ToJsonText(),
-                            existing.UpdatedAt,
-                            existing.Id
-                        );
-                    }
-                    return (existing, false);
-                }
+                var created = 0;
+                var decided = 0;
                 var now = Clock();
-                var proposal = new Proposal(
-                    NewId("prop_"),
-                    ProposalStatuses.Open,
-                    source,
-                    sourceAgent,
-                    sourceSessionId,
-                    runId,
-                    draft,
-                    now,
-                    now
-                );
+                void Mark(string hash, string state, string? reason)
+                {
+                    var changed = 0;
+                    foreach (var fact in shown[hash].Where(f => f.State == FactStates.Pending))
+                        changed += rows.Execute(
+                            "UPDATE fact_ledger SET state=$1,state_ref=$2,updated_at=$3 WHERE session_id=$4 AND block_id=$5 AND hash=$6 AND state='pending'",
+                            state,
+                            reason,
+                            now,
+                            fact.SessionId,
+                            fact.BlockId,
+                            hash
+                        );
+                    if (changed > 0)
+                        decided++;
+                }
+                foreach (var draft in answer.Proposals)
+                {
+                    var (item, added) = File(
+                        rows,
+                        draft,
+                        "facts",
+                        run.Agent,
+                        run.SessionId,
+                        run.Id
+                    );
+                    if (added)
+                        created++;
+                    var rejected = item.Status == ProposalStatuses.Rejected;
+                    foreach (var locator in draft.Evidence)
+                        Mark(
+                            locator[5..],
+                            rejected ? FactStates.Dropped : FactStates.Promoted,
+                            rejected ? "rejected:" + item.Id : item.Id
+                        );
+                }
+                foreach (
+                    var (entries, state, key) in new[]
+                    {
+                        (answer.Covered, FactStates.Covered, "where"),
+                        (answer.Dropped, FactStates.Dropped, "reason"),
+                    }
+                )
+                foreach (var entry in entries.OfType<JsonObject>())
+                foreach (var hash in FactPromotion.Hashes(entry))
+                {
+                    var reason = entry[key]!.GetValue<string>();
+                    Mark(hash, state, reason.Length <= 300 ? reason : reason[..297] + "...");
+                }
                 rows.Execute(
-                    "INSERT INTO proposals(id,target_agent,status,source,target_key,rule_key,created_at,updated_at,payload) VALUES($1,$2,$3,$4,$5,$6,$7,$7,$8)",
-                    proposal.Id,
-                    proposal.TargetAgent,
-                    proposal.Status,
-                    source,
-                    draft.TargetKey,
-                    draft.RuleKey,
-                    now,
-                    Serialize(proposal).ToJsonText()
+                    "UPDATE review_runs SET proposals=proposals+$1 WHERE id=$2",
+                    created,
+                    run.Id
                 );
-                return (proposal, true);
+                return (created, answer.Proposals.Count - created, decided);
             }
         );
         Notify();
@@ -338,21 +426,39 @@ internal sealed partial class ProposalStore(ProposalDatabase database) : IDispos
                         + Where(conditions)
                         + " ORDER BY started_at DESC,id LIMIT "
                         + Bind(values, limit),
-                    r => new ReviewRun(
-                        r.GetString(0),
-                        r.GetString(1),
-                        r.GetString(2),
-                        Text(r, 3),
-                        r.GetInt64(4),
-                        r.IsDBNull(5) ? null : r.GetInt64(5),
-                        r.GetString(6),
-                        Text(r, 7),
-                        r.GetInt32(8)
-                    ),
+                    r =>
+                        ReadRun(
+                            new ReviewRun(
+                                r.GetString(0),
+                                r.GetString(1),
+                                r.GetString(2),
+                                Text(r, 3),
+                                r.GetInt64(4),
+                                r.IsDBNull(5) ? null : r.GetInt64(5),
+                                r.GetString(6),
+                                Text(r, 7),
+                                r.GetInt32(8)
+                            )
+                        ),
                     values.ToArray()
                 );
             }
         );
+
+    // Older releases stored this exact empty run as partial. Do not rewrite history or
+    // reclassify runs that also report a saved proposal or fact disposition.
+    private static ReviewRun ReadRun(ReviewRun run)
+    {
+        if (
+            run.Status == "partial"
+            && run.Proposals == 0
+            && run.Kind == "facts"
+            && run.Detail
+                == $"Fact promotion for `{run.Agent}`: no new proposals. Invalid proposals were dropped: No final answer within 12 rounds."
+        )
+            return run with { Status = "failed", Detail = "No final answer within 12 rounds." };
+        return run;
+    }
 
     internal void AbandonRunning() =>
         database.Run(
@@ -386,38 +492,59 @@ internal sealed partial class ProposalStore(ProposalDatabase database) : IDispos
                 )
         );
 
-    internal IReadOnlyList<FactOccurrence> Ledger(IReadOnlyList<FactOccurrence> occurrences) =>
+    // Load states by indexed hash in bounded queries. Match the exact archive occurrence:
+    // unrelated Sessions can have the same hash. Later batches only refresh the snapshot.
+    internal IReadOnlyList<FactOccurrence> Ledger(
+        IReadOnlyList<FactOccurrence> occurrences,
+        bool register = true
+    ) =>
         database.Run(
-            true,
+            register,
             rows =>
             {
+                var states =
+                    new Dictionary<(string, long, string), (string State, string? Reference)>();
+                foreach (var hashes in occurrences.Select(f => f.Hash).Distinct().Chunk(500))
+                {
+                    var parameters = new List<object?>();
+                    var filter = In(parameters, "hash", hashes);
+                    foreach (
+                        var row in rows.Query(
+                            "SELECT session_id,block_id,hash,state,state_ref FROM fact_ledger WHERE "
+                                + filter,
+                            r =>
+                                (
+                                    Key: (r.GetString(0), r.GetInt64(1), r.GetString(2)),
+                                    State: (r.GetString(3), Text(r, 4))
+                                ),
+                            parameters.ToArray()
+                        )
+                    )
+                        states[row.Key] = row.State;
+                }
                 var result = new List<FactOccurrence>(occurrences.Count);
                 var now = Clock();
                 foreach (var f in occurrences)
                 {
-                    rows.Execute(
-                        "INSERT INTO fact_ledger(session_id,block_id,hash,agent,kind,text,context,attributed_to,created_at,state,updated_at) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,'pending',$10) ON CONFLICT DO NOTHING",
-                        f.SessionId,
-                        f.BlockId,
-                        f.Hash,
-                        f.Agent,
-                        f.Kind,
-                        f.Text,
-                        f.Context,
-                        f.AttributedTo,
-                        f.CreatedAt,
-                        now
-                    );
-                    result.Add(
-                        rows.Query(
-                                "SELECT state,state_ref FROM fact_ledger WHERE session_id=$1 AND block_id=$2 AND hash=$3",
-                                r => f with { State = r.GetString(0), StateRef = Text(r, 1) },
-                                f.SessionId,
-                                f.BlockId,
-                                f.Hash
-                            )
-                            .Single()
-                    );
+                    if (states.TryGetValue((f.SessionId, f.BlockId, f.Hash), out var saved))
+                        result.Add(f with { State = saved.State, StateRef = saved.Reference });
+                    else if (register)
+                    {
+                        rows.Execute(
+                            "INSERT INTO fact_ledger(session_id,block_id,hash,agent,kind,text,context,attributed_to,created_at,state,updated_at) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,'pending',$10) ON CONFLICT DO NOTHING",
+                            f.SessionId,
+                            f.BlockId,
+                            f.Hash,
+                            f.Agent,
+                            f.Kind,
+                            f.Text,
+                            f.Context,
+                            f.AttributedTo,
+                            f.CreatedAt,
+                            now
+                        );
+                        result.Add(f with { State = FactStates.Pending, StateRef = null });
+                    }
                 }
                 return result;
             }
