@@ -43,7 +43,7 @@ Agent 会创建子会话，给每个子会话写一份独立完整的说明，�
 - 记忆里有你的写作风格指南的 `docs` Agent，负责写面向客户的文字；
 - 只能在 `build-box` 上运行命令的 `ci-runner` Agent，负责跑测试。
 
-Agent 可以自己创建这些帮手。被创建的 Agent 的规则只能比它的创建者更严格，见[由 Agent 创建 Agent](/zh/docs/agents-sessions-memory/#由-agent-创建-agent)。
+Agent 可以自己创建这些帮手，包括只为一项工作创建、完成后自动归档的临时 Agent。被创建的 Agent 的规则只能比它的创建者更严格，见[由 Agent 创建 Agent](/zh/docs/agents-sessions-memory/#由-agent-创建-agent)。
 
 不是父子关系的会话，在规则允许时也可以用 `send_to_session` 互相发消息。
 

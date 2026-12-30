@@ -44,7 +44,7 @@ A child Session can belong to a different Agent than its parent. The receiving A
 - a `docs` Agent with your style guide in its memory writes customer-facing text;
 - a `ci-runner` Agent that may only run commands on `build-box` runs the test suite.
 
-Agents can create these helper Agents themselves. A created Agent's rules can only narrow what its creators allow; see [Agents that create Agents](/docs/agents-sessions-memory/#agents-that-create-agents).
+Agents can create these helper Agents themselves, including temporary ones that serve a single piece of work and are archived when it ends. A created Agent's rules can only narrow what its creators allow; see [Agents that create Agents](/docs/agents-sessions-memory/#agents-that-create-agents).
 
 Sessions that are not parent and child can still exchange messages with `send_to_session` when their rules allow it.
 

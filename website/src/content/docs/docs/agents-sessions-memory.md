@@ -41,7 +41,7 @@ An Agent can **inherit** another Agent's memory, for example a `reviewer` that i
 /agent inherit reviewer main
 ```
 
-Inheritance only combines memory. It does not grant permissions and it is unrelated to which Session reports to which.
+Inheritance combines memory and lets the Agent use the other Agent's Skills. It does not grant permissions and it is unrelated to which Session reports to which.
 
 ### When changes take effect
 
@@ -85,6 +85,16 @@ To start a Session in a particular directory, choose the arrow next to **New ses
 
 In the WebUI, archived Sessions are under **Archived** in **Management › Sessions**, where you can **Unarchive** them one by one. To handle several at once, choose **Select** (on a phone, press and hold a Session), check the Sessions, then archive or unarchive them.
 
+## Create an Agent
+
+In **Management › Agents**, choose **New agent**. Besides its ID, name and default Node, you can choose:
+
+- **Memory:** **Start empty**; **Copy once**, which copies another Agent's memory as it is now and keeps later changes on either side separate; or **Share**, which keeps reading that Agent's memory and using its Skills, including later changes.
+- **Skills:** copy chosen Skills from another Agent. Copies don't change when the originals do. Built-in and shared Skills are always available.
+- **Permissions:** **No extra limits**; **Restricted worker**, for delegated work; **Chat assistant**, for talking with other people; **Same as an agent…**, which copies that Agent's current rules; or **Custom**, to write the rules after it is created. The presets list what the Agent can and can't do.
+
+Copying permissions copies only that Agent's own rules. The rules of its creators, and instance rules that name it, are not copied; the dialog tells you which ones apply. To change the permissions of an existing Agent, open its **Settings**.
+
 ## Agents that create Agents
 
 An agent can create another Agent, for example a helper that should only work on one build server. Foxwarm records the creator. The new Agent's [rules](/docs/access-control/#rules-for-each-agent) apply on top of its creator's, and its creator's on top of theirs, so every call has to pass the rules of each Agent above. A creator can change the new Agent's rules, and the new Agent can restrict itself further; an Agent that can change the instance rules can change any Agent's rules, and by default every Agent can. Before creating a restricted helper, see [Keep a restricted Agent restricted](/docs/access-control/#keep-a-restricted-agent-restricted).
@@ -99,7 +109,11 @@ You can ask an agent to set this up in plain language:
 Create an agent called ci-runner that can only run commands on build-box and report back to this session.
 ```
 
-The agent uses its `create_agent` tool with suitable rules and default Node. See [Delegate work](/docs/delegation/) for how Sessions in different Agents work together, and [Access control](/docs/access-control/) for the rule format.
+The agent uses its `create_agent` tool with suitable rules and default Node.
+
+For one-off delegated work, an agent can also create a **temporary Agent** together with a child Session, so that the work has its own memory and permissions. Once its Tasks have ended and its Sessions are idle, those Sessions are archived automatically. Temporary Agents aren't deleted automatically: **Management › Agents** collects them under **Finished temporary agents**, where **Clean up…** deletes them together.
+
+ See [Delegate work](/docs/delegation/) for how Sessions in different Agents work together, and [Access control](/docs/access-control/) for the rule format.
 
 ## Export an Agent
 
