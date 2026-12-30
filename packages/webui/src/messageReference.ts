@@ -90,6 +90,14 @@ export function splitReferenceName(reference: MessageReference, name: string): [
   return cut > 0 && cut < name.length - 1 ? [name.slice(0, cut), name.slice(cut)] : [name, '']
 }
 
+/** A long path in three parts, of which a sent chip shows `laptop:` and `/proj/app`; null when it is short. */
+export function shortenReferencePath(reference: MessageReference): [node: string, hidden: string, shown: string] | null {
+  if (reference.kind !== 'path') return null
+  const path = withoutTrailingSeparator(reference.path)
+  const end = /^(.+?)([\\/][^\\/]+[\\/][^\\/]+)$/.exec(path)
+  return end && [`${reference.node}:`, end[1], end[2]]
+}
+
 type IconShape = [tag: string, attributes: Record<string, string>]
 /** Lucide outlines, shared by the composer's plain DOM chips and the timeline's. */
 const ICONS: Record<'session' | 'node' | 'file' | 'directory' | 'model', IconShape[]> = {

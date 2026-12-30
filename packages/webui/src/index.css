@@ -3321,7 +3321,12 @@ html .foxwarm-inline-file-ref { display: inline-flex; height: auto; align-items:
 .foxwarm-reference-name { display: inline-flex; min-width: 0; }
 .foxwarm-reference-name > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: pre; }
 .foxwarm-reference-name > span:nth-child(2) { flex-shrink: 0; max-width: 75%; }
-html .foxwarm-message-reference { display: inline-flex; max-width: 100%; align-items: center; gap: 4px; margin-inline: 2px; padding: 0 6px; vertical-align: middle; border: 1px solid color-mix(in srgb, currentColor 28%, transparent); border-radius: 6px; color: inherit; background: color-mix(in srgb, currentColor 10%, transparent); font-size: 0.875em; line-height: 1.35; }
+html .foxwarm-message-reference { display: inline-flex; max-width: 100%; align-items: center; gap: 4px; margin: 2px; padding: 0 6px; vertical-align: middle; border: 1px solid color-mix(in srgb, currentColor 28%, transparent); border-radius: 6px; color: inherit; background: color-mix(in srgb, currentColor 10%, transparent); font-size: 0.875em; line-height: 1.35; }
+html .foxwarm-reference-label { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: pre; }
+html [data-expanded] .foxwarm-reference-label { white-space: pre-wrap; overflow-wrap: anywhere; text-align: start; }
+/* Out of sight, but part of what is copied, quoted and found. */
+html .foxwarm-reference-hidden { font-size: 0; }
+html .foxwarm-reference-hidden::before { content: "…"; font-size: 12px; }
 html .foxwarm-message-copy, html .foxwarm-message-copy .foxwarm-user-message-text { font-size: 14px; line-height: 1.5; }
 html .foxwarm-reference-notified { display: inline-flex; flex-shrink: 0; align-items: center; gap: 3px; margin-left: 2px; padding-left: 6px; border-left: 1px solid color-mix(in srgb, currentColor 28%, transparent); }
 html .foxwarm-composer-reference-chip[data-notify] { border-color: var(--foxwarm-color-accent); background-color: var(--foxwarm-color-accent-surface-strong); }

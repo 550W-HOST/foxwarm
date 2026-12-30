@@ -337,6 +337,23 @@ internal sealed partial class WebUIChannel(
         RegisterSimpleModeRoutes(app);
         RegisterApprovalRoutes(app);
         RegisterWebSendRoutes(app);
+        // Where file paths start for a Session that has set no cwd. Members use `node-access`.
+        app.MapGet("/api/sessions/{id}/default-cwd", async (string id, HttpRequest request) =>
+        {
+            if (await FindRouteAsync(request, id) is not { } owner)
+                return Results.NotFound();
+            var token = request.HttpContext.RequestAborted;
+            var node = sessions.CurrentNode(owner);
+            if (node == "master" && !sessions.Capabilities.MasterNode)
+                return Results.Ok(new JsonObject { ["nodeId"] = node, ["cwd"] = null });
+            if (node != "master")
+                await sessions.NodeProviders.RefreshAsync(node, token);
+            return Results.Ok(new JsonObject
+            {
+                ["nodeId"] = node,
+                ["cwd"] = await sessions.DefaultCwdAsync(owner, node, authorize: false, token),
+            });
+        });
         app.MapPost(
             "/api/sessions/{id}/message",
             async (string id, HttpRequest request) =>

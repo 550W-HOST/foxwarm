@@ -126,7 +126,18 @@ test('the sentence from the request: four references, sent as written and shown 
   assert(received.some(body => body.includes(expected)), received.join('\n---\n'))
   await visible('[data-message-reference="session"]')
   assert.deepEqual(await page.$$eval('[data-message-reference]', nodes => nodes.map(node => [node.tagName, node.textContent])), [
-    ['BUTTON', '切换 <运行> 方式'], ['SPAN', 'local/tide-small'], ['SPAN', `laptop:${home}/proj/app`]])
+    ['BUTTON', '切换 <运行> 方式'], ['SPAN', 'local/tide-small'], ['BUTTON', `laptop:${home}/proj/app`]])
+  // A long folder path is short on screen, whole when copied, and opens in place.
+  const folder = 'button[data-message-reference="path"]', width = () => page.$eval(folder, node => node.getBoundingClientRect().width)
+  assert.equal(await page.$eval(folder, node => node.title), `laptop:${home}/proj/app`)
+  assert.equal(await page.$eval(folder, node => {
+    const range = document.createRange(); range.selectNodeContents(node.closest('.foxwarm-user-message-bubble'))
+    getSelection().removeAllRanges(); getSelection().addRange(range)
+    const copied = getSelection().toString(); getSelection().removeAllRanges(); return copied.replace(/\s+/g, ' ').trim()
+  }), `让 切换 <运行> 方式 开几个跑 local/tide-small 的会话，在 laptop:${home}/proj/app 整理潮汐表`)
+  const before = await width()
+  await page.click(folder); assert.equal(await page.$eval(folder, node => node.getAttribute('aria-expanded')), 'true'); assert(await width() > before)
+  await page.click(folder); assert.equal(await width(), before)
   await shot('sent-desktop-light')
   // The title came from the first message, or is still the ID; neither shows a tag.
   assert(!(await page.evaluate(() => document.body.innerText)).includes('<ref'))
@@ -144,7 +155,7 @@ test('a file opens in the viewer; names are escaped; ./ starts at the working di
   await page.click(rowOf('entry:harbour.md'))
   await page.keyboard.down('Control'); await page.keyboard.press('Enter'); await page.keyboard.up('Control')
   await until(() => received.some(body => body.includes(`<ref node="laptop" path="${home}/proj/app/a &amp; b.md"/> <ref node="master" path="${host.work}/harbour.md"/>`)), 'file references')
-  const file = await page.waitForSelector('button[data-message-reference="path"]'); await file.click()
+  const file = await page.waitForSelector('button[data-message-reference="path"]:not([aria-expanded])'); await file.click()
   await visible('[role="dialog"]')
   await page.waitForFunction(() => document.querySelector('[role="dialog"]')?.textContent.includes('both'))
   await page.keyboard.press('Escape'); await gone('[role="dialog"]')
@@ -186,6 +197,45 @@ test('copying a reference and pasting it keeps the chip', async () => {
   assert.deepEqual(await chips(), [['model', 'local/tide-small'], ['model', 'local/tide-large']])
 })
 
+test('a long draft copied from the composer keeps its chips; the same text from elsewhere is a pasted block', async () => {
+  await clear()
+  for (let line = 0; line < 10; line++) { await page.keyboard.type('line'); await page.keyboard.press('Enter') }
+  await pick('@small', 'model:local/tide-small')
+  const copy = await page.evaluate(selector => {
+    const node = document.querySelector(selector), data = new DataTransfer()
+    getSelection().selectAllChildren(node); document.dispatchEvent(new Event('selectionchange'))
+    return new Promise(done => setTimeout(() => {
+      node.dispatchEvent(new ClipboardEvent('copy', { clipboardData: data, bubbles: true, cancelable: true }))
+      done(Object.fromEntries([...data.types].map(type => [type, data.getData(type)])))
+    }, 100))
+  }, editor)
+  assert.match(copy['text/plain'], /line\n<ref model="local\/tide-small"\/>$/)
+  const paste = data => page.evaluate((selector, data) => {
+    const transfer = new DataTransfer(); for (const [type, value] of Object.entries(data)) transfer.setData(type, value)
+    document.querySelector(selector).dispatchEvent(new ClipboardEvent('paste', { clipboardData: transfer, bubbles: true, cancelable: true }))
+  }, editor, data)
+  await clear(); await paste(copy); assert.deepEqual(await chips(), [['model', 'local/tide-small']])
+  await clear(); await paste({ 'text/plain': copy['text/plain'] }); assert.deepEqual(await chips(), [])
+  assert(await page.$(`${editor} [data-composer-pasted-text-id], ${editor} .foxwarm-composer-pasted-text-chip, .foxwarm-chat-composer-form [data-composer-pasted-text]`) || /pasted|characters/i.test(await editorText()), await editorText())
+  await clear()
+})
+
+test('a Session without a working directory starts at its Node’s default one', async () => {
+  const id = (await host.api('POST', '/api/sessions', { agentId: 'main', sessionId: 'fresh' })).body.sessionId
+  await show(id); await page.click(editor)
+  const entry = async () => page.$$eval(`${menu} [data-mention-row^="entry:"]`, rows => rows.map(row => row.dataset.mentionRow))
+  await page.keyboard.type('@'); await visible(rowOf('start:./'))
+  // The model picked last comes first.
+  assert.equal(await page.$eval(`${menu} [data-mention-row^="model:"]`, row => row.dataset.mentionRow), 'model:local/tide-small')
+  await page.keyboard.type('./'); await visible(rowOf('entry:memory')); assert((await entry()).length > 0)
+  assert.equal((await host.api('POST', `/api/sessions/${encodeURIComponent(id)}/node`, { nodeId: 'laptop' })).status, 200)
+  await show(id); await clear(); await page.keyboard.type('@./')
+  await visible('[data-mention-row="folder"]'); assert((await text(rowOf('folder'))).length > 'Use this folder'.length)
+  const row = (await host.api('POST', '/api/session-list/by-id', { ids: [id], sessionIds: [id] })).body
+  assert(!JSON.stringify(row).includes('"cwd":"/'), 'the default is not saved')
+  await clear(); await show()
+})
+
 test('an input method composes in peace, and its Enter is its own', async () => {
   await clear(); await page.keyboard.type('@'); await visible(menu)
   const cdp = await page.createCDPSession(), before = received.length
@@ -202,9 +252,10 @@ test('a failing source leaves only its own rows out; a slow folder never blocks 
   await clear()
   await page.setRequestInterception(true)
   const held = []
+  let failing = true
   const intercept = request => {
     const url = request.url()
-    if (url.includes('/session-list/search')) return request.respond({ status: 500, body: '{}' })
+    if (url.includes('/session-list/search') && failing) return request.respond({ status: 500, body: '{}' })
     if (url.includes('read-directory') && url.includes('laptop')) { held.push(request); return }
     return request.continue()
   }
@@ -212,6 +263,9 @@ test('a failing source leaves only its own rows out; a slow folder never blocks 
   try {
     await page.keyboard.type('@tide'); await visible(rowOf('model:local/tide-large'))
     assert.deepEqual(await groups(), ['Models'])
+    // More typing asks again after a failure.
+    await clear(); await page.keyboard.type('@run'); await sleep(400); failing = false
+    await page.keyboard.type('time'); await visible(rowOf(`session:${otherId}`)); failing = true
     await clear(); await page.keyboard.type('@laptop:/'); await visible('[data-mention-note]')
     assert.match(await text('[data-mention-note]'), /Loading/)
     await page.keyboard.type('srv/'); await until(() => held.length >= 2, 'the newer folder is asked for')
@@ -240,7 +294,7 @@ test('the menu fits a phone with its keyboard open, in Chinese and in the dark',
   if (shots) {
     for (const [name, size] of [['desktop', desktop], ['phone', phone]]) {
       await size(); await show(sessionId, { theme: 'dark' }); await visible('[data-message-reference]'); await shot(`sent-${name}-dark`)
-      if (name === 'phone') { await show(sessionId, { theme: 'light' }); await visible('[data-message-reference]'); await shot('sent-phone-light'); await show(sessionId, { theme: 'dark' }) }
+      if (name === 'phone') { await show(sessionId, { theme: 'light' }); await visible('[data-message-reference]'); await shot('sent-phone-light'); await page.tap('[data-message-reference="path"][aria-expanded]'); await shot('sent-expanded-phone-light'); await show(sessionId, { theme: 'dark' }) }
       await clear(); await page.keyboard.type('@'); await visible(rowOf(`session:${otherId}`)); await shot(`menu-empty-${name}-dark`)
       await page.keyboard.type('small'); await visible(rowOf('model:local/tide-small')); await shot(`menu-search-${name}-dark`); await page.keyboard.press('Enter')
       await page.keyboard.type(' @laptop:~/proj/'); await visible(rowOf('entry:app')); await shot(`menu-folder-${name}-dark`)

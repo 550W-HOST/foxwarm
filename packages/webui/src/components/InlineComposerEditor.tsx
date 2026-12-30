@@ -5,6 +5,7 @@ import { Decoration, EditorView, WidgetType, keymap, type DecorationSet } from '
 import { history, insertNewline, isolateHistory, redo, standardKeymap, undo } from '@codemirror/commands'
 import {
   canConvertPasteToBlock,
+  pastedDraftSegments,
   makePlainComposerDraft,
   type ComposerAttachmentSegment,
   type ComposerDraft,
@@ -27,8 +28,8 @@ import {
   type ComposerChip,
   type ComposerChipSegment,
 } from '../composerEditorModel'
-import { countPastedTextCharacters, getPastedTextPreview, PASTED_TEXT_CLOSE, PASTED_TEXT_OPEN } from '../pastedText'
-import { formatQuoteReference, parseUserTextSegments, type QuoteReference } from '../messageQuote'
+import { countPastedTextCharacters, getPastedTextPreview } from '../pastedText'
+import { formatQuoteReference, type QuoteReference } from '../messageQuote'
 import { mayHoldReference, referenceIcon, referenceIconShapes, referenceName, splitReferenceName, withoutNotify, type MessageReference } from '../messageReference'
 import { findMentionTrigger, type MentionTrigger } from '../composerMentions'
 import { PastedTextModal } from './PastedTextBlock'
@@ -252,6 +253,20 @@ class ComposerChipWidget extends WidgetType {
       if (open) open.textContent = t('composer.attachment.chip', { number: this.number })
     }
   }
+}
+
+/** Marks text copied from a draft, so that pasting it brings its references back whatever its length. */
+const DRAFT_CLIPBOARD = 'application/x-foxwarm-draft'
+
+/** Copies a selection that holds references; false leaves plain text to the editor. */
+function copyDraft(event: ClipboardEvent, view: EditorView): boolean {
+  const { from, to } = view.state.selection.main
+  if (!event.clipboardData || !getComposerChips(view.state).some(chip => chip.segment.type === 'reference' && chip.from < to && chip.to > from)) return false
+  const text = view.state.sliceDoc(from, to)
+  event.clipboardData.setData('text/plain', text)
+  event.clipboardData.setData(DRAFT_CLIPBOARD, text)
+  event.preventDefault()
+  return true
 }
 
 function buildChipDecorations(state: EditorState): DecorationSet {
@@ -544,21 +559,22 @@ const InlineComposerEditor = forwardRef<InlineComposerEditorHandle, InlineCompos
           return true
         }
         const text = event.clipboardData?.getData('text/plain') || ''
+        const own = event.clipboardData?.getData(DRAFT_CLIPBOARD)
+        if (own && !fileItems.length) {
+          const { from, to } = view.state.selection.main
+          view.dispatch({ ...insertChipsSpec(view.state, pastedDraftSegments(own, newChipId, true), from, to), annotations: isolateHistory.of('full') })
+          return true
+        }
         if (fileItems.length > 0) {
           if (text) view.dispatch(view.state.replaceSelection(text), { userEvent: 'input.paste', scrollIntoView: true })
           return true
         }
         if (!canConvertPasteToBlock(text)) {
           // References copied from a draft or a message come back as chips.
-          const segments = mayHoldReference(text) ? parseUserTextSegments(text) : []
-          if (!segments.some(segment => segment.kind === 'reference')) return false
+          const segments = mayHoldReference(text) ? pastedDraftSegments(text, newChipId) : []
+          if (!segments.some(segment => segment.type === 'reference')) return false
           const { from, to } = view.state.selection.main
-          view.dispatch({
-            ...insertChipsSpec(view.state, segments.map(segment => segment.kind === 'reference'
-              ? { type: 'reference', id: newChipId(), reference: withoutNotify(segment.reference) }
-              : { type: 'text', text: segment.kind === 'quote' ? segment.raw : segment.kind === 'pasted-text' ? `${PASTED_TEXT_OPEN}${segment.text}${PASTED_TEXT_CLOSE}` : segment.text }), from, to),
-            annotations: isolateHistory.of('full'),
-          })
+          view.dispatch({ ...insertChipsSpec(view.state, segments, from, to), annotations: isolateHistory.of('full') })
           return true
         }
         insertChips(view, [{ type: 'pasted-text', id: newChipId(), text }])
@@ -570,11 +586,14 @@ const InlineComposerEditor = forwardRef<InlineComposerEditorHandle, InlineCompos
         return !!event.dataTransfer?.files.length
       },
       // A collapsed selection copies nothing, as in a plain text field.
-      copy(_event, view) {
-        return view.state.selection.ranges.every(range => range.empty)
+      copy(event, view) {
+        return view.state.selection.ranges.every(range => range.empty) || copyDraft(event, view)
       },
-      cut(_event, view) {
-        return view.state.selection.ranges.every(range => range.empty)
+      cut(event, view) {
+        if (view.state.selection.ranges.every(range => range.empty)) return true
+        if (view.state.facet(composerDisabled) || !copyDraft(event, view)) return false
+        view.dispatch(view.state.replaceSelection(''), { userEvent: 'delete.cut', scrollIntoView: true })
+        return true
       },
       dragstart(_event, view) {
         const chips = getComposerChips(view.state)

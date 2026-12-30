@@ -1,6 +1,6 @@
 import { PASTED_TEXT_CLOSE, PASTED_TEXT_OPEN } from './pastedText'
-import { parseQuoteReference, serializeQuote, type QuoteReference } from './messageQuote'
-import { parseStoredReference, referenceName, serializeReference, type MessageReference } from './messageReference'
+import { parseQuoteReference, parseUserTextSegments, serializeQuote, type QuoteReference } from './messageQuote'
+import { parseStoredReference, referenceName, serializeReference, withoutNotify, type MessageReference } from './messageReference'
 
 export type ComposerTextSegment = { type: 'text'; text: string }
 export type ComposerPastedTextSegment = { type: 'pasted-text'; id: string; text: string }
@@ -122,6 +122,19 @@ export function canConvertPasteToBlock(text: string): boolean {
   const characterCount = Array.from(text).length
   const lineCount = text.length === 0 ? 0 : text.split(/\r\n|\r|\n/).length
   return characterCount >= 1000 || lineCount >= 10
+}
+
+/**
+ * Copied text with its references as chips, never ticked to send. Text from a draft (`own`) also
+ * gets its pasted blocks back, and the text around them follows the size rule on its own.
+ */
+export function pastedDraftSegments(text: string, newId: () => string, own = false): ComposerDraftSegment[] {
+  return parseUserTextSegments(text).map(segment => {
+    if (segment.kind === 'reference') return { type: 'reference', id: newId(), reference: withoutNotify(segment.reference) }
+    if (segment.kind === 'quote') return { type: 'text', text: segment.raw }
+    if (segment.kind === 'pasted-text') return own ? { type: 'pasted-text', id: newId(), text: segment.text } : { type: 'text', text: `${PASTED_TEXT_OPEN}${segment.text}${PASTED_TEXT_CLOSE}` }
+    return own && canConvertPasteToBlock(segment.text) ? { type: 'pasted-text', id: newId(), text: segment.text } : { type: 'text', text: segment.text }
+  })
 }
 
 function isStructuredDraft(value: unknown): value is ComposerDraft {

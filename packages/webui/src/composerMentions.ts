@@ -28,6 +28,8 @@ export function findMentionTrigger(text: string, offset = 0): MentionTrigger | n
 const NODE = '[A-Za-z0-9][A-Za-z0-9._:/-]*?'
 const PATH = new RegExp(`^(?:(${NODE}):)?((?:~|\\.{1,2})[/\\\\]|/|[A-Za-z]:[/\\\\]|~$)`)
 
+const DRIVE = /^()?[A-Za-z]:[/\\]/
+
 export type MentionQuery =
   | { mode: 'search'; text: string }
   /**
@@ -38,7 +40,8 @@ export type MentionQuery =
 
 export function parseMentionQuery(query: string, isNode: (id: string) => boolean): MentionQuery {
   // `C:\\work` is a drive unless a Node is called C.
-  const match = PATH.exec(query)
+  let match = PATH.exec(query)
+  if (match?.[1] !== undefined && !isNode(match[1])) match = DRIVE.exec(query)
   const node = match?.[1]
   if (!match || (node !== undefined && !isNode(node))) {
     const chosen = query.endsWith(':') && isNode(query.slice(0, -1)) ? query.slice(0, -1) : null
@@ -47,7 +50,7 @@ export function parseMentionQuery(query: string, isNode: (id: string) => boolean
   const prefix = node === undefined ? '' : `${node}:`
   const path = query.slice(prefix.length)
   if (path === '~') return { mode: 'path', node: node ?? null, prefix, directory: '~/', filter: '' }
-  const cut = Math.max(path.lastIndexOf('/'), /^[A-Za-z]:\\/.test(path) || path.startsWith('~\\') || /^\.{1,2}\\/.test(path) ? path.lastIndexOf('\\') : -1)
+  const cut = Math.max(path.lastIndexOf('/'), /^[A-Za-z]:[/\\]/.test(path) || path.startsWith('~\\') || /^\.{1,2}\\/.test(path) ? path.lastIndexOf('\\') : -1)
   return { mode: 'path', node: node ?? null, prefix, directory: path.slice(0, cut + 1), filter: path.slice(cut + 1) }
 }
 
@@ -98,16 +101,25 @@ export function parseDirectoryEntries(payload: unknown): DirectoryEntry[] {
   }) : []
 }
 
+const byName = new Intl.Collator(undefined, { numeric: true })
+/** A listing is sorted once; its latest filter answers again while other groups refresh. */
+const filtered = new WeakMap<readonly DirectoryEntry[], { byName: DirectoryEntry[]; filter: string | null; result: DirectoryEntry[] }>()
+
 /**
  * Entries whose name holds `filter`, those starting with it first; then directories before files,
  * and by name. Hidden entries come last until the filter starts with a dot.
  */
 export function filterEntries(entries: readonly DirectoryEntry[], filter: string): DirectoryEntry[] {
+  let known = filtered.get(entries)
+  if (!known) filtered.set(entries, known = { byName: [...entries].sort((left, right) => byName.compare(left.name, right.name)), filter: null, result: [] })
+  if (known.filter === filter) return known.result
   const needle = filter.toLowerCase()
   const rank = ({ name, directory }: DirectoryEntry) => (needle && !name.toLowerCase().startsWith(needle) ? 4 : 0)
     + (name.startsWith('.') && !needle.startsWith('.') ? 2 : 0) + (directory ? 0 : 1)
-  return entries.filter(({ name }) => name.toLowerCase().includes(needle))
-    .sort((left, right) => rank(left) - rank(right) || left.name.localeCompare(right.name, undefined, { numeric: true }))
+  const ranks: DirectoryEntry[][] = Array.from({ length: 8 }, () => [])
+  for (const entry of known.byName) if (entry.name.toLowerCase().includes(needle)) ranks[rank(entry)].push(entry)
+  known.filter = filter
+  return known.result = ranks.flat()
 }
 
 /** The Windows list of drives: a place to pick from, not a directory of its own. */

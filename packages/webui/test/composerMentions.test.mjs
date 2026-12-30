@@ -8,6 +8,7 @@ const { outputFiles } = await build({
       export * from './src/messageReference.ts'
       export * from './src/messageQuote.ts'
       export * from './src/composerMentions.ts'
+      export { readRecentMentions, recentFirst, recordRecentMention } from './src/globalSearch.ts'
       export * from './src/composerDraft.ts'
       export * from './src/composerEditorModel.ts'
       export { Transaction } from '@codemirror/state'
@@ -84,6 +85,10 @@ test('a query is a search or a path, on the Session’s Node or a named one', ()
   assert.deepEqual(parse('laptop:'), { mode: 'path', node: 'laptop', prefix: 'laptop:', directory: '~/', filter: '' })
   assert.deepEqual(parse('cloud/box:~/pro'), { mode: 'path', node: 'cloud/box', prefix: 'cloud/box:', directory: '~/', filter: 'pro' })
   assert.deepEqual(parse('laptop:C:\\Users\\a'), { mode: 'path', node: 'laptop', prefix: 'laptop:', directory: 'C:\\Users\\', filter: 'a' })
+  assert.deepEqual(parse('D:/work/a'), { mode: 'path', node: null, prefix: '', directory: 'D:/work/', filter: 'a' })
+  assert.deepEqual(parse('laptop:D:/work/'), { mode: 'path', node: 'laptop', prefix: 'laptop:', directory: 'D:/work/', filter: '' })
+  // A Node may be called C.
+  assert.deepEqual(parse('C:/work/'), { mode: 'path', node: 'C', prefix: 'C:', directory: '/work/', filter: '' })
   assert.deepEqual(parse('D:\\'), { mode: 'path', node: null, prefix: '', directory: 'D:\\', filter: '' })
 })
 
@@ -113,6 +118,42 @@ test('entries list folders first, hidden ones last, and names that start with th
   assert.deepEqual(m.filterEntries(entries, '.').map(entry => entry.name), ['.git', 'b.md'])
   assert.equal(m.isDriveList('/', [{ name: 'C:', directory: true }]), true)
   assert.equal(m.isDriveList('/', entries), false)
+})
+
+test('a large folder is sorted once, however often it is filtered', () => {
+  let reads = 0
+  const entries = Array.from({ length: 10_000 }, (_, index) => ({ directory: false, get name() { reads++; return `file${index * 3719 % 10_000}.log` } }))
+  assert.equal(m.filterEntries(entries, 'f')[10].name, 'file10.log')
+  reads = 0
+  const found = m.filterEntries(entries, 'file99')
+  assert.equal(found.length, 111)
+  assert(reads <= 40_000, `${reads} reads: one pass, no sorting`)
+  reads = 0
+  assert.equal(m.filterEntries(entries, 'file99'), found)
+  assert.equal(reads, 0)
+})
+
+test('Nodes and models picked from the menu come first, the others in their own order', () => {
+  const values = new Map(), storage = { getItem: key => values.get(key) ?? null, setItem: (key, value) => values.set(key, value) }
+  m.recordRecentMention('nodes', 'c', storage); m.recordRecentMention('nodes', 'd', storage); m.recordRecentMention('models', 'x', storage)
+  assert.deepEqual(m.readRecentMentions('models', storage), ['x'])
+  assert.deepEqual(m.recentFirst(['a', 'b', 'c', 'd'], id => id, m.readRecentMentions('nodes', storage)), ['d', 'c', 'a', 'b'])
+})
+
+test('a draft’s own long copy keeps its chips; the text around them follows the size rule', () => {
+  let id = 0
+  const long = 'a\n'.repeat(12), tag = '<ref session="t/r" notify="true">Release</ref>'
+  const kinds = text => m.pastedDraftSegments(text, () => `n${id++}`, true).map(segment => segment.type)
+  assert.deepEqual(kinds(`${'a\n'.repeat(8)}${tag}`), ['text', 'reference'])
+  assert.deepEqual(kinds(`${long}${tag} end`), ['pasted-text', 'reference', 'text'])
+  assert.equal(m.pastedDraftSegments(tag, () => 'n', true)[0].reference.notify, undefined)
+})
+
+test('a long path keeps the Node and its last two names in a sent chip', () => {
+  const short = path => m.shortenReferencePath({ kind: 'path', node: 'pc', path })
+  assert.deepEqual(short('/home/ada/proj/app/'), ['pc:', '/home/ada', '/proj/app'])
+  assert.deepEqual(short('C:\\Users\\ada\\a.md'), ['pc:', 'C:\\Users', '\\ada\\a.md'])
+  for (const path of ['/', '/srv/', '/srv/app/', 'C:\\']) assert.equal(short(path), null, path)
 })
 
 test('drafts keep references, their switch and their shown path through storage, removal and undo', () => {

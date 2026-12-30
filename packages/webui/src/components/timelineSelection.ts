@@ -15,7 +15,7 @@ export function combineQuoteSources(sources: ReadonlySet<string>): QuoteReferenc
 }
 
 // Controls, icons and presentation-only text that isn't part of what a message says.
-const SKIPPED = 'button, svg, style, script, textarea, input, select, dialog, [role="dialog"], [aria-hidden="true"], [data-search-exclude]'
+const SKIPPED = 'button:not([data-message-reference]), svg, style, script, textarea, input, select, dialog, [role="dialog"], [aria-hidden="true"], [data-search-exclude]'
 const QUOTE_BLOCK = '[data-message-quote-block]'
 
 function blockOf(node: Node): Element | null {

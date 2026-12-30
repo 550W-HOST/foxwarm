@@ -1,13 +1,13 @@
 // State and requests of the composer's @ menu (docs/code-index/units/webui-composer-mentions.md).
 // Every source fails on its own: a Session search, the Node directory or a folder that doesn't
 // answer only leaves its own rows out, and typing never waits for one.
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useState } from 'react'
 import { API_BASE_PATH } from '../config'
 import {
   filterEntries, isDriveList, parentMentionDirectory, parseDirectoryEntries, parseMentionQuery, referencePath,
   resolveMentionDirectory, shownPath, type DirectoryEntry, type MentionTrigger,
 } from '../composerMentions'
-import { readRecentSessions, readSessionsById, searchSessions } from '../globalSearch'
+import { readRecentMentions, readRecentSessions, readSessionsById, recentFirst, recordRecentMention, searchSessions } from '../globalSearch'
 import { useI18n } from '../i18n/react'
 import { isMember } from '../memberAccess'
 import type { MessageReference, ReferenceIcon } from '../messageReference'
@@ -32,7 +32,7 @@ export type MentionRow = {
   action: { reference: MessageReference; shown?: string } | { query: string }
 }
 
-/** Where `@/`, `@~/` and `@./` look: the Session's own Node and working directory. */
+/** Where `@/`, `@~/` and `@./` look: the Session's own Node and working directory, null when it has not set one. */
 export type MentionFiles = { node: string; cwd: string | null }
 
 const EMPTY_ROWS = 4, SEARCH_ROWS = 5, ENTRY_ROWS = 50, SEARCHED_SESSIONS = 20
@@ -52,7 +52,26 @@ async function readFolder(node: string, path: string, memberSession: string | nu
   return { path: typeof payload?.path === 'string' ? payload.path : path, entries: parseDirectoryEntries(payload) }
 }
 
-export function useComposerMentions({ mention, enabled, sessionId, simple, models, files, onQuery, onPick }: {
+/** The Node's default directory, for a Session without its own; undefined until the answer is there. */
+function useDefaultCwd(sessionId: string, node: string | null, wanted: boolean): string | null | undefined {
+  const [answer, setAnswer] = useState<{ key: string; cwd: string | null }>()
+  const key = `${sessionId}\n${node}`
+  useEffect(() => {
+    if (!wanted) return
+    const controller = new AbortController()
+    void fetch(`${API_BASE_PATH}/sessions/${encodeURIComponent(sessionId)}/default-cwd`, { signal: AbortSignal.any([controller.signal, AbortSignal.timeout(FOLDER_TIMEOUT_MS)]) })
+      .then(async response => {
+        const data = response.ok ? await response.json() : null
+        return data?.nodeId === node && typeof data.cwd === 'string' ? data.cwd as string : null
+      })
+      .catch(() => null)
+      .then(cwd => { if (!controller.signal.aborted) setAnswer({ key, cwd }) })
+    return () => controller.abort()
+  }, [key, node, sessionId, wanted])
+  return answer?.key === key ? answer.cwd : undefined
+}
+
+export function useComposerMentions({ mention, enabled, sessionId, simple, models, files: place, onQuery, onPick }: {
   mention: MentionTrigger | null
   enabled: boolean
   sessionId: string
@@ -69,6 +88,12 @@ export function useComposerMentions({ mention, enabled, sessionId, simple, model
   const active = enabled && mention && mention.from !== dismissed ? mention : null
   const started = active !== null
   useEffect(() => { if (mention?.from !== dismissed) setDismissed(null) }, [mention?.from, dismissed])
+
+  // A member's `node-access` already answers with the directory it opens.
+  const asksCwd = !!place && !place.cwd && !member && !simple
+  const defaultCwd = useDefaultCwd(sessionId, place?.node ?? null, started && asksCwd)
+  const files = useMemo(() => place && { node: place.node, cwd: place.cwd ?? defaultCwd ?? null }, [place?.node, place?.cwd, defaultCwd])
+  const cwdPending = asksCwd && defaultCwd === undefined
 
   const offersNodes = !simple && !member
   const directory = useNodeDirectoryState(state => state.nodes)
@@ -89,19 +114,15 @@ export function useComposerMentions({ mention, enabled, sessionId, simple, model
 
   // Sessions: recently opened ones, then the server's own ranking. Rows found for the text so far
   // stay while the next answer is under way, as long as they still match it.
-  const [found, setFound] = useState<{ text: string; sessions: Session[]; complete: boolean } | null>(null)
-  const nothing = useRef<string | null>(null)
-  useEffect(() => { if (!started) { setFound(null); nothing.current = null } }, [started])
+  const [found, setFound] = useState<{ text: string; sessions: Session[]} | null>(null)
+  useEffect(() => { if (!started) setFound(null) }, [started])
   useEffect(() => {
     if (search === null) return
     const controller = new AbortController()
     const settle = (sessions: Session[]) => {
       if (controller.signal.aborted) return
-      if (search && !sessions.length) nothing.current = search
-      setFound({ text: search, sessions: sessions.filter(session => session.id !== sessionId), complete: true })
+      setFound({ text: search, sessions: sessions.filter(session => session.id !== sessionId) })
     }
-    // Longer text can't match where its beginning didn't.
-    if (search && nothing.current && search.startsWith(nothing.current)) { settle([]); return }
     const timer = window.setTimeout(() => {
       const read = search
         ? searchSessions(search, SEARCHED_SESSIONS, 0, controller.signal, { topics: simple }).then(page => page.sessions.filter(session => {
@@ -122,8 +143,8 @@ export function useComposerMentions({ mention, enabled, sessionId, simple, model
   const folderNode = path ? path.node ?? files?.node ?? null : search && files ? files.node : null
   const home = folderNode ? homes.get(folderNode) ?? null : null
   const cwd = folderNode && folderNode === files?.node ? files.cwd : null
-  const place = path ? resolveMentionDirectory(path.directory, home, cwd) : search && cwd ? resolveMentionDirectory('./', home, cwd) : null
-  const folder = place && ('path' in place ? place.path : place.needs === 'home' ? HOME : null)
+  const start = path ? resolveMentionDirectory(path.directory, home, cwd) : search && cwd ? resolveMentionDirectory('./', home, cwd) : null
+  const folder = start && ('path' in start ? start.path : start.needs === 'home' ? HOME : null)
   const target = folderNode ? nodes.find(node => node.id === folderNode) : undefined
   const blocked = target ? getNodeTargetAvailability(target, 'vscode-fs').reason ?? null : null
   const folderKey = folderNode && folder && !blocked ? `${folderNode}\n${folder}` : null
@@ -181,7 +202,7 @@ export function useComposerMentions({ mention, enabled, sessionId, simple, model
         return { rows, note: more > 0 ? t('composer.mention.more', { count: more }) : null, retry: false }
       }
       if (blocked) return { rows, note: blocked, retry: false }
-      if (!folder) return { rows, note: t('composer.mention.noWorkingFolder'), retry: false }
+      if (!folder) return { rows, note: t(cwdPending ? 'composer.mention.folderLoading' : 'composer.mention.noWorkingFolder'), retry: false }
       if (listing?.status === 'error') {
         // A Node from before `~` could be asked for: say so and start from the root instead.
         if (folder === HOME && listing.code === 'InvalidPath') {
@@ -201,7 +222,8 @@ export function useComposerMentions({ mention, enabled, sessionId, simple, model
       const name = sessionDisplayTitle(session)
       return { key: `session:${session.id}`, group: 'sessions', icon: 'session', label: name, ...(name === session.id ? {} : { detail: session.id }), action: { reference: { kind: 'session', session: session.id, name } } }
     })
-    for (const node of orderNodeRows(filterNodeLaunchTargets(nodes, text), files?.node ?? null).slice(0, limit)) {
+    const recent = (group: 'nodes' | 'models') => text ? [] : readRecentMentions(group)
+    for (const node of recentFirst(orderNodeRows(filterNodeLaunchTargets(nodes, text), files?.node ?? null), node => node.id, recent('nodes')).slice(0, limit)) {
       const availability = getNodeTargetAvailability(node, 'vscode-fs')
       rows.push({
         key: `node:${node.id}`, group: 'nodes', icon: 'node', label: node.id, ...(node.displayName !== node.id ? { detail: node.displayName } : {}),
@@ -211,7 +233,8 @@ export function useComposerMentions({ mention, enabled, sessionId, simple, model
     }
     if (!simple) {
       const alias = (option: ModelOption) => option.isVirtual || option.providerType === 'alias' ? 0 : 1
-      for (const option of models.filter(option => `${option.key}\n${option.label}\n${option.modelId ?? ''}`.toLowerCase().includes(needle)).sort((left, right) => alias(left) - alias(right)).slice(0, limit)) {
+      const matching = models.filter(option => `${option.key}\n${option.label}\n${option.modelId ?? ''}`.toLowerCase().includes(needle)).sort((left, right) => alias(left) - alias(right))
+      for (const option of recentFirst(matching, option => option.key, recent('models')).slice(0, limit)) {
         rows.push({ key: `model:${option.key}`, group: 'models', icon: 'model', label: option.key, ...(option.label && option.label !== option.key ? { detail: option.label } : {}), action: { reference: { kind: 'model', model: option.key } } })
       }
       if (files && !text) {
@@ -222,7 +245,7 @@ export function useComposerMentions({ mention, enabled, sessionId, simple, model
       }
     }
     return { rows, note: !current && !rows.length ? t('composer.mention.searching') : null, retry: false }
-  }, [blocked, files, folder, folderNode, found, home, listing, models, nodes, query, simple, t])
+  }, [blocked, cwdPending, files, folder, folderNode, found, home, listing, models, nodes, query, simple, t])
 
   // The highlight belongs to one text. Search answers that arrive later add rows around it, so Enter
   // takes what was lit; the untyped menu starts at its first row.
@@ -237,6 +260,7 @@ export function useComposerMentions({ mention, enabled, sessionId, simple, model
 
   const open = !!active && !!query && (rows.length > 0 || note !== null)
   const choose = useCallback((row: MentionRow) => {
+    if (row.group === 'nodes' || row.group === 'models') recordRecentMention(row.group, row.label)
     if ('query' in row.action) onQuery(row.action.query)
     else onPick(row.action.reference, row.action.shown)
   }, [onPick, onQuery])

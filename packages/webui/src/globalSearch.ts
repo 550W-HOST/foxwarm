@@ -84,6 +84,7 @@ type StorageLike = Pick<Storage, 'getItem' | 'setItem'>
 
 const RECENT_SESSIONS_KEY = 'foxwarm_recent_sessions_v1'
 const RECENT_SEARCHES_KEY = 'foxwarm_recent_searches_v1'
+const RECENT_MENTIONS_KEYS = { nodes: 'foxwarm_recent_mention_nodes_v1', models: 'foxwarm_recent_mention_models_v1' }
 const RECENT_SESSIONS_KEPT = 12
 const RECENT_SEARCHES_KEPT = 3
 
@@ -113,6 +114,14 @@ function pushFront(key: string, value: string, kept: number, storage: StorageLik
 /** Session IDs, most recently opened first. */
 export const readRecentSessions = (storage = defaultStorage()) => readList(RECENT_SESSIONS_KEY, storage)
 export const recordRecentSession = (sessionId: string, storage = defaultStorage()) => pushFront(RECENT_SESSIONS_KEY, sessionId, RECENT_SESSIONS_KEPT, storage)
+/** Node IDs and model keys picked from the composer's @ menu, most recent first. */
+export const readRecentMentions = (group: 'nodes' | 'models', storage = defaultStorage()) => readList(RECENT_MENTIONS_KEYS[group], storage)
+export const recordRecentMention = (group: 'nodes' | 'models', id: string, storage = defaultStorage()) => pushFront(RECENT_MENTIONS_KEYS[group], id, RECENT_SESSIONS_KEPT, storage)
+/** Recently used rows first, in that order; the others keep theirs. */
+export function recentFirst<T>(rows: readonly T[], id: (row: T) => string, recent: readonly string[]): T[] {
+  const rank = (row: T) => { const at = recent.indexOf(id(row)); return at < 0 ? recent.length : at }
+  return [...rows].sort((left, right) => rank(left) - rank(right))
+}
 /** Drops Sessions that no longer exist. */
 export function forgetRecentSessions(sessionIds: readonly string[], storage = defaultStorage()) {
   if (!sessionIds.length) return

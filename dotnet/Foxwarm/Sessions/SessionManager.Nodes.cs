@@ -109,6 +109,60 @@ internal sealed partial class SessionManager
         return nodes;
     }
 
+    /// <summary>
+    /// Where a Session without a cwd of its own works on a Node, or null when the Node doesn't say.
+    /// A Node's own answer is a tool call: the model's needs <paramref name="authorize"/>, an
+    /// administrator reading it in the WebUI doesn't.
+    /// </summary>
+    internal async Task<string?> DefaultCwdAsync(SessionOwner owner, string id, bool authorize, CancellationToken token)
+    {
+        if (id == "master")
+            return agents.AgentDirectory(owner.Agent);
+        var project = AcpProjects.GetValueOrDefault(id);
+        var known = project?.Binding.Cwd ?? NodeProviders.DefaultCwd(id);
+        if (
+            project is not null
+            || NodeProviders.IsProviderNode(id)
+            || !Nodes.Definitions(id).Any(value => SessionWait.Text(value?["name"]) == "get_default_cwd")
+        )
+            return known;
+        try
+        {
+            var args = new JsonObject();
+            if (authorize)
+                await AuthorizeToolAsync(
+                    owner,
+                    new("node", "node", "get_default_cwd", args, ExecutionNode: id),
+                    null,
+                    token
+                );
+            var value = await Nodes.ExecuteAsync(
+                id,
+                "get_default_cwd",
+                args,
+                owner.Id,
+                owner.Agent,
+                CurrentNode(owner),
+                null,
+                false,
+                token
+            );
+            var cwd = SessionWait.Text(value) ?? SessionWait.Text((value as JsonObject)?["output"]);
+            return string.IsNullOrWhiteSpace(cwd) ? null : cwd.Trim();
+        }
+        catch (Exception error)
+            when (error
+                    is IOException
+                        or InvalidOperationException
+                        or NotSupportedException
+                        or ToolAuthorizationDeniedException
+                || error is OperationCanceledException && !token.IsCancellationRequested
+            )
+        {
+            return known;
+        }
+    }
+
     internal async Task<JsonObject> SelectNodeAsync(
         SessionOwner owner,
         string id,
@@ -136,52 +190,7 @@ internal sealed partial class SessionManager
         if (!Online())
             throw new InvalidOperationException("Node is offline or incompatible: " + id);
         token.ThrowIfCancellationRequested();
-        var defaultCwd =
-            id == "master"
-                ? agents.AgentDirectory(owner.Agent)
-                : project?.Binding.Cwd ?? NodeProviders.DefaultCwd(id) ?? "unknown";
-        if (
-            id != "master"
-            && project is null
-            && !NodeProviders.IsProviderNode(id)
-            && Nodes
-                .Definitions(id)
-                .Any(value => SessionWait.Text(value?["name"]) == "get_default_cwd")
-        )
-        {
-            try
-            {
-                var args = new JsonObject();
-                await AuthorizeToolAsync(
-                    owner,
-                    new("node", "node", "get_default_cwd", args, ExecutionNode: id),
-                    null,
-                    token
-                );
-                var value = await Nodes.ExecuteAsync(
-                    id,
-                    "get_default_cwd",
-                    args,
-                    owner.Id,
-                    owner.Agent,
-                    CurrentNode(owner),
-                    null,
-                    false,
-                    token
-                );
-                var cwd =
-                    SessionWait.Text(value) ?? SessionWait.Text((value as JsonObject)?["output"]);
-                defaultCwd = string.IsNullOrWhiteSpace(cwd) ? "unknown" : cwd.Trim();
-            }
-            catch (Exception error)
-                when (error
-                        is IOException
-                            or InvalidOperationException
-                            or NotSupportedException
-                            or ToolAuthorizationDeniedException
-                    || error is OperationCanceledException && !token.IsCancellationRequested
-                ) { }
-        }
+        var defaultCwd = await DefaultCwdAsync(owner, id, authorize: true, token) ?? "unknown";
         if (!Online())
             throw new InvalidOperationException("Node disconnected before selection: " + id);
         token.ThrowIfCancellationRequested();
