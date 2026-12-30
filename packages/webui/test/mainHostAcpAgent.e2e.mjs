@@ -580,10 +580,14 @@ return [call_tool('read', {'filePath': 'nested.txt'}), call_tool('exec', {'comma
   assert.deepEqual((await rpc('session/load', { cwd, sessionId: observed })).result, {})
   assert.deepEqual(cards().filter(x => x.sessionUpdate !== 'available_commands_update'), [])
 
-  // A large old tool result is pruned automatically, with no new Archive marker.
-  await writeFile(join(cwd, 'large.txt'), 'a'.repeat(22000))
-  turns.push(call('large', 'read', { filePath: 'large.txt' }), message('large output seen'))
-  await prompt(observed, 'read the file')
+  // Keep each read below the 5,000-token batch budget so automatic pruning
+  // has enough old output to reclaim without adding an Archive marker.
+  for (const name of ['first', 'second', 'third']) {
+    await writeFile(join(cwd, `${name}.txt`), 'a'.repeat(10000))
+    turns.push(call(name, 'read', { filePath: `${name}.txt` }))
+  }
+  turns.push(message('large outputs seen'))
+  await prompt(observed, 'read the files in order')
   await prompt(observed, 'keep recent history')
   cards()
   turns.push(Object.assign(message('threshold reached'), { usage: 19000 }))
