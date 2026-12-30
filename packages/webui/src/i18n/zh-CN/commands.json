@@ -660,6 +660,10 @@
           "en": "Existing Session to record as the new Session's parent.",
           "zh": "记为新会话父会话的已有会话。"
         },
+        "cwd": {
+          "en": "Working directory for the new Session, as an absolute path on its Node. Omit to use the default for its Agent and Node.",
+          "zh": "新会话的工作目录，填所在节点上的绝对路径。不填时使用该 Agent 和节点的默认目录。"
+        },
         "node": {
           "en": "Node for the new Session. Defaults to the Agent's default Node.",
           "zh": "新会话使用的节点。默认为该 Agent 的默认节点。"
