@@ -11,6 +11,7 @@ import { buildChildModelComposerState, type ChildPolicyChainEntry } from './chil
 import { CHATGPT_SERVICE } from '../chatGptAccount'
 import { ModelFamilyMark, ServiceMark } from './BrandMarks'
 import { ManageUsageLink } from './ChatGptConnect'
+import { RuntimeSwitchEntry } from './RuntimeSwitch'
 
 export type ModelOption = {
   key: string
@@ -244,7 +245,7 @@ export function ModelPicker({ options, current, child, childConfigured, compact,
   triggerChild?: ReactNode
   triggerAttributes?: Record<string, string | boolean>
   error?: string | null
-  actions?: (close: () => void) => ReactNode
+  actions?: (close: () => void, trigger: HTMLButtonElement | null) => ReactNode
 }) {
   const { t } = useI18n()
   const [open, setOpen] = useState(false)
@@ -563,7 +564,7 @@ export function ModelPicker({ options, current, child, childConfigured, compact,
             })}
           </div>
           {error && <div className="border-t border-fw-danger-border px-3 py-2 text-fw-control text-fw-danger dark:border-fw-danger-border/50 dark:text-fw-danger">{error}</div>}
-          {actions?.(() => setOpen(false))}
+          {actions?.(() => setOpen(false), buttonRef.current)}
         </div>,
         document.body,
       )}
@@ -712,7 +713,7 @@ export function ModelSelector({
             <span className="truncate">{name(childKey)}{childEffortDefault ? ` · ${formatEffortLabel(childEffortDefault)}` : ''}</span>
           </span>
       )}
-      actions={close => (<>
+      actions={(close, trigger) => (<>
           {currentCapability?.service === CHATGPT_SERVICE && !isMember() && (
             <div data-model-chatgpt-plan className="flex shrink-0 items-center gap-2 border-t border-fw-border px-3 py-2 text-fw-control text-fw-text-strong">
               <ServiceMark size="inline" serviceId={CHATGPT_SERVICE} />
@@ -748,6 +749,7 @@ export function ModelSelector({
                 <Settings aria-hidden="true" className="h-3.5 w-3.5" />
               </button>
             )}
+            <RuntimeSwitchEntry trigger={trigger} onOpen={close} />
           </div>
       </>)}
     />

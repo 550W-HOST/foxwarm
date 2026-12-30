@@ -56,7 +56,7 @@ try {
 
   // The row and the composer name the runtime; the Foxwarm model selector is replaced.
   await until(() => page.evaluate(() => [...document.querySelectorAll('span')].some(span => span.textContent === 'peer')), 'row runtime label')
-  await until(() => page.evaluate(() => [...document.querySelectorAll('span[title="Model managed by peer"]')].some(span => span.textContent.startsWith('peer · '))), 'composer runtime label')
+  await until(() => page.evaluate(() => [...document.querySelectorAll('button[title="Model managed by peer"]')].some(button => button.textContent.startsWith('peer · '))), 'composer runtime label')
   await fixture.stop()
 } catch (error) {
   await fixture.retainDiagnostics()

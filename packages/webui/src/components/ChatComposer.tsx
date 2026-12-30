@@ -1222,7 +1222,8 @@ const ChatComposer = memo(function ChatComposer({
               />
             </div>
             {!webUiIdentityMode && !simple && isExternalRuntime(sessionRuntime) && <AcpModelPicker
-              key={sessionId}
+              // Not the bare ID: NodePicker beside it has that key, and a duplicate leaves this one behind when the runtime changes.
+              key={`acp:${sessionId}`}
               name={externalRuntimeLabel || 'ACP'}
               runtime={externalRuntime}
               disabled={unavailable}

@@ -51,7 +51,7 @@ WebUI localization: the browser-local language choice, the message catalogs (Eng
 | `management` | Management Center navigation, groups, settings search, badges, section actions and channel status |
 | `appearance` | Management › Appearance: shared instance identity and device controls for themes and loading animations |
 | `nodes` | The Nodes popover, Node status badges, launch tooltips and availability reasons (shared with Management › Nodes), the running-terminal list and the kill confirmation |
-| `sessionList` | Search, toolbar, display and Fields menus, section and group headers, tree controls, row tooltips and labels, the row context menu and its rename/archive/delete dialogs, runtime-switch confirmation dialog and alerts, `Show N more`, empty states, the question hint |
+| `sessionList` | Search, toolbar, display and Fields menus, section and group headers, tree controls, row tooltips and labels, the row context menu and its rename/archive/delete dialogs, alerts, `Show N more`, empty states, the question hint |
 | `sessionRow` | Normal and Detailed row content, question labels |
 | `runtimeStatus` | Runtime status labels (the rows' status text, also used by Chat) and the rows of Chat's runtime details popover |
 | `system` | System page frame, section tabs and subtitles, Sessions section (filters, rows, inspector, timeline switch), the token usage pie |
@@ -73,7 +73,7 @@ WebUI localization: the browser-local language choice, the message catalogs (Eng
 | `tools` | Tool cards, exec and file links, diffs and tool results |
 | `fileViewer` | The [file viewer](./webui-file-viewer.md) and the file-link menu |
 | `questions`, `approvals` | The question and approval dock, question cards and answer bubbles, approval state on tool cards |
-| `composer` | Input, attachments, speech input, slash commands, the model and effort selector, the execution Node picker |
+| `composer` | Input, attachments, speech input, slash commands, the model and effort selector, runtime switching and its confirmation dialog, the execution Node picker |
 | `status` | Chat's status row: send and control progress, queued messages, running commands, the rotating playful captions |
 | `sessionMenu`, `contextScrollbar` | The Session options menu; the context overview beside the timeline |
 | `sequence` | The Session sequence view |

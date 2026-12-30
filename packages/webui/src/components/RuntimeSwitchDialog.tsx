@@ -63,7 +63,7 @@ export default function RuntimeSwitchDialog({ sessionId, currentLabel, target, o
       const result = await postRuntime(sessionId, { runtime: target.value, preview: true }, controller.signal)
       if (controller.signal.aborted) return
       if (!result.ok) {
-        setLoadingError(result.error || t('sessionList.runtimeSwitch.error.preview', { status: result.status }))
+        setLoadingError(result.error || t('composer.runtimeSwitch.error.preview', { status: result.status }))
         return
       }
       setPreview(result.preview)
@@ -93,7 +93,7 @@ export default function RuntimeSwitchDialog({ sessionId, currentLabel, target, o
       })
       if (!result.ok) {
         setSubmitting(false)
-        setSubmitError(result.error || t('sessionList.runtimeSwitch.error.switch', { status: result.status }))
+        setSubmitError(result.error || t('composer.runtimeSwitch.error.switch', { status: result.status }))
         return
       }
       onClose()
@@ -106,16 +106,16 @@ export default function RuntimeSwitchDialog({ sessionId, currentLabel, target, o
   const issueLines = preview ? [
     preview.omitted > 0
       ? target.value === 'foxwarm'
-        ? t('sessionList.runtimeSwitch.nativeOverflow', { count: preview.omitted })
-        : t('sessionList.runtimeSwitch.omitted', { count: preview.omitted })
+        ? t('composer.runtimeSwitch.nativeOverflow', { count: preview.omitted })
+        : t('composer.runtimeSwitch.omitted', { count: preview.omitted })
       : '',
-    preview.pruned > 0 ? t('sessionList.runtimeSwitch.pruned', { count: preview.pruned }) : '',
+    preview.pruned > 0 ? t('composer.runtimeSwitch.pruned', { count: preview.pruned }) : '',
   ].filter(Boolean) : []
 
   return (
     <FormDialog
       data-runtime-switch-dialog
-      title={t('sessionList.runtimeSwitch.title')}
+      title={t('composer.runtimeSwitch.title')}
       description={(
         <span className="flex min-w-0 flex-wrap items-center gap-1.5">
           <span className="min-w-0 break-words font-medium text-fw-text-strong">{currentLabel}</span>
@@ -123,7 +123,7 @@ export default function RuntimeSwitchDialog({ sessionId, currentLabel, target, o
           <span className="min-w-0 break-words font-medium text-fw-text-strong">{target.label}</span>
         </span>
       )}
-      submitLabel={t('sessionList.runtimeSwitch.confirm', { name: target.label })}
+      submitLabel={t('composer.runtimeSwitch.confirm', { name: target.label })}
       busy={submitting}
       canSubmit={!!preview && !loading && !loadingError}
       error={submitError}
@@ -134,7 +134,7 @@ export default function RuntimeSwitchDialog({ sessionId, currentLabel, target, o
         {loading ? (
           <p role="status" className="flex items-center gap-2 text-fw-text-muted">
             <Loader2 aria-hidden="true" className="h-4 w-4 shrink-0 animate-spin motion-reduce:animate-none" />
-            {t('sessionList.runtimeSwitch.loading')}
+            {t('composer.runtimeSwitch.loading')}
           </p>
         ) : loadingError ? (
           <div role="alert" className="space-y-2">
@@ -146,7 +146,7 @@ export default function RuntimeSwitchDialog({ sessionId, currentLabel, target, o
             <p className="text-fw-ui text-fw-text">{formatRuntimeSwitchBring(preview)}</p>
             {preview.interrupted ? (
               <p role="alert" className="rounded-fw-md bg-fw-warning-surface px-3 py-2 text-fw-warning">
-                {t('sessionList.runtimeSwitch.interrupted')}
+                {t('composer.runtimeSwitch.interrupted')}
               </p>
             ) : null}
             {issueLines.length > 0 ? (
@@ -158,13 +158,13 @@ export default function RuntimeSwitchDialog({ sessionId, currentLabel, target, o
         ) : null}
         {targetExternal ? (
           <div data-runtime-switch-external className="space-y-1.5 border-t border-fw-border pt-3 text-fw-small text-fw-text-muted">
-            {issueLines.length > 0 && <p>{t('sessionList.runtimeSwitch.externalLimit')}</p>}
-            <p>{t('sessionList.runtimeSwitch.externalRestrictions')}</p>
+            {issueLines.length > 0 && <p>{t('composer.runtimeSwitch.externalLimit')}</p>}
+            <p>{t('composer.runtimeSwitch.externalRestrictions')}</p>
           </div>
         ) : null}
         {submitError && !submitting && preview ? (
           <button type="button" className="fw-button fw-button-compact" onClick={() => { void loadPreview() }}>
-            {t('sessionList.runtimeSwitch.refreshPreview')}
+            {t('composer.runtimeSwitch.refreshPreview')}
           </button>
         ) : null}
       </div>

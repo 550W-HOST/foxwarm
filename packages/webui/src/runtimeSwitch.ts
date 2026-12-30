@@ -49,9 +49,9 @@ export interface RuntimeSwitchPreview {
 }
 
 export const RUNTIME_SWITCH_BLOCK_KEYS = {
-  compacting: 'sessionList.runtimeSwitch.blocked.compacting',
-  waiting: 'sessionList.runtimeSwitch.blocked.waiting',
-  busy: 'sessionList.runtimeSwitch.blocked.busy',
+  compacting: 'composer.runtimeSwitch.blocked.compacting',
+  waiting: 'composer.runtimeSwitch.blocked.waiting',
+  busy: 'composer.runtimeSwitch.blocked.busy',
 } as const satisfies Record<RuntimeSwitchBlockReason, PlainMessageKey>
 
 /** Product label of a persisted runtime selection. Configured ACP labels need setup status. */
@@ -124,19 +124,19 @@ export function formatRuntimeSwitchLine(info: RuntimeSwitchInfo): string {
 export function formatRuntimeTextSize(bytes: number): string {
   const kilobytes = Math.max(0, bytes) / 1000
   const maximumFractionDigits = kilobytes > 0 && kilobytes < 10 ? 1 : 0
-  return t('sessionList.runtimeSwitch.sizeKb', { size: formatCount(kilobytes, { maximumFractionDigits }) })
+  return t('composer.runtimeSwitch.sizeKb', { size: formatCount(kilobytes, { maximumFractionDigits }) })
 }
 
 /** One sentence describing the counts and text size brought into the next context. */
 export function formatRuntimeSwitchBring(preview: RuntimeSwitchPreview): string {
   const items = [
-    preview.summaries > 0 ? t('sessionList.runtimeSwitch.summaries', { count: preview.summaries }) : '',
-    preview.messages > 0 ? t('sessionList.runtimeSwitch.messages', { count: preview.messages }) : '',
-    preview.images > 0 ? t('sessionList.runtimeSwitch.images', { count: preview.images }) : '',
+    preview.summaries > 0 ? t('composer.runtimeSwitch.summaries', { count: preview.summaries }) : '',
+    preview.messages > 0 ? t('composer.runtimeSwitch.messages', { count: preview.messages }) : '',
+    preview.images > 0 ? t('composer.runtimeSwitch.images', { count: preview.images }) : '',
   ].filter(Boolean)
-  if (!items.length) return t('sessionList.runtimeSwitch.bringsEmpty')
+  if (!items.length) return t('composer.runtimeSwitch.bringsEmpty')
   const list = new Intl.ListFormat(formattingLocale(), { style: 'long', type: 'conjunction' }).format(items)
-  return t('sessionList.runtimeSwitch.brings', { items: list, size: formatRuntimeTextSize(preview.textBytes) })
+  return t('composer.runtimeSwitch.brings', { items: list, size: formatRuntimeTextSize(preview.textBytes) })
 }
 
 export function readRuntimeSwitchPreview(value: unknown): RuntimeSwitchPreview | null {

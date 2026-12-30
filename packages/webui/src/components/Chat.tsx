@@ -62,6 +62,7 @@ import { ToolCallActivityContext } from './ToolCallActivityContext'
 import type { ToolCallOutcome } from '../toolCallActivity'
 import { ToolScriptProgressContext } from './ToolScriptProgressContext'
 import { SentVersionContext } from './SentVersionDialog'
+import { RuntimeSwitchProvider } from './RuntimeSwitch'
 import { FailureRetryContext, OpenModelSettingsContext, type FailureRetry } from './SystemEventCard'
 import { ConnectionCardContext, type ConnectionCardHost } from '../connectionNeed'
 import { getTurnKind } from '../conversationTurns'
@@ -3208,7 +3209,7 @@ const Chat = memo(function Chat({ sessionId, searchShortcutActive = true, canoni
         )}
       </div>
 
-      {!readOnly && <ChatComposer
+      {!readOnly && <RuntimeSwitchProvider sessionId={sessionId} session={sessionMissing ? null : sessionRecord}><ChatComposer
         ownerAgent={ownerAgent}
         simple={surface === 'simple'}
         compactModelSelector={compactModelSelector}
@@ -3263,7 +3264,7 @@ const Chat = memo(function Chat({ sessionId, searchShortcutActive = true, canoni
         onCreateStreamingTranscriber={handleCreateStreamingTranscriber}
         aboveInput={aboveInput ?? <QuestionDock isMobile={isMobile} sendKeyMode={sendKeyMode} />}
         answersQuestion={waitingOnQuestion}
-      />}
+      /></RuntimeSwitchProvider>}
       </SessionPanelLayout>
 
       {!webUiIdentityMode && showDebugInfo && (
