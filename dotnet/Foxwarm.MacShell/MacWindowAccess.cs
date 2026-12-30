@@ -43,17 +43,31 @@ internal static class MacWindowAccess
         return spaces.Value != 0 && CFArrayGetCount(spaces.Value) == 0;
     }
 
+    // Maximized documents can have identical bounds. Prefer their Quartz numbers
+    // when Accessibility exposes them, falling back to a unique geometry match.
+    private delegate int GetWindowNumber(nint element, out uint number);
+    private static readonly GetWindowNumber? WindowNumber =
+        NativeLibrary.TryLoad(Accessibility, out var accessibility)
+        && NativeLibrary.TryGetExport(accessibility, "_AXUIElementGetWindow", out var getWindow)
+            ? Marshal.GetDelegateForFunctionPointer<GetWindowNumber>(getWindow)
+            : null;
+
+    private static uint? Number(nint element) =>
+        WindowNumber is { } get && get(element, out var number) == 0 && number != 0 ? number : null;
+
     internal static bool IsFocused(DesktopWindow window)
     {
-        using var target = Find(window);
-        if (target.Value == 0)
-            return false;
         using var app = new Reference(AXUIElementCreateApplication(window.ProcessId));
         if (app.Value == 0)
             return false;
         AXUIElementSetMessagingTimeout(app.Value, 0.25f);
         using var focused = app.Attribute("AXFocusedWindow");
-        return focused.Value != 0 && CFEqual(target.Value, focused.Value);
+        if (focused.Value == 0)
+            return false;
+        if (Number(focused.Value) is { } number)
+            return number == window.Handle;
+        using var target = Find(window);
+        return target.Value != 0 && CFEqual(target.Value, focused.Value);
     }
 
     internal static bool HasSheet(DesktopWindow window)
@@ -111,19 +125,25 @@ internal static class MacWindowAccess
             return default;
         var count = CFArrayGetCount(windows.Value);
         nint match = 0;
+        var ambiguous = false;
         for (nint i = 0; i < count; i++)
         {
             using var item = new Reference(CFRetain(CFArrayGetValueAtIndex(windows.Value, i)));
+            if (Number(item.Value) is { } number)
+            {
+                if (number == window.Handle)
+                    return new Reference(CFRetain(item.Value));
+                continue;
+            }
             using var position = item.Attribute("AXPosition");
             using var size = item.Attribute("AXSize");
             if (position.Value == 0 || size.Value == 0 || !GetPosition(position.Value, 1, out var point) || !GetSize(size.Value, 2, out var extent)
                 || (int)point.X != window.Left || (int)point.Y != window.Top || (int)extent.Width != window.Width || (int)extent.Height != window.Height)
                 continue;
-            if (match != 0)
-                return default;
+            ambiguous |= match != 0;
             match = item.Value;
         }
-        return match == 0 ? default : new Reference(CFRetain(match));
+        return match == 0 || ambiguous ? default : new Reference(CFRetain(match));
     }
 
     private readonly record struct Reference(nint Value) : IDisposable
