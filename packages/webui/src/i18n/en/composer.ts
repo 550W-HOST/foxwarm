@@ -249,6 +249,7 @@ export default {
   'composer.mention.models': 'Models',
   'composer.mention.files': 'Files',
   'composer.mention.searching': 'Searching…',
+  'composer.mention.dismissKey': 'Esc dismiss',
   'composer.mention.noMatch': 'No matches. Type @./ or @~/ to browse files.',
   'composer.mention.nodeOnly': 'Only {node}',
   'composer.mention.useFolder': 'Use this folder',

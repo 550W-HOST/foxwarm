@@ -214,6 +214,48 @@ test('a folder of the working directory starts a path; Nodes and models with a s
   await clear()
 })
 
+test('a folder is offered only once it is known to exist, so Enter never takes a sentence for a path', async () => {
+  await clear()
+  await page.setRequestInterception(true)
+  const held = [], isFolder = request => request.url().includes('read-directory')
+  const asked = request => new URL(request.url()).searchParams.get('path')
+  // The working directory answers; every other folder waits.
+  const intercept = request => isFolder(request) && asked(request) !== host.work ? void held.push(request) : request.continue()
+  page.on('request', intercept)
+  try {
+    for (const sentence of ['@docs/ 请对照 /src/', '@docs/checklist.md and /tmp/', '@./docs/ 请对照 /src/', '@~/ 请对照 /src/', '@/tmp/ 请对照 /src/', '@laptop:~/ 请对照 /src/', '@laptop:/srv/ 请对照 /src/']) {
+      await clear(); held.length = 0; await page.keyboard.type(sentence)
+      await until(() => held.length > 0, 'a folder is asked for'); await sleep(400)
+      assert.equal(await page.$(`${menu} [role="option"]`), null, sentence)
+      await page.keyboard.press('Enter'); await page.keyboard.type('next')
+      assert.deepEqual(await chips(), [], sentence)
+      assert.match(await page.$eval(editor, node => node.innerText), new RegExp(`${sentence.slice(1).replaceAll('.', '\\.')}\\n+next`), sentence)
+    }
+    // Its parent's listing already names this one, and the working directory is where the Session is.
+    for (const [typed, folder] of [['@docs/', '/docs'], ['@./', '']]) {
+      await clear(); await page.keyboard.type(typed); await visible(rowOf('folder')); await page.keyboard.press('Enter')
+      assert.deepEqual(await chips(), [['path', `master:${host.work}${folder}`]])
+    }
+  } finally {
+    page.off('request', intercept); await page.setRequestInterception(false)
+  }
+  await clear()
+})
+
+test('a folder and an Agent of one name: the Sessions and the files both show', async () => {
+  assert.equal((await host.api('POST', '/api/agents', { agentId: 'docs' })).status, 201)
+  const id = (await host.api('POST', '/api/sessions', { agentId: 'docs', sessionId: 'chess' })).body.sessionId
+  assert.equal(id, 'docs/chess')
+  await clear(); await page.keyboard.type('@docs/'); await visible(rowOf(`session:${id}`)); await visible(rowOf('entry:checklist.md'))
+  assert.deepEqual(await groups(), ['Sessions', 'Files']); assert.equal(await active(), 'folder')
+  await shot('agent-and-folder-desktop-light')
+  await page.keyboard.type('che'); await visible(rowOf('entry:checklist.md')); await visible(rowOf(`session:${id}`)); assert.equal(await active(), 'entry:checklist.md')
+  await page.keyboard.type('ss'); await gone(rowOf('entry:checklist.md')); await visible(rowOf(`session:${id}`))
+  await page.keyboard.press('Enter'); assert.deepEqual((await chips()).map(([kind]) => kind), ['session'])
+  await clear(); await page.keyboard.type('@./docs/'); await visible(rowOf('entry:checklist.md')); await sleep(400); assert.equal(await page.$(rowOf(`session:${id}`)), null)
+  await clear()
+})
+
 test('a name with spaces is found while it matches; a sentence after an @ is left alone', async () => {
   await clear()
   const searches = [], count = request => { if (request.url().includes('/session-list/search')) searches.push(new URL(request.url()).searchParams.get('q')) }
@@ -242,6 +284,7 @@ test('a name with spaces is found while it matches; a sentence after an @ is lef
 test('nothing found: one line says how to browse, takes no key and ends at the space', async () => {
   await clear(); await page.keyboard.type('@check'); await noMatch()
   assert.equal(await page.$(`${menu} [role="option"]`), null)
+  assert.match(await text(menu), /Esc dismiss/); assert.doesNotMatch(await text(menu), /Enter|select/)
   await shot('no-match-desktop-light')
   await page.keyboard.type(' '); await gone(menu)
   await clear(); await page.keyboard.type('@王五看一下这个问题吧'); await sleep(500); assert.equal(await page.$(menu), null)

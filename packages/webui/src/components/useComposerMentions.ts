@@ -123,9 +123,9 @@ export function useComposerMentions({ mention, enabled, sessionId, simple, model
     // Node IDs and model keys hold slashes too: while one starts this way, both are offered.
     const typed = parsed.text.toLowerCase()
     return nodes.some(node => node.id.toLowerCase().startsWith(typed)) || models.some(option => option.key.toLowerCase().startsWith(typed))
-      ? { ...parsed, inside } : { mode: 'path', node: null, prefix: '', ...inside }
+      ? { ...parsed, inside } : { mode: 'path', node: null, prefix: '', ...inside, search: parsed.text }
   }, [active, cwdListing, models, nodes, simple])
-  const search = query?.mode === 'search' ? query.text : null
+  const search = query?.mode === 'search' ? query.text : query?.search ?? null
 
   // Sessions: recently opened ones, then the server's own ranking. Rows found for the text so far
   // stay while the next answer is under way, as long as they still match it. A sentence that goes on
@@ -189,6 +189,12 @@ export function useComposerMentions({ mention, enabled, sessionId, simple, model
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [started, folderKey, unread, attempt])
   const listing: Listing | null = !folderKey ? null : listings.get(folderKey) ?? { status: 'loading' }
+  // A folder can be chosen once it is known to exist: its own listing or its parent's says so, or it
+  // is the working directory. A sentence with a later `/` also reads as a path until then.
+  const cut = folder?.lastIndexOf('/') ?? -1
+  const parentListing = folder && cut >= 0 ? listings.get(`${folderNode}\n${folder.slice(0, cut) || '/'}`) : undefined
+  const exists = listing?.status === 'ready' || path?.directory === './'
+    || (parentListing?.status === 'ready' && parentListing.entries.some(entry => entry.directory && entry.name === folder!.slice(cut + 1)))
 
   const { rows, note, retry } = useMemo((): { rows: MentionRow[]; note: string | null; retry: boolean } => {
     if (!query) return { rows: [], note: null, retry: false }
@@ -200,7 +206,21 @@ export function useComposerMentions({ mention, enabled, sessionId, simple, model
       }
     })
 
-    if (query.mode === 'path') {
+    const text = query.mode === 'path' ? query.search ?? '' : query.text
+    const needle = text.toLowerCase(), limit = text ? SEARCH_ROWS : EMPTY_ROWS
+    const current = found?.text === text
+    // After a space only names that hold the whole text match, so an ordinary sentence closes the menu.
+    const goesOn = spaced(text)
+    const holds = (...names: Array<string | null | undefined>) => !goesOn || names.some(name => name && holdsWords(name, text))
+    const sessions = !found ? [] : current ? found.sessions
+      : text && found.text && text.startsWith(found.text) ? found.sessions.filter(session => `${session.displayName ?? ''}\n${session.id}`.toLowerCase().includes(needle)) : []
+    const sessionRows = sessions.filter(session => holds(sessionDisplayTitle(session))).slice(0, limit).map((session): MentionRow => {
+      const name = sessionDisplayTitle(session)
+      return { key: `session:${session.id}`, group: 'sessions', icon: 'session', label: name, ...(name === session.id ? {} : { detail: session.id }), action: { reference: { kind: 'session', session: session.id, name } } }
+    })
+    const searching = !current && !covers(found, text)
+
+    const pathRows = (query: Extract<MentionQuery, { mode: 'path' }>): { rows: MentionRow[]; note: string | null; retry: boolean } => {
       const node = folderNode
       if (!node) return { rows: [], note: null, retry: false }
       const rows: MentionRow[] = []
@@ -210,7 +230,7 @@ export function useComposerMentions({ mention, enabled, sessionId, simple, model
       if (missing) return { rows, note: null, retry: false }
       const base = listing?.status === 'ready' ? listing.path : folder && folder !== HOME ? folder : null
       const known = listing?.status === 'ready' ? listing.entries : []
-      if (base && !query.filter && !isDriveList(base, known)) rows.push({
+      if (base && exists && !query.filter && !isDriveList(base, known)) rows.push({
         key: 'folder', group: 'files', icon: 'directory', label: t('composer.mention.useFolder'), detail: shownPath(base, homes.get(node) ?? null),
         action: { reference: { kind: 'path', node, path: referencePath(base, true) }, shown: `${node}:${shownPath(base, homes.get(node) ?? null)}` },
       })
@@ -232,18 +252,14 @@ export function useComposerMentions({ mention, enabled, sessionId, simple, model
       }
       return { rows, note: t('composer.mention.folderLoading'), retry: false }
     }
+    if (query.mode === 'path') {
+      const found = pathRows(query)
+      if (query.search === undefined) return found
+      const rows = [...sessionRows, ...found.rows]
+      return { ...found, rows, note: found.note ?? (!rows.length && !goesOn && searching ? t('composer.mention.searching') : null) }
+    }
 
-    const text = query.text, needle = text.toLowerCase(), limit = text ? SEARCH_ROWS : EMPTY_ROWS
-    const current = found?.text === text
-    // After a space only names that hold the whole text match, so an ordinary sentence closes the menu.
-    const goesOn = spaced(text)
-    const holds = (...names: Array<string | null | undefined>) => !goesOn || names.some(name => name && holdsWords(name, text))
-    const sessions = !found ? [] : current ? found.sessions
-      : text && found.text && text.startsWith(found.text) ? found.sessions.filter(session => `${session.displayName ?? ''}\n${session.id}`.toLowerCase().includes(needle)) : []
-    const rows: MentionRow[] = sessions.filter(session => holds(sessionDisplayTitle(session))).slice(0, limit).map(session => {
-      const name = sessionDisplayTitle(session)
-      return { key: `session:${session.id}`, group: 'sessions', icon: 'session', label: name, ...(name === session.id ? {} : { detail: session.id }), action: { reference: { kind: 'session', session: session.id, name } } }
-    })
+    const rows: MentionRow[] = sessionRows
     const recent = (group: 'nodes' | 'models') => text ? [] : readRecentMentions(group)
     for (const node of recentFirst(orderNodeRows(filterNodeLaunchTargets(nodes, text).filter(node => holds(node.id, node.displayName)), files?.node ?? null), node => node.id, recent('nodes')).slice(0, limit)) {
       const availability = getNodeTargetAvailability(node, 'vscode-fs')
@@ -269,19 +285,20 @@ export function useComposerMentions({ mention, enabled, sessionId, simple, model
       }
     }
     if (rows.length || goesOn) return { rows, note: null, retry: false }
-    if (!current && !covers(found, text)) return { rows, note: t('composer.mention.searching'), retry: false }
+    if (searching) return { rows, note: t('composer.mention.searching'), retry: false }
     // Nothing is called this. Say where files are, once the working directory has answered too.
     const browsable = !simple && files && !blocked && !cwdPending && listing?.status !== 'loading'
     return { rows, note: text && browsable && mayBeName(text) ? t('composer.mention.noMatch') : null, retry: false }
-  }, [blocked, cwdPending, files, folder, folderNode, found, home, listing, models, nodes, query, simple, t])
+  }, [blocked, cwdPending, exists, files, folder, folderNode, found, home, listing, models, nodes, query, simple, t])
 
   // The highlight belongs to one text. Search answers that arrive later add rows around it, so Enter
   // takes what was lit; the untyped menu starts at its first row.
   const [highlight, setHighlight] = useState<{ query: string; key: string } | null>(null)
   const text = active?.query ?? null
   const chosen = highlight && highlight.query === text ? rows.findIndex(row => row.key === highlight.key) : -1
-  const index = chosen >= 0 ? chosen : 0
-  const firstKey = rows[0]?.key
+  // A typed path leads to its folder first, wherever the Sessions of that name stand.
+  const index = chosen >= 0 ? chosen : Math.max(0, path ? rows.findIndex(row => row.group === 'files') : 0)
+  const firstKey = rows[index]?.key
   useEffect(() => {
     if (text && firstKey && chosen < 0) setHighlight({ query: text, key: firstKey })
   }, [chosen, firstKey, text])
