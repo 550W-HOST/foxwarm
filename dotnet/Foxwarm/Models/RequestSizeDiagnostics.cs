@@ -91,17 +91,12 @@ internal static class RequestSizeDiagnostics
         message,
         @"context[_ -](?:length|window|limit)[_ -]exceeded|exceed_context_size|maximum context length is"
             + @"|(?:prompt|input) (?:is )?too long|too many tokens in (?:the )?(?:input|prompt)"
+            + @"|initial prompt is greater than the context length|trying to keep the first [\d,]+ tokens when context the overflows"
+            + @"|input token count.{0,40}exceeds the maximum number of tokens|maximum prompt length is [\d,]+"
+            + @"|exceeded model token limit|context window exceeds limit|too large for model with [\d,]+ maximum context length"
             + @"|(?:request|input|prompt|tokens?).{0,100}(?:exceeds?|larger than|longer than).{0,40}context (?:size|length|window|limit)",
         RegexOptions.IgnoreCase | RegexOptions.CultureInvariant
     );
-
-    internal static int? ReportedLimit(string message)
-    {
-        var match = Regex.Match(message,
-            @"(?:maximum context length is |(?:available|max) context size \(|tokens >\s*)([0-9]+) (?:tokens|maximum)\b",
-            RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
-        return int.TryParse(match.Groups[1].Value, out var limit) && limit > 0 ? limit : null;
-    }
 
     internal static bool IsSizeFailure(ModelAttemptFailure failure) =>
         failure.Status == "413"

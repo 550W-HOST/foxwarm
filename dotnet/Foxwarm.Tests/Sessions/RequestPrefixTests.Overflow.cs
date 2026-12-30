@@ -129,7 +129,7 @@ public sealed partial class RequestPrefixTests
             await owner.StartProcessing(retry: true).WaitAsync(TimeSpan.FromSeconds(20));
         else
             await Turn(owner);
-        Assert.Equal(retry && !explicitLimit ? new[] { true, true, false, true, false }
+        Assert.Equal(retry ? new[] { true, true, false, true, false }
             : new[] { true, true, false, false }, sizes.Select(size => size > 32000));
         if (retry)
         {
@@ -223,8 +223,10 @@ public sealed partial class RequestPrefixTests
         Assert.Equal(sends == 3, tool.ToJsonString().Contains("historical tool response pruned"));
     }
 
-    [Fact]
-    public async Task Rejection_joins_a_pending_manual_plan()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Rejection_joins_a_pending_manual_plan(bool planTooLong)
     {
         using var temp = new TempDirectory();
         var planning = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -240,7 +242,10 @@ public sealed partial class RequestPrefixTests
                 Interlocked.Increment(ref plans);
                 planning.TrySetResult();
                 await release.Task;
-                await Send(stream, Reply(SummarizeCandidates(request.Body)));
+                if (planTooLong)
+                    await Send(stream, "prompt is too long", 400);
+                else
+                    await Send(stream, Reply(SummarizeCandidates(request.Body)));
                 return;
             }
             if (Interlocked.Increment(ref normal) == 1)
@@ -253,14 +258,20 @@ public sealed partial class RequestPrefixTests
         });
         await using var manager = await CreateManager(temp.Path, peer.BaseUri, background: true);
         var owner = await PrewarmSession(manager);
+        if (planTooLong)
+            await AddExchange(owner, "recent", 2);
         try
         {
             Assert.True((await owner.Compactor.StartManualAsync()).Started);
             await planning.Task.WaitAsync(TimeSpan.FromSeconds(10));
             await Turn(owner);
-            Assert.Equal(1, plans);
+            Assert.Equal(planTooLong ? 2 : 1, plans);
             Assert.Equal(2, normal);
-            Assert.Contains(owner.History(), row => row["__meta"]?["contextBlock"] is not null);
+            Assert.DoesNotContain(owner.History(), row => row.ToJsonString().Contains("prompt is too long"));
+            if (planTooLong)
+                Assert.Contains(owner.History(), row => row.ToJsonString().Contains("historical tool response pruned"));
+            else
+                Assert.Contains(owner.History(), row => row["__meta"]?["contextBlock"] is not null);
         }
         finally { release.TrySetResult(); }
     }

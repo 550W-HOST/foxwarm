@@ -642,7 +642,7 @@ internal sealed partial class SessionCompactor
         }
     }
 
-    private async Task<CompactOutcome> WaitForPendingAsync(CancellationToken token)
+    private async Task<CompactOutcome> WaitForPendingAsync(CancellationToken token, bool recovering = false)
     {
         CompactRun? pending;
         lock (gate)
@@ -665,7 +665,7 @@ internal sealed partial class SessionCompactor
             token.ThrowIfCancellationRequested();
             if (hosted.Entry.WithState(state => state.Stopping || state.Meta["runQueuedAfterStop"]?.GetValue<bool>() == true))
                 throw new OperationCanceledException(token);
-            if (await SafePointAsync(propagateFailure: true) == true)
+            if (await SafePointAsync(propagateFailure: true, recovering: recovering) == true)
                 return CompactOutcome.Committed;
             return pending.Empty ? CompactOutcome.Empty : CompactOutcome.Failed;
         }
@@ -682,7 +682,7 @@ internal sealed partial class SessionCompactor
         private bool attempted;
         private bool exhausted;
 
-        internal async Task<bool> TryRecoverAsync(int? available, CancellationToken token)
+        internal async Task<bool> TryRecoverAsync(CancellationToken token)
         {
             if (exhausted)
                 return false;
@@ -690,16 +690,14 @@ internal sealed partial class SessionCompactor
             if (entry.FastThread is { Parallel: true } fast)
                 await fast.DrainForCompactionAsync(owner);
             token.ThrowIfCancellationRequested();
-            var compacted = false;
             if (!attempted)
             {
                 attempted = true;
                 try
                 {
                     var outcome = await owner.CompactRejectedAsync(token);
-                    if (outcome is not (CompactOutcome.Committed or CompactOutcome.Empty))
-                        return false;
-                    compacted = outcome == CompactOutcome.Committed;
+                    if (outcome != CompactOutcome.Empty)
+                        return outcome == CompactOutcome.Committed;
                 }
                 catch (ModelRequestException error) when (error.ContextRejected)
                 {
@@ -707,22 +705,11 @@ internal sealed partial class SessionCompactor
                     // be reduced without a provider or a successful summary.
                 }
                 token.ThrowIfCancellationRequested();
-                if (compacted && (available is null || owner.FitsAfterCompaction(available.Value)))
-                    return true;
             }
             exhausted = true;
             var result = await owner.PruneToolsAsync(entry.Snapshot(), token, 0, automatic: false, lastBatch: true);
-            return result.Committed || compacted;
+            return result.Committed;
         }
-    }
-
-    private bool FitsAfterCompaction(int available)
-    {
-        var snapshot = hosted.Entry.Snapshot();
-        var catalog = models.Capture();
-        var rate = ProviderAudioParts.TokensPerSecondForModel(catalog,
-            catalog.Resolve(SessionWait.Text(snapshot.AuthorityEnvelope["model"])));
-        return snapshot.History.Sum(row => CompactPlannerHistory.EstimatedTokens(row.ToJson(), rate)) <= available;
     }
 
     private async Task<CompactOutcome> CompactRejectedAsync(CancellationToken token)
@@ -732,8 +719,9 @@ internal sealed partial class SessionCompactor
         try
         {
             if (run is null)
-                return await WaitForPendingAsync(token);
+                return await WaitForPendingAsync(token, recovering: true);
             run.OmitTail = true;
+            run.StopRegistration = token.Register(() => RequestStop(run));
             run.DrainedFastThread = hosted.Entry.FastThread?.TakeFastDrain() == true;
             run.PhaseLease = hosted.BeginCompactPhase();
             await PlanAndApplyAwaitedAsync(run, null);
@@ -752,6 +740,7 @@ internal sealed partial class SessionCompactor
                 await FinishAsync(run);
             }
         }
+        token.ThrowIfCancellationRequested();
         return run is null ? CompactOutcome.Failed : await run.Completion.Task;
     }
 
@@ -913,7 +902,7 @@ internal sealed partial class SessionCompactor
     }
 
     // null means no completed job; false means an unapplied job; true means a commit.
-    public async Task<bool?> ApplyCompletedAsync(bool propagateFailure = false)
+    public async Task<bool?> ApplyCompletedAsync(bool propagateFailure = false, bool recovering = false)
     {
         // The ordinary owner drains the second writer before required maintenance.
         // Leave an optional ready plan in place until both writers have settled.
@@ -941,6 +930,11 @@ internal sealed partial class SessionCompactor
             if (run.Plan is not null)
                 await ApplyAsync(run);
         }
+        catch (ModelRequestException error) when (recovering && error.ContextRejected)
+        {
+            // The ordinary request can still recover by pruning the last batch.
+            throw;
+        }
         catch (OperationCanceledException) when (run.Cancellation.IsCancellationRequested) { }
         catch (CompactionSnapshotIncompatibleException) { }
         catch (Exception error)
@@ -963,9 +957,9 @@ internal sealed partial class SessionCompactor
         return run.Committed;
     }
 
-    public async Task<bool?> SafePointAsync(bool propagateFailure = false)
+    public async Task<bool?> SafePointAsync(bool propagateFailure = false, bool recovering = false)
     {
-        var committed = await ApplyCompletedAsync(propagateFailure);
+        var committed = await ApplyCompletedAsync(propagateFailure, recovering);
         try
         {
             await hosted.Entry.SaveLane.RemoveCompactWakeAsync(staleOnly: true);

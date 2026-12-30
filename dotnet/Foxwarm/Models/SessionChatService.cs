@@ -178,10 +178,10 @@ internal sealed partial class SessionChatService(
                     RetryWake = hosted.RetryWake,
                     Turn = new()
                     {
-                        RecoverContext = prepareRetry is null ? null : async (available, token) =>
+                        RecoverContext = prepareRetry is null ? null : async token =>
                         {
                             if (committedPrefix || hosted.Entry.ProviderContinuationPending
-                                || !await recovery.TryRecoverAsync(available, token))
+                                || !await recovery.TryRecoverAsync(token))
                                 return null;
                             await prepareRetry(token);
                             return RefreshHistory(force: true);

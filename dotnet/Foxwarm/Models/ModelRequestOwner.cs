@@ -128,7 +128,7 @@ internal sealed partial class ModelRequestOwner(
     internal sealed class TurnHooks
     {
         internal Func<CancellationToken, Task<RequestHistory?>>? PrepareRetry { get; init; }
-        internal Func<int?, CancellationToken, Task<RequestHistory?>>? RecoverContext { get; init; }
+        internal Func<CancellationToken, Task<RequestHistory?>>? RecoverContext { get; init; }
         internal Func<CapturedRequest?>? RecaptureSelection { get; init; }
         internal Func<ConcreteHostModel, string, bool, CancellationToken, Task<RequestHistory?>>? AdoptSelection { get; init; }
         internal Func<JsonObject, bool, Task<JsonObject>>? CommitAssistantSegment { get; init; }
@@ -168,10 +168,7 @@ internal sealed partial class ModelRequestOwner(
                 if (failed.ContextRejected && !send.HasOutput
                     && hooks.Turn?.RecoverContext is { } recover)
                 {
-                    var available = RequestSizeDiagnostics.ReportedLimit(failure.Message)
-                        - CompactCandidateBuilder.Tokens(send.Instructions)
-                        - CompactCandidateBuilder.Tokens(send.Defaults.Tools?.ToJsonText() ?? "");
-                    if (await recover(available, cancellationToken) is { } recovered)
+                    if (await recover(cancellationToken) is { } recovered)
                     {
                         run.RefreshAfterRetry(recovered);
                         retryImmediately = true;

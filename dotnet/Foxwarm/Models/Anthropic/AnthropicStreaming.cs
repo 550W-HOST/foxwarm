@@ -193,7 +193,7 @@ internal sealed class AnthropicEventAccumulator(
                 break;
             case "error":
                 var error = item["error"] as JsonObject;
-                var description = $"Anthropic stream error ({SessionWait.Text(error?["type"]) ?? "error"}): {SessionWait.Text(error?["message"]) ?? "Anthropic stream error."}";
+                var description = $"Anthropic stream error ({SessionWait.Text(error?["type"]) ?? "error"}): {SessionWait.Text(error?["message"]) ?? SessionWait.Text(item["error"]) ?? "Anthropic stream error."}";
                 if (RequestSizeDiagnostics.ContextRejected(SessionWait.Text(error?["code"])))
                     throw new ModelAttemptFailure(description, "request-error", false, false) { ContextRejected = true };
                 throw new InvalidDataException(description);
