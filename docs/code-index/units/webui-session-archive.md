@@ -22,6 +22,7 @@ Finding archived Sessions again and taking them out of the archive. The Session 
 - `useArchivedSessions` loads the list 50 rows at a time and rereads the shown window when the catalog changes. `useDetachedRelations` reads the parent and first children of an archived Session outside the tree window, so the inspector doesn't call it a root Session.
 - Archived rows and the inspector offer Unarchive, which acts at once. Only that Session returns; its descendants keep their state.
 - `ArchivedSessionBar` sits above an archived Session's conversation, so one opened from search results can be taken out of the archive there. Members see the bar without the button, because archiving isn't part of their access. Guests don't see it.
+- In the Session list's row menu Archive and Unarchive are always clickable, on desktop and phone. Opening the menu asks nothing about descendants, and list updates leave the item unchanged. Clicking Archive calls `previewArchive` once for that Session: with no unarchived descendants it archives at once, otherwise the confirmation dialog shows that count with the descendants option off at first. A failed preview shows the existing archive error message and archives nothing. Rapid repeated clicks send one preview and one archive request.
 
 ## Design decisions
 
@@ -42,4 +43,4 @@ Finding archived Sessions again and taking them out of the archive. The Session 
 
 `mainHostSessionSelection.e2e.mjs` covers the bulk routes, selection, both actions and a failure on a desktop, and the long press on a phone.
 
-`mainHostArchivedSessions.e2e.mjs` covers the route, the filter, its counts, Unarchive from a row and from an opened Session on a desktop and a phone. The catalog contract tests check the archived count on both stores.
+`mainHostArchivedSessions.e2e.mjs` covers the route, the filter, its counts, Unarchive from a row and from an opened Session on a desktop and a phone, and the row menu's Archive: it is clickable with no query at open, stays available through list updates, archives directly without descendants, shows the preview count in the confirmation, reports a failed preview without archiving, and archives once on repeated clicks. The catalog contract tests check the archived count on both stores.

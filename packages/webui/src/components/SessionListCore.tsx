@@ -36,6 +36,7 @@ import { getSessionQuestionAttention, type SessionQuestionsProjection } from '..
 import { tooltip } from '../tooltip'
 import RuntimeSwitchDialog from './RuntimeSwitchDialog'
 import { buildRuntimeSwitchMenu, RUNTIME_SWITCH_BLOCK_KEYS, type RuntimeSwitchTarget } from '../runtimeSwitch'
+import { previewArchive } from '../sessionArchive'
 
 export interface Session {
   brief?: import('../sessionBrief').BriefStamp
@@ -516,7 +517,7 @@ export default function SessionListCore({ sessions, currentSession, onSelectSess
   const [deleteIncludeDescendants, setDeleteIncludeDescendants] = useState(false)
   const [deleteSubmitting, setDeleteSubmitting] = useState(false)
   const [deleteError, setDeleteError] = useState('')
-  const [archiveConfirm, setArchiveConfirm] = useState<string | null>(null)
+  const [archiveConfirm, setArchiveConfirm] = useState<{ sessionId: string; descendants: number } | null>(null)
   const [archiveIncludeDescendants, setArchiveIncludeDescendants] = useState(false)
   const [archiveSubmitting, setArchiveSubmitting] = useState(false)
   const [archiveError, setArchiveError] = useState('')
@@ -530,6 +531,7 @@ export default function SessionListCore({ sessions, currentSession, onSelectSess
   const [relationRows, setRelationRows] = useState<Map<string, Session>>(new Map())
   const relationGenerationRef = useRef(0)
   const descendantSummaryGenerationRef = useRef(new Map<string, number>())
+  const archiveActionRef = useRef(false)
   const renameInputRef = useRef<HTMLInputElement>(null)
   const sessionRefs = useRef<Map<string, HTMLDivElement | null>>(new Map())
   const [pendingFocusSessionId, setPendingFocusSessionId] = useState<string | null>(null)
@@ -757,22 +759,20 @@ export default function SessionListCore({ sessions, currentSession, onSelectSess
     const present = new Set(sessions.map(session => session.id))
     if (contextMenu && !present.has(contextMenu.sessionId)) setContextMenu(null)
     if (deleteConfirm && !present.has(deleteConfirm)) setDeleteConfirm(null)
-    if (archiveConfirm && !present.has(archiveConfirm)) setArchiveConfirm(null)
+    if (archiveConfirm && !present.has(archiveConfirm.sessionId)) setArchiveConfirm(null)
     if (runtimeSwitchPrompt && !present.has(runtimeSwitchPrompt.sessionId)) setRuntimeSwitchPrompt(null)
   }, [boundedOwnershipKey])
   useEffect(() => {
-    const active = new Set([contextMenu?.sessionId, deleteConfirm, archiveConfirm].filter((id): id is string => !!id))
+    const active = new Set([deleteConfirm].filter((id): id is string => !!id))
     if (!contextMenu) { relationGenerationRef.current += 1; setRelationRows(new Map()) }
     setDescendantSummaries(current => new Map([...current].filter(([id]) => active.has(id))))
     setDescendantSummaryLoading(current => new Set([...current].filter(id => active.has(id))))
     for (const id of descendantSummaryGenerationRef.current.keys()) if (!active.has(id)) descendantSummaryGenerationRef.current.delete(id)
-  }, [contextMenu?.sessionId, deleteConfirm, archiveConfirm])
+  }, [contextMenu?.sessionId, deleteConfirm])
   useEffect(() => {
-    // Open lifecycle actions reload their totals. The last total stays shown, so the descendant choice survives,
+    // The open Delete dialog reloads its total. The last total stays shown, so the descendant choice survives,
     // and Delete waits for the reload; the new generation fences answers requested before the invalidation.
-    if (contextMenu) void loadDescendantSummary(contextMenu.sessionId)
     if (deleteConfirm) void loadDescendantSummary(deleteConfirm)
-    if (archiveConfirm) void loadDescendantSummary(archiveConfirm)
   }, [bounded.invalidationVersion])
   useEffect(() => () => { relationGenerationRef.current += 1; descendantSummaryGenerationRef.current.clear(); sessionRefs.current.clear() }, [])
 
@@ -900,7 +900,6 @@ export default function SessionListCore({ sessions, currentSession, onSelectSess
       point: { x: e.clientX, y: e.clientY },
       preferredPlacement: 'point',
     })
-    void loadDescendantSummary(sessionId)
     void loadRelationParent(sessionId)
   }
 
@@ -924,7 +923,6 @@ export default function SessionListCore({ sessions, currentSession, onSelectSess
       preferredPlacement: 'bottom-start',
       returnFocus: row,
     })
-    void loadDescendantSummary(sessionId)
     void loadRelationParent(sessionId)
   }
 
@@ -941,7 +939,6 @@ export default function SessionListCore({ sessions, currentSession, onSelectSess
       preferredPlacement: 'bottom-end',
       returnFocus: keyboard ? button : undefined,
     })
-    void loadDescendantSummary(sessionId)
     void loadRelationParent(sessionId)
   }
 
@@ -991,7 +988,8 @@ export default function SessionListCore({ sessions, currentSession, onSelectSess
   }
 
   const toggleArchive = async (sessionId: string, archived: boolean, includeDescendants: boolean = false) => {
-    if (archiveSubmitting) return
+    if (archiveActionRef.current) return
+    archiveActionRef.current = true
     try {
       setArchiveSubmitting(true)
       setArchiveError('')
@@ -1030,6 +1028,7 @@ export default function SessionListCore({ sessions, currentSession, onSelectSess
       if (archiveConfirm) setArchiveError(t('common.unreachable'))
       else alert(t('sessionList.error.archiveUnreachable'))
     } finally {
+      archiveActionRef.current = false
       setArchiveSubmitting(false)
     }
   }
@@ -1042,12 +1041,32 @@ export default function SessionListCore({ sessions, currentSession, onSelectSess
     setContextMenu(null)
   }
 
-  const openArchiveDialog = (sessionId: string) => {
-    void loadDescendantSummary(sessionId)
-    setArchiveConfirm(sessionId)
-    setArchiveIncludeDescendants(false)
-    setArchiveError('')
-    setContextMenu(null)
+  // Archive from the row menu: ask once how many unarchived descendants the Session has.
+  const archiveFromMenu = async (sessionId: string, isArchived: boolean) => {
+    if (isArchived) { await toggleArchive(sessionId, false); return }
+    if (archiveActionRef.current) return
+    archiveActionRef.current = true
+    try {
+      let descendants: number
+      try {
+        descendants = await previewArchive([sessionId])
+      } catch (error) {
+        if (error instanceof TypeError) alert(t('sessionList.error.archiveUnreachable'))
+        else alert(t('sessionList.error.archive', { error: error instanceof Error ? error.message : String(error) }))
+        return
+      }
+      if (descendants > 0) {
+        setArchiveConfirm({ sessionId, descendants })
+        setArchiveIncludeDescendants(false)
+        setArchiveError('')
+        setContextMenu(null)
+        return
+      }
+      archiveActionRef.current = false
+      await toggleArchive(sessionId, true)
+    } finally {
+      archiveActionRef.current = false
+    }
   }
 
   const togglePinned = async (sessionId: string, pinned: boolean) => {
@@ -1557,8 +1576,6 @@ export default function SessionListCore({ sessions, currentSession, onSelectSess
     const hasParent = !!session?.parentSessionId
     const parentSession = hasParent ? sessionMap.get(session!.parentSessionId!) : undefined
     const grandparentId = parentSession?.parentSessionId || undefined
-    const descendantSummaryKnown = descendantSummaries.has(contextMenu.sessionId) && !descendantSummaryLoading.has(contextMenu.sessionId)
-    const descendantCount = descendantSummaries.get(contextMenu.sessionId)?.total || 0
 
     const runtimeSwitchEntries: ContextMenuEntry[] = []
     if (runtimeSwitchMenu) {
@@ -1689,11 +1706,7 @@ export default function SessionListCore({ sessions, currentSession, onSelectSess
         key: 'archive',
         icon: isArchived ? <ArchiveRestore size={14} /> : <Archive size={14} />,
         label: isArchived ? t('sessionList.menu.unarchive') : t('sessionList.menu.archive'),
-        disabled: !isArchived && !descendantSummaryKnown,
-        onSelect: () => {
-          if (!isArchived && descendantCount > 0) openArchiveDialog(contextMenu.sessionId)
-          else void toggleArchive(contextMenu.sessionId, !isArchived)
-        },
+        onSelect: () => { void archiveFromMenu(contextMenu.sessionId, isArchived) },
       },
       {
         key: 'delete',
@@ -1709,7 +1722,7 @@ export default function SessionListCore({ sessions, currentSession, onSelectSess
   })() : []
 
   const deleteDescendantCount = deleteConfirm ? descendantSummaries.get(deleteConfirm)?.total || 0 : 0
-  const archiveDescendantCount = archiveConfirm ? descendantSummaries.get(archiveConfirm)?.total || 0 : 0
+  const archiveDescendantCount = archiveConfirm?.descendants || 0
   const deleteDescendantSummaryLoading = !!deleteConfirm && descendantSummaryLoading.has(deleteConfirm)
   const effectiveDeleteIncludeDescendants = deleteIncludeDescendants && deleteDescendantCount > 0
   const effectiveArchiveIncludeDescendants = archiveIncludeDescendants && archiveDescendantCount > 0
@@ -2041,14 +2054,14 @@ export default function SessionListCore({ sessions, currentSession, onSelectSess
 
       {/* Archive Confirmation Dialog */}
       {archiveConfirm && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-fw-overlay">
+        <div data-session-archive-dialog className="fixed inset-0 z-50 flex items-center justify-center bg-fw-overlay">
           <div className="mx-4 w-full max-w-md rounded-lg bg-fw-surface p-6 dark:bg-fw-surface">
             <h3 className="mb-4 text-lg font-semibold text-fw-text-strong">{t('sessionList.archive.title')}</h3>
             <p className="mb-4 text-fw-text-muted">
-              {t('sessionList.archive.body', { name: sessionDisplayTitle(sessionMap.get(archiveConfirm), archiveConfirm) })}
+              {t('sessionList.archive.body', { name: sessionDisplayTitle(sessionMap.get(archiveConfirm.sessionId), archiveConfirm.sessionId) })}
             </p>
             {archiveDescendantCount > 0 && (
-              <label className="mb-4 flex cursor-pointer items-start gap-2 rounded border border-fw-border p-3 text-sm text-fw-text dark:border-fw-border dark:text-fw-text">
+              <label data-archive-descendants className="mb-4 flex cursor-pointer items-start gap-2 rounded border border-fw-border p-3 text-sm text-fw-text dark:border-fw-border dark:text-fw-text">
                 <input
                   type="checkbox"
                   className="mt-0.5"
@@ -2077,7 +2090,7 @@ export default function SessionListCore({ sessions, currentSession, onSelectSess
                 {t('common.cancel')}
               </button>
               <button
-                onClick={() => toggleArchive(archiveConfirm, true, effectiveArchiveIncludeDescendants)}
+                onClick={() => toggleArchive(archiveConfirm.sessionId, true, effectiveArchiveIncludeDescendants)}
                 className="rounded bg-fw-accent px-4 py-2 text-sm text-fw-accent-text hover:bg-fw-accent disabled:opacity-60"
                 disabled={archiveSubmitting}
               >
