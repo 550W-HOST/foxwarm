@@ -190,7 +190,9 @@ internal static partial class OperationDeclarations
             Tool,
             "builtin:node#lifecycle-final"
         ),
-        Site("Sessions/SessionManager.Nodes.cs", "SelectNodeAsync", 1, Tool, "builtin:node#default-cwd"),
+        // Selecting a Node always authorizes this probe. Only an administrator reading the default
+        // directory in the WebUI skips it (`authorize: false`); members can't reach that route.
+        Site("Sessions/SessionManager.Nodes.cs", "DefaultCwdAsync", 1, Tool, "builtin:node#default-cwd"),
         Site("Sessions/SessionManager.Nodes.cs", "RemoveNodeAsync", 1, Tool, "builtin:node_remove#member"),
         Site(Secrets, "AddSecretAsync", 1, File, "builtin:add_secret#file-read"),
         Site(Secrets, "AddSecretAsync", 2, Tool, "builtin:add_secret#delete-file"),
