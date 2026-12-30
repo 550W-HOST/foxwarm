@@ -18,9 +18,11 @@ two-line summary here. Only mention failures in detail.
 
 The agent creates the timer with its timer tools and can list, change or delete it later. Timers belong to a Session; each one is shown with its ID when listed.
 
-In the Conversation view, a reply that a timer started shows **Timer · &lt;message&gt;** above its activity summary, so you can tell it apart from replies to your own messages.
+For ideas, open **Management › Timers** and choose **New timer**. It has examples such as a weekday to-do list, a disk and backup check, and watching a project for new releases. Pick one, edit the request and send it; the agent asks for anything that is missing.
 
-In Full mode, **Management › Timers** lists the timers of every Session with their schedule and recent results, and can pause, edit or delete them.
+In the Conversation view, a reply that a timer started names the timer above its activity summary, so you can tell it apart from replies to your own messages. Select the name to open the timer.
+
+In Full mode, **Management › Timers** lists the timers of every Session with their schedule and recent results, and can pause, edit or delete them. To see everything that starts one Agent's work by itself, open the Agent in **Management › Agents** and look under **Automatic runs**: its timers, webhooks and chat channels, each with its latest result and a link to the conversation.
 
 ## Commands
 

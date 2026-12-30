@@ -7,7 +7,7 @@ API keys, tokens and similar credentials can go into Foxwarm's secret store. Con
 
 ## Save a secret
 
-In **Management › Secrets**, choose **Add secret** and enter a name and value. Names use lowercase letters, digits, `.`, `_` and `-`. You can replace a saved value, but it is never shown again. When you add a model with **Save as secret** selected, its API key is stored here too.
+In **Management › Secrets**, choose **Add secret** and enter a name and value. Names use lowercase letters, digits, `.`, `_` and `-`. A value can have several lines, so you can paste a private key or certificate as it is. You can replace a saved value, but it is never shown again. When you add a model with **Save as secret** selected, its API key is stored here too.
 
 Values are stored encrypted. The Secrets page shows where the encryption key file is. Back that file up separately: a restored instance without it can't read the saved secrets.
 

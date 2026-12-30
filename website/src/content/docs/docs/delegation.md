@@ -21,6 +21,7 @@ A child Session can:
 
 - run on a different [Node](/docs/nodes/) from its parent, for example tests on a build server while the parent stays on `master`;
 - use a different model or reasoning effort;
+- start in a directory you name, such as `~/projects/tidepool` on that Node;
 - start with a copy of the parent's current context (a *fork*) or with a fresh conversation and only the brief.
 
 Children report back with an ordinary message to their parent. That report appears in the parent's timeline and links to the child.
@@ -53,6 +54,8 @@ Sessions that are not parent and child can still exchange messages with `send_to
 A **Task** is a shared, lightweight record of something that needs doing: a title, a description, an owner Session and notes. Agents use Tasks to assign work to a child and to keep track of what is still open across Sessions. When a Task is completed, the Session that created it is notified with the result.
 
 In Full mode, **Tasks** in the status bar shows how many Tasks are active and open; **Management › Session tasks** lists them with their owners, progress and results. Open an unfinished Task to choose **Complete…** and enter a result, or **Cancel task…** and give a reason; the owner is notified when you cancel.
+
+A Task whose Session has a question or approval for you is marked **Needs your answer** and moves to the top. Open it and answer right in its details. A completed Task shows its result first, then the commits named in it, the files sent and changed while it was worked on, and any subtasks that are still unfinished. The changed files leave out those changed by commands, and may include work the Session did for something else.
 
 ## Good habits
 

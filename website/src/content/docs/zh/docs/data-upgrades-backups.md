@@ -64,11 +64,18 @@ foxwarm-data/      配置、Agent、会话、令牌、日志和数据库
 .\foxwarm\foxwarmctl.cmd update      # Windows
 ```
 
-`update` 会下载同一安装包类型的新版本并校验校验和。新版本先在旧版本继续运行的同时检查现有数据；发现阻止升级的问题时，已安装的版本保持不变。然后停止 Foxwarm（60 秒后仍未退出就强制结束），切换到新版本，如果之前在运行就重新启动，并删除旧版本。加上版本号，例如 `update 0.13.0`，可以安装指定版本，那个版本必须提供同一类型的安装包；加上 `--package FILE`（Windows 上是 `-Package FILE`）可以使用已下载的安装包。对已有安装重新运行安装脚本也会更新，并保留它的数据目录，但结束时会启动 Foxwarm，即使它原本是停止的；要保持停止，加上 `--no-start`（Windows 上是 `-NoStart`）。
+`update` 会下载同一安装包类型的新版本并校验校验和。新版本先在旧版本继续运行的同时检查现有数据；发现阻止升级的问题时，已安装的版本保持不变。然后停止 Foxwarm（60 秒后仍未退出就强制结束），切换到新版本，如果之前在运行就重新启动，并删除旧版本。加上版本号，例如 `update 0.14.0`，可以安装指定版本，那个版本必须提供同一类型的安装包；加上 `--package FILE`（Windows 上是 `-Package FILE`）可以使用已下载的安装包。对已有安装重新运行安装脚本也会更新，并保留它的数据目录，但结束时会启动 Foxwarm，即使它原本是停止的；要保持停止，加上 `--no-start`（Windows 上是 `-NoStart`）。
 
 自带运行时的 Linux 安装包在 0.9.4 被原生安装包取代。用 `update 0.9.4` 升级到 0.9.4 时，这类安装会切换到原生安装包并保留数据；一旦有更新的版本发布，直接 `update` 会失败。要直接升级到之后的版本，请重新运行一次安装脚本（如果当初用过 `--dir`，请带上同样的参数）。见[从自带运行时的 Linux 安装包迁移](/zh/docs/installing/#从自带运行时的-linux-安装包迁移)。macOS 和 Windows 的自带运行时安装包在 0.9.6 以同样方式被原生安装包取代：`update` 到 0.9.6 会把这类安装切换为原生安装包，0.9.6 之后则需要重新运行安装脚本。重新运行安装脚本并加上 `--native` 或 `--framework-dependent`（Windows 上是 `-Native` 或 `-FrameworkDependent`），或者使用另一种类型的已下载安装包，可以在这两种安装包之间切换任意安装。
 
-要退回 0.13，先从 `models.yaml` 删掉 `service: chatgpt` 的 Provider 和指向它的默认模型、别名，否则 0.13 无法读取模型配置。通过配对添加过编辑器时，再从 `config.yaml` 里这些身份的 `surfaces.acp` 下删掉 `device`。0.13 会忽略已保存的[审批规则](/zh/docs/access-control/#让同类调用免于重复审批)，重新逐次询问。
+要退回 0.13，先趁 0.14 还在运行时做这几件事：
+
+- 切换过[运行方式](/zh/docs/webui/#切换会话的运行方式)、之后还没有回复过的会话，先切换回去。切换没有完成的会话，0.13 打不开。
+- 权限是**只读**的 Agent，换成别的权限。0.13 读不懂这些规则，会拒绝它们的所有工具调用。
+- 从 `models.yaml` 删掉 `service: chatgpt` 的 Provider 和指向它的默认模型、别名，否则 0.13 无法读取模型配置。
+- 通过配对添加过编辑器时，从 `config.yaml` 里这些身份的 `surfaces.acp` 下删掉 `device`。
+
+0.13 会忽略已保存的[审批规则](/zh/docs/access-control/#让同类调用免于重复审批)，重新逐次询问。
 
 要从 0.13 退回 0.12，先从 `config.yaml` 删掉带有 `role: member` 或 `acp` 入口的身份，否则 0.12 无法启动。再从 `models.yaml` 删掉 `live`，以及 `defaults` 下的 `maxRequestImages` 和 `maxRequestImageBytes`。会话可以继续使用，但会丢失和[简报](/zh/docs/webui/#会话简报)的关联；简报文件会保留。
 

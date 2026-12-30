@@ -87,11 +87,26 @@ In the WebUI, archived Sessions are under **Archived** in **Management › Sessi
 
 ## Create an Agent
 
-In **Management › Agents**, choose **New agent**. Besides its ID, name and default Node, you can choose:
+In **Management › Agents**, choose **New agent**. Start from a template, or choose **Blank agent** and set everything yourself.
+
+### Start from a template
+
+- **Project lead**: You talk only to its main Session. It splits the work among child Sessions, checks what they deliver and reports to you. When the work calls for it, it suggests adding Agents, such as one that carries out tasks, one that holds shared memory, or product and testing roles, and creates them once you agree. It has no extra limits.
+- **Weekly check**: Checks one machine's disks, services, backups and updates.
+- **Channel assistant**: Answers other people's questions in a chat app.
+- **Topic watch**: Searches for what you follow and reports only what's new.
+
+Each template shows a sample result, what the Agent does first, its permissions and anything it still needs, such as a separate Node or a chat channel. Choose **Use this template**, check the form and create the Agent. The first message is then ready in the message box; nothing happens until you send it. If the template has a schedule, it runs only when you turn it on.
+
+To reuse a setup of your own, ask an agent to write a template for it. Your templates appear below the built-in ones.
+
+### Set it up yourself
+
+Besides its ID, name and default Node, you can choose:
 
 - **Memory:** **Start empty**; **Copy once**, which copies another Agent's memory as it is now and keeps later changes on either side separate; or **Share**, which keeps reading that Agent's memory and using its Skills, including later changes.
 - **Skills:** copy chosen Skills from another Agent. Copies don't change when the originals do. Built-in and shared Skills are always available.
-- **Permissions:** **No extra limits**; **Restricted worker**, for delegated work; **Chat assistant**, for talking with other people; **Same as an agent…**, which copies that Agent's current rules; or **Custom**, to write the rules after it is created. The presets list what the Agent can and can't do.
+- **Permissions:** **No extra limits**; **Read-only**, which reads files and changes nothing, and also works on `master`; **Restricted worker**, for delegated work; **Chat assistant**, for talking with other people; **Same as an agent…**, which copies that Agent's current rules; or **Custom**, to write the rules after it is created. The presets list what the Agent can and can't do.
 
 Copying permissions copies only that Agent's own rules. The rules of its creators, and instance rules that name it, are not copied; the dialog tells you which ones apply. To change the permissions of an existing Agent, open its **Settings**.
 
@@ -113,7 +128,7 @@ The agent uses its `create_agent` tool with suitable rules and default Node.
 
 For one-off delegated work, an agent can also create a **temporary Agent** together with a child Session, so that the work has its own memory and permissions. Once its Tasks have ended and its Sessions are idle, those Sessions are archived automatically. Temporary Agents aren't deleted automatically: **Management › Agents** collects them under **Finished temporary agents**, where **Clean up…** deletes them together.
 
- See [Delegate work](/docs/delegation/) for how Sessions in different Agents work together, and [Access control](/docs/access-control/) for the rule format.
+See [Delegate work](/docs/delegation/) for how Sessions in different Agents work together, and [Access control](/docs/access-control/) for the rule format.
 
 ## Export an Agent
 

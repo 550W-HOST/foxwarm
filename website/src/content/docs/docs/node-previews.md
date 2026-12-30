@@ -25,7 +25,9 @@ Use a domain that serves nothing else. Preview hosts are never treated as the We
 
 **In the WebUI.** Open **Management › Nodes** (Full mode). Once previews are on, each Node that supports them has a **Ports** button on its row. The dialog lists the ports listening on that Node with their program names. Choose **Open** next to a port, or type a port number and choose **Open**; the preview opens in a new window. **Previews** at the bottom lists the Node's previews with buttons to open or delete them.
 
-**From a conversation.** Ask the agent to start the server and open a preview, or use the commands it uses:
+**From a reply.** When a reply names an address on the Node itself, such as `http://localhost:5173/docs`, select it to open that page. The [Session panel](/docs/webui/#session-brief) lists the likely web pages of the Session's current Node under **Web previews**; on a phone they are in the Session options menu (⋮).
+
+**With the agent.** Ask it to start the server and open a preview, or use the commands it uses:
 
 ```text
 ctl node ports [<node-id>]
