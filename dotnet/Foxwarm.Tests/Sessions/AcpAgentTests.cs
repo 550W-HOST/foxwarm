@@ -108,6 +108,18 @@ public sealed partial class AcpAgentTests
             Assert.Contains("# keep", removed);
     }
 
+    [Theory]
+    [InlineData("# Settings.\n\n", "# Name new Sessions.\n# From the first message.\nsessionAutoTitle: true\n\nvector: false\n")]
+    [InlineData("# Settings.\r\n\r\n", "# Name new Sessions.\r\nsessionAutoTitle: true\r\n")]
+    [InlineData("", "# Name new Sessions.\nsessionAutoTitle: true\n")]
+    public void A_new_top_level_setting_leaves_comments_with_the_setting_they_describe(string header, string settings)
+    {
+        var entry = Access()["identities"]!["editor"]!.DeepClone().AsObject();
+        var added = new Foxwarm.Models.ChannelDocument(header + settings).EditIdentity("editor", entry);
+        Assert.StartsWith(header + "access:", added);
+        Assert.EndsWith((settings.Contains('\r') ? "\r\n\r\n" : "\n\n") + settings, added);
+    }
+
     [Fact]
     public void Editor_grants_append_and_remove_only_their_adjacent_comments()
     {
