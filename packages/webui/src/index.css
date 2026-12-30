@@ -1599,6 +1599,32 @@ html[data-foxwarm-component-treatment="console"] .foxwarm-tool-header[data-tool-
   display: var(--foxwarm-conversation-reasoning-badge, block);
 }
 
+/* A desktop reply's usage badge ends its first line, on the same right edge as the badges in card
+ * headers. A reply that streamed keeps room for a wide badge, so its text never rewraps. */
+.foxwarm-reply-usage {
+  float: right;
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 0.375rem;
+  height: 18px;
+  margin: 3px -1px 4px 0.75rem;
+  user-select: none;
+}
+.foxwarm-reply-usage[data-reply-usage="badge"] { min-width: 14.5rem; }
+.foxwarm-reply-usage[data-reply-usage="tokens"] { min-width: 19.5rem; }
+
+/* Text wraps around the badge. A block that can't wrap (code, table, diagram, card) starts below
+ * it at full width. */
+.foxwarm-reply-usage + .foxwarm-assistant-message-markdown > .contents:first-child > *,
+.foxwarm-reply-usage + .foxwarm-assistant-message-markdown > .foxwarm-markdown:first-child > :is(.not-prose:first-child, .contents:first-child > *),
+.foxwarm-reply-usage + .foxwarm-assistant-message-markdown > .foxwarm-markdown:first-child > .foxwarm-markdown-segment:first-child > :first-child:not(p, h1, h2, h3, h4, h5, h6, ul, ol, blockquote) {
+  clear: right;
+}
+.foxwarm-reply-usage + .foxwarm-assistant-message-markdown > .foxwarm-markdown:first-child > .foxwarm-markdown-segment:first-child > .foxwarm-markdown-table-scroll:first-child > table {
+  margin-top: 0;
+}
+
 :is(.foxwarm-tool-card, .foxwarm-context-block-card, [data-model-thread-card], .foxwarm-system-message-card):hover > .foxwarm-thread-line-button > .foxwarm-thread-line-stroke,
 :is(.foxwarm-tool-card, .foxwarm-context-block-card, [data-model-thread-card], .foxwarm-system-message-card) > .foxwarm-thread-line-button:focus-visible > .foxwarm-thread-line-stroke {
   opacity: 1;

@@ -348,8 +348,11 @@ const ModelUsageAnchor = memo(function ModelUsageAnchor({ usage, isMobile, callC
   return <div data-usage-badge-anchor className="pointer-events-none mb-2 mt-1 flex justify-end pr-1"><ModelUsageBadge usage={usage} isMobile={isMobile} callCount={callCount} attribution={attribution} sessionId={sessionId} /></div>
 })
 
-/** Where a row's usage badge goes: the header line of a thread card (its first reasoning card, first call card or last card), or a row under it. */
-type UsageBadgePlacement = { kind: 'row' } | { kind: 'tool' } | { kind: 'part'; partIndex: number; webSearch: boolean }
+/**
+ * Where a row's usage badge goes: the header line of a thread card (its first reasoning card, first
+ * call card or last card), the first line of a reply, beside images without text, or a row under it.
+ */
+type UsageBadgePlacement = { kind: 'row' } | { kind: 'text'; partIndex: number } | { kind: 'images' } | { kind: 'tool' } | { kind: 'part'; partIndex: number; webSearch: boolean }
 
 const communicationMarkdown = (text: string) => (
   <MessageMarkdownSurface><MarkdownContent citations={false} text={text} /></MessageMarkdownSurface>
@@ -848,13 +851,23 @@ function MessageReferenceButton({ reference }: { reference: string }) {
   )
 }
 
-const AssistantTextCard = memo(function AssistantTextCard({ text, message, sessionId, annotations, onOpenCodeCommit, onOpenCodeFile, searchReveal = false, searchPartIndex, conversation = false, reasoningBadges }: { reasoningBadges?: readonly ReasoningBadgeInfo[]; conversation?: boolean; text: string; message: Message; sessionId: string; annotations?: OpenAIResponsesAnnotation[]; onOpenCodeCommit?: OpenCodeCommitHandler; onOpenCodeFile?: OpenCodeFileHandler; searchReveal?: boolean; searchPartIndex?: number }) {
+/**
+ * Room a streaming reply keeps at the end of its first line for the usage badge it gets when it
+ * completes, `tokens` with the token count of reasoning that shows no text. `none` drops it.
+ */
+type UsageReserve = 'none' | 'badge' | 'tokens'
+
+const AssistantTextCard = memo(function AssistantTextCard({ usageBadge, usageReserve, text, message, sessionId, annotations, onOpenCodeCommit, onOpenCodeFile, searchReveal = false, searchPartIndex, conversation = false, reasoningBadges }: { usageBadge?: ReactNode; usageReserve?: UsageReserve; reasoningBadges?: readonly ReasoningBadgeInfo[]; conversation?: boolean; text: string; message: Message; sessionId: string; annotations?: OpenAIResponsesAnnotation[]; onOpenCodeCommit?: OpenCodeCommitHandler; onOpenCodeFile?: OpenCodeFileHandler; searchReveal?: boolean; searchPartIndex?: number }) {
   useI18n()
   const mobileUi = useMobileChatViewport()
   const linkBase = useCodeLinkBase(message)
   const codeLinks = useCodeLinkMenu(onOpenCodeFile)
   const [viewMode, setViewMode] = useState<ViewMode>('rendered')
   const displayedViewMode = searchReveal ? 'rendered' : viewMode
+  // Kept while the card stays mounted, so neither the badge nor its absence rewraps a reply that streamed.
+  const reserveRef = useRef<UsageReserve>('none')
+  if (usageReserve === 'none' || usageReserve === 'tokens' || usageReserve && reserveRef.current === 'none') reserveRef.current = usageReserve
+  const reserve = reserveRef.current
   const [copied, setCopied] = useState(false)
   const copyResetTimeoutRef = useRef<number | null>(null)
   const [jsonSnapshot, setJsonSnapshot] = useState<string | null>(null)
@@ -919,7 +932,10 @@ const AssistantTextCard = memo(function AssistantTextCard({ text, message, sessi
     <div className={`foxwarm-assistant-message-card ${conversation ? 'foxwarm-conversation-reply flex flex-col' : ''} min-w-0 max-w-full bg-fw-assistant-surface text-fw-assistant-text border border-fw-border px-2 py-2 rounded-lg cursor-text relative group`}>
       {!mobileUi && actionButtons}
       <div className="flow-root min-w-0 max-w-full">
-        {reasoningBadges?.length ? <div data-search-exclude className={`foxwarm-reasoning-handoff-float float-right ml-2 ${conversation ? '' : 'mt-1'}`}>
+        {usageBadge || reserve !== 'none' ? <div data-search-exclude data-reply-usage={reserve} className="foxwarm-reply-usage">
+          {reasoningBadges?.length ? <ReasoningTokenBadge badges={reasoningBadges} /> : null}
+          {usageBadge}
+        </div> : reasoningBadges?.length ? <div data-search-exclude className={`foxwarm-reasoning-handoff-float float-right ml-2 ${conversation ? '' : 'mt-1'}`}>
           <ReasoningTokenBadge badges={reasoningBadges} />
         </div> : null}
 
@@ -964,6 +980,8 @@ interface MessageRowProps {
   onToolToggle: ToolToggleHandler
   row: TimelineRowView
   hideMetrics: boolean
+  /** This timeline shows usage badges, so a streaming reply keeps room for its own. */
+  showUsageBadge: boolean
   isMobile: boolean
   showUserMessageMetadata: boolean
   showWebUiAuthor: boolean
@@ -985,6 +1003,7 @@ const MessageRow = memo(function MessageRow({
   row,
   isMobile,
   hideMetrics,
+  showUsageBadge,
   showUserMessageMetadata,
   showWebUiAuthor,
   sessionId,
@@ -1119,17 +1138,22 @@ const MessageRow = memo(function MessageRow({
   const firstReasoning = usageBadge && !isMobile && !collapsedGroup
     ? visibleModelParts.find(item => item.reasoningRun && !reasoningFolded(item.partIndex))
     : undefined
+  const firstReply = displayedParts.find(item => item.part.text?.trim() && !item.webSearchAction && !item.reasoningRun && !item.part.system
+    && !(contextBlock && item.partIndex === firstTextPartIndex))
   const badgePlacement: UsageBadgePlacement | null = !usageBadge ? null
     : firstReasoning ? (surface === 'all' || belongsToOrdinarySurface(firstReasoning) === (surface === 'ordinary') ? { kind: 'part', partIndex: firstReasoning.partIndex, webSearch: false } : null)
     : surface === 'ordinary' ? null
     : isMobile ? { kind: 'row' }
       : showsToolCalls ? { kind: 'tool' }
-        : showsImages ? { kind: 'row' }
           : (() => {
             const last = displayedParts.filter(item => item.webSearchAction ? !(suppressWebSearchCards && !hasVisibleTextContent) : !item.reasoningRun || !reasoningFolded(item.partIndex)).at(-1)
             const card = last && (last.webSearchAction || last.reasoningRun || contextBlock && last.partIndex === firstTextPartIndex && last.part.text)
-            return last && card ? { kind: 'part', partIndex: last.partIndex, webSearch: !!last.webSearchAction } : { kind: 'row' }
+            if (last && card && !showsImages) return { kind: 'part', partIndex: last.partIndex, webSearch: !!last.webSearchAction }
+            return firstReply ? { kind: 'text', partIndex: firstReply.partIndex } : showsImages ? { kind: 'images' } : { kind: 'row' }
           })()
+  const usageReserve: UsageReserve | undefined = isMobile || !showUsageBadge ? 'none'
+    : !msg.__meta?.streaming || msg.parts.some(part => part.functionCall || part.thinking?.trim()) ? undefined
+      : reasoningRuns.length ? 'tokens' : 'badge'
   const headerBadge = (partIndex: number, webSearch: boolean) => badgePlacement?.kind === 'part' && badgePlacement.partIndex === partIndex && badgePlacement.webSearch === webSearch ? inlineUsageBadge : undefined
   // A user bubble's actions sit beside it, like the assistant card's hover actions (none on phones).
   const userReference = msg.role === 'user' && !hideMetrics ? getMessageReference(sessionId, msg) : null
@@ -1227,9 +1251,14 @@ const MessageRow = memo(function MessageRow({
               if (contextBlock && partIndex === firstTextPartIndex && part.text) {
                 return <ContextBlockCard key={`ctx-block-${contextBlock.id}`} sessionId={sessionId} messageKey={messageKey} block={contextBlock} text={part.text} nestedDepth={nestedDepth} renderNestedMessages={renderNestedMessages} searchPartIndex={partIndex} searchReveal={rowSearchTarget?.surface === 'ctx' && rowSearchTarget.partIndex === partIndex} headerEnd={headerBadge(partIndex, false)} />
               }
-              return <AssistantTextCard sessionId={sessionId} reasoningBadges={!hideMetrics && row.reasoningPresentation[partIndex]?.target === 'text' ? row.reasoningPresentation[partIndex]?.badges : undefined} conversation={conversationDetails || row.conversationPartIndex !== undefined} key={`assistant-text-${partIdx}`} text={part.text || ''} message={msg} annotations={getPartWebSearchAnnotations(part)} onOpenCodeCommit={onOpenCodeCommit} onOpenCodeFile={onOpenCodeFile} searchPartIndex={partIndex} searchReveal={rowSearchTarget?.surface === 'model' && rowSearchTarget.partIndex === partIndex} />
+              return <AssistantTextCard usageBadge={badgePlacement?.kind === 'text' && badgePlacement.partIndex === partIndex ? inlineUsageBadge : undefined} usageReserve={conversationDetails || row.conversationPartIndex !== undefined ? 'none' : firstReply?.partIndex === partIndex ? usageReserve : undefined} sessionId={sessionId} reasoningBadges={!hideMetrics && row.reasoningPresentation[partIndex]?.target === 'text' ? row.reasoningPresentation[partIndex]?.badges : undefined} conversation={conversationDetails || row.conversationPartIndex !== undefined} key={`assistant-text-${partIdx}`} text={part.text || ''} message={msg} annotations={getPartWebSearchAnnotations(part)} onOpenCodeCommit={onOpenCodeCommit} onOpenCodeFile={onOpenCodeFile} searchPartIndex={partIndex} searchReveal={rowSearchTarget?.surface === 'model' && rowSearchTarget.partIndex === partIndex} />
             })}
-            {(surface !== 'grouped' || msg.role !== 'model') && <ImageParts imageParts={imageParts} keyPrefix={`message-${messageKey}`} />}
+            {(surface !== 'grouped' || msg.role !== 'model') && (badgePlacement?.kind === 'images'
+              ? <div className="flex items-start gap-3 pr-2">
+                  <div className="min-w-0 flex-1"><ImageParts imageParts={imageParts} keyPrefix={`message-${messageKey}`} /></div>
+                  <div data-image-usage className="mt-2 flex shrink-0">{inlineUsageBadge}</div>
+                </div>
+              : <ImageParts imageParts={imageParts} keyPrefix={`message-${messageKey}`} />)}
             {row.conversationPartIndex === undefined && surface !== 'ordinary' && !collapsedGroup && (interleavedToolGroup && pairedToolResponse ? <InterleavedToolGroup {...toolDisclosure} usageBadge={badgePlacement?.kind === 'tool' ? inlineUsageBadge : undefined} runningTool={runningTool} msg={msg} nextMsg={pairedToolResponse} messageKeyPrefix={messageKey} onOpenCodeFile={onOpenCodeFile} searchTarget={rowSearchTarget} /> : <ToolCallsBlock {...toolDisclosure} usageBadge={badgePlacement?.kind === 'tool' ? inlineUsageBadge : undefined} runningTool={runningTool} toolBatch={toolBatch} msg={msg} onOpenCodeFile={onOpenCodeFile} searchTarget={rowSearchTarget} />)}
             {row.conversationPartIndex === undefined && surface !== 'ordinary' && !collapsedGroup && (interleavedToolGroup ? null : <ToolResponsesBlock {...toolDisclosure} msg={msg} searchTarget={rowSearchTarget} />)}
             {badgePlacement?.kind === 'row' && usageBadge && <ModelUsageAnchor usage={usageBadge.usage} isMobile={isMobile} callCount={usageBadge.callCount} attribution={usageBadge.attribution} sessionId={sessionId} />}
@@ -1252,6 +1281,7 @@ const MessageRow = memo(function MessageRow({
   prev.sessionId === next.sessionId &&
   prev.nestedDepth === next.nestedDepth &&
   prev.hideMetrics === next.hideMetrics &&
+  prev.showUsageBadge === next.showUsageBadge &&
   prev.onOpenCodeFile === next.onOpenCodeFile &&
   prev.onOpenCodeCommit === next.onOpenCodeCommit &&
   (!getContextBlockMetaFromMessage(prev.row.msg) || prev.renderNestedMessages === next.renderNestedMessages)
@@ -1851,7 +1881,7 @@ const SessionTimeline = memo(function SessionTimeline({ sessionId, messages, onE
   })
 
   const activityLive = !!runtimeState && !isRuntimeStateInactiveName(runtimeState.state)
-  const rowProps = { hideMetrics, showWebUiAuthor, conversationDetails: activityDetails, neutralToolSuccess: timelineView === 'grouped', expandedTools, onToolToggle: handleToolToggle, isMobile, showUserMessageMetadata, sessionId, nestedDepth, onOpenCodeFile, onOpenCodeCommit, renderNestedMessages, searchTarget, activityLive }
+  const rowProps = { hideMetrics, showUsageBadge, showWebUiAuthor, conversationDetails: activityDetails, neutralToolSuccess: timelineView === 'grouped', expandedTools, onToolToggle: handleToolToggle, isMobile, showUserMessageMetadata, sessionId, nestedDepth, onOpenCodeFile, onOpenCodeCommit, renderNestedMessages, searchTarget, activityLive }
 
   const queueStart = beforeQueue ? groupedRows.findIndex(item => item.rows[0].msg.__meta?.queuedPreview) : -1
   const timeline = (

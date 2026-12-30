@@ -277,7 +277,7 @@ test('a Conversation reply fills the timeline width', async () => {
   assert.ok(near(reply[0].left, timeline.left) && near(reply[0].right, timeline.right), JSON.stringify({ reply, timeline }))
 })
 
-for (const width of [1200, 800]) test(`each request badge sits on a header line of its response or under a plain reply (Detailed, ${width}px)`, async () => {
+for (const width of [1200, 800]) test(`each request badge sits on a header line of its response or a plain reply's first line (Detailed, ${width}px)`, async () => {
   await mount('detailed', width)
   // One badge per usage-bearing request, each with its API duration.
   assert.deepEqual(await page.$$eval('[data-chat-timeline="committed"] [data-usage-badge]', badges => badges.map(badge => badge.querySelector('[data-usage-timing-kind="api"]')?.textContent)), ['4s', '4s', '4s', '4s'])
@@ -327,19 +327,19 @@ for (const width of [1200, 800]) test(`each request badge sits on a header line 
     return { inHeader: header.contains(badge), last: header.lastElementChild.contains(badge), rows: row.querySelectorAll('[data-usage-badge-anchor]').length, label: header.querySelector('span.truncate').getBoundingClientRect().right <= badge.getBoundingClientRect().left }
   })
   assert.deepEqual(ask, { inHeader: true, last: true, rows: 0, label: true })
-  // A plain reply's badge sits in a right-aligned row under the card.
+  // A plain reply's badge ends its first line.
   const reply = await (await rowWith('PLAIN-REPLY')).evaluate(row => {
     const card = row.querySelector('.foxwarm-assistant-message-card') || row.querySelector('[data-search-surface="model"]')
     const badge = row.querySelector('[data-usage-badge]').getBoundingClientRect()
     const box = card.getBoundingClientRect()
-    return { badgeTop: badge.top, badgeRight: badge.right, cardBottom: box.bottom, cardRight: box.right }
+    return { badgeTop: badge.top, badgeBottom: badge.bottom, badgeRight: badge.right, cardTop: box.top, cardRight: box.right }
   })
-  assert.ok(reply.badgeTop >= reply.cardBottom - 1 && near(reply.badgeRight, reply.cardRight, 6), JSON.stringify(reply))
+  assert.ok(reply.badgeTop > reply.cardTop && reply.badgeBottom < reply.cardTop + 34 && near(reply.badgeRight, reply.cardRight - 8), JSON.stringify(reply))
   if (shots) {
     const tool = await rowWith('npm run build')
     const box = await tool.boundingBox()
     await page.screenshot({ path: join(shots, `detailed-tool-badge-${width}.png`), clip: { x: box.x - 16, y: box.y - 8, width: box.width + 32, height: box.height + 16 } })
-    // The reply's hover toolbar sits on the card's top edge, clear of the badge row below.
+    // The reply's hover toolbar sits on the card's top edge, above the badge.
     const replyRow = await rowWith('PLAIN-REPLY')
     await replyRow.evaluate(element => element.scrollIntoView({ block: 'center', behavior: 'instant' }))
     await replyRow.hover()

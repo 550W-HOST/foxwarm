@@ -194,10 +194,13 @@ test('Conversation shows a reply reasoning badge only while its Activity is open
   await shot('1-conversation-badge-collapsed-light.png', alphaReply, 40)
   assert.ok(betaActivity)
 
-  // Detailed is unchanged: the badge shows on the reply.
+  // Detailed always shows the token count on the reply, before its usage badge.
   await mount('detailed')
   const detailed = await rowWith('[data-search-row]', 'ALPHA-REPLY')
-  assert.equal(await badgeDisplay(detailed), 'block')
+  assert.deepEqual(await detailed.evaluate(element => {
+    const tokens = element.querySelector('[data-reply-usage] [data-reasoning-handoff]'), badge = element.querySelector('[data-reply-usage] [data-usage-badge]')
+    return { tokens: tokens.textContent.includes('321') && tokens.checkVisibility(), before: tokens.getBoundingClientRect().right <= badge.getBoundingClientRect().left }
+  }), { tokens: true, before: true })
   await reveal(detailed)
   await shot('1-detailed-badge-light.png', detailed, 16)
 })

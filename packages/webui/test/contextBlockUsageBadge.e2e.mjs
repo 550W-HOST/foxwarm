@@ -124,7 +124,7 @@ async function expandContextBlock() {
 const timelineBadges = () => page.$$eval('[data-chat-timeline="committed"] [data-usage-badge]', badges => badges.map(badge => ({
   nested: !!badge.closest('.foxwarm-context-block-nested'),
   reasoning: !!badge.closest('[data-model-thread-card="reasoning"]'),
-  row: !!badge.closest('[data-usage-badge-anchor]'),
+  reply: !!badge.closest('[data-reply-usage]'),
   api: badge.querySelector('[data-usage-timing-kind="api"]')?.textContent || null,
 })))
 
@@ -142,7 +142,7 @@ test('Detailed: expanded CTX-BLOCK messages show the active-history usage badge 
   await mount()
   await expandContextBlock()
   const badges = await timelineBadges()
-  assert.deepEqual(badges.map(badge => [badge.nested, badge.reasoning, badge.row, badge.api]), [
+  assert.deepEqual(badges.map(badge => [badge.nested, badge.reasoning, badge.reply, badge.api]), [
     [false, false, true, '3s'],
     [true, true, false, '6s'],
     [true, false, true, '2s'],

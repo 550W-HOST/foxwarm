@@ -9,8 +9,8 @@ import { screenshotDir } from './screenshots.mjs'
 
 // Real Chat over a scripted history: on desktop a request's usage badge opens its response. It
 // ends the header line of the first reasoning card that is shown (after its token count), else the
-// first call card of the batch; tool durations stay on their own cards. A plain reply keeps the
-// row under it, a collapsed group its aggregate header badge, and phones the row under each response.
+// first call card of the batch; tool durations stay on their own cards. A plain reply has
+// it on its first line, a collapsed group its aggregate header badge, and phones the row under each response.
 const webui = new URL('..', import.meta.url).pathname
 const shots = screenshotDir(import.meta.url)
 let browser, page, server, fixtureUrl
@@ -113,7 +113,8 @@ const shot = async name => {
 
 /**
  * Where each badge of the committed timeline sits, in document order: the header (reasoning or
- * call card, with its own text) whose line it ends, a group header, or a row under a response.
+ * call card, with its own text) whose line it ends, a group header, a reply's first line, or a row
+ * under a response.
  */
 const badgeHosts = () => page.$$eval('[data-chat-timeline="committed"] [data-usage-badge]', badges => badges.map(badge => {
   const reasoning = badge.closest('[data-model-thread-card="reasoning"]')
@@ -139,6 +140,7 @@ const badgeHosts = () => page.$$eval('[data-chat-timeline="committed"] [data-usa
     durationBeforeBadge: [...tool.querySelectorAll('[data-tool-execution-time]')].every(duration => duration.getBoundingClientRect().right <= badge.getBoundingClientRect().left),
     headerHeight: tool.getBoundingClientRect().height,
   }
+  if (badge.closest('[data-reply-usage]')) return { host: 'reply', text: badge.closest('.foxwarm-assistant-message-card').textContent.match(/[A-Z-]+-REPLY|MIXED-TEXT/)?.[0] || '' }
   if (badge.closest('[data-usage-badge-anchor]')) return { host: 'row', text: badge.closest('[data-search-row]')?.textContent.match(/[A-Z-]+-REPLY|MIXED-TEXT/)?.[0] || '' }
   return { host: 'other', text: '' }
 }))
@@ -187,7 +189,7 @@ const DETAILED = [
   'tool:git status --short',
   'reasoning:MIXED-THINKING',
   'reasoning:REASONED-TEXT',
-  'row:PLAIN-REPLY',
+  'reply:PLAIN-REPLY',
 ]
 
 test('Detailed: the badge ends the first shown reasoning header, else the first call header', async () => {
@@ -243,15 +245,15 @@ const toggleGroup = async index => {
 
 test('Grouped: a collapsed group keeps its aggregate; opened groups follow the first shown reasoning or call', async () => {
   await mount('grouped')
-  // Both groups collapsed: each reasoning that folds into a group is not shown, so the reply's badge stays under it.
-  assert.deepEqual(summary(await badgeHosts()), ['group:×3', 'group:×1', 'row:REASONED-REPLY', 'row:PLAIN-REPLY'])
+  // Both groups collapsed: each reasoning that folds into a group is not shown, so the reply's badge is on its own first line.
+  assert.deepEqual(summary(await badgeHosts()), ['group:×3', 'group:×1', 'reply:REASONED-REPLY', 'reply:PLAIN-REPLY'])
   await shot('grouped-collapsed-1200')
 
   // Second group open: the mixed response's reasoning still folds into the closed first group, so
   // its badge goes to its first call; the reply's reasoning folds into the open group and takes its badge.
   await toggleGroup(1)
   let hosts = await badgeHosts()
-  assert.deepEqual(summary(hosts), ['group:×3', 'tool:npm run deploy', 'reasoning:REASONED-TEXT', 'row:PLAIN-REPLY'])
+  assert.deepEqual(summary(hosts), ['group:×3', 'tool:npm run deploy', 'reasoning:REASONED-TEXT', 'reply:PLAIN-REPLY'])
   assertInline(hosts)
   await shot('grouped-second-open-1200')
 
@@ -269,8 +271,8 @@ test('Grouped: a collapsed group keeps its aggregate; opened groups follow the f
     'tool:npm run build:a',
     'tool:git status --short',
     'group:×1',
-    'row:REASONED-REPLY',
-    'row:PLAIN-REPLY',
+    'reply:REASONED-REPLY',
+    'reply:PLAIN-REPLY',
   ])
   assert.equal(await page.$$eval('[data-model-thread-card="reasoning"]', cards => cards.filter(card => card.textContent.includes('MIXED-THINKING')).map(card => card.querySelectorAll('[data-usage-badge]').length).join()), '0')
   await shot('grouped-first-open-1200')
@@ -291,7 +293,7 @@ test('phones keep the row under each response', async () => {
 test('a segmented Responses request opens on its first segment\'s reasoning and keeps the suffix\'s Seq', async () => {
   await mount('detailed', 1200, 1800, '&segments=1')
   const hosts = await badgeHosts()
-  assert.deepEqual(summary(hosts).slice(-3), ['row:PLAIN-REPLY', 'reasoning:SEG-THINKING', 'row:SEG-REPLY'])
+  assert.deepEqual(summary(hosts).slice(-3), ['reply:PLAIN-REPLY', 'reasoning:SEG-THINKING', 'reply:SEG-REPLY'])
   assertInline(hosts)
   await assertReasoningHeader('SEG-THINKING', { count: null })
   // The badge is the suffix's: its usage, API duration and Seq.
@@ -305,9 +307,9 @@ test('a segmented Responses request opens on its first segment\'s reasoning and 
 
   // Grouped: the collapsed call group keeps its aggregate; opened, the badge moves to the reasoning.
   await mount('grouped', 1200, 1800, '&segments=1')
-  assert.deepEqual(summary(await badgeHosts()).slice(-2), ['group:×1', 'row:SEG-REPLY'])
+  assert.deepEqual(summary(await badgeHosts()).slice(-2), ['group:×1', 'reply:SEG-REPLY'])
   await toggleGroup(2)
-  assert.deepEqual(summary(await badgeHosts()).slice(-2), ['reasoning:SEG-THINKING', 'row:SEG-REPLY'])
+  assert.deepEqual(summary(await badgeHosts()).slice(-2), ['reasoning:SEG-THINKING', 'reply:SEG-REPLY'])
 
   // Phones keep the row under the suffix.
   await mount('detailed', 420, 2400, '&segments=1')
