@@ -1,10 +1,30 @@
 using System.Text.Json.Nodes;
 using Foxwarm.Channels.WebUi;
+using Foxwarm.Sessions;
 
 namespace Foxwarm.Tests;
 
 public sealed class WebUiTurnPreviewTests
 {
+    [Fact]
+    public void The_first_run_opening_is_no_turn_and_is_never_quoted_or_found_as_one()
+    {
+        var opening = new JsonObject
+        {
+            ["role"] = "user",
+            ["parts"] = new JsonArray(new JsonObject
+            {
+                ["system"] = SessionBoundary.FirstRunOpening("main", "", TimeZoneInfo.Utc),
+            }),
+        };
+        Assert.Null(WebUiTurnIndex.Turn(1, 1, opening));
+        Assert.False(WebUiSessionFind.Matches(1, opening, "first-run setup", conversation: true));
+        Assert.True(WebUiSessionFind.Matches(1, opening, "first-run setup", conversation: false));
+        Assert.False(HistorySearchSnippet.Readable(opening, 1));
+        opening["parts"]!.AsArray().Add((JsonNode)new JsonObject { ["text"] = "Call me Ming." });
+        Assert.DoesNotContain("first-run", HistorySearchSnippet.For(opening, "Ming").ToJsonString());
+    }
+
     [Theory]
     [InlineData(
         "<quote msg=\"12\">earlier\ntext</quote>\nNo, use the other one.",
