@@ -184,6 +184,23 @@ public sealed class FrameworkPromptProfileTests
         Assert.DoesNotContain("INSTALLATION", selected);
     }
 
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task The_first_main_memory_points_to_the_maintenance_skill_only_with_a_master_Node(bool masterNode)
+    {
+        using var temp = new TempDirectory();
+        var agents = new AgentCatalog(Path.Combine(temp.Path, "data"), Path.Combine(temp.Path, "work"));
+        await agents.BootstrapMainMemoryAsync(VectorFixture.Repository());
+        var memory = new AgentMemory(
+            agents, new Skills(agents, Path.Combine(temp.Path, "skills")), masterNode: masterNode);
+        var snapshot = await memory.BuildAsync("main", "main", "local/model", topLevel: true);
+        Assert.Contains("path=SOUL.md>", snapshot);
+        Assert.Contains("`agent-management`", snapshot);
+        Assert.DoesNotContain("foxwarm-if", snapshot);
+        Assert.Equal(masterNode, snapshot.Contains("foxwarm-maintenance", StringComparison.Ordinal));
+    }
+
     [Fact]
     public async Task Memory_blocks_carry_relative_paths_for_inherited_subdirectory_and_installation_files()
     {

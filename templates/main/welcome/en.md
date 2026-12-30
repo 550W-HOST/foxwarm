@@ -12,12 +12,12 @@ Hi, I'm Foxwarm 🦊. I work on the computer where Foxwarm is installed: I can e
 - create a dedicated Agent for separate long-running work or a limited role, such as answering questions in one group chat;
 - run a task at a set time or on a recurring schedule;
 - connect another computer as a Node so I can work there too;
-- connect an MCP server to give me more tools.
+- connect an MCP server to give me more tools;
+- check how Foxwarm is running, or update it.
 
 **Things to try**
 
 - "What's in my home directory? Give me an overview without changing anything."
-- "Write a Python script that renames my photos by the date they were taken."
 - "Explain how the project in `~/code/my-app` is structured."
 
-What should I call you, and what will you mainly use Foxwarm for? I'll remember your answers. You can write to me in any language.
+What should I call you, and what will you mainly use Foxwarm for? I'll remember, and suggest where to start. Or just give me a task. Any language is fine.
