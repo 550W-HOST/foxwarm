@@ -10,4 +10,4 @@ Things to try:
 - "Explain compound interest in a few sentences, with an example."
 - "Write a polite email asking for a day off."
 
-What should I call you, and what will you mainly use me for? You can write to me in any language.
+What should I call you, and what will you mainly use me for? Or just give me a task. Any language is fine.
