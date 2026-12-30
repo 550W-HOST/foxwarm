@@ -61,13 +61,13 @@ internal sealed partial class SessionManager
                     notice["__meta"]!["notifyFailure"] = new JsonObject
                     {
                         ["sessionId"] = target,
+                        ["seq"] = row["seq"]?.DeepClone(),
                         ["name"] = SessionCatalog.Text(Catalog.Get(target)?["displayName"]),
                         ["reason"] = reason,
                     };
                 }
-                var rows = await source.Entry.SaveLane.SettleNotifyAsync(id, target, notice);
-                if (rows.Count > 0)
-                    source.Entry.InvokeCommitted(source.Entry.Snapshot());
+                await source.Entry.SaveLane.SettleNotifyAsync(id, target, notice);
+                source.Entry.InvokeCommitted(source.Entry.Snapshot());
             }
         }
         catch (Exception error)

@@ -597,7 +597,7 @@ function AttachmentHistoryGrid({ correlations, imageParts, audioParts, pending }
   </>
 }
 
-const CollapsibleUserText = memo(function CollapsibleUserText({ part, notified, showUserMessageMetadata, correlations, inlineFlow = false, conversationText, searchReveal = false, searchSurface, searchPartIndex, searchPastedIndex }: { part: Message['parts'][number]; notified?: string[]; showUserMessageMetadata: boolean; correlations: Map<string, AttachmentCorrelation>; inlineFlow?: boolean; conversationText?: ReturnType<typeof getConversationUserPartText>; searchReveal?: boolean; searchSurface?: SessionSearchMatch['surface']; searchPartIndex?: number; searchPastedIndex?: number }) {
+const CollapsibleUserText = memo(function CollapsibleUserText({ part, notified, seq, showUserMessageMetadata, correlations, inlineFlow = false, conversationText, searchReveal = false, searchSurface, searchPartIndex, searchPastedIndex }: { part: Message['parts'][number]; notified?: string[]; seq?: number; showUserMessageMetadata: boolean; correlations: Map<string, AttachmentCorrelation>; inlineFlow?: boolean; conversationText?: ReturnType<typeof getConversationUserPartText>; searchReveal?: boolean; searchSurface?: SessionSearchMatch['surface']; searchPartIndex?: number; searchPastedIndex?: number }) {
   useI18n()
   const text = stripGeneratedDescriptorLines(conversationText?.text ?? getPartDisplayText(part), correlations)
   const literalText = conversationText?.literalText ?? false
@@ -658,7 +658,7 @@ const CollapsibleUserText = memo(function CollapsibleUserText({ part, notified, 
             : segment.kind === 'quote'
             ? <MessageQuoteBlock key={`quote-${segmentIndex}`} reference={segment.reference} document={segment.document} text={segment.text} reveal={searchReveal} />
             : segment.kind === 'reference'
-            ? <MessageReferenceChip key={`reference-${segmentIndex}`} reference={segment.reference} notified={segment.reference.kind === 'session' && !!segment.reference.notify && notified?.includes(segment.reference.session)} />
+            ? <MessageReferenceChip key={`reference-${segmentIndex}`} reference={segment.reference} notified={segment.reference.kind === 'session' && !!segment.reference.notify && notified?.includes(segment.reference.session)} seq={seq} />
             : segment.kind === 'pasted-text'
             ? <PastedTextBlock key={`pasted-${segmentIndex}`} text={segment.text} searchPartIndex={searchPartIndex} searchPastedIndex={pastedOrdinalBySegment[segmentIndex]} searchReveal={searchReveal && searchSurface === 'pasted' && searchPastedIndex === pastedOrdinalBySegment[segmentIndex]} />
             : (
@@ -1186,7 +1186,7 @@ const MessageRow = memo(function MessageRow({
           && !hasInlineAttachmentFlow
           && !isWrappedDirectChannelText(part.system)
           ? <InlineMetaPart systemText={formatStructuredSystemText(part.system)} isUser={true} showUserMessageMetadata={showUserMessageMetadata} />
-          : <CollapsibleUserText part={part} notified={msg.__meta?.notifiedSessions as string[] | undefined} conversationText={row.literalUserText === undefined ? undefined : getConversationUserPartText(part, row.literalUserText)} showUserMessageMetadata={showUserMessageMetadata} correlations={attachmentCorrelations} inlineFlow={hasInlineAttachmentFlow} searchPartIndex={msg.parts.indexOf(part)} searchSurface={rowSearchTarget?.surface} searchPastedIndex={rowSearchTarget?.pastedIndex} searchReveal={(rowSearchTarget?.surface === 'user' || rowSearchTarget?.surface === 'pasted') && rowSearchTarget.partIndex === msg.parts.indexOf(part)} />}
+          : <CollapsibleUserText part={part} notified={msg.__meta?.notifiedSessions as string[] | undefined} seq={msg.__meta?.temporary || msg.__meta?.queuedPreview ? undefined : msg.__meta?.seq} conversationText={row.literalUserText === undefined ? undefined : getConversationUserPartText(part, row.literalUserText)} showUserMessageMetadata={showUserMessageMetadata} correlations={attachmentCorrelations} inlineFlow={hasInlineAttachmentFlow} searchPartIndex={msg.parts.indexOf(part)} searchSurface={rowSearchTarget?.surface} searchPastedIndex={rowSearchTarget?.pastedIndex} searchReveal={(rowSearchTarget?.surface === 'user' || rowSearchTarget?.surface === 'pasted') && rowSearchTarget.partIndex === msg.parts.indexOf(part)} />}
         {showUserMessageMetadata && inlineUserWrapperBoundaries?.open === partIdx && <UserWrapperBoundaryBreak afterMetadata />}
       </div>
     )

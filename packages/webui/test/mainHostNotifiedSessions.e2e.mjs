@@ -113,6 +113,7 @@ test('both Sessions receive the same text and image, and the copy leads back', a
   await sleep(500); assert.equal((await history(docs)).messages.some(message => JSON.stringify(message).includes('看看这张图')), false)
   await visible('[data-message-reference][data-notified]')
   assert.equal((await page.$$('[data-message-reference][data-notified]')).length, 1)
+  await visible('[data-notified="sent"]'); assert.match(await page.$eval('[data-notified]', node => node.textContent), /已同时发给它$/)
   await shot('sent-desktop-light')
   await open(release)
   await visible('[data-session-communication="received"] [data-source-message]'); await visible('[data-session-communication] img')
@@ -142,9 +143,13 @@ test('a Session that cannot take it keeps the message in the composer; a late on
     await page.keyboard.type(hold); await send(); await until(() => held.length, 'held turn')
     await pick('文档', docs); await page.click(toggle); await page.keyboard.type(' 排队中'); await send()
     await until(async () => (await history(planning)).queuedMessages?.length, 'queued')
+    const label = () => page.$$eval('[data-notified]', nodes => nodes.at(-1).textContent)
+    await visible('[data-notified="waiting"]'); assert.match(await label(), /[^已]同时发给它$/)
     await archive(docs, true); hold = null; held.splice(0).forEach(run => run())
     await page.waitForFunction(() => [...document.querySelectorAll('[data-system-event]')].some(node => node.textContent.includes('没有发给 文档整理')))
+    await visible('[data-notified="failed"]'); assert.match(await label(), /没有发给它$/)
     await shot('late-failure-desktop-light')
+    await show(planning); await visible('[data-notified="failed"]'); assert.match(await label(), /没有发给它$/)
   } finally { hold = null; held.splice(0).forEach(run => run()); await archive(docs, false) }
 })
 

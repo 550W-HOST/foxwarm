@@ -93,6 +93,8 @@ type ChatSessionRecord = {
   /** Token count at which automatic compaction runs: the Session override or the model-derived default. */
   effectiveCompactThresholdTokens?: number
   questions?: SessionQuestionsProjection
+  /** Copies of sent messages that haven't reached the Sessions they also go to. */
+  notifyDeliveries?: Array<{ seq: number; sessions: string[] }>
   /** Requests on the current model replace private text before sending. */
   textRedaction?: boolean
 }
