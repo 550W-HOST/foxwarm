@@ -56,6 +56,48 @@ public sealed partial class RequestPrefixTests
         }
     }
 
+    private static async Task AddExchange(SessionOwner owner, string label, int count)
+    {
+        var calls = new JsonArray();
+        var results = new JsonArray();
+        for (var i = 0; i < count; i++)
+        {
+            var id = $"{label}-{i}";
+            calls.Add(new JsonObject { ["functionCall"] = new JsonObject
+            {
+                ["name"] = "read", ["id"] = id, ["args"] = new JsonObject { ["filePath"] = id },
+            }});
+            results.Add(new JsonObject { ["functionResponse"] = new JsonObject
+            {
+                ["name"] = "read", ["tool_use_id"] = id,
+                ["response"] = new JsonObject { ["output"] = label + new string('z', 33000) + label },
+            }});
+        }
+        await Append(owner, new JsonObject { ["role"] = "model", ["parts"] = calls });
+        await Append(owner, new JsonObject { ["role"] = "tool", ["parts"] = results });
+    }
+
+    [Fact]
+    public async Task Rejected_planner_prefix_retries_with_shortened_tools_only_in_its_copy()
+    {
+        using var temp = new TempDirectory();
+        await using var peer = new ScriptedResponsesSequenceServer(3, (i, stream, request) =>
+            i < 2 ? Send(stream, "prompt is too long", 400) : Send(stream, Reply(SummarizeCandidates(request.Body))));
+        await using var manager = await CreateManager(temp.Path, peer.BaseUri);
+        var owner = await manager.CreateNamedAsync("main", "prefix", null, null);
+        owner.Registry.TriggerOverride = _ => Task.CompletedTask;
+        await AddExchange(owner, "previous", 2);
+        await AddExchange(owner, "recent", 1);
+        Assert.True((await owner.Compactor.StartManualAsync(keepPercent: .2)).Started);
+        await owner.Compactor.DrainAsync().WaitAsync(TimeSpan.FromSeconds(12));
+        Assert.Equal(3, peer.RequestCount);
+        Assert.Contains("recent", (await peer.RequestAt(0)).Body);
+        Assert.DoesNotContain("recent-0", (await peer.RequestAt(1)).Body);
+        Assert.Contains("historical tool response pruned", (await peer.RequestAt(2)).Body);
+        Assert.Contains(owner.History(), row => row["__meta"]?["contextBlock"] is not null);
+        Assert.Contains(owner.History(), row => row.ToJsonString().Contains("recent" + new string('z', 33000)));
+    }
+
     private static JsonObject Reads(int large)
     {
         var output = new JsonArray();

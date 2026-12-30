@@ -5,10 +5,11 @@ using Foxwarm.Models;
 namespace Foxwarm.Sessions;
 
 // The inherited prefix is never part of the planner transcript or its completion diagnostic.
-internal sealed class CompactPlannerHistory(CompactCandidates candidates)
+internal sealed class CompactPlannerHistory(CompactCandidates candidates, IArchiveSession? archive = null)
 {
     internal const double InputFraction = .95;
     private long? snapshotTokens;
+    private JsonObject[]? shortened;
     internal List<JsonObject> PlannerMessages { get; } = [];
     internal bool IncludesTail { get; private set; } = candidates.Split < candidates.History.Count;
     internal bool OmitImages { get; private set; }
@@ -17,7 +18,7 @@ internal sealed class CompactPlannerHistory(CompactCandidates candidates)
     {
         var count = IncludesTail ? candidates.History.Count : candidates.Split;
         return RequestHistory.FromMutable(
-            candidates.History.Take(count).Concat(PlannerMessages).ToArray()
+            (shortened ?? candidates.History).Take(count).Concat(PlannerMessages).ToArray()
         );
     }
 
@@ -26,6 +27,19 @@ internal sealed class CompactPlannerHistory(CompactCandidates candidates)
         IncludesTail = false;
         OmitImages |= omitImages;
         return ForRequest();
+    }
+
+    // Only the detached input changes. Candidates and the compatible-prefix check
+    // must continue to refer to the exact rows the owner captured.
+    internal bool TryShortenPrefix()
+    {
+        if (archive is null || IncludesTail || shortened is not null)
+            return false;
+        var result = SessionCompactor.PruneResponses(candidates.History.ToArray(), archive, candidates.Split);
+        if (result.Replaced == 0)
+            return false;
+        shortened = result.Rows;
+        return true;
     }
 
     internal bool NeedsShorterInput(ConcreteHostModel leaf, string instructions, JsonArray? tools)

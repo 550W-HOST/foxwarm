@@ -102,6 +102,8 @@ internal sealed partial class ModelRequestOwner
                 spec.PlannerHistory.IncludesTail
                     && (bodyLimit || RequestSizeDiagnostics.IsSizeFailure(failure))
                 || bodyLimit && failed.CanOmitImages
+                || !bodyLimit && failed.RequestCause == "context-length-exceeded"
+                    && spec.PlannerHistory.TryShortenPrefix()
             )
         )
         {

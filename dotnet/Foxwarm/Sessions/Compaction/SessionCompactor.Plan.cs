@@ -19,7 +19,7 @@ internal sealed partial class SessionCompactor
         CompactRun run
     )
     {
-        var history = new CompactPlannerHistory(candidates);
+        var history = new CompactPlannerHistory(candidates, store.Archive);
         var detached = history.PlannerMessages;
         var plannerToolCalls = new List<string>();
         JsonObject? plannerUsage = null;
