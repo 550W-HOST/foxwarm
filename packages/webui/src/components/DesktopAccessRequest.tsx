@@ -5,6 +5,7 @@ import { QuestionAnswerError, type QuestionAnswerBody, type QuestionRecord } fro
 import { useNodeDirectoryState } from '../useNodeDirectory'
 import { useI18n } from '../i18n/react'
 import { DesktopWindowPicker } from './DesktopSharing'
+import DockActions from './DockActions'
 
 /** A Node's display name where this page knows it; the ID otherwise. */
 export const useNodeName = (nodeId: string) => useNodeDirectoryState(state => state.nodes.find(node => node.id === nodeId)?.displayName) || nodeId
@@ -80,17 +81,14 @@ function RequestChoice({ node, onSubmit }: { node: string; onSubmit: (body: Ques
       <div className="mt-3">
         <DesktopWindowPicker sharing={sharing} locked={sending} hint={t('desktopSharing.request.hint')} modeText={mode => t(mode === 'all' ? 'desktopSharing.request.all' : 'desktopSharing.request.off')} />
       </div>
-      {/* Stays in reach under a long list. */}
-      <div className="sticky -bottom-3 -mx-3 -mb-3 mt-3 rounded-b-lg border-t border-fw-border-muted bg-fw-surface px-3 py-2">
-        {error && <div role="alert" className="mb-2 text-xs text-fw-danger">{error}</div>}
-        <div className="flex items-center gap-2">
-          <button type="button" data-desktop-skip disabled={disabled} onClick={() => void send(true)} className="fw-button fw-button-ghost foxwarm-touch-target">{t('questions.skip')}</button>
-          <span className="flex-1" />
-          <button type="button" data-desktop-done disabled={disabled || !mode || mode === 'off'} onClick={() => void send(false)} className="fw-button fw-button-primary foxwarm-touch-target">
-            {sending ? t('approvals.sending') : t('desktopSharing.done')}
-          </button>
-        </div>
-      </div>
+      <DockActions className="mt-3">
+        {error && <div role="alert" className="w-full text-xs text-fw-danger">{error}</div>}
+        <button type="button" data-desktop-skip disabled={disabled} onClick={() => void send(true)} className="fw-button fw-button-ghost foxwarm-touch-target">{t('questions.skip')}</button>
+        <span className="flex-1" />
+        <button type="button" data-desktop-done disabled={disabled || !mode || mode === 'off'} onClick={() => void send(false)} className="fw-button fw-button-primary foxwarm-touch-target">
+          {sending ? t('approvals.sending') : t('desktopSharing.done')}
+        </button>
+      </DockActions>
     </>
   )
 }

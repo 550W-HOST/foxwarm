@@ -6,7 +6,7 @@ import { PERMISSION_TEMPLATES, type PermissionTemplate } from './agentPermission
 import { t } from './i18n/core'
 import type { Locale } from './i18n/locale'
 
-export const AGENT_TEMPLATE_ICONS = ['git-pull-request', 'stethoscope', 'book-open-check', 'messages-square', 'newspaper', 'bot'] as const
+export const AGENT_TEMPLATE_ICONS = ['workflow', 'stethoscope', 'messages-square', 'newspaper', 'bot'] as const
 export const AGENT_TEMPLATE_NEEDS = ['node', 'channel', 'webSearchModel'] as const
 export type AgentTemplateNeed = typeof AGENT_TEMPLATE_NEEDS[number]
 
@@ -15,8 +15,9 @@ export type AgentTemplate = {
   /** Suggested Agent ID. */
   agentId: string
   icon: typeof AGENT_TEMPLATE_ICONS[number]
-  permissions: PermissionTemplate
-  /** Whether the Agent works in one directory, which the form then asks for. */
+  /** `none` sets no rules of its own. */
+  permissions: PermissionTemplate | 'none'
+  /** Whether the form requires a working directory. */
   directory: boolean
   /** The template's own question; its answer replaces `{{id}}` in the memory. */
   field?: { id: string; required: boolean }
@@ -64,7 +65,7 @@ export function readAgentTemplate(id: string, files: AgentTemplateFiles, locale:
     if (!value) throw new Error(t('agentCreation.templates.invalid.key', { file, key }))
     return value
   }
-  const presets = Object.keys(PERMISSION_TEMPLATES)
+  const presets = ['none', ...Object.keys(PERMISSION_TEMPLATES)]
   if (!presets.includes(settings.permissions as string)) throw new Error(t('agentCreation.templates.invalid.permissions', { presets: presets.join(', ') }))
   const field = settings.field as { id?: unknown; required?: unknown } | undefined
   const timer = settings.timer as { cron?: unknown } | undefined
@@ -72,7 +73,7 @@ export function readAgentTemplate(id: string, files: AgentTemplateFiles, locale:
     id,
     agentId: typeof settings.agentId === 'string' ? settings.agentId : id,
     icon: AGENT_TEMPLATE_ICONS.find(icon => icon === settings.icon) ?? 'bot',
-    permissions: settings.permissions as PermissionTemplate,
+    permissions: settings.permissions as AgentTemplate['permissions'],
     directory: settings.directory === true,
     ...(typeof field?.id === 'string' ? { field: { id: field.id, required: field.required === true }, fieldLabel: required('fieldLabel'), fieldPlaceholder: text('fieldPlaceholder') } : {}),
     ...(typeof timer?.cron === 'string' ? { timer: { cron: timer.cron }, timerLabel: text('timerLabel') ?? timer.cron, timerMessage: required('timerMessage') } : {}),
@@ -84,7 +85,7 @@ export function readAgentTemplate(id: string, files: AgentTemplateFiles, locale:
   }
 }
 
-const BUILT_IN_ORDER = ['code-review', 'weekly-check', 'docs-upkeep', 'channel-assistant', 'topic-watch']
+const BUILT_IN_ORDER = ['project-lead', 'weekly-check', 'channel-assistant', 'topic-watch']
 
 /** One template as `GET /api/agent-templates` returns it; `invalidCron` is a timer schedule Main refuses. */
 export type AgentTemplateEntry = { id: string; shared: boolean; files: AgentTemplateFiles; invalidCron?: string | null }

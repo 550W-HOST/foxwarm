@@ -248,7 +248,7 @@ export default function AgentSettingsFields({ value, onChange, creation, agentId
         ]} />
       </label>
       <label className={labelClass}>
-        {template?.source.directoryLabel ?? t('agentCreation.settings.cwd')}
+        {template?.source.directoryLabel ?? t('agentCreation.settings.cwd')}{template && !template.source.directory ? <span className="font-normal text-fw-text-muted"> {t('agentCreation.optional')}</span> : null}
         <input data-agent-default-cwd value={value.defaultCwd} disabled={disabled} onChange={event => set({ defaultCwd: event.target.value })} placeholder={placeholderNode ? t('agentCreation.settings.cwdPlaceholder', { node: nodeDisplayName(nodeOptions, placeholderNode) }) : undefined} spellCheck={false} autoComplete="off" className={`${controlClass} font-mono`} />
         {creation ? null : <span className={`mt-1 block ${hintClass}`}>{t('agentCreation.settings.cwdHint')}</span>}
       </label>
