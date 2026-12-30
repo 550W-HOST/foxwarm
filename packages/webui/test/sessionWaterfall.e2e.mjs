@@ -451,6 +451,29 @@ test('a time in view across days is shown in full with its dates', async () => {
   }
 })
 
+test('the labels of the time axis never cover each other', async () => {
+  // A minute of work between two idle times, as after opening a Session now and then.
+  const overlaps = page => page.$eval('[data-waterfall-axis]', axis => {
+    const boxes = [...axis.children].map(node => {
+      const range = document.createRange(); range.selectNodeContents(node)
+      return { text: node.textContent, box: node.hasAttribute('data-waterfall-now') ? node.getBoundingClientRect() : range.getBoundingClientRect() }
+    })
+    return boxes.flatMap(({ text, box }, at) => boxes.slice(at + 1).filter(other => box.left < other.box.right - 0.5 && other.box.left < box.right - 0.5 && box.top < other.box.bottom - 1 && other.box.top < box.bottom - 1).map(other => `${text} / ${other.text}`))
+  })
+  for (const locale of ['en', 'zh-CN']) for (const phone of [true, false]) {
+    for (const [idle, offset] of [[29.8, 0], [29.8, 17], [29.8, 34], [647, 8], [0.4, 0], [0.4, 22]]) {
+      const now = Math.floor(Date.now() / MINUTE) * MINUTE + offset * 1000
+      const end = now - idle * MINUTE
+      respond = body => body.after ? answer(now, [], { sessions: [], range: undefined })
+        : answer(now, [call('lead', 1, end - 1500, end), call('lead', 2, end - 50_000, end - 49_000)], { sessions: [{ id: 'lead' }], range: { from: end - 187_000, to: now } })
+      const page = await open({ current: 'lead', phone, locale })
+      assert.deepEqual(await overlaps(page), [], `${locale} ${phone} ${idle} ${offset}`)
+      if (idle === 29.8 && !offset) await save(page, `waterfall-axis-${phone ? 'phone' : 'desktop'}-${locale}`)
+      await page.close()
+    }
+  }
+})
+
 test('a long wait for approval folds like any time in which nothing ran', async () => {
   const now = Date.now()
   const held = { state: 'running-tool', busy: true, queueLength: 0, awaitingApproval: true, approvalWaits: [{ start: now - 600 * MINUTE }], tool: { name: 'exec', argsPreview: 'Deploy', startedAt: now - 600 * MINUTE } }

@@ -44,6 +44,8 @@ function classifyText(text: string): ConversationTurnKind | null | undefined {
   const attribute = (name: string) => wrapper.attributes[name]
   if (wrapper.tag === 'foxwarm-system') {
     const kind = attribute('kind')
+    // Text written for the model alone, before the prepared welcome.
+    if (kind === 'session-boundary' && attribute('event') === 'first-run') return null
     if (FRAMING.has(kind) || kind === 'time' && !wrapper.body) return wrapper.body ? classifyText(wrapper.body) : undefined
     if (kind === 'external-input' && (attribute('webhook') || attribute('externalId') || attribute('server'))) return 'incoming'
     return null

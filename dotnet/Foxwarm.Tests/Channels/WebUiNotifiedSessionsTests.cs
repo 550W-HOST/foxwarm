@@ -86,6 +86,7 @@ public sealed class WebUiNotifiedSessionsTests
                 Assert.Empty(SessionTurnResult.Viewers([copy]));
             }
             Assert.Single(SessionTurnResult.Viewers([row]));
+            Assert.Null(chat.BuildDto()["notifyDeliveries"]);
         });
 
     [Fact]
@@ -148,6 +149,7 @@ public sealed class WebUiNotifiedSessionsTests
             Assert.False(notice["modelVisible"]!.GetValue<bool>());
             Assert.Equal(one.Id, SessionWait.Text(notice["__meta"]!["notifyFailure"]!["sessionId"]));
             Assert.Equal("archived", SessionWait.Text(notice["__meta"]!["notifyFailure"]!["reason"]));
+            Assert.Equal(1, notice["__meta"]!["notifyFailure"]!["seq"]!.GetValue<long>());
         });
 
     [Fact]
@@ -162,9 +164,11 @@ public sealed class WebUiNotifiedSessionsTests
             Assert.Equal(HttpStatusCode.Accepted, (await Post(admin, new { text = Text(one), notifySessions = new[] { one.Id } })).Status);
             await Append(chat);
             row = chat.Entry.Snapshot().Meta[NotifiedSessions.Pending]!.DeepClone();
+            var waiting = chat.BuildDto()["notifyDeliveries"]?.ToJsonString();
             var stopped = manager.ShutdownAsync();
             chat.NotifyGate.Release();
             await stopped;
+            Assert.Equal("[{\"seq\":1,\"sessions\":[\"one\"]}]", waiting);
             Assert.Empty(one.Entry.Snapshot().Queue);
         }, temp);
         await WebUiSendDeliveryTests.WithChat(async (manager, chat, _, _) =>

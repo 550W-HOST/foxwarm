@@ -150,8 +150,25 @@ internal sealed class ChannelDocument
             if (append)
                 AppendLine(LastMemberEnd(map), Block(added, indent));
             else
-                edits.Add((start, start, Block(added, indent) + newline));
+            {
+                var above = CommentStart(start);
+                // A setting's comment stays directly above it; top-level sections keep their blank line.
+                edits.Add((above, above, Block(added, indent) + newline + (above < start && indent.Length == 0 ? newline : "")));
+            }
         }
+    }
+
+    // The start of the comment lines directly above a line, or the line itself.
+    private int CommentStart(int start)
+    {
+        while (start > 0)
+        {
+            var previous = start < 2 ? 0 : raw.LastIndexOf('\n', start - 2) + 1;
+            if (!raw.AsSpan(previous, start - previous).TrimStart(' ').StartsWith("#"))
+                break;
+            start = previous;
+        }
+        return start;
     }
 
     private void RemoveIdentity(YamlMappingNode map, string id)

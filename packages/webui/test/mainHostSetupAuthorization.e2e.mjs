@@ -227,6 +227,23 @@ try {
   assert.match(await page.$eval('[data-rule-id="own"]', row => row.innerText), /No effect/)
   assert.doesNotMatch(await page.$eval('[data-rule-id="script"]', row => row.innerText), /No effect/)
 
+  // On a phone the header's actions leave the whole title.
+  for (const locale of ['en', 'zh-CN']) {
+    await page.setViewport({ width: 390, height: 844, isMobile: true, hasTouch: true, deviceScaleFactor: 2 })
+    await page.evaluate(locale => localStorage.setItem('foxwarm_locale_v1', locale), locale)
+    await page.reload()
+    await page.waitForFunction(() => {
+      const title = [...document.querySelectorAll('[data-mobile-page-header] h1')].find(node => node.getClientRects().length)
+      return /^(Tool authorization|工具授权)$/.test(title?.textContent ?? '') && title.scrollWidth <= title.clientWidth
+        && document.querySelector('[data-authorization-view="rules"]')?.getClientRects().length && document.querySelector('.cm-line')
+        && document.documentElement.scrollWidth <= innerWidth
+    }, { timeout: 10_000 })
+    if (process.env.FOXWARM_SCREENSHOT_DIR) {
+      await new Promise(done => setTimeout(done, 1000))
+      await page.screenshot({ path: join(process.env.FOXWARM_SCREENSHOT_DIR, `authorization-phone-${locale}.png`), captureBeyondViewport: false })
+    }
+  }
+
   assert.deepEqual(failures, [])
   console.log(JSON.stringify({ result: 'ok', absent: true, scopedDenied: true, invalidUnchanged: true, nextCallObeysSave: true, staleRefused: true, reloaded: true, invalidActiveReported: true }))
 } finally {

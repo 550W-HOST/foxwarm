@@ -68,8 +68,9 @@ test('an @ starts a mention only where a word could', () => {
   for (const [text, expected] of [
     ['@', ''], ['@rel', 'rel'], ['ask @rel', 'rel'], ['让@发布', '发布'], ['你好，@发', '发'], ['（@a', 'a'], ['かな@a', 'a'], ['한글@a', 'a'], ['(@a', 'a'], ['“@a', 'a'],
     ['npm i @scope/pkg', 'scope/pkg'], ['@/srv/My Files/a', '/srv/My Files/a'], ['@laptop:~/My Files/', 'laptop:~/My Files/'], ['@./node_modules/@types/n', './node_modules/@types/n'], ['@one @two', 'two'],
+    ['@Test su', 'Test su'], ['@rel ', 'rel '],
   ]) assert.equal(query(text), expected, text)
-  for (const text of ['', 'ada@example', 'v1.@a', 'https://example.com/@ada', 'a_@b', 'x-@b', '9@b', '@ ', '@two words', '@rel ', 'plain']) assert.equal(query(text), null, text)
+  for (const text of ['', 'ada@example', 'v1.@a', 'https://example.com/@ada', 'a_@b', 'x-@b', '9@b', '@ ', '@ two', 'plain']) assert.equal(query(text), null, text)
   assert.deepEqual(m.findMentionTrigger('ask @re', 10), { from: 14, to: 17, query: 're' })
 })
 
@@ -90,6 +91,25 @@ test('a query is a search or a path, on the Session’s Node or a named one', ()
   // A Node may be called C.
   assert.deepEqual(parse('C:/work/'), { mode: 'path', node: 'C', prefix: 'C:', directory: '/work/', filter: '' })
   assert.deepEqual(parse('D:\\'), { mode: 'path', node: null, prefix: '', directory: 'D:\\', filter: '' })
+})
+
+test('after a space a name must hold the whole text from the start of a word', () => {
+  for (const [name, text] of [['Test suite', 'Test su'], ['Test suite', 'test '], ['The Test suite', 'test s'], ['fix-Test suite', 'Test s'], ['切换 运行 方式', '运行 方'], ['快速切换 运行', '切换 运']]) assert.equal(m.holdsWords(name, text), true, `${name} / ${text}`)
+  for (const [name, text] of [['Test suite', 'Test suite '], ['Test suite', 'Test please'], ['Test suite', 't s'], ['Test suite', 'suite Test'], ['发布说明', '发布说明 看看']]) assert.equal(m.holdsWords(name, text), false, `${name} / ${text}`)
+  for (const text of ['checklist', 'zz/pkg', '检查清单', 'a.md']) assert.equal(m.mayBeName(text), true, text)
+  for (const text of ['two words', '你看一下，', '帮我看一下这个问题', 'x'.repeat(33)]) assert.equal(m.mayBeName(text), false, text)
+  assert.equal(m.caretKeepsMention('Test please', 'Test'), false)
+  assert.equal(m.caretKeepsMention('Test', 'Te'), true)
+  assert.equal(m.caretKeepsMention('./My Files/a', './My Files/'), true)
+})
+
+test('a path may start with a folder of the working directory', () => {
+  const entries = [{ name: 'docs', directory: true }, { name: 'My Files', directory: true }, { name: 'notes', directory: false }]
+  assert.deepEqual(m.relativeMentionPath('docs/', entries), { directory: './docs/', filter: '' })
+  assert.deepEqual(m.relativeMentionPath('docs/a/che', entries), { directory: './docs/a/', filter: 'che' })
+  assert.deepEqual(m.relativeMentionPath('docs\\a\\che', entries), { directory: './docs\\a\\', filter: 'che' })
+  assert.deepEqual(m.relativeMentionPath('My Files/b c', entries), { directory: './My Files/', filter: 'b c' })
+  for (const text of ['docs', 'notes/', 'src/a', '/docs/', 'laptop:docs/', '']) assert.equal(m.relativeMentionPath(text, entries), null, text)
 })
 
 test('folders resolve from what is known and are never guessed', () => {
@@ -116,6 +136,7 @@ test('entries list folders first, hidden ones last, and names that start with th
   assert.deepEqual(m.filterEntries(entries, '').map(entry => entry.name), ['app', 'link', 'a2', 'a10', 'b.md', '.git'])
   assert.deepEqual(m.filterEntries(entries, 'I').map(entry => entry.name), ['link', '.git'])
   assert.deepEqual(m.filterEntries(entries, '.').map(entry => entry.name), ['.git', 'b.md'])
+  assert.deepEqual(m.filterEntries([{ name: 'a b', directory: false }], ' '), [])
   assert.equal(m.isDriveList('/', [{ name: 'C:', directory: true }]), true)
   assert.equal(m.isDriveList('/', entries), false)
 })

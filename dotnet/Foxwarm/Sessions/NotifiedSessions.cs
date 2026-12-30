@@ -42,6 +42,16 @@ internal static class NotifiedSessions
             ["files"] = Ids(files),
         };
 
+    /// <summary>What the browser needs to tell a copy still on its way from one that arrived.</summary>
+    internal static JsonArray? Undelivered(JsonObject meta) =>
+        meta[Pending] is JsonArray { Count: > 0 } pending
+            ? new(pending.OfType<JsonObject>().Select(row => (JsonNode?)new JsonObject
+            {
+                ["seq"] = row["seq"]?.DeepClone(),
+                ["sessions"] = row["sessions"]?.DeepClone(),
+            }).ToArray())
+            : null;
+
     internal static int Count(JsonObject meta) => (meta[Pending] as JsonArray)?.Count ?? 0;
 
     /// <summary>Adds the deliveries of the items this append commits, whose rows start at <paramref name="seq"/>.</summary>

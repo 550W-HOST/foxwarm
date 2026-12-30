@@ -19,6 +19,7 @@ import { Component, memo, type ReactNode, useCallback, useContext, useEffect, us
 import { SquarePen, ChevronDown, ChevronUp, MessageSquareText, NotebookText, PanelRight, SquareTerminal, X } from 'lucide-react'
 import { API_BASE_PATH } from '../config'
 import ChatComposer, { type InsertQuote } from './ChatComposer'
+import { NotifyDeliveryContext, notifyKey } from './MessageReferenceChip'
 import { MessageQuoteContext, type MessageQuoteController } from './MessageQuote'
 import { NodeFileViewer } from './CodeLinkMenu'
 import { DocNotesContext, type DocNotesHost } from '../docNotesContext'
@@ -2470,6 +2471,14 @@ const Chat = memo(function Chat({ sessionId, searchShortcutActive = true, canoni
     return opensFiles && reference.kind === 'path' && path ? (from: HTMLElement) => setQuotedFile({ file: { nodeId: reference.node, path }, from }) : null
   }, [onOpenSession, opensFiles])
   const quoteController = useMemo<MessageQuoteController>(() => ({ quote: canQuote ? insertQuote : null, open: openQuote, openDocument, openReference }), [canQuote, insertQuote, openQuote, openDocument, openReference])
+  const undelivered = sessionRecord?.notifyDeliveries
+  const notifyDeliveries = useMemo(() => ({
+    waiting: new Set(undelivered?.flatMap(row => row.sessions.map(id => notifyKey(row.seq, id)))),
+    failed: new Set(messages.flatMap(message => {
+      const missed = message.__meta?.notifyFailure
+      return typeof missed?.seq === 'number' ? [notifyKey(missed.seq, missed.sessionId)] : []
+    })),
+  }), [undelivered, messages])
   // What the composer's @ menu lists files from: for a member, only a Node its own policy opens.
   const mentionNode = isMember() ? memberNode?.target.services['vscode-fs'] ? memberNode.target.id : null : sessionRecord ? sessionRecord.currentNode === undefined ? 'master' : sessionRecord.currentNode : null
   const mentionCwd = sessionRecord?.cwd || memberNode?.cwd || null
@@ -2883,6 +2892,7 @@ const Chat = memo(function Chat({ sessionId, searchShortcutActive = true, canoni
     <ReviewBlockContext.Provider value={reviewBlock}>
     <DocNotesContext.Provider value={docNotes}>
     <MessageQuoteContext.Provider value={quoteController}>
+    <NotifyDeliveryContext.Provider value={notifyDeliveries}>
     <ReferenceLinksContext.Provider value={referenceLinks}>
     <div ref={chatRootRef} data-chat-session-id={sessionId} data-chat-surface={workbench ? undefined : surface} style={readOnly ? { ['--chat-composer-offset' as string]: '3rem' } : undefined} data-mobile-chat-ui={mobileUi || undefined} data-chat-connection-state={connectionState} data-compact-composer={compactComposer ? "true" : undefined} className="foxwarm-chat-root relative flex h-full flex-col overflow-hidden">
       {searchOpen && <style>{`::highlight(${searchHighlightName}) { background-color: #facc15; color: #171717; }`}</style>}
@@ -3307,6 +3317,7 @@ const Chat = memo(function Chat({ sessionId, searchShortcutActive = true, canoni
     </div>
     </ReferenceLinksContext.Provider>
     {quotedFile && <NodeFileViewer file={quotedFile.file} reveal={quotedFile.reveal} returnFocus={quotedFile.from} onOpenCodeFile={onOpenCodeFile} onClose={() => setQuotedFile(null)} />}
+    </NotifyDeliveryContext.Provider>
     </MessageQuoteContext.Provider>
     </DocNotesContext.Provider>
     </ReviewBlockContext.Provider>

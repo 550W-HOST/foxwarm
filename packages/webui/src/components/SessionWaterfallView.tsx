@@ -21,7 +21,11 @@ const HEADER_HEIGHT = 32
 const NAME_WIDTH = 320
 // Room after the current time for the figures beside running bars.
 const END_ROOM = 150
-const PHONE_END_ROOM = 24
+// Room for the current time's label, which starts at its line.
+const PHONE_END_ROOM = 48
+// A tick's label with the space before it, in the widest theme font.
+const TICK_LABEL = 42
+const TICK_LABEL_SECONDS = 62
 const PHONE_BELOW = 640
 // Session rows linger just outside the window to avoid flicker at the edge.
 const SESSION_MARGIN = 0.12
@@ -631,8 +635,9 @@ export default function SessionWaterfallView({ expansion, onExpansionChange, pin
                 <div className="absolute inset-y-0 overflow-hidden" style={laneStyle} data-waterfall-axis>
                   {ticks.ticks.map(tick => {
                     // A label never sits under a fold's or the current time's.
-                    const fold = scale.segments.find(segment => segment.idle && segment.x > tick.x - 1 && segment.x - tick.x < 38)
-                    return fold || tick.x < left || Math.abs(nowX - tick.x) < 44 ? null : <span key={tick.time} className="absolute top-1/2 -translate-y-1/2 pl-1 text-fw-small tabular-nums text-fw-text-muted" style={{ left: tick.x }}>{clock(tick.time, ticks.step < MINUTE)}</span>
+                    const width = ticks.step < MINUTE ? TICK_LABEL_SECONDS : TICK_LABEL
+                    const fold = scale.segments.find(segment => segment.idle && segment.x > tick.x - 1 && segment.x - tick.x < width)
+                    return fold || tick.x < left || nowX - tick.x < width ? null : <span key={tick.time} className="absolute top-1/2 -translate-y-1/2 pl-1 text-fw-small tabular-nums text-fw-text-muted" style={{ left: tick.x }}>{clock(tick.time, ticks.step < MINUTE)}</span>
                   })}
                   {folds.map(fold => (
                     <span key={fold.from} className="absolute inset-y-0 flex flex-col items-center justify-center text-center text-fw-caption leading-tight tabular-nums text-fw-text-subtle" style={{ left: fold.x, width: WATERFALL_FOLD_PX }} data-waterfall-fold
@@ -640,7 +645,7 @@ export default function SessionWaterfallView({ expansion, onExpansionChange, pin
                       <span>{t('waterfall.idle')}</span><span>{formatDuration(fold.to - fold.from)}</span>
                     </span>
                   ))}
-                  <span className="absolute top-1/2 -translate-x-1/2 -translate-y-1/2 whitespace-nowrap rounded-full bg-fw-accent px-1.5 text-fw-caption font-medium text-fw-accent-text" style={{ left: Math.min(nowX, laneContent - 20) }}>{t('waterfall.now')}</span>
+                  <span className="absolute top-1/2 -translate-y-1/2 whitespace-nowrap rounded-full bg-fw-accent px-1.5 text-fw-caption font-medium text-fw-accent-text" style={{ left: nowX }} data-waterfall-now>{t('waterfall.now')}</span>
                 </div>
                 {phone ? null : <div className="sticky left-0 z-10 flex h-full items-center border-r border-fw-border-muted bg-fw-surface px-4 text-fw-small text-fw-text-muted" style={{ width: nameWidth }}>
                   {status ?? (olderStopped ? <button type="button" onClick={continueOlder} className="fw-button fw-button-ghost fw-button-compact" data-waterfall-load-earlier>{t('sequence.loadEarlier')}</button> : t('waterfall.rows'))}

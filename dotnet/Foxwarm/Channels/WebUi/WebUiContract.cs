@@ -65,6 +65,8 @@ internal static partial class WebUiContract
         SessionDisplayFields.WriteSnapshot(snapshot, result);
         if (SessionQuestions.Projection(snapshot.Meta) is { } questions)
             result["questions"] = questions;
+        if (NotifiedSessions.Undelivered(snapshot.Meta) is { } undelivered)
+            result["notifyDeliveries"] = undelivered;
         foreach (
             var (key, value) in SessionModelSettings.Presentation(
                 snapshot.AuthorityEnvelope,

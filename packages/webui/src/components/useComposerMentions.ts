@@ -1,11 +1,11 @@
 // State and requests of the composer's @ menu (docs/code-index/units/webui-composer-mentions.md).
 // Every source fails on its own: a Session search, the Node directory or a folder that doesn't
 // answer only leaves its own rows out, and typing never waits for one.
-import { useCallback, useEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { API_BASE_PATH } from '../config'
 import {
-  filterEntries, isDriveList, parentMentionDirectory, parseDirectoryEntries, parseMentionQuery, referencePath,
-  resolveMentionDirectory, shownPath, type DirectoryEntry, type MentionTrigger,
+  filterEntries, holdsWords, isDriveList, mayBeName, parentMentionDirectory, parseDirectoryEntries, parseMentionQuery, referencePath,
+  relativeMentionPath, resolveMentionDirectory, shownPath, type DirectoryEntry, type MentionQuery, type MentionTrigger,
 } from '../composerMentions'
 import { readRecentMentions, readRecentSessions, readSessionsById, recentFirst, recordRecentMention, searchSessions } from '../globalSearch'
 import { useI18n } from '../i18n/react'
@@ -38,6 +38,12 @@ export type MentionFiles = { node: string; cwd: string | null }
 const EMPTY_ROWS = 4, SEARCH_ROWS = 5, ENTRY_ROWS = 50, SEARCHED_SESSIONS = 20
 const SEARCH_DELAY_MS = 150, FOLDER_TIMEOUT_MS = 15_000
 const HOME = '~'
+const spaced = (text: string) => /\s/.test(text)
+
+/** The Sessions found for a text. `all`: no other Session matches it. */
+type Found = { text: string; sessions: Session[]; all: boolean }
+/** Whether an answer also covers a longer text: it named every match, and only their names are left to compare. */
+const covers = (found: Found | null, text: string) => !!found?.text && found.all && text.startsWith(found.text) && (spaced(text) || !found.sessions.length)
 
 type Listing = { status: 'loading' } | { status: 'ready'; path: string; entries: DirectoryEntry[] } | { status: 'error'; code: string; message: string }
 
@@ -105,54 +111,68 @@ export function useComposerMentions({ mention, enabled, sessionId, simple, model
     return () => controller.abort()
   }, [started, offersNodes])
 
-  const query = useMemo(() => {
+  const [listings, setListings] = useState<ReadonlyMap<string, Listing>>(new Map())
+  const cwdFolder = files?.cwd ? resolveMentionDirectory('./', null, files.cwd) : null
+  const cwdListing = files && cwdFolder && 'path' in cwdFolder ? listings.get(`${files.node}\n${cwdFolder.path}`) : undefined
+  const query = useMemo((): MentionQuery | null => {
     if (!active) return null
     const parsed = parseMentionQuery(active.query, id => nodes.some(node => node.id === id))
-    return simple && parsed.mode === 'path' ? null : parsed
-  }, [active, nodes, simple])
+    if (simple) return parsed.mode === 'path' ? null : parsed
+    const inside = parsed.mode === 'search' && cwdListing?.status === 'ready' ? relativeMentionPath(parsed.text, cwdListing.entries) : null
+    if (parsed.mode === 'path' || !inside) return parsed
+    // Node IDs and model keys hold slashes too: while one starts this way, both are offered.
+    const typed = parsed.text.toLowerCase()
+    return nodes.some(node => node.id.toLowerCase().startsWith(typed)) || models.some(option => option.key.toLowerCase().startsWith(typed))
+      ? { ...parsed, inside } : { mode: 'path', node: null, prefix: '', ...inside }
+  }, [active, cwdListing, models, nodes, simple])
   const search = query?.mode === 'search' ? query.text : null
 
   // Sessions: recently opened ones, then the server's own ranking. Rows found for the text so far
-  // stay while the next answer is under way, as long as they still match it.
-  const [found, setFound] = useState<{ text: string; sessions: Session[]} | null>(null)
+  // stay while the next answer is under way, as long as they still match it. A sentence that goes on
+  // after an @ asks at most until one answer covers it.
+  const [found, setFound] = useState<Found | null>(null)
+  const foundRef = useRef(found); foundRef.current = found
   useEffect(() => { if (!started) setFound(null) }, [started])
   useEffect(() => {
-    if (search === null) return
+    if (search === null || covers(foundRef.current, search)) return
+    // The space alone adds nothing to ask.
+    if (/\s$/.test(search) && foundRef.current?.text && search.startsWith(foundRef.current.text)) return
     const controller = new AbortController()
-    const settle = (sessions: Session[]) => {
+    const settle = (sessions: Session[], all = false) => {
       if (controller.signal.aborted) return
-      setFound({ text: search, sessions: sessions.filter(session => session.id !== sessionId) })
+      const others = sessions.filter(session => session.id !== sessionId && (!spaced(search) || holdsWords(sessionDisplayTitle(session), search)))
+      // Names that hold the whole text rank first, so without one in this page there is none.
+      setFound({ text: search, sessions: others, all: all || (spaced(search) && !/\s$/.test(search) && !others.length) })
     }
     const timer = window.setTimeout(() => {
       const read = search
-        ? searchSessions(search, SEARCHED_SESSIONS, 0, controller.signal, { topics: simple }).then(page => page.sessions.filter(session => {
+        ? searchSessions(search, SEARCHED_SESSIONS, 0, controller.signal, { topics: simple }).then(page => settle(page.sessions.filter(session => {
           // A mention names a Session; running on a Node or model of that name isn't being called it.
           const field = page.matches[session.id]?.field
           return !field || field === 'name' || field === 'id' || field === 'alias' || field === 'agent'
-        }))
-        : readSessionsById(readRecentSessions().filter(id => id !== sessionId).slice(0, EMPTY_ROWS + 2), controller.signal).then(rows => rows.filter(row => row !== null))
-      read.then(settle, () => settle([]))
+        }), !page.hasMore))
+        : readSessionsById(readRecentSessions().filter(id => id !== sessionId).slice(0, EMPTY_ROWS + 2), controller.signal).then(rows => settle(rows.filter(row => row !== null)))
+      read.catch(() => settle([]))
     }, search ? SEARCH_DELAY_MS : 0)
     return () => { window.clearTimeout(timer); controller.abort() }
   }, [search, sessionId, simple])
 
   // Folders: one request at a time; what is no longer asked for is aborted.
-  const [listings, setListings] = useState<ReadonlyMap<string, Listing>>(new Map())
   useEffect(() => { if (!started) setListings(listings => listings.size ? new Map() : listings) }, [started])
   const path = query?.mode === 'path' ? query : null
   const folderNode = path ? path.node ?? files?.node ?? null : search && files ? files.node : null
   const home = folderNode ? homes.get(folderNode) ?? null : null
   const cwd = folderNode && folderNode === files?.node ? files.cwd : null
-  const start = path ? resolveMentionDirectory(path.directory, home, cwd) : search && cwd ? resolveMentionDirectory('./', home, cwd) : null
+  const start = path ? resolveMentionDirectory(path.directory, home, cwd) : search && cwd ? resolveMentionDirectory(query?.mode === 'search' && query.inside ? query.inside.directory : './', home, cwd) : null
   const folder = start && ('path' in start ? start.path : start.needs === 'home' ? HOME : null)
   const target = folderNode ? nodes.find(node => node.id === folderNode) : undefined
   const blocked = target ? getNodeTargetAvailability(target, 'vscode-fs').reason ?? null : null
   const folderKey = folderNode && folder && !blocked ? `${folderNode}\n${folder}` : null
   const [attempt, setAttempt] = useState(0)
+  // Closing the menu drops the listings, which can land after the next @ has already looked.
+  const unread = !!folderKey && !listings.has(folderKey)
   useEffect(() => {
-    if (!started || !folderKey || !folderNode || !folder) return
-    const known = listings.get(folderKey)
-    if (known && known.status !== 'loading') return
+    if (!started || !unread || !folderKey || !folderNode || !folder) return
     const controller = new AbortController()
     let timedOut = false
     const timer = window.setTimeout(() => { timedOut = true; controller.abort() }, FOLDER_TIMEOUT_MS)
@@ -166,9 +186,8 @@ export function useComposerMentions({ mention, enabled, sessionId, simple, model
       else if (!controller.signal.aborted) put({ status: 'error', code: error?.code ?? '', message: error instanceof Error ? error.message : String(error) })
     }).finally(() => window.clearTimeout(timer))
     return () => { window.clearTimeout(timer); if (!timedOut) controller.abort() }
-    // `listings` is only read for an answer that is already there.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [started, folderKey, attempt])
+  }, [started, folderKey, unread, attempt])
   const listing: Listing | null = !folderKey ? null : listings.get(folderKey) ?? { status: 'loading' }
 
   const { rows, note, retry } = useMemo((): { rows: MentionRow[]; note: string | null; retry: boolean } => {
@@ -216,14 +235,17 @@ export function useComposerMentions({ mention, enabled, sessionId, simple, model
 
     const text = query.text, needle = text.toLowerCase(), limit = text ? SEARCH_ROWS : EMPTY_ROWS
     const current = found?.text === text
+    // After a space only names that hold the whole text match, so an ordinary sentence closes the menu.
+    const goesOn = spaced(text)
+    const holds = (...names: Array<string | null | undefined>) => !goesOn || names.some(name => name && holdsWords(name, text))
     const sessions = !found ? [] : current ? found.sessions
       : text && found.text && text.startsWith(found.text) ? found.sessions.filter(session => `${session.displayName ?? ''}\n${session.id}`.toLowerCase().includes(needle)) : []
-    const rows: MentionRow[] = sessions.slice(0, limit).map(session => {
+    const rows: MentionRow[] = sessions.filter(session => holds(sessionDisplayTitle(session))).slice(0, limit).map(session => {
       const name = sessionDisplayTitle(session)
       return { key: `session:${session.id}`, group: 'sessions', icon: 'session', label: name, ...(name === session.id ? {} : { detail: session.id }), action: { reference: { kind: 'session', session: session.id, name } } }
     })
     const recent = (group: 'nodes' | 'models') => text ? [] : readRecentMentions(group)
-    for (const node of recentFirst(orderNodeRows(filterNodeLaunchTargets(nodes, text), files?.node ?? null), node => node.id, recent('nodes')).slice(0, limit)) {
+    for (const node of recentFirst(orderNodeRows(filterNodeLaunchTargets(nodes, text).filter(node => holds(node.id, node.displayName)), files?.node ?? null), node => node.id, recent('nodes')).slice(0, limit)) {
       const availability = getNodeTargetAvailability(node, 'vscode-fs')
       rows.push({
         key: `node:${node.id}`, group: 'nodes', icon: 'node', label: node.id, ...(node.displayName !== node.id ? { detail: node.displayName } : {}),
@@ -233,7 +255,7 @@ export function useComposerMentions({ mention, enabled, sessionId, simple, model
     }
     if (!simple) {
       const alias = (option: ModelOption) => option.isVirtual || option.providerType === 'alias' ? 0 : 1
-      const matching = models.filter(option => `${option.key}\n${option.label}\n${option.modelId ?? ''}`.toLowerCase().includes(needle)).sort((left, right) => alias(left) - alias(right))
+      const matching = models.filter(option => `${option.key}\n${option.label}\n${option.modelId ?? ''}`.toLowerCase().includes(needle) && holds(option.key, option.label, option.modelId)).sort((left, right) => alias(left) - alias(right))
       for (const option of recentFirst(matching, option => option.key, recent('models')).slice(0, limit)) {
         rows.push({ key: `model:${option.key}`, group: 'models', icon: 'model', label: option.key, ...(option.label && option.label !== option.key ? { detail: option.label } : {}), action: { reference: { kind: 'model', model: option.key } } })
       }
@@ -241,10 +263,16 @@ export function useComposerMentions({ mention, enabled, sessionId, simple, model
         if (files.cwd) rows.push({ key: 'start:./', group: 'files', icon: 'directory', label: './', detail: shownPath(files.cwd, home), opens: true, action: { query: './' } })
         rows.push({ key: 'start:~/', group: 'files', icon: 'directory', label: '~/', detail: files.node, opens: true, action: { query: '~/' } })
       } else if (files && listing?.status === 'ready') {
-        rows.push(...entryRows(filterEntries(listing.entries, text).slice(0, limit), listing.path, files.node, './'))
+        const { directory, filter } = query.inside ?? { directory: './', filter: text }
+        const matching = filterEntries(listing.entries, filter)
+        rows.push(...entryRows((goesOn ? matching.filter(entry => holdsWords(entry.name, filter)) : matching).slice(0, limit), listing.path, files.node, directory))
       }
     }
-    return { rows, note: !current && !rows.length ? t('composer.mention.searching') : null, retry: false }
+    if (rows.length || goesOn) return { rows, note: null, retry: false }
+    if (!current && !covers(found, text)) return { rows, note: t('composer.mention.searching'), retry: false }
+    // Nothing is called this. Say where files are, once the working directory has answered too.
+    const browsable = !simple && files && !blocked && !cwdPending && listing?.status !== 'loading'
+    return { rows, note: text && browsable && mayBeName(text) ? t('composer.mention.noMatch') : null, retry: false }
   }, [blocked, cwdPending, files, folder, folderNode, found, home, listing, models, nodes, query, simple, t])
 
   // The highlight belongs to one text. Search answers that arrive later add rows around it, so Enter

@@ -31,7 +31,7 @@ import {
 import { countPastedTextCharacters, getPastedTextPreview } from '../pastedText'
 import { formatQuoteReference, type QuoteReference } from '../messageQuote'
 import { mayHoldReference, referenceIcon, referenceIconShapes, referenceName, splitReferenceName, withoutNotify, type MessageReference } from '../messageReference'
-import { findMentionTrigger, type MentionTrigger } from '../composerMentions'
+import { caretKeepsMention, findMentionTrigger, type MentionTrigger } from '../composerMentions'
 import { PastedTextModal } from './PastedTextBlock'
 import ImagePreviewDialog, { isSafeImagePreviewMime } from './ImagePreviewDialog'
 import { ImageGalleryContext, useImageGalleryStore, type ImageGalleryEntry } from './imageGallery'
@@ -433,7 +433,8 @@ const InlineComposerEditor = forwardRef<InlineComposerEditorHandle, InlineCompos
     if (!notify) return
     const before = view && !disabledRef.current ? textBeforeCaret(view.state) : null
     const found = before && findMentionTrigger(before.text, before.from)
-    const next = found && (typed || mentionRef.current?.from === found.from) ? found : null
+    const previous = mentionRef.current
+    const next = found && (typed || (previous?.from === found.from && caretKeepsMention(previous.query, found.query))) ? found : null
     if (next === mentionRef.current || (next && mentionRef.current && next.from === mentionRef.current.from && next.query === mentionRef.current.query)) return
     mentionRef.current = next
     notify(next)
