@@ -5,7 +5,7 @@ import { tooltip } from '../tooltip'
 import { useI18n } from '../i18n/react'
 import { formatEventTime } from '../i18n/format'
 import { gitHubAccessLabel, type RuleMatch, type RuleOffer, type RuleSelection } from '../sessionApprovals'
-import ApprovalActions from './ApprovalActions'
+import DockActions from './DockActions'
 import SegmentedControl from './SegmentedControl'
 import { TimelineUsagePopover } from './TimelineUsagePopover'
 
@@ -140,10 +140,10 @@ export default function ApprovalRuleForm({ offer, sessionId, approvalId, pending
         </div>
       </div>
     </> : <p role={failed ? 'alert' : 'status'}>{failed ? t('approvals.rules.loadFailed') : t('common.loading')}</p>}
-    <ApprovalActions className="justify-between">
+    <DockActions className="justify-between">
       {error && <div role="alert" className="w-full text-xs text-fw-danger">{error}</div>}
       <button type="button" disabled={approvalBlocked} className="fw-button foxwarm-touch-target" onClick={back}>{t('common.back')}</button>
       {choices && <button type="button" data-rule-save disabled={approvalBlocked || selected < 0} className="fw-button fw-button-primary foxwarm-touch-target" onClick={() => submit({ kind: choices[selected].kind, scope, duration })}>{pending ? t('approvals.sending') : t('approvals.rules.save')}</button>}
-    </ApprovalActions>
+    </DockActions>
   </fieldset>
 }

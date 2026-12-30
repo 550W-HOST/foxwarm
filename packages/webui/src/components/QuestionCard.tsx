@@ -24,6 +24,7 @@ import { useQuestionAnswerDraft } from '../questionAnswerDrafts'
 import { clearPushTarget, useDisplayedRequest, usePushTarget } from '../pushNavigation'
 import QuestionContent from './QuestionContent'
 import SecretInput from './SecretInput'
+import DockActions from './DockActions'
 import DesktopAccessRequest, { useNodeName } from './DesktopAccessRequest'
 import { MarkdownContent, MessageMarkdownSurface } from './AssistantMarkdown'
 import type { FunctionCall, FunctionResponse } from './chatShared'
@@ -44,7 +45,7 @@ const isTextEntry = (target: EventTarget | null) => target instanceof HTMLElemen
  * In text fields the Chat send key advances or submits and other Enter presses insert a newline;
  * elsewhere in the form plain Enter advances too. Ctrl/Cmd+Enter advances from anywhere.
  */
-export function QuestionAnswerForm({ sessionId, record, onSubmit, focusToken = 0, compact = false, sendKeyMode = 'modEnter' }: {
+export function QuestionAnswerForm({ sessionId, record, onSubmit, focusToken = 0, compact = false, sendKeyMode = 'modEnter', context }: {
   sessionId: string
   record: QuestionRecord
   onSubmit: (body: QuestionAnswerBody) => Promise<void>
@@ -52,6 +53,8 @@ export function QuestionAnswerForm({ sessionId, record, onSubmit, focusToken = 0
   focusToken?: number
   compact?: boolean
   sendKeyMode?: SendKeyMode
+  /** Shown above the questions. It belongs inside the form: the buttons stay in view only within it. */
+  context?: ReactNode
 }) {
   const { t } = useI18n()
   const [{ entries: draft, step, note, noteOpen }, updateDraft] = useQuestionAnswerDraft(sessionId, record)
@@ -61,6 +64,7 @@ export function QuestionAnswerForm({ sessionId, record, onSubmit, focusToken = 0
   // Typed secret values stay in this form's memory only, unlike the shared draft.
   const [secretValues, setSecretValues] = useState<Record<number, string>>({})
   const rootRef = useRef<HTMLDivElement>(null)
+  const questionRef = useRef<HTMLDivElement>(null)
   const otherId = useId()
   const total = record.questions.length
   const question = record.questions[step]
@@ -69,7 +73,7 @@ export function QuestionAnswerForm({ sessionId, record, onSubmit, focusToken = 0
   useEffect(() => { setError(null); setSecretValues({}) }, [sessionId, record.id])
   useEffect(() => {
     if (!focusToken) return
-    rootRef.current?.scrollIntoView({ block: 'nearest' })
+    questionRef.current?.scrollIntoView({ block: 'nearest' })
     rootRef.current?.focus({ preventScroll: true })
   }, [focusToken])
 
@@ -124,6 +128,8 @@ export function QuestionAnswerForm({ sessionId, record, onSubmit, focusToken = 0
 
   return (
     <div ref={rootRef} tabIndex={-1} onKeyDown={handleKeyDown} data-question-form={record.id} className="min-w-0 outline-none">
+      {context}
+      <div ref={questionRef}>
       {total > 1 && (
         <div className="mb-2 flex items-center gap-2 text-xs text-fw-text-muted">
           <span>{t('questions.step', { step: step + 1, total })}</span>
@@ -135,6 +141,7 @@ export function QuestionAnswerForm({ sessionId, record, onSubmit, focusToken = 0
       {question.secret
         ? <SecretQuestionBody question={question} value={secretValues[step] || ''} onChange={value => setSecretValues(current => ({ ...current, [step]: value }))} inputId={otherId} compact={compact} disabled={pending} />
         : <QuestionBody question={question} entry={entry} onChange={update} otherId={otherId} compact={compact} disabled={pending} />}
+      </div>
       {noteOpen ? (
         <label className="mt-2 block text-xs text-fw-text-muted">
           {t('questions.note')}
@@ -144,8 +151,8 @@ export function QuestionAnswerForm({ sessionId, record, onSubmit, focusToken = 0
       ) : (
         <button type="button" onClick={() => updateDraft(current => ({ ...current, noteOpen: true }))} className="foxwarm-touch-link mt-2 text-xs text-fw-text-muted hover:text-fw-text hover:underline">{t('questions.addNote')}</button>
       )}
-      {error && <div role="alert" className="mt-2 text-xs text-fw-danger">{error}</div>}
-      <div className="mt-3 flex flex-wrap items-center gap-2">
+      <DockActions className="mt-3">
+        {error && <div role="alert" className="w-full text-xs text-fw-danger">{error}</div>}
         {step > 0 && (
           <button type="button" disabled={pending} onClick={() => setStep(value => value - 1)} className="foxwarm-touch-target inline-flex items-center gap-1 rounded-md px-2 py-1.5 text-sm text-fw-text-muted hover:bg-fw-hover hover:text-fw-text disabled:opacity-50">
             <ChevronLeft size={14} aria-hidden="true" />{t('questions.back')}
@@ -160,7 +167,7 @@ export function QuestionAnswerForm({ sessionId, record, onSubmit, focusToken = 0
         ) : (
           <button type="button" disabled={pending} onClick={advance} {...tooltip({ name: t('questions.next'), keys: shortcut })} aria-keyshortcuts={ariaShortcut} className="foxwarm-touch-target rounded-md bg-fw-accent px-3 py-1.5 text-sm font-medium text-fw-accent-text hover:opacity-90 disabled:opacity-50">{t('questions.next')}</button>
         )}
-      </div>
+      </DockActions>
     </div>
   )
 }
@@ -673,7 +680,7 @@ export function QuestionDockView({ items, approvalDock, onRuleOpenChange, resetK
       </button>
       {isExpanded && (
         <div data-question-dock-body
-          // The space below is content, not padding: sticky approval buttons stop at padding, and text would show under them.
+          // The space below is content, not padding: the sticky buttons (DockActions) stop at padding, and text would show under them.
           className={`${uncapped ? '' : 'max-h-[min(55vh,28rem)] scroll-pb-16 overflow-y-auto '}border-t border-fw-border px-3 pt-2 after:block after:h-3 after:content-['']`}>
           {items.length > 1 && (
             <div role="tablist" aria-label={t('questions.dock.tabs')} className="mb-2 flex flex-wrap gap-1">
@@ -709,10 +716,10 @@ export function QuestionDockView({ items, approvalDock, onRuleOpenChange, resetK
           ) : (
             <>
               {!current.waiting && <div className="mb-1 text-xs text-fw-text-muted">{simple ? t('simple.dock.keepsWorking') : t('questions.agentKeepsWorking')}</div>}
-              {!hasTimelineCard(current, ownSessionId, cards) && <QuestionContextView key={`context\n${currentKey}`} text={current.record.context} />}
               {desktopRequestNode(current.record) !== undefined
                 ? <DesktopAccessRequest key={currentKey} record={current.record} focusToken={itemFocus} onSubmit={answer} />
-                : <QuestionAnswerForm key={currentKey} sessionId={current.sessionId} record={current.record} compact={isMobile} sendKeyMode={sendKeyMode} focusToken={itemFocus} onSubmit={answer} />}
+                : <QuestionAnswerForm key={currentKey} sessionId={current.sessionId} record={current.record} compact={isMobile} sendKeyMode={sendKeyMode} focusToken={itemFocus} onSubmit={answer}
+                  context={hasTimelineCard(current, ownSessionId, cards) ? undefined : <QuestionContextView text={current.record.context} />} />}
             </>
           )}
         </div>
