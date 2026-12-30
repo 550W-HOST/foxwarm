@@ -18,8 +18,8 @@ export function findMentionTrigger(text: string, offset = 0): MentionTrigger | n
   for (let at = text.lastIndexOf('@'); at >= 0; at = at > 0 ? text.lastIndexOf('@', at - 1) : -1) {
     if (at > 0 && !BEFORE.test(text.slice(Math.max(0, at - 2), at))) continue
     const query = text.slice(at + 1)
-    // Only paths may hold spaces; a search ends at the first one.
-    if (query.length > LONGEST_QUERY || /^\s/.test(query) || (/\s/.test(query) && !PATH.test(query))) return null
+    // Names and paths may hold spaces. The menu decides whether anything still matches.
+    if (query.length > LONGEST_QUERY || /^\s/.test(query)) return null
     return { from: offset + at, to: offset + text.length, query }
   }
   return null
@@ -30,8 +30,40 @@ const PATH = new RegExp(`^(?:(${NODE}):)?((?:~|\\.{1,2})[/\\\\]|/|[A-Za-z]:[/\\\
 
 const DRIVE = /^()?[A-Za-z]:[/\\]/
 
+/**
+ * Whether moving the caret from `previous` to `next` of one @ keeps its menu. Text after a space is
+ * mostly the sentence going on, so returning from it to the name must not open the menu again.
+ */
+export const caretKeepsMention = (previous: string, next: string) => next === previous || !/\s/.test(previous) || PATH.test(previous)
+
+const CJK = /^[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}]/u
+
+/** Whether a name holds the text, spaces included, from the start of a word: `Test su` in `Test suite`. */
+export function holdsWords(name: string, text: string): boolean {
+  const from = name.toLowerCase(), needle = text.toLowerCase()
+  for (let at = from.indexOf(needle); at >= 0; at = from.indexOf(needle, at + 1)) {
+    if (at === 0 || CJK.test(needle) || !/[\p{L}\p{N}]$/u.test(from.slice(0, at))) return true
+  }
+  return false
+}
+
+/**
+ * Whether text that matches nothing may still be a name someone is looking for, not a sentence:
+ * Chinese goes on without a space.
+ */
+export const mayBeName = (text: string) => !/[\s，。！？、；：,;!?]/.test(text) && text.length <= (/[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}]/u.test(text) ? 8 : 32)
+
+/** `docs/che` as a path from the working directory, if `docs` is a directory among its entries. */
+export function relativeMentionPath(text: string, entries: readonly DirectoryEntry[]): { directory: string; filter: string } | null {
+  const [, first, separator] = /^([^/\\]+)([/\\])/.exec(text) ?? []
+  if (!first || !entries.some(entry => entry.directory && entry.name === first)) return null
+  const cut = Math.max(text.lastIndexOf('/'), separator === '\\' ? text.lastIndexOf('\\') : -1)
+  return { directory: `./${text.slice(0, cut + 1)}`, filter: text.slice(cut + 1) }
+}
+
 export type MentionQuery =
-  | { mode: 'search'; text: string }
+  /** `inside`: the text also reads as a path from the working directory. */
+  | { mode: 'search'; text: string; inside?: { directory: string; filter: string } }
   /**
    * A path, typed as far as `directory` (with its separator); `filter` is the name begun after it.
    * `node` is null for the Session's own Node. `prefix` is what stands before the path.
@@ -107,7 +139,8 @@ const filtered = new WeakMap<readonly DirectoryEntry[], { byName: DirectoryEntry
 
 /**
  * Entries whose name holds `filter`, those starting with it first; then directories before files,
- * and by name. Hidden entries come last until the filter starts with a dot.
+ * and by name. Hidden entries come last until the filter starts with a dot. A space right after the
+ * folder ends the path unless a name starts with one.
  */
 export function filterEntries(entries: readonly DirectoryEntry[], filter: string): DirectoryEntry[] {
   let known = filtered.get(entries)
@@ -117,7 +150,8 @@ export function filterEntries(entries: readonly DirectoryEntry[], filter: string
   const rank = ({ name, directory }: DirectoryEntry) => (needle && !name.toLowerCase().startsWith(needle) ? 4 : 0)
     + (name.startsWith('.') && !needle.startsWith('.') ? 2 : 0) + (directory ? 0 : 1)
   const ranks: DirectoryEntry[][] = Array.from({ length: 8 }, () => [])
-  for (const entry of known.byName) if (entry.name.toLowerCase().includes(needle)) ranks[rank(entry)].push(entry)
+  const matches = /^\s/.test(needle) ? (name: string) => name.startsWith(needle) : (name: string) => name.includes(needle)
+  for (const entry of known.byName) if (matches(entry.name.toLowerCase())) ranks[rank(entry)].push(entry)
   known.filter = filter
   return known.result = ranks.flat()
 }

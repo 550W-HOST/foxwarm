@@ -15,7 +15,7 @@ import { screenshotDir } from './screenshots.mjs'
 const host = await createHostFixture('composer-mentions')
 const shots = screenshotDir(import.meta.url)
 const received = [], errors = [], pageErrors = []
-let page, client, sessionId, otherId
+let page, client, sessionId, otherId, suiteId
 const home = join(host.root, 'laptop-home')
 
 const model = createServer(async (request, response) => {
@@ -36,6 +36,7 @@ const chips = () => page.$$eval('.foxwarm-chat-composer-form [data-composer-refe
 const visible = selector => page.waitForSelector(selector, { visible: true })
 const gone = selector => page.waitForSelector(selector, { hidden: true })
 const text = selector => page.$eval(selector, node => node.textContent)
+const noMatch = () => page.waitForFunction(() => /^(No matches\. Type @\.\/ or @~\/ to browse files\.|没有匹配项。输入 @\.\/ 或 @~\/ 可浏览文件。)$/.test(document.querySelector('[data-mention-note]')?.textContent))
 const editorText = () => page.$eval(editor, node => node.textContent)
 const shot = async name => { if (shots) { await sleep(350); await page.screenshot({ path: join(shots, name + '.png'), captureBeyondViewport: false }) } }
 const desktop = () => page.setViewport({ width: 1440, height: 900, deviceScaleFactor: 1, isMobile: false, hasTouch: false })
@@ -62,6 +63,8 @@ before(async () => {
   await mkdir(join(home, 'proj/app/src'), { recursive: true }); await mkdir(join(home, 'agents/main'), { recursive: true })
   await writeFile(join(home, 'proj/app/README.md'), '# Tide tables\n'); await writeFile(join(home, 'proj/app/a & b.md'), 'both\n')
   await mkdir(join(home, 'many')); for (let index = 0; index < 60; index++) await writeFile(join(home, 'many', `entry-${index}.txt`), '')
+  await mkdir(join(host.work, 'docs/guides'), { recursive: true }); await writeFile(join(host.work, 'docs/checklist.md'), '# Checklist\n'); await writeFile(join(host.work, 'docs/tide notes.md'), '')
+  await mkdir(join(host.work, 'local/tiles'), { recursive: true })
   await mkdir(join(host.work, 'charts'), { recursive: true }); await writeFile(join(host.work, 'harbour.md'), '# Harbour\n')
   await writeFile(join(host.data, 'state/config.yaml'), JSON.stringify({ bot: { httpPort: host.port }, channels: { webui: {} }, access: { identities: {
     mira: { token: 'fictional-mira', surfaces: { webui: { role: 'member', agents: ['tide'] } } } } } }))
@@ -69,6 +72,8 @@ before(async () => {
   sessionId = (await host.api('POST', '/api/sessions', { agentId: 'main', sessionId: 'planning' })).body.sessionId
   otherId = (await host.api('POST', '/api/sessions', { agentId: 'main', sessionId: 'runtime-switch' })).body.sessionId
   assert.equal((await host.api('POST', `/api/sessions/${encodeURIComponent(otherId)}/message`, { text: '/session rename "切换 <运行> 方式"' })).status, 200)
+  suiteId = (await host.api('POST', '/api/sessions', { agentId: 'main', sessionId: 'suite' })).body.sessionId
+  assert.equal((await host.api('POST', `/api/sessions/${encodeURIComponent(suiteId)}/message`, { text: '/session rename "Test suite"' })).status, 200)
   assert.equal((await host.api('POST', `/api/sessions/${encodeURIComponent(sessionId)}/cwd`, { cwd: host.work })).status, 200)
   const token = (await host.api('POST', '/api/nodes/onboarding/create', { fallbackUrl: host.origin, nodeId: 'laptop' })).body.authToken
   client = spawn(process.execPath, [resolve('packages/cli-node/dist/client.js'), '--host', host.origin, '--no-local-trigger', '--id', 'laptop', '--auth-token', token, '--credentials-file', join(home, 'credentials.json')], {
@@ -166,7 +171,7 @@ test('typing, Escape, no match, Backspace and undo leave ordinary text alone', a
   await page.keyboard.type('mail ada@example.com or v1.@x')
   await sleep(400); assert.equal(await page.$(menu), null)
   await clear(); await page.keyboard.type('npm i @zzscope/pkg')
-  await gone(menu)
+  await visible('[data-mention-note]')
   await page.keyboard.press('Enter'); assert.match(await page.$eval(editor, node => node.innerText), /@zzscope\/pkg\n/, 'Enter still writes a new line')
   await clear(); await page.keyboard.type('@small'); await visible(rowOf('model:local/tide-small'))
   await page.keyboard.press('Escape'); await gone(menu)
@@ -186,6 +191,82 @@ test('typing, Escape, no match, Backspace and undo leave ordinary text alone', a
   await page.click('[data-mention-back]'); await visible(rowOf('entry:proj'))
   await page.click('[data-mention-back]'); await visible(rowOf('node:laptop'))
   await page.keyboard.press('Escape')
+})
+
+test('a folder of the working directory starts a path; Nodes and models with a slash keep their rows', async () => {
+  await desktop(); await clear(); await page.keyboard.type('@har'); await visible(rowOf('entry:harbour.md'))
+  await clear(); await page.keyboard.type('@docs/'); await visible(rowOf('entry:checklist.md')); await visible(rowOf('entry:guides'))
+  assert.equal(await active(), 'folder'); assert.match(await text(rowOf('folder')), /docs$/)
+  await shot('relative-desktop-light')
+  await page.keyboard.type('che'); await visible(rowOf('entry:checklist.md')); await gone(rowOf('entry:guides')); await gone(rowOf('folder'))
+  await shot('relative-filter-desktop-light')
+  await page.keyboard.press('Enter')
+  assert.deepEqual(await chips(), [['path', `master:${host.work}/docs/checklist.md`]])
+  await clear(); await page.keyboard.type('@docs/tide no'); await visible(rowOf('entry:tide notes.md'))
+  await clear(); await page.keyboard.type('@docs/'); await visible(rowOf('entry:guides')); await page.keyboard.type(' '); await gone(menu)
+  await clear(); await page.keyboard.type('@docs/gui'); await visible(rowOf('entry:guides')); await page.keyboard.press('Enter'); await visible(rowOf('folder'))
+  assert.match(await editorText(), /@\.\/docs\/guides\/$/)
+  await page.click('[data-mention-back]'); await visible(rowOf('entry:checklist.md'))
+  // `local/` begins model keys and is a folder too.
+  // Repeated: an @ typed right after another closed reads its folder again.
+  for (let count = 0; count < 5; count++) { await clear(); await page.keyboard.type('@local/ti'); await visible(rowOf('model:local/tide-small')); await visible(rowOf('entry:tiles')) }
+  await clear(); await page.keyboard.type('@laptop:~/proj/'); await visible(rowOf('entry:app'))
+  await clear()
+})
+
+test('a name with spaces is found while it matches; a sentence after an @ is left alone', async () => {
+  await clear()
+  const searches = [], count = request => { if (request.url().includes('/session-list/search')) searches.push(new URL(request.url()).searchParams.get('q')) }
+  page.on('request', count)
+  try {
+    await page.keyboard.type('@Test'); await visible(rowOf(`session:${suiteId}`))
+    await page.keyboard.type(' '); await sleep(300); assert(await page.$(rowOf(`session:${suiteId}`)))
+    await page.keyboard.type('su'); await sleep(300); assert.equal(await active(), `session:${suiteId}`)
+    await shot('name-with-space-desktop-light')
+    await page.keyboard.press('Enter'); assert.deepEqual(await chips(), [['session', 'Test suite']])
+    await page.keyboard.type(' @Test'); await visible(rowOf(`session:${suiteId}`)); await page.keyboard.type(' p'); await gone(menu)
+    searches.length = 0
+    await page.keyboard.type('lease look at the tide tables again', { delay: 40 }); await sleep(400)
+    assert.deepEqual(searches, []); assert.equal(await page.$(menu), null)
+    // The caret going back to the name doesn't open the menu.
+    for (let at = 0; at < 'please look at the tide tables again'.length + 1; at++) await page.keyboard.press('ArrowLeft')
+    await sleep(300); assert.equal(await page.$(menu), null)
+    await clear(); await page.keyboard.type('@张三 这段话一个字一个字地写下去', { delay: 200 }); await sleep(400)
+    assert(searches.length <= 2, searches.join(' | ')); assert.equal(await page.$(menu), null)
+    const before = received.length
+    await page.keyboard.down('Control'); await page.keyboard.press('Enter'); await page.keyboard.up('Control')
+    await until(() => received.slice(before).some(body => body.includes('@张三 这段话')), 'sent as written')
+  } finally { page.off('request', count) }
+})
+
+test('nothing found: one line says how to browse, takes no key and ends at the space', async () => {
+  await clear(); await page.keyboard.type('@check'); await noMatch()
+  assert.equal(await page.$(`${menu} [role="option"]`), null)
+  await shot('no-match-desktop-light')
+  await page.keyboard.type(' '); await gone(menu)
+  await clear(); await page.keyboard.type('@王五看一下这个问题吧'); await sleep(500); assert.equal(await page.$(menu), null)
+  await clear(); await page.keyboard.type('@check'); await noMatch()
+  const before = received.length
+  await page.keyboard.down('Control'); await page.keyboard.press('Enter'); await page.keyboard.up('Control')
+  await until(() => received.slice(before).some(body => body.includes('@check')), 'sent as text'); await gone(menu)
+})
+
+test('the same on a phone, in Chinese, typed with an input method', async () => {
+  await phone(); await show(sessionId, { locale: 'zh-CN' }); await page.tap(editor); await clear()
+  await page.keyboard.type('@docs/'); await visible(rowOf('entry:checklist.md')); await shot('relative-phone-light')
+  await clear(); await page.keyboard.type('@Test su'); await visible(rowOf(`session:${suiteId}`)); await shot('name-with-space-phone-light')
+  await page.tap(rowOf(`session:${suiteId}`)); assert.deepEqual(await chips(), [['session', 'Test suite']])
+  await clear(); await page.keyboard.type('@')
+  const cdp = await page.createCDPSession()
+  const compose = async (letters, words) => {
+    await cdp.send('Input.imeSetComposition', { text: letters, selectionStart: letters.length, selectionEnd: letters.length })
+    await cdp.send('Input.insertText', { text: words })
+  }
+  await compose('qie huan', '切换'); await visible(rowOf(`session:${otherId}`))
+  await page.keyboard.type(' '); await sleep(300); assert(await page.$(rowOf(`session:${otherId}`)))
+  await compose('kan kan', '看看'); await gone(menu)
+  await clear(); await page.keyboard.type('@'); await compose('qing dan', '清单'); await noMatch(); await shot('no-match-phone-light')
+  await clear(); await desktop(); await show(sessionId, { locale: 'en' })
 })
 
 test('copying a reference and pasting it keeps the chip', async () => {
