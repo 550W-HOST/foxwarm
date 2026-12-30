@@ -1,5 +1,5 @@
 import type { ReactNode } from 'react'
-import { t } from '../i18n'
+import { formatCount, t } from '../i18n'
 import { useI18n } from '../i18n/react'
 import type { ProposalKind, ProposalStatus, ReviewRun } from '../proposals'
 
@@ -45,6 +45,30 @@ export const runStatusLabel = (status: ReviewRun['status']) =>
 
 export const runKindLabel = (kind: ReviewRun['kind']) =>
   kind === 'facts' ? t('proposals.source.facts') : t('proposals.source.review')
+
+const reviewReasonKeys = {
+  limit: 'proposals.run.reason.limit',
+  interrupted: 'proposals.run.reason.interrupted',
+  noAnswer: 'proposals.run.reason.noAnswer',
+  invalidFormat: 'proposals.run.reason.invalidFormat',
+  invalidAnswer: 'proposals.run.reason.invalidAnswer',
+  missingDecisions: 'proposals.run.reason.missingDecisions',
+  failed: 'proposals.run.reason.failed',
+} as const
+
+/** A run's localized outcome details, or null for a record without a structured outcome. */
+export function reviewOutcomeDetail(run: ReviewRun): string | null {
+  const { outcome } = run
+  if (!outcome?.reason) return null
+  if (outcome.reason === 'noFacts') return t('proposals.run.reason.noFacts')
+  const reason = reviewReasonKeys[outcome.reason as keyof typeof reviewReasonKeys]
+  const parts = reason ? [t(reason)] : []
+  if (typeof outcome.reviewed === 'number') parts.push(t('proposals.run.reviewed', { count: outcome.reviewed, value: formatCount(outcome.reviewed) }))
+  if (typeof outcome.pending === 'number') parts.push(t('proposals.run.pending', { count: outcome.pending, value: formatCount(outcome.pending) }))
+  parts.push(t('proposals.run.new', { count: run.proposals }))
+  parts.push(t('proposals.run.matched', { count: outcome.matched }))
+  return parts.join(' · ')
+}
 
 export function ProposalChip({ tone, children }: { tone?: string; children: ReactNode }) {
   return <span className="proposals-chip" data-tone={tone}>{children}</span>

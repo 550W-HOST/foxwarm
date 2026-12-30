@@ -5,7 +5,7 @@ import Switch from './Switch'
 import { formatDateTime } from '../i18n'
 import { useI18n } from '../i18n/react'
 import { proposalsApi, useProposalRead, type AgentReview } from '../proposals'
-import { ProposalChip, runKindLabel, runStatusLabel } from './proposalLabels'
+import { ProposalChip, reviewOutcomeDetail, runKindLabel, runStatusLabel } from './proposalLabels'
 
 function Toggle({ checked, disabled, label, onChange, data }: { checked: boolean; disabled?: boolean; label: string; onChange: (value: boolean) => void; data: string }) {
   return <Switch checked={checked} aria-label={label} disabled={disabled} data-proposal-setting={data} onChange={onChange} />
@@ -75,24 +75,30 @@ export default function AgentReviewPanel({ agent, agents, onAgentChange, onClose
         {error && <p role="alert" className="mt-3 text-sm text-fw-danger">{error}</p>}
         <h4 className="proposals-section-title">{t('proposals.agent.runs')}</h4>
         {value.runs.length === 0 ? <p className="text-xs text-fw-text-muted">{t('proposals.agent.noRuns')}</p> : <table className="proposals-runs" data-proposal-runs>
-          <tbody>{value.runs.map(run => <tr key={run.id} data-proposal-run={run.status}>
-            <td>
-              <div className="flex flex-wrap items-center gap-2">
-                <ProposalChip tone={run.status}>{runStatusLabel(run.status)}</ProposalChip>
-                <span>{runKindLabel(run.kind)}</span>
-              </div>
-              {run.sessionId && <div className="mt-1 text-xs">{onOpenSession
-                ? <button type="button" className="proposals-link break-all text-left" onClick={() => onOpenSession(run.sessionId!)}>{run.sessionId}</button>
-                : <span className="break-all">{run.sessionId}</span>}</div>}
-              {run.detail && (run.status !== 'done' || run.kind === 'facts') && <p className="proposals-run-detail">{run.detail}</p>}
-            </td>
-            <td className="whitespace-nowrap text-right text-xs text-fw-text-muted">
-              <time dateTime={new Date(run.startedAt).toISOString()}>{formatDateTime(run.startedAt, { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' })}</time>
-              <div className="mt-1">{run.status === 'running' ? '' : run.proposals > 0 && run.proposalIds?.length
-                ? <button type="button" className="proposals-link" onClick={() => onOpenProposals(run.proposalIds!)}>{t('proposals.run.produced', { count: run.proposals })}</button>
-                : t('proposals.run.produced', { count: run.proposals })}</div>
-            </td>
-          </tr>)}</tbody>
+          <tbody>{value.runs.map(run => {
+            const outcomeDetail = reviewOutcomeDetail(run)
+            const produced = outcomeDetail ? t('proposals.run.viewNew') : t('proposals.run.produced', { count: run.proposals })
+            return <tr key={run.id} data-proposal-run={run.status} data-proposal-run-id={run.id}>
+              <td>
+                <div className="flex flex-wrap items-center gap-2">
+                  <ProposalChip tone={run.status}>{runStatusLabel(run.status)}</ProposalChip>
+                  <span>{runKindLabel(run.kind)}</span>
+                </div>
+                {run.sessionId && <div className="mt-1 text-fw-small">{onOpenSession
+                  ? <button type="button" className="proposals-link break-all text-left" onClick={() => onOpenSession(run.sessionId!)}>{run.sessionId}</button>
+                  : <span className="break-all">{run.sessionId}</span>}</div>}
+                {outcomeDetail
+                  ? <p className="proposals-run-detail">{outcomeDetail}</p>
+                  : run.detail && (run.status !== 'done' || run.kind === 'facts') && <p className="proposals-run-detail">{run.detail}</p>}
+              </td>
+              <td className="whitespace-nowrap text-right text-fw-small text-fw-text-muted">
+                <time dateTime={new Date(run.startedAt).toISOString()}>{formatDateTime(run.startedAt, { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' })}</time>
+                {run.status !== 'running' && <div className="mt-1">{run.proposalIds?.length
+                  ? <button type="button" className="proposals-link" onClick={() => onOpenProposals(run.proposalIds!)}>{produced}</button>
+                  : !outcomeDetail && produced}</div>}
+              </td>
+            </tr>
+          })}</tbody>
         </table>}
       </>}
   </aside>
