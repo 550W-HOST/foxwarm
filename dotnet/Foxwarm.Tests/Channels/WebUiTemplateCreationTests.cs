@@ -69,7 +69,7 @@ public sealed class WebUiTemplateCreationTests
         var listed = await client.GetFromJsonAsync<JsonObject>("api/agent-templates");
         var builtIn = listed!["templates"]!.AsArray().Where(row => !(bool)row!["shared"]!).ToArray();
         Assert.Equal(
-            ["channel-assistant", "code-review", "docs-upkeep", "topic-watch", "weekly-check"],
+            ["channel-assistant", "project-lead", "topic-watch", "weekly-check"],
             builtIn.Select(row => (string)row!["id"]!)
         );
         Assert.All(builtIn, row =>
