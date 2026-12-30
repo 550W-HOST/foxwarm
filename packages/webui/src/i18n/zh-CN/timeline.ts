@@ -106,6 +106,7 @@ const zh: Translation<typeof en> = {
   'timeline.system.compactionCompleted': '压缩已完成',
   'timeline.system.llmError': '模型错误 ×{count}',
   'timeline.system.from': '来自 {session}：',
+  'timeline.runtimeSwitch': '运行方式：{from} → {to}',
   'timeline.sources': '来源：',
   'timeline.assistant.rendered': '渲染视图（Markdown）',
   'timeline.assistant.raw': '原始文本',

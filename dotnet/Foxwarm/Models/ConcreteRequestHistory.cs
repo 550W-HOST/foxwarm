@@ -65,10 +65,11 @@ internal static class ConcreteRequestHistory
                 && message["parts"] is JsonArray steeredParts
             )
                 InputWrapperMetadata.SetAttribute(steeredParts, "seq", null);
+            var external = SessionWait.Text(message["__meta"]?["runtime"]) == ExternalRuntimeState.Acp;
             message.Remove("__meta");
             ProjectDisplayMetadata(message);
             if (
-                source is null
+                source is null && !external
                 || (compatibility ?? ModelHistoryCompatibility.Exact).Matches(
                     source,
                     destinationModelId

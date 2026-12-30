@@ -91,6 +91,27 @@ internal sealed partial class SessionManager
         return false;
     }
 
+    // Model-facing `session runtime`: the caller's own Session or one of its descendants.
+    // Authorization policy can narrow this further as session.control settings of the target.
+    private async Task<JsonObject> SessionRuntimeAsync(SessionOwner source, JsonObject args)
+    {
+        Keys(args, ["sessionId", "runtime", "preview"], []);
+        using var ownerUse = await UseRequiredAsync(OptionalString(args, "sessionId") ?? source.Id);
+        var owner = ownerUse.Owner;
+        if (owner.Id != source.Id && !IsDescendantSession(owner.Id, source.Id))
+            throw new InvalidOperationException(
+                $"Session `{owner.Id}` is not this Session or one of its descendants."
+            );
+        string? runtime = null;
+        if (args.ContainsKey("runtime"))
+        {
+            runtime = RequiredString(args, "runtime").Trim();
+            if (runtime.Length == 0)
+                throw new InvalidDataException(ExternalRuntimeState.SelectionError);
+        }
+        return await SwitchRuntimeAsync(owner, runtime, OptionalBool(args, "preview") ?? false);
+    }
+
     private async Task<JsonObject> SessionSettingsAsync(
         SessionOwner source,
         string name,

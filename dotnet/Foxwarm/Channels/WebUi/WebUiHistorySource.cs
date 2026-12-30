@@ -37,8 +37,13 @@ internal sealed class WebUiHistorySource(IArchiveSession archive, SessionSnapsho
                 more = current.MoveNext();
             }
         }
-        var covered = acp is not null ? acp.Page(archive, first, last, descending)
-            : Covered(first, last, descending, token);
+        // A switched Session's compacted native prefix precedes every rolling ACP range.
+        var covered = Covered(first, last, descending, token);
+        if (acp is not null)
+        {
+            var rolling = acp.Page(archive, first, last, descending);
+            covered = descending ? rolling.Concat(covered) : covered.Concat(rolling);
+        }
         foreach (var row in covered)
         {
             while (more && (descending ? current.Current >= row.Seq : current.Current <= row.Seq))
@@ -97,7 +102,7 @@ internal sealed class WebUiHistorySource(IArchiveSession archive, SessionSnapsho
 
     // Only a block over messages proves membership: the span of a block over blocks can hold
     // gaps, so it resolves to the message blocks below it. Disjoint, newest first.
-    private static List<(long First, long Last)> CoveredRanges(
+    internal static List<(long First, long Last)> CoveredRanges(
         IArchiveSession archive,
         SessionSnapshot snapshot
     )

@@ -42,7 +42,8 @@ internal sealed class AcpRuntimeFixture : IAsyncDisposable
         bool configure = true,
         bool startHttpServer = true,
         bool claude = false,
-        JsonObject? claudeCode = null
+        JsonObject? claudeCode = null,
+        bool secondRuntime = false
     )
     {
         var f = new AcpRuntimeFixture { claude = claude };
@@ -102,6 +103,8 @@ internal sealed class AcpRuntimeFixture : IAsyncDisposable
                         ["credentialLifetimeSeconds"] = 1,
                     },
                 };
+            if (secondRuntime)
+                app["acpRuntimes"]!["alternate"] = app["acpRuntimes"]![RuntimeName]!.DeepClone();
             f.Main = await InboundMcpFixture.CreateAsync(
                 appConfiguration: app,
                 startHttpServer: startHttpServer

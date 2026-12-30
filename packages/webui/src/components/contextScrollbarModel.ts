@@ -12,6 +12,7 @@ import {
   isLightweightStructuredSystem,
   type Message,
 } from './chatShared'
+import { isRuntimeSwitchMessage } from '../runtimeSwitch'
 
 export type ContextScrollbarTone = 'user' | 'assistant' | 'reasoning' | 'tool-neutral' | 'tool-success' | 'tool-error' | 'system' | 'context-block'
 export type ContextScrollbarCategory = 'snapshot' | 'system' | 'tools' | 'user' | 'reasoning' | 'model'
@@ -106,6 +107,7 @@ export const formatMessageForContextEstimate = (message: Message): string => {
 export const getContextScrollbarMessageTone = (message: Message): ContextScrollbarTone => {
   if (message.__meta?.contextBlock) return 'context-block'
   if (message.__meta?.synthetic === 'persistentMemorySnapshot') return 'system'
+  if (isRuntimeSwitchMessage(message)) return 'system'
   const isHeavySystem = getLlmErrorMessageDetails(message) !== null || (message.role !== 'model' && (
     message.parts.some(part => !!part.system && !isLightweightStructuredSystem(part.system || '')) ||
     message.parts.some(part => !!part.text && part.text.split('\n').some(isHeavySystemTextLine))

@@ -10,6 +10,8 @@ import { isOwnMessage } from './ownMessage'
 import { AskUserToolCard, isQuestionAnswerMarker, isStructuredQuestionAnswer, QuestionAnswerBubble } from './QuestionCard'
 import CompactionDetails, { compactionSummary } from './CompactionDetails'
 import SystemEventCard from './SystemEventCard'
+import RuntimeSwitchLine from './RuntimeSwitchLine'
+import { getRuntimeSwitchInfo } from '../runtimeSwitch'
 import { getImageGenerationNotice, getSessionNotice } from '../sessionNotices'
 import ReplyFileGrid, { replyFileGalleryEntry } from './ReplyFileGrid'
 import { buildReplyFileGroups, type ReplyFileGroup } from './replyFiles'
@@ -1038,6 +1040,7 @@ const MessageRow = memo(function MessageRow({
     scrollbarAnchorKey,
   } = row
   const llmError = useMemo(() => getLlmErrorMessageDetails(msg), [msg])
+  const runtimeSwitch = useMemo(() => getRuntimeSwitchInfo(msg), [msg])
   const sessionNotice = useMemo(() => getSessionNotice(msg), [msg, locale])
   const sentVersionAvailable = useSentVersionAvailable()
   const toolDisclosure = {
@@ -1179,7 +1182,7 @@ const MessageRow = memo(function MessageRow({
             : ''
         }`}
       >
-        {row.question ? <AskUserToolCard call={row.question} response={msg.conversation?.questionResult
+        {runtimeSwitch ? <RuntimeSwitchLine info={runtimeSwitch} /> : row.question ? <AskUserToolCard call={row.question} response={msg.conversation?.questionResult
           ? { name: row.question.name, response: msg.conversation.questionResult }
           : pairedToolResponse?.parts.find(part => part.functionResponse?.tool_use_id === row.question!.id)?.functionResponse} /> : row.communication ? <><SessionMessageCard communication={row.communication} searchReveal={rowSearchTarget?.surface === 'communication'} renderPreview={communicationMarkdown}>{communicationMarkdown(row.communication.message)}</SessionMessageCard><MessageDeliveryNote sentToModel={!!msg.__meta?.sentToModel} delivery={msg.__meta?.delivery} queued={!!msg.__meta?.queuedPreview} scriptRunId={msg.__meta?.scriptRunId} align="start" /></> : sessionNotice ? <SystemEventCard notice={sessionNotice} reveal={!!rowSearchTarget} /> : systemLikeMessage ? (
           <><SystemLikeMessageCard msg={msg} messageKey={messageKey} searchReveal={rowSearchTarget?.surface === 'system'} /><MessageDeliveryNote sentToModel={!!msg.__meta?.sentToModel} delivery={msg.__meta?.delivery} queued={!!msg.__meta?.queuedPreview} scriptRunId={msg.__meta?.scriptRunId} align="start" /></>

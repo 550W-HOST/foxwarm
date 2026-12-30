@@ -586,7 +586,7 @@
           "name": "runtime",
           "type": "string",
           "kind": "flag",
-          "help": "Model loop for the new Session: foxwarm (default), claude-code using the installed Claude Code configuration, or the name of an ACP runtime configured on the Main server. The runtime can only be chosen at creation.",
+          "help": "Model loop for the new Session: foxwarm (default), claude-code using the installed Claude Code configuration, or the name of an ACP runtime configured on the Main server.",
           "ingress": [
             "model"
           ]
@@ -1014,6 +1014,38 @@
           }
         }
       }
+    },
+    {
+      "path": "session runtime",
+      "summary": "Show or switch the runtime of this Session or a descendant.",
+      "help": "Omit runtime to list the current runtime and choices. With --preview, report what would carry over without switching. A switch requires an idle Session and applies on the next turn.",
+      "ingress": [
+        "model"
+      ],
+      "target": {
+        "source": "builtin",
+        "name": "set_session_runtime"
+      },
+      "params": [
+        {
+          "name": "runtime",
+          "type": "string",
+          "kind": "positional",
+          "help": "foxwarm, claude-code or a configured ACP runtime name. Omit to list choices."
+        },
+        {
+          "name": "sessionId",
+          "type": "string",
+          "kind": "flag",
+          "help": "This Session or a descendant Session. Defaults to this Session."
+        },
+        {
+          "name": "preview",
+          "type": "boolean",
+          "kind": "flag",
+          "help": "Report what would carry over without switching."
+        }
+      ]
     },
     {
       "path": "session fork",

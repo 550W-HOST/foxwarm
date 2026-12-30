@@ -10,7 +10,7 @@ Registers the .NET WebUI route surface and defines shared request/response/event
 
 [WebUI Agent exports](./agent-transfer-export.md) register administrator-only jobs and resumable downloads. Setup publishes `capabilities.agentTransfers`; the Agent list owns frozen state.
 
-Session creation accepts the creation-only `runtime` selector. Hot and snapshot Session DTOs share the [external runtime presentation](./session-claude-runtime.md), showing the observed CLI model/source, source-labeled usage estimate and Continue capability rather than a Foxwarm model default.
+Session creation accepts `runtime`. Administrator `POST /api/sessions/{id}/runtime` queries, previews or applies an [idle runtime switch](./session-acp-runtime.md#switching-runtimes) on the exact owner. Confirmation echoes `from`, `historyVersion` and `nextMessageSeq` to reject stale previews. Hot and snapshot Session DTOs share the [external runtime presentation](./session-claude-runtime.md), showing the observed CLI model/source, source-labeled usage estimate and Continue capability rather than a Foxwarm model default.
 
 Administrator `POST /api/sessions/{id}/acp-model` changes one [ACP selection](./session-acp-runtime.md#model-and-usage-controls) (`model` or `thoughtLevel`, value ID or null) on the exact owner and returns `{session}`. History, live and reconnect Session DTOs carry the controls; the scoped WebUI allowlist excludes the route and its Session view omits `externalRuntime`.
 

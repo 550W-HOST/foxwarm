@@ -51,7 +51,7 @@ WebUI localization: the browser-local language choice, the message catalogs (Eng
 | `management` | Management Center navigation, groups, settings search, badges, section actions and channel status |
 | `appearance` | Management › Appearance: shared instance identity and device controls for themes and loading animations |
 | `nodes` | The Nodes popover, Node status badges, launch tooltips and availability reasons (shared with Management › Nodes), the running-terminal list and the kill confirmation |
-| `sessionList` | Search, toolbar, display and Fields menus, section and group headers, tree controls, row tooltips and labels, the row context menu and its rename/archive/delete dialogs and alerts, `Show N more`, empty states, the question hint |
+| `sessionList` | Search, toolbar, display and Fields menus, section and group headers, tree controls, row tooltips and labels, the row context menu and its rename/archive/delete dialogs, runtime-switch confirmation dialog and alerts, `Show N more`, empty states, the question hint |
 | `sessionRow` | Normal and Detailed row content, question labels |
 | `runtimeStatus` | Runtime status labels (the rows' status text, also used by Chat) and the rows of Chat's runtime details popover |
 | `system` | System page frame, section tabs and subtitles, Sessions section (filters, rows, inspector, timeline switch), the token usage pie |
@@ -69,7 +69,7 @@ WebUI localization: the browser-local language choice, the message catalogs (Eng
 | `globalSearch` | [Global search](./webui-global-search.md): the sidebar search field, the rail tooltip, the palette's groups, rows, states and key hints |
 | `historySearch` | Search tab and mobile Search page: box, scope chips, result cards, availability hints, range rows, errors |
 | `chat` | The Chat frame: header, connection and history notices, find in chat, Code launch, usage totals, the sent version and debug dialogs |
-| `timeline` | Timeline cards: messages and their actions, time separators, activity and usage badges, reasoning, system events, context blocks and compaction, commit markers, model threads, Session messages and Task cards, web search, files, images, pasted text, special blocks, the frame of charts and interactive previews |
+| `timeline` | Timeline cards: messages and their actions, time separators, runtime-switch line, activity and usage badges, reasoning, system events, context blocks and compaction, commit markers, model threads, Session messages and Task cards, web search, files, images, pasted text, special blocks, the frame of charts and interactive previews |
 | `tools` | Tool cards, exec and file links, diffs and tool results |
 | `fileViewer` | The [file viewer](./webui-file-viewer.md) and the file-link menu |
 | `questions`, `approvals` | The question and approval dock, question cards and answer bubbles, approval state on tool cards |

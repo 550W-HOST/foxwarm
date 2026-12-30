@@ -309,6 +309,8 @@ internal sealed partial class SessionManager
                     return (await SessionBriefAsync(source, args, semanticCaller.Value ?? default), false);
                 case "set_session_model":
                     return (await SessionModelAsync(source, args), false);
+                case "set_session_runtime":
+                    return (await SessionRuntimeAsync(source, args), false);
                 case "set_session_child_model":
                 case "set_session_compact_threshold":
                     return (await SessionSettingsAsync(source, name, args), false);

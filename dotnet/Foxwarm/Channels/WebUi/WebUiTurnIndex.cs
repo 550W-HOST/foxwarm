@@ -48,6 +48,7 @@ internal static partial class WebUiTurnIndex
         var newest = new List<JsonObject>();
         AcpHistory? prefix = null;
         HashSet<long?>? visible = null;
+        List<(long First, long Last)> covered = [];
         if (snapshot is not null && ExternalRuntimeState.IsExternal(snapshot.AuthorityEnvelope))
         {
             prefix = AcpHistory.Read(snapshot.AuthorityEnvelope);
@@ -55,7 +56,9 @@ internal static partial class WebUiTurnIndex
                 .History.Where(row => row.Role == "user")
                 .Select(row => row.Sequence)
                 .ToHashSet();
-            after = Math.Max(after, (prefix.First ?? visible.Min() ?? (latest + 1)) - 1);
+            covered = WebUiHistorySource.CoveredRanges(archive, snapshot);
+            var first = Math.Min(prefix.First ?? latest + 1, visible.Min() ?? latest + 1);
+            after = Math.Max(after, (covered.Count == 0 ? first : Math.Min(first, covered[^1].First)) - 1);
         }
         // Most user-role rows are turns; the batch grows when notices dominate.
         var batch = Math.Clamp(limit, 63, 4095) + 1;
@@ -64,7 +67,8 @@ internal static partial class WebUiTurnIndex
             var rows = archive.ReadEffectiveInputMessagesDescending(after, cursor, batch);
             foreach (var record in rows)
                 if (
-                    (prefix is null || prefix.Contains(record.Seq) || visible!.Contains(record.Seq))
+                    (prefix is null || prefix.Contains(record.Seq) || visible!.Contains(record.Seq)
+                        || covered.Any(range => range.First <= record.Seq && record.Seq <= range.Last))
                     && Turn(record.Seq, record.Timestamp, record.Message) is { } turn
                 )
                 {

@@ -225,6 +225,20 @@ internal sealed partial class WebUIChannel
                     hosted.ExecutionNode(snapshot.AuthorityEnvelope),
                     hosted.RuntimeSnapshot()
                 );
+                // A window containing a native CTX anchor must start on the same raw sequence
+                // axis as its next /continuous page. A summary has no seq to use as a cursor.
+                if (prefix is null && after is null && ExternalRuntimeState.IsExternal(snapshot.AuthorityEnvelope)
+                    && AcpHistory.Anchored(snapshot.History) > Math.Max(0, snapshot.History.Count - (tail ?? int.MaxValue)))
+                {
+                    var page = WebUiContinuousHistory.ReadAcp(hosted.Archive, snapshot, null, null, tail ?? AcpHistory.Recent);
+                    var messages = page["messages"]!.AsArray();
+                    foreach (var message in messages.OfType<JsonObject>())
+                        WebUiMessageTransport.ProjectMessage(message);
+                    page.Remove("messages");
+                    result["messages"] = messages;
+                    result["hasEarlier"] = page["hasMore"]!.DeepClone();
+                    result["historyComplete"] = !SessionCatalog.Flag(page["hasMore"]);
+                }
                 result["session"]!["currentNode"] = hosted.PresentedNode(snapshot.AuthorityEnvelope);
                 SessionDisplayFields.OverlayHistory(result["session"]!.AsObject(), hosted.BuildDto());
                 if (WebUiAccess.Request(request) is { } scoped)

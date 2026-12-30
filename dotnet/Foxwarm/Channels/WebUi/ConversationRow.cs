@@ -126,7 +126,7 @@ internal sealed class ConversationRow(JsonObject message, string kind, int? part
                 visible["providerMeta"] = new JsonObject { ["openaiResponses"] = new JsonObject { ["annotations"] = annotations.DeepClone() } };
         }
         var meta = new JsonObject();
-        foreach (var field in new[] { "seq", "timestamp", "llmRequestId", "runtimeStreamId", "llmSegment", "modelId", "effort", "node", "clientMessageId", "placementBefore", "placementAfter" })
+        foreach (var field in new[] { "seq", "timestamp", "llmRequestId", "runtimeStreamId", "runtimeSwitch", "llmSegment", "modelId", "effort", "node", "clientMessageId", "placementBefore", "placementAfter" })
             if (source["__meta"]?[field] is { } value) meta[field] = value.DeepClone();
         var message = new JsonObject { ["role"] = Text(source["role"]), ["__meta"] = meta, ["parts"] = new JsonArray(visible) };
         WebUiMessageTransport.ProjectMessage(message);

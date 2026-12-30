@@ -528,14 +528,18 @@ public sealed partial class LocalSessionTurnHost
         JsonObject? message,
         JsonObject? usage = null,
         JsonObject? externalRuntime = null,
-        JsonObject? acpControls = null
+        JsonObject? acpControls = null,
+        long? expectedVersion = null
     )
     {
         if (message is not null && store is ISessionAuthority persistent)
             await persistent.Images.ExternalizeMessageAsync(message);
         var rows = await entry
             .SaveLane.CommitCanonicalAppendWithResultAsync(state =>
-                PrepareCanonicalAppend(
+            {
+                if (expectedVersion is not null && expectedVersion != state.HistoryVersion)
+                    throw new ExternalRuntimeException("History changed before submission. Continue to prepare a new handoff.");
+                return PrepareCanonicalAppend(
                     state,
                     message is null ? [] : [message],
                     [],
@@ -545,8 +549,8 @@ public sealed partial class LocalSessionTurnHost
                     usage,
                     externalRuntime,
                     acpControls
-                )
-            )
+                );
+            })
             .ConfigureAwait(false);
         entry.InvokeCommitted(entry.Snapshot());
         return rows;
@@ -996,6 +1000,8 @@ public sealed partial class LocalSessionTurnHost
                     );
             if (latestUser > 0)
                 stagedEnvelope["externalRuntime"]!["lastUserSeq"] = latestUser;
+            else
+                stagedEnvelope["externalRuntime"]!.AsObject().Remove("lastUserSeq");
         }
         if (usage is not null)
         {

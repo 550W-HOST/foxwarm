@@ -213,6 +213,32 @@ internal sealed partial class WebUIChannel(
             }
         );
         app.MapPost(
+            "/api/sessions/{id}/runtime",
+            async (string id, HttpRequest request) =>
+            {
+                if (WebUiAccess.Request(request) is not null)
+                    return Results.StatusCode(403);
+                if (!sessions.Accepting)
+                    return Results.StatusCode(503);
+                try
+                {
+                    var body = await JsonNode.ParseAsync(request.Body) as JsonObject
+                        ?? throw new InvalidDataException("Runtime settings must be an object.");
+                    using var use = await UseRouteOwnerAsync(request, id, admitMutation: true);
+                    if (use is null)
+                        return Results.NotFound(new JsonObject { ["error"] = "Session not found" });
+                    return Results.Ok(await sessions.SwitchRuntimeAsync(use.Owner,
+                        body["runtime"]?.GetValue<string>(), body["preview"]?.GetValue<bool>() ?? false,
+                        body["from"]?.GetValue<string>(), body["historyVersion"]?.GetValue<long>(),
+                        body["nextMessageSeq"]?.GetValue<long>()));
+                }
+                catch (Exception error) when (error is JsonException or InvalidDataException or InvalidOperationException)
+                {
+                    return Results.BadRequest(new JsonObject { ["error"] = error.Message });
+                }
+            }
+        );
+        app.MapPost(
             "/api/sessions/{id}/acp-model",
             async (string id, HttpRequest request) =>
             {

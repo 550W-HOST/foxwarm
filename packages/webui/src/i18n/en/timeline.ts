@@ -104,6 +104,7 @@ export default {
   'timeline.system.compactionCompleted': 'Compaction completed',
   'timeline.system.llmError': 'Model error ×{count}',
   'timeline.system.from': 'From {session}:',
+  'timeline.runtimeSwitch': 'Runtime: {from} → {to}',
   'timeline.sources': 'Sources:',
   'timeline.assistant.rendered': 'Rendered (Markdown)',
   'timeline.assistant.raw': 'Raw Text',

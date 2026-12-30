@@ -2,6 +2,7 @@ import { t } from '../i18n/core'
 import { projectSessionCommunications, receivedSessionCommunication, type SessionCommunication } from './sessionCommunications'
 import { getConversationInputKind } from './conversationInput'
 import { getSessionNotice } from '../sessionNotices'
+import { isRuntimeSwitchMessage } from '../runtimeSwitch'
 import type { TimelineView } from '../chatPreferences'
 import {
   formatToolLabel,
@@ -251,10 +252,11 @@ const getGroupableSystemKind = (msg: Message): 'event' | 'goal-reminder' | 'task
 
 const isGroupableSystemMessage = (msg: Message): boolean => getGroupableSystemKind(msg) !== null
 
-const isToolGroupableMessage = (msg: Message): boolean => (!getSessionNotice(msg) || !!getLlmErrorMessageDetails(msg)) && (msg.role === 'model' || msg.role === 'tool' || isGroupableSystemMessage(msg))
+const isToolGroupableMessage = (msg: Message): boolean => (!getSessionNotice(msg) || !!getLlmErrorMessageDetails(msg)) && !isRuntimeSwitchMessage(msg) && (msg.role === 'model' || msg.role === 'tool' || isGroupableSystemMessage(msg))
 
 const isHeavySystemLikeMessage = (message: Message): boolean => {
   if (message.__meta?.synthetic === 'persistentMemorySnapshot') return true
+  if (isRuntimeSwitchMessage(message)) return true
   if (getSessionNotice(message)) return true
   if (getLlmErrorMessageDetails(message)) return true
   if (message.role === 'model') return false
@@ -723,7 +725,7 @@ export const buildTimelineRows = (input: TimelineRowsInput, previous: TimelineRo
         } else if (getConversationInputKind(msg) !== 'activity' || getSessionNotice(msg)) {
           emitRow(index, null, false, null, { key, literalUserText: getConversationInputKind(msg) === 'user' })
         }
-      } else if (msg.__meta?.isCommandResponse || getSessionNotice(msg) || getContextBlockMetaFromMessage(msg)) emitRow(index, null, false, null, { key })
+      } else if (msg.__meta?.isCommandResponse || getSessionNotice(msg) || isRuntimeSwitchMessage(msg) || getContextBlockMetaFromMessage(msg)) emitRow(index, null, false, null, { key })
       else if (msg.role === 'model') {
         const visible = (part: Message['parts'][number]) => hasConversationText(part) && (showCommentary || part.phase !== 'commentary')
         const technical = msg.parts.filter(part => !visible(part) && !hasConversationImage(part))

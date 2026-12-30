@@ -328,7 +328,8 @@ internal sealed partial class SessionCompactor
         lock (gate)
             run = hosted.Entry.WithState(state =>
             {
-                if (hosted.Entry.TurnsPaused)
+                if (hosted.Entry.TurnsPaused || hosted.Entry.HistoryMutation
+                    || ExternalRuntimeState.IsExternal(state.AuthorityEnvelope))
                     return null;
                 snapshot = state.Snapshot();
                 var idleDue = idle ? IdleCandidate(snapshot, catalog, LastIdleRequest(snapshot)) : null;

@@ -345,7 +345,7 @@ public static class SessionContinuation
         var parts = Parts(message);
         var calls = parts.Any(part => Truthy(Property(part, "functionCall")));
         var complete = Property(Property(Property(message, "__meta"), "llmSegment"), "complete");
-        if (Flag(complete, false))
+        if (Flag(complete, false) || Flag(Property(Property(message, "__meta"), "runtimePartial"), true))
             return true;
         if (Flag(complete, true))
             return calls;

@@ -57,6 +57,12 @@ Newly explicit effort is validated against concrete capability or a virtual rout
 
 Creation sets prospective configuration, not the identity of a successful provider attempt. [Models and requests](./models-and-requests.md#selection-is-not-execution-identity) owns selected versus attempted/adopted configuration, virtual routes, provider defaults, and later switching.
 
+## Switch the runtime of an existing Session
+
+**D-session-runtime-switch (2026-12-30).** An administrator can switch an idle Session in its menu. `ctl session runtime [target] [--session-id ID] [--preview]` has the same target scope as `session model`: the caller or a descendant. Omit the target to list choices. The switch preserves the Session, its placement, Tasks, queued work, chat and Archive. End a wait or let a turn or compaction finish first. An interrupted external turn may already have performed actions; check its effects before continuing. The switch records one visible transition, makes no model request and takes effect on the next turn.
+
+Each external destination starts a fresh context with its own defaults. The first submission gives new input priority within 160,000 UTF-8 text bytes and brings up to three recent history images. The quoted copy omits reasoning, trims older tool outputs first and then leaves out earlier messages. The Session keeps the originals. Returning to Foxwarm restores its model and effort. When history exceeds the window, the same tool trimming precedes replacing earlier raw ranges with explicit **unsummarized** Archive references; existing summaries and recent exchanges stay in context. See [runtime transfer and recovery](../units/session-acp-runtime.md#switching-runtimes) and [external tool restrictions](../units/session-claude-runtime.md).
+
 ## Change a label, an identity, or a relationship
 
 | Action | What changes | What does not follow from it |

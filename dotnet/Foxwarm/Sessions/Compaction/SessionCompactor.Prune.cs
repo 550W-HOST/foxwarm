@@ -202,6 +202,69 @@ internal sealed partial class SessionCompactor
         return tokens;
     }
 
+    // Shared by manual pruning and a detached runtime handoff. Never mutate the source rows.
+    internal static (JsonObject[] Rows, HashSet<long> Affected, int Replaced) PruneResponses(
+        JsonObject[] originalRows,
+        IArchiveSession archive,
+        int cutoff
+    )
+    {
+        var counts = originalRows
+            .Select(row =>
+                CompactCandidateBuilder.Number(CompactCandidateBuilder.Meta(row)?["seq"])
+            )
+            .Where(seq => seq is > 0 and <= 9007199254740991)
+            .GroupBy(seq => seq!.Value)
+            .ToDictionary(group => group.Key, group => group.Count());
+        // Only verify rows whose output would actually shrink. A switched Session can
+        // cover a long rolling window and sparse material preserved from old blocks.
+        long pageStart = 0;
+        IReadOnlyList<ArchiveMessageRecord> page = [];
+        var skillLoads = SkillLoadIds(originalRows);
+        var replaced = 0;
+        var rewritten = originalRows.ToArray();
+        var affected = new HashSet<long>();
+        for (var index = 0; index < cutoff; index++)
+        {
+            var row = originalRows[index];
+            var seq = CompactCandidateBuilder.Number(CompactCandidateBuilder.Meta(row)?["seq"]);
+            if (
+                seq is not > 0
+                || counts.GetValueOrDefault(seq.Value) != 1
+                || row["parts"] is not JsonArray parts
+                || !parts.OfType<JsonObject>().Any(part => part["functionResponse"] is JsonObject)
+            )
+                continue;
+            var nextParts = new JsonArray();
+            var changes = 0;
+            foreach (var part in parts.OfType<JsonObject>())
+            {
+                var id = SessionWait.Text(part["functionResponse"]?["tool_use_id"]);
+                var pruned =
+                    id is not null && skillLoads.Contains(id) ? null : PrunePart(part, seq.Value);
+                nextParts.Add(pruned ?? part.DeepClone());
+                if (pruned is not null)
+                    changes++;
+            }
+            if (changes == 0)
+                continue;
+            if (pageStart == 0 || seq.Value < pageStart || seq.Value >= pageStart + 100)
+            {
+                pageStart = seq.Value;
+                page = archive.ReadEffectiveMessagesRange(pageStart, pageStart + 99);
+            }
+            var records = page.Where(record => record.Seq == seq.Value).ToArray();
+            if (records.Length != 1 || !JsonNode.DeepEquals(
+                NormalizeArchiveComparison(row), NormalizeArchiveComparison(records[0].Message)))
+                continue;
+            replaced += changes;
+            rewritten[index] = (JsonObject)row.DeepClone();
+            rewritten[index]["parts"] = nextParts;
+            affected.Add(seq.Value);
+        }
+        return (rewritten, affected, replaced);
+    }
+
     private async Task<ToolPruneResult> PruneToolsAsync(
         SessionSnapshot snapshot,
         CancellationToken token,
@@ -230,57 +293,7 @@ internal sealed partial class SessionCompactor
         );
         if (cutoff <= 0)
             return result;
-        var counts = originalRows
-            .Select(row =>
-                CompactCandidateBuilder.Number(CompactCandidateBuilder.Meta(row)?["seq"])
-            )
-            .Where(seq => seq is > 0 and <= 9007199254740991)
-            .GroupBy(seq => seq!.Value)
-            .ToDictionary(group => group.Key, group => group.Count());
-        if (counts.Count == 0)
-            return result;
-        var bySeq = store
-            .Archive.ReadEffectiveMessagesRange(counts.Keys.Min(), counts.Keys.Max())
-            .GroupBy(row => row.Seq)
-            .ToDictionary(group => group.Key, group => group.ToArray());
-        var skillLoads = SkillLoadIds(originalRows);
-        var replaced = 0;
-        var rewritten = originalRows.Select(row => (JsonObject)row.DeepClone()).ToArray();
-        var affected = new HashSet<long>();
-        for (var index = 0; index < cutoff; index++)
-        {
-            var row = originalRows[index];
-            var seq = CompactCandidateBuilder.Number(CompactCandidateBuilder.Meta(row)?["seq"]);
-            if (
-                seq is not > 0
-                || counts.GetValueOrDefault(seq.Value) != 1
-                || !bySeq.TryGetValue(seq.Value, out var archives)
-                || archives.Length != 1
-                || !JsonNode.DeepEquals(
-                    NormalizeArchiveComparison(row),
-                    NormalizeArchiveComparison(archives[0].Message)
-                )
-            )
-                continue;
-            if (row["parts"] is not JsonArray parts)
-                continue;
-            var nextParts = new JsonArray();
-            var changed = false;
-            foreach (var part in parts.OfType<JsonObject>())
-            {
-                var id = SessionWait.Text(part["functionResponse"]?["tool_use_id"]);
-                var pruned =
-                    id is not null && skillLoads.Contains(id) ? null : PrunePart(part, seq.Value);
-                nextParts.Add(pruned ?? part.DeepClone());
-                changed |= pruned is not null;
-                if (pruned is not null)
-                    replaced++;
-            }
-            if (!changed)
-                continue;
-            rewritten[index]["parts"] = nextParts;
-            affected.Add(seq.Value);
-        }
+        var (rewritten, affected, replaced) = PruneResponses(originalRows, store.Archive, cutoff);
         if (affected.Count == 0)
             return result;
         var after = EstimateHistory(rewritten, persistentSnapshot);

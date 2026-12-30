@@ -361,6 +361,7 @@ internal static partial class OperationDeclarations
         Control("compact_session", "compact"),
         Control("refresh_session_snapshot", "snapshot"),
         Control("set_session_model", "settings"),
+        Control("set_session_runtime", "settings"),
         Control("set_session_child_model", "settings"),
         Declare(
             "builtin:set_session_brief",

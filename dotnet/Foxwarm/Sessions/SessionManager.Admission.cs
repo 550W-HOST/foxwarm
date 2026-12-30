@@ -311,7 +311,17 @@ internal sealed partial class SessionManager
         if (ExternalRuntimeState.IsExternal(snapshot.AuthorityEnvelope))
         {
             var envelope = (JsonObject)snapshot.AuthorityEnvelope.DeepClone();
-            if (SessionWait.Text(envelope["externalRuntime"]?["status"]) != "new")
+            if (envelope["externalRuntime"] is JsonObject pending && pending.ContainsKey(RuntimeTransfer.Pending))
+            {
+                // session/new may have succeeded, but no prompt was submitted. In particular
+                // Claude Code need not have created a resumable transcript yet.
+                var fresh = ExternalRuntimeState.NewCheckpoint(ExternalRuntimeState.RuntimeName(envelope)!);
+                foreach (var key in new[] { RuntimeTransfer.Pending, RuntimeTransfer.Continue, "lastUserSeq" })
+                    if (pending[key] is { } value)
+                        fresh[key] = value.DeepClone();
+                envelope["externalRuntime"] = fresh;
+            }
+            else if (SessionWait.Text(envelope["externalRuntime"]?["status"]) != "new")
                 envelope["externalRuntime"]!["status"] = "interrupted";
             return snapshot with
             {

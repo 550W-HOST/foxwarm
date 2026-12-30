@@ -1,4 +1,5 @@
 import { getImageGenerationNotice, getSessionNotice } from '../sessionNotices'
+import { formatRuntimeSwitchLine, getRuntimeSwitchInfo } from '../runtimeSwitch'
 import type { TimelineView } from '../chatPreferences'
 import type { Message } from './chatShared'
 import { formatStructuredSystemText, isInternalTimelineMessage, getLlmErrorMessageDetails, getSystemMessagePreviewDescriptor, isSystemLikeText, renderAssistantMarkdownSegments, renderMarkdownSegments } from './chatShared'
@@ -87,6 +88,8 @@ export function projectSessionSearchFields(messages: Message[], timelineView: Ti
     if (row.communication) { add('communication', 0, markdownText(row.communication.message, true, false)); continue }
     const notice = getSessionNotice(msg)
     if (notice) { add('system', 0, [notice.title, notice.summary, notice.details || ''].join('\u0000')); continue }
+    const runtimeSwitch = getRuntimeSwitchInfo(msg)
+    if (runtimeSwitch) { add('system', 0, formatRuntimeSwitchLine(runtimeSwitch)); continue }
     if (row.systemLikeMessage) {
       const descriptor = getSystemMessagePreviewDescriptor(msg)
       const body = descriptor.bodyText || msg.parts.map(part => part.system ? formatStructuredSystemText(part.system) : part.text || '').filter(Boolean).join('\n')

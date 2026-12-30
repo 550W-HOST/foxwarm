@@ -69,6 +69,7 @@ internal static partial class OperationDeclarations
             "builtin:update_agent#primary",
             "builtin:session#primary",
             "builtin:set_session_model#primary",
+            "builtin:set_session_runtime#primary",
             "builtin:set_session_child_model#primary",
             "builtin:set_session_brief#primary",
             "builtin:set_session_compact_threshold#primary",

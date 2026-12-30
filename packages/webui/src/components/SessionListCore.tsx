@@ -1,10 +1,10 @@
 import { isMember, canWork } from '../memberAccess'
-import { agentDisplayNames, type AgentSummary, type SessionRuntimeKind } from '../agentCreation'
-import { useState, useRef, useEffect, useMemo, type ReactNode } from 'react'
+import { agentDisplayNames, runtimeChoices, type AgentSummary, type RuntimeChoice, type SessionRuntimeKind } from '../agentCreation'
+import { useState, useRef, useEffect, useMemo, useCallback, type ReactNode } from 'react'
 import { usePrimaryPointerCoarse } from '../pointerQueries'
 import { useDndContext, useDraggable, useDroppable } from '@dnd-kit/core'
 import { API_BASE_PATH } from '../config'
-import { SlidersHorizontal, MoreHorizontal, MoreVertical, Plus, Settings, Archive, ArchiveRestore, GitFork, Pencil, Trash2, ArrowUpFromDot, Search, X, CornerDownRight, Pin, PinOff, Bell, BellRing, ChevronDown, Copy, SquarePlus, Lightbulb, Snowflake } from 'lucide-react'
+import { SlidersHorizontal, MoreHorizontal, MoreVertical, Plus, Settings, Archive, ArchiveRestore, GitFork, Pencil, Trash2, ArrowUpFromDot, ArrowRightLeft, Search, X, CornerDownRight, Pin, PinOff, Bell, BellRing, ChevronDown, Copy, SquarePlus, Lightbulb, Snowflake } from 'lucide-react'
 import { notifyAgentsChanged, useUnfreezeAgent } from '../agentTransfers'
 import { requestSessionReview } from '../proposals'
 import SessionRowContent from './SessionRowContent'
@@ -34,6 +34,8 @@ import { clearPendingQueues } from '../pendingStore'
 import { isGeneratedSessionName, sessionDisplayTitle } from '../sessionTitle'
 import { getSessionQuestionAttention, type SessionQuestionsProjection } from '../sessionQuestions'
 import { tooltip } from '../tooltip'
+import RuntimeSwitchDialog from './RuntimeSwitchDialog'
+import { buildRuntimeSwitchMenu, RUNTIME_SWITCH_BLOCK_KEYS, type RuntimeSwitchTarget } from '../runtimeSwitch'
 
 export interface Session {
   brief?: import('../sessionBrief').BriefStamp
@@ -521,6 +523,8 @@ export default function SessionListCore({ sessions, currentSession, onSelectSess
   const [renameSessionId, setRenameSessionId] = useState<string | null>(null)
   const [renameValue, setRenameValue] = useState('')
   const [renameSubmitting, setRenameSubmitting] = useState(false)
+  const [switchRuntimeChoices, setSwitchRuntimeChoices] = useState<RuntimeChoice[] | null>(null)
+  const [runtimeSwitchPrompt, setRuntimeSwitchPrompt] = useState<{ sessionId: string; fromLabel: string; target: RuntimeSwitchTarget } | null>(null)
   const [descendantSummaries, setDescendantSummaries] = useState<Map<string, { total: number; busy: number }>>(new Map())
   const [descendantSummaryLoading, setDescendantSummaryLoading] = useState<Set<string>>(new Set())
   const [relationRows, setRelationRows] = useState<Map<string, Session>>(new Map())
@@ -545,6 +549,29 @@ export default function SessionListCore({ sessions, currentSession, onSelectSess
   const isFiltering = normalizedFilterQuery.length > 0
 
   const sessionMap = useMemo(() => new Map([...relationRows.values(), ...sessions].map(session => [session.id, session])), [sessions, relationRows])
+
+  const loadSwitchRuntimeChoices = useCallback(() => {
+    const controller = new AbortController()
+    void fetch(`${API_BASE_PATH}/setup/status`, { signal: controller.signal })
+      .then(response => response.ok ? response.json() : null)
+      .then(payload => {
+        if (!controller.signal.aborted) setSwitchRuntimeChoices(runtimeChoices(payload?.capabilities))
+      })
+      .catch(() => {
+        if (!controller.signal.aborted) setSwitchRuntimeChoices(current => current ?? [])
+      })
+    return controller
+  }, [])
+  useEffect(() => {
+    if (isMember()) return
+    const controller = loadSwitchRuntimeChoices()
+    return () => controller.abort()
+  }, [loadSwitchRuntimeChoices])
+  useEffect(() => {
+    if (isMember() || !contextMenu) return
+    const controller = loadSwitchRuntimeChoices()
+    return () => controller.abort()
+  }, [contextMenu?.sessionId, loadSwitchRuntimeChoices])
 
   const loadDescendantSummary = async (sessionId: string) => {
     const generation = (descendantSummaryGenerationRef.current.get(sessionId) || 0) + 1
@@ -731,6 +758,7 @@ export default function SessionListCore({ sessions, currentSession, onSelectSess
     if (contextMenu && !present.has(contextMenu.sessionId)) setContextMenu(null)
     if (deleteConfirm && !present.has(deleteConfirm)) setDeleteConfirm(null)
     if (archiveConfirm && !present.has(archiveConfirm)) setArchiveConfirm(null)
+    if (runtimeSwitchPrompt && !present.has(runtimeSwitchPrompt.sessionId)) setRuntimeSwitchPrompt(null)
   }, [boundedOwnershipKey])
   useEffect(() => {
     const active = new Set([contextMenu?.sessionId, deleteConfirm, archiveConfirm].filter((id): id is string => !!id))
@@ -1518,6 +1546,9 @@ export default function SessionListCore({ sessions, currentSession, onSelectSess
     )
   }
 
+  const runtimeSwitchMenu = contextMenu && !isMember()
+    ? buildRuntimeSwitchMenu(sessionMap.get(contextMenu.sessionId), switchRuntimeChoices)
+    : null
   const contextMenuEntries: ContextMenuEntry[] = contextMenu ? (() => {
     const session = sessionMap.get(contextMenu.sessionId)
     const isArchived = session?.archived || false
@@ -1528,6 +1559,35 @@ export default function SessionListCore({ sessions, currentSession, onSelectSess
     const grandparentId = parentSession?.parentSessionId || undefined
     const descendantSummaryKnown = descendantSummaries.has(contextMenu.sessionId) && !descendantSummaryLoading.has(contextMenu.sessionId)
     const descendantCount = descendantSummaries.get(contextMenu.sessionId)?.total || 0
+
+    const runtimeSwitchEntries: ContextMenuEntry[] = []
+    if (runtimeSwitchMenu) {
+      const blockedKey = runtimeSwitchMenu.blocked ? RUNTIME_SWITCH_BLOCK_KEYS[runtimeSwitchMenu.blocked] : null
+      runtimeSwitchEntries.push({
+        key: 'switch-runtime',
+        icon: <ArrowRightLeft size={14} />,
+        label: t('sessionList.menu.switchRuntime'),
+        value: runtimeSwitchMenu.currentLabel,
+        disabled: blockedKey !== null,
+        disabledNote: blockedKey ? 'runtime-switch-blocked' : undefined,
+        submenu: runtimeSwitchMenu.targets.map(target => ({
+          key: `runtime-option-${target.value}`,
+          label: target.available ? target.label : t('agentCreation.runtimeUnavailableOption', { name: target.label }),
+          checked: target.current,
+          selection: 'radio' as const,
+          disabled: target.current || !target.available,
+          onSelect: target.current || !target.available ? undefined : () => {
+            setContextMenu(null)
+            setRuntimeSwitchPrompt({
+              sessionId: contextMenu.sessionId,
+              fromLabel: runtimeSwitchMenu.currentLabel,
+              target,
+            })
+          },
+        })),
+      })
+      if (blockedKey) runtimeSwitchEntries.push({ key: 'runtime-switch-blocked', type: 'note' as const, label: t(blockedKey) })
+    }
 
     // Off / next time / every time: choosing the current mode keeps it, Off turns the current one off.
     const chooseNotifyMode = (mode: SessionIdleNotificationMode | null) => {
@@ -1576,6 +1636,7 @@ export default function SessionListCore({ sessions, currentSession, onSelectSess
         label: t('sessionList.menu.copyId'),
         onSelect: () => { void copySessionId(contextMenu.sessionId) },
       },
+      ...runtimeSwitchEntries,
       { key: 'divider-work', type: 'separator' },
       {
         key: 'fork',
@@ -1850,6 +1911,16 @@ export default function SessionListCore({ sessions, currentSession, onSelectSess
           if (row?.isConnected && (!focused || focused === document.body || focused.closest('[role="menu"]'))) row.focus({ preventScroll: true })
         }}
       />
+
+      {runtimeSwitchPrompt && !isMember() && (
+        <RuntimeSwitchDialog
+          key={`${runtimeSwitchPrompt.sessionId}:${runtimeSwitchPrompt.target.value}`}
+          sessionId={runtimeSwitchPrompt.sessionId}
+          currentLabel={runtimeSwitchPrompt.fromLabel}
+          target={runtimeSwitchPrompt.target}
+          onClose={() => setRuntimeSwitchPrompt(null)}
+        />
+      )}
 
       {/* Rename Dialog: Save stays disabled until the name changes; clearing is offered only for a named Session. */}
       {renameSessionId && (

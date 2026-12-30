@@ -2,7 +2,7 @@
 
 See [artifact rendering](./webui-artifacts.md) for revision-pinned content projected outside Activity.
 
-Files: packages/webui/src/components/ChatTimeline.tsx, packages/webui/src/components/CompactionDetails.tsx, packages/webui/src/components/AudioParts.tsx, packages/webui/src/components/userMessageSource.ts, packages/webui/test/mainHostAudio.e2e.mjs, packages/webui/test/chatTimelineFullWidth.e2e.mjs, packages/webui/test/chatTimelineUsageFirstHeader.e2e.mjs, packages/webui/test/userMessageSource.test.mjs
+Files: packages/webui/src/components/ChatTimeline.tsx, packages/webui/src/components/RuntimeSwitchLine.tsx, packages/webui/src/components/CompactionDetails.tsx, packages/webui/src/components/AudioParts.tsx, packages/webui/src/components/userMessageSource.ts, packages/webui/test/mainHostAudio.e2e.mjs, packages/webui/test/chatTimelineFullWidth.e2e.mjs, packages/webui/test/chatTimelineUsageFirstHeader.e2e.mjs, packages/webui/test/userMessageSource.test.mjs
 Secondary files: packages/webui/src/components/AssistantMarkdown.tsx, packages/webui/src/components/TimelineUsagePopover.tsx, packages/webui/src/components/Chat.tsx, packages/webui/src/components/ToolTimelineItems.tsx, packages/webui/src/components/ImageParts.tsx, packages/webui/src/chatViewportState.ts, packages/webui/src/index.css
 
 ## Purpose
@@ -39,6 +39,7 @@ Row derivation, timing, and thread-card families are documented in [webui-timeli
 | `InlineMetaPart` | ~143 | Renders system text inline with reduced opacity |
 | `CollapsibleUserText` | ~153 | User message text with expand/collapse for system content |
 | `SystemLikeMessageCard` | ~181 | Compact kind-tagged thread card for heavy system-like messages with a collapsible body |
+| `RuntimeSwitchLine` | RuntimeSwitchLine.tsx | One localized muted `Runtime: A → B` line for structured runtime-switch history rows |
 | `ConversationUsage` | `ChatTimeline.tsx` | Full-width statistics row whose right-aligned token total toggles the aggregate usage panel (`TimelineUsagePopover`, opening below it). |
 | `TimelineActivity` | `ChatTimeline.tsx` | Result-first process disclosure, direct expanded commentary, one original Detailed rendering of all process fragments, readable live/no-reply preview and an overlaid aggregate usage panel. |
 | `getConversationUserPartText` | `ChatTimeline.tsx` | Shares literal authored-body extraction for complete channel sources between rendering and Search, retaining outer metadata separately. |
@@ -61,6 +62,7 @@ Row derivation, timing, and thread-card families are documented in [webui-timeli
 - `./ReasoningTokenBadge` — shared compact empty-reasoning handoff information; row derivation owns its recipient. Assistant prose wraps around the right float; original surface-specific controls retain their placement, including ordinary hover actions above the badge. Tools retain their duration slot.
 - `./ToolTimelineItems` — `InterleavedToolGroup`, `ToolCallsBlock`, `ToolResponsesBlock`, `ToolGroupSummaryCard`
 - `./ContextBlockCard` — CTX-BLOCK thread card for model messages; see [webui-timeline-thread-cards](./webui-timeline-thread-cards.md).
+- `./RuntimeSwitchLine` / `../runtimeSwitch` — structured runtime-switch history row recognition and its localized one-line marker.
 - `./ModelThreadCard` — shared Reasoning/Web Search thread-card chrome; see [webui-timeline-thread-cards](./webui-timeline-thread-cards.md).
 
 ## Behavior
@@ -170,5 +172,7 @@ Conversation renders all ordered process fragments through one existing nested D
 Main timelines project successful send_file receipts into [reply file grids](./webui-reply-files.md) after their reply span, before queued-message controls. Placement uses source ownership without synthetic messages or extra history reads; nested process views retain their tool records without duplicate grids. The canonical contract is [D-reply-file-deliveries](../threads/webui-attachment-presentation.md#d-reply-file-deliveries).
 
 Trusted operational events use standalone [system-event cards](./webui-runtime-status.md) in every mode; ordinary Error-prefixed prose and native tool results keep their original renderers. Temporary compact-planner mirrors are excluded from foreground rows. Search indexes the card display and reveals diagnostics.
+
+Structured runtime-switch history rows (`__meta.runtimeSwitch` with `from` and `to`) render as one localized muted `Runtime: A → B` line through `RuntimeSwitchLine` in Detailed, Grouped, Conversation and Simple mode. Rendering reads that structured metadata without requiring a role, `modelVisible` or server text, so Conversation wire rows only need to preserve `runtimeSwitch`; the row keeps system-like flow and never becomes model prose or a tool group member. Search indexes the localized line.
 
 Conversation defaults to [Session message cards](./webui-session-messages.md) outside technical disclosures. Its browser-local preferences can fold these cards and classified commentary into Activity. Nested technical timelines recover successful outgoing bodies from original loaded call/receipt evidence, including metadata-only ToolScript sends. Expanded Activity retains the top summary and adds a bottom collapse action, without duplicating usage; both share disclosure state and the existing height/scroll transition owner.

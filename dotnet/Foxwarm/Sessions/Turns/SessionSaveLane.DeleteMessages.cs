@@ -16,11 +16,9 @@ public sealed partial class SessionSaveLane
                     Math.Abs((long)count),
                     prefix.Count + before.History.Count
                 );
-                var cold = (int)(
-                    count > 0
-                        ? Math.Min(requested, prefix.Count)
-                        : Math.Max(0, requested - before.History.Count)
-                );
+                var anchor = prefix.Count == 0 ? 0 : AcpHistory.Anchored(before.History);
+                var near = count > 0 ? anchor : before.History.Count - anchor;
+                var cold = (int)Math.Clamp(requested - near, 0, prefix.Count);
                 if (cold > 0)
                     prefix.Delete(((ISessionAuthority)store).Archive, cold, newest: count < 0);
                 var deleted = (int)requested - cold;
@@ -34,6 +32,16 @@ public sealed partial class SessionSaveLane
                     return;
                 var envelope = (JsonObject)before.AuthorityEnvelope.DeepClone();
                 prefix.Write(envelope);
+                if (envelope["externalRuntime"] is JsonObject checkpoint
+                    && SessionWait.Number(checkpoint["lastUserSeq"]) > RuntimeTransfer.Frontier(checkpoint))
+                {
+                    var pending = history.LastOrDefault(row => row.Role == "user" && row.IsModelVisible
+                        && row.Sequence > RuntimeTransfer.Frontier(checkpoint));
+                    if (pending is null)
+                        checkpoint.Remove("lastUserSeq");
+                    else
+                        checkpoint["lastUserSeq"] = pending.Sequence;
+                }
                 if (deleted > 0 && envelope["acpBinding"] is JsonObject binding)
                 {
                     // Archive leaves describe spans. A later compact may bridge a gap
@@ -68,6 +76,8 @@ public sealed partial class SessionSaveLane
                         before.NextMessageSeq
                     );
                     AcpHistory.Publish(envelope, state);
+                    if (envelope["externalRuntime"] is { } updatedCheckpoint)
+                        state.AuthorityEnvelope["externalRuntime"] = updatedCheckpoint.DeepClone();
                     if (result.Deleted > 0)
                         state.ConversationVersion++;
                     if (envelope["acpBinding"] is JsonObject updated)
