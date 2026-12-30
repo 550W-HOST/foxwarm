@@ -73,7 +73,7 @@ To go back to 0.13, first do the following while 0.14 is still running:
 - If you switched a Session's [runtime](/docs/webui/#switch-a-sessions-runtime) and it hasn't replied since, switch it back. 0.13 can't open a Session whose switch isn't finished.
 - Change the permissions of Agents that use **Read-only**. 0.13 can't read those rules, so it refuses all of their tool calls.
 - Remove from `models.yaml` the provider with `service: chatgpt` and any default model or alias that points to it, or 0.13 can't read the model configuration.
-- If you paired an editor, remove `device` under `surfaces.acp` of its identity in `config.yaml`.
+- If you connected an editor, open `config.yaml` and find its identity. Under `surfaces.acp`, remove `device`, and remove `modelSelection` and `usage` or set them to `false`. Otherwise `update 0.13.0` stops with `Upgrade inspection failed: InvalidDataException`, and 0.14 stays installed.
 
 0.13 ignores saved [approval rules](/docs/access-control/#skip-repeated-approvals) and asks each time again.
 

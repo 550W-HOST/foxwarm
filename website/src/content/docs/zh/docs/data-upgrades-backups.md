@@ -73,7 +73,7 @@ foxwarm-data/      配置、Agent、会话、令牌、日志和数据库
 - 切换过[运行方式](/zh/docs/webui/#切换会话的运行方式)、之后还没有回复过的会话，先切换回去。切换没有完成的会话，0.13 打不开。
 - 权限是**只读**的 Agent，换成别的权限。0.13 读不懂这些规则，会拒绝它们的所有工具调用。
 - 从 `models.yaml` 删掉 `service: chatgpt` 的 Provider 和指向它的默认模型、别名，否则 0.13 无法读取模型配置。
-- 通过配对添加过编辑器时，从 `config.yaml` 里这些身份的 `surfaces.acp` 下删掉 `device`。
+- 连接过编辑器时，在 `config.yaml` 里找到它的身份，从 `surfaces.acp` 下删掉 `device`，再把 `modelSelection` 和 `usage` 删掉或改成 `false`。否则 `update 0.13.0` 会报错 `Upgrade inspection failed: InvalidDataException` 并停下，安装的仍是 0.14。
 
 0.13 会忽略已保存的[审批规则](/zh/docs/access-control/#让同类调用免于重复审批)，重新逐次询问。
 
