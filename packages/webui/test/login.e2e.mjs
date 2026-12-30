@@ -491,6 +491,7 @@ test('a sign-in grant is exchanged once, stored like token sign-in and removed f
     assert.equal(new URL(page.url()).hash, '')
     assert.equal(await page.$eval('#providers', el => el.hidden), true)
     assert.equal(await page.$eval('#loginForm', el => el.hidden), true)
+    await page.waitForFunction(() => document.getAnimations().filter(a => a.effect?.getTiming().iterations !== Infinity).every(a => a.playState === 'finished'))
     await screenshot(page, 'login-accounts-grant-pending')
     release(); hosted.held = null
     await page.waitForFunction(() => location.pathname === '/hosted/session')

@@ -217,7 +217,11 @@ try {
   assert.equal(bounced.origin + bounced.pathname, fixture.origin + '/preview-enter')
   assert.equal(bounced.searchParams.get('host'), new URL(previewOrigin).hostname)
   assert.equal(bounced.searchParams.get('path'), '/docs/?tab=2')
-  if (shots) await visitor.screenshot({ path: join(shots, 'main-host-preview-enter-sign-in.png') })
+  if (shots) {
+    // The login page lets its brand, panel and fox finish arriving before the screenshot.
+    await visitor.waitForFunction(() => document.getAnimations().filter(entry => entry.effect?.getTiming().iterations !== Infinity).every(entry => entry.playState === 'finished'), { timeout: 5000 })
+    await visitor.screenshot({ path: join(shots, 'main-host-preview-enter-sign-in.png') })
+  }
   await visitor.type('input[type="password"]', fixture.token)
   await visitor.click('button[type="submit"]')
   await visitor.waitForFunction(origin => location.origin === origin, { timeout: 30000 }, previewOrigin)
