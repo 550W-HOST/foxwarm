@@ -16,13 +16,15 @@ When the user asks you to check Foxwarm, follow [Checkup](references/CHECKUP.md)
 
 Find this out before updating or restarting. `state/main.lock` in the data root
 holds Main's PID; on Linux and macOS, `ps -ww -o args= -p <pid>` shows its
-program and `--installation-root`, the program directory.
+program and `--installation-root`, the program directory. On Windows Main keeps
+that file locked; `.\foxwarmctl.cmd status` in the program directory shows the
+release and whether it runs.
 
 | Installation | Recognize it by | Update |
 | --- | --- | --- |
 | Release package | `foxwarmctl` and `runtime/current/release.json` in the program directory | `foxwarmctl update`; see [Upgrades](#upgrades-and-runtime-changes) |
 | Docker | Main is `/app/Foxwarm`, data in `/data` | On the host, by the user: pull the image and recreate the container with the same data mount and options. You can't do it from inside the container |
-| Desktop app | Data in `%LOCALAPPDATA%\Foxwarm\Desktop` or `~/Library/Application Support/Foxwarm/Desktop` | By the user: Windows, run the new setup; macOS, quit and replace `Foxwarm.app` |
+| Desktop app | Data in `%LOCALAPPDATA%\Foxwarm\Desktop\data` or `~/Library/Application Support/Foxwarm/Desktop/data` | By the user: Windows, run the new setup; macOS, quit and replace `Foxwarm.app` |
 | Source | The program directory is a Git checkout | [Source Updates](references/SOURCE-UPDATES.md) |
 
 Tell the user what will happen, including the restart, and get their agreement
@@ -132,12 +134,14 @@ the checkout or program directory that is running.
    Then, in the new checkout:
 
    ```bash
-   FOXWARM_DATA_DIR=<trial-data> FOXWARM_TMUX_SESSION=foxwarm-trial npm start
+   env -u MCP_CONFIG_PATH FOXWARM_DATA_DIR=<trial-data> FOXWARM_TMUX_SESSION=foxwarm-trial npm start
    ```
 
-   Set both variables on every `npm start`, `npm run restart` and `npm run stop`
-   of the trial. Without them it can use the running installation's data
-   directory or tmux session. Don't copy the live `config.yaml`: two instances
+   Use the same `env …` prefix for every `npm start`, `npm run restart` and
+   `npm run stop` of the trial. Without it the trial can use the running
+   installation's data directory, tmux session or MCP configuration. On Windows,
+   set and remove these variables in PowerShell first and use the `:windows`
+   scripts in [Source Updates](references/SOURCE-UPDATES.md). Don't copy the live `config.yaml`: two instances
    with the same channel credentials compete for messages. The sign-in token is
    in `<trial-data>/state/token`.
 3. Test there and commit. Then ask the user before updating the running
@@ -146,6 +150,8 @@ the checkout or program directory that is running.
    For a release package, build one in the checkout, for example
    `node scripts/release/package.mjs --build-assets --output dist --target linux-x64`
    (other targets: `docs/releasing.md`), and run
-   `foxwarmctl update --package FILE --force` in the program directory. The next
-   plain `update` replaces it with the published release. For Docker, the user
+   `./foxwarmctl update --package FILE --force` in the program directory
+   (Windows: `.\foxwarmctl.cmd update -Package FILE -Force`). A later `update` to
+   a different version replaces your build; to return to the published release of
+   the same version, run `update` with `--force` (`-Force`). For Docker, the user
    builds the image from the checkout.
