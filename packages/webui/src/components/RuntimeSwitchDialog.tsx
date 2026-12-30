@@ -37,11 +37,13 @@ export interface RuntimeSwitchDialogProps {
   sessionId: string
   currentLabel: string
   target: { value: string; label: string }
+  /** The switch was made; `onClose` follows. */
+  onSwitched?: () => void
   onClose: () => void
 }
 
 /** Confirms a runtime switch after reading its preview, then commits it with the preview's stamps. */
-export default function RuntimeSwitchDialog({ sessionId, currentLabel, target, onClose }: RuntimeSwitchDialogProps) {
+export default function RuntimeSwitchDialog({ sessionId, currentLabel, target, onSwitched, onClose }: RuntimeSwitchDialogProps) {
   const { t } = useI18n()
   const [preview, setPreview] = useState<RuntimeSwitchPreview | null>(null)
   const [loading, setLoading] = useState(true)
@@ -96,6 +98,7 @@ export default function RuntimeSwitchDialog({ sessionId, currentLabel, target, o
         setSubmitError(result.error || t('composer.runtimeSwitch.error.switch', { status: result.status }))
         return
       }
+      onSwitched?.()
       onClose()
     } catch {
       setSubmitting(false)

@@ -154,6 +154,29 @@ test('the model picker switches the runtime and back, and the session list no lo
     await page.waitForSelector(`${picker('swap')} [title="local/writer"]`)
     assert.equal(await page.$(direct('swap')), null)
 
+    // Confirmed with Enter, the new picker's trigger takes the focus in both directions and works at once.
+    const confirmByKeyboard = async value => {
+      await page.waitForSelector(`${menu} [role=menuitemradio]:focus`)
+      await page.focus(option(value))
+      await page.keyboard.press('Enter')
+      await page.waitForSelector(confirm, { visible: true })
+      await page.focus(confirm)
+      await page.keyboard.press('Enter')
+      await page.waitForSelector(dialog, { hidden: true })
+    }
+    await openPicker(page, 'swap')
+    await page.focus(entry)
+    await page.keyboard.press('Enter')
+    await confirmByKeyboard('antigravity')
+    await page.waitForSelector(`${direct('swap')}:focus`)
+    await page.keyboard.press('Enter')
+    await confirmByKeyboard('foxwarm')
+    await page.waitForSelector(`${picker('swap')}:focus`)
+    await page.keyboard.press('Enter')
+    await page.waitForSelector(`${popup} input[type=search]:focus`)
+    await page.keyboard.press('Escape')
+    await page.waitForSelector(popup, { hidden: true })
+
     // With model options and usage, the external panel carries the entry in its footer.
     await openPicker(page, 'swap')
     await page.click(entry)
@@ -211,6 +234,8 @@ test('the model picker switches the runtime and back, and the session list no lo
     await page.tap(confirm)
     await page.waitForSelector(dialog, { hidden: true })
     await page.waitForSelector(`${picker('swap')} [title="local/writer"]`)
+    // The trigger takes the focus, not a text field that would raise the keyboard.
+    await page.waitForSelector(`${picker('swap')}:focus`)
 
     // A member keeps the picker without the entry.
     const context = await page.browser().createBrowserContext()

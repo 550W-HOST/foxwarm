@@ -1,10 +1,11 @@
-import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
+import { createContext, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { ArrowRightLeft, ChevronDown } from 'lucide-react'
 import { isExternalRuntime, runtimeChoices, type RuntimeChoice } from '../agentCreation'
 import { API_BASE_PATH } from '../config'
 import { useI18n } from '../i18n/react'
 import { isMember } from '../memberAccess'
-import { buildRuntimeSwitchMenu, RUNTIME_SWITCH_BLOCK_KEYS, type RuntimeSwitchMenuModel, type RuntimeSwitchSessionLike, type RuntimeSwitchTarget } from '../runtimeSwitch'
+import { isPrimaryPointerCoarse } from '../pointerQueries'
+import { buildRuntimeSwitchMenu, RUNTIME_SWITCH_BLOCK_KEYS, sessionRuntimeSelection, type RuntimeSwitchMenuModel, type RuntimeSwitchSessionLike, type RuntimeSwitchTarget } from '../runtimeSwitch'
 import ContextMenu, { type ContextMenuEntry } from './ContextMenu'
 import RuntimeSwitchDialog from './RuntimeSwitchDialog'
 
@@ -26,6 +27,8 @@ export function useRuntimeSwitch(): RuntimeSwitchControl | null {
 // The last known answer, so the entry is there at once when another picker opens.
 let knownChoices: RuntimeChoice[] | null = null
 
+const PICKER_TRIGGER = '.foxwarm-model-selector-trigger, [data-runtime-switch-trigger]'
+
 /**
  * Owns the runtime menu and confirmation dialog of a Chat's composer. They live above the model
  * pickers because a switch replaces the picker they were opened from.
@@ -39,7 +42,9 @@ export function RuntimeSwitchProvider({ sessionId, session, children }: {
   const allowed = !isMember()
   const [choices, setChoices] = useState(knownChoices)
   const [menuAt, setMenuAt] = useState<{ sessionId: string; anchor: HTMLElement; ownTrigger: boolean } | null>(null)
-  const [prompt, setPrompt] = useState<{ sessionId: string; fromLabel: string; target: RuntimeSwitchTarget } | null>(null)
+  const [prompt, setPrompt] = useState<{ sessionId: string; fromLabel: string; target: RuntimeSwitchTarget; pane: Element | null } | null>(null)
+  // A made switch whose new picker hasn't taken over the focus yet.
+  const [switched, setSwitched] = useState<{ sessionId: string; value: string; pane: Element | null } | null>(null)
   const request = useRef<AbortController | null>(null)
   useEffect(() => () => request.current?.abort(), [])
 
@@ -67,6 +72,20 @@ export function RuntimeSwitchProvider({ sessionId, session, children }: {
   }, [sessionId])
   const control = useMemo(() => allowed ? { menu, refresh, openMenu } : null, [allowed, menu, refresh, openMenu])
 
+  // The switch removes the trigger that had the focus. Its replacement in the same pane takes it,
+  // unless the user has already moved on.
+  const current = session ? sessionRuntimeSelection(session) : null
+  useLayoutEffect(() => {
+    if (!switched || prompt) return
+    if (switched.sessionId === sessionId && switched.value !== current) return
+    setSwitched(null)
+    const unfocused = () => !document.activeElement || document.activeElement === document.body
+    if (switched.sessionId !== sessionId || !unfocused()) return
+    switched.pane?.querySelector<HTMLElement>(PICKER_TRIGGER)?.focus({ preventScroll: true })
+    // Focusing the input on a phone would raise its keyboard.
+    if (unfocused() && !isPrimaryPointerCoarse()) switched.pane?.querySelector<HTMLElement>('.foxwarm-chat-composer-textarea')?.focus({ preventScroll: true })
+  }, [switched, prompt, current, sessionId])
+
   const open = menuAt?.sessionId === sessionId && menu ? menuAt : null
   const blockedKey = menu?.blocked ? RUNTIME_SWITCH_BLOCK_KEYS[menu.blocked] : null
   const entries: ContextMenuEntry[] = !menu ? [] : [
@@ -80,7 +99,7 @@ export function RuntimeSwitchProvider({ sessionId, session, children }: {
       onSelect: target.current ? undefined : () => {
         // The dialog returns focus to what had it when it opened.
         open?.anchor.focus({ preventScroll: true })
-        setPrompt({ sessionId, fromLabel: menu.currentLabel, target })
+        setPrompt({ sessionId, fromLabel: menu.currentLabel, target, pane: open?.anchor.closest('[data-chat-session-id]') ?? null })
       },
     })),
     ...(blockedKey ? [{ key: 'runtime-switch-blocked', type: 'note' as const, label: t(blockedKey) }] : []),
@@ -108,6 +127,7 @@ export function RuntimeSwitchProvider({ sessionId, session, children }: {
           sessionId={prompt.sessionId}
           currentLabel={prompt.fromLabel}
           target={prompt.target}
+          onSwitched={() => setSwitched({ sessionId, value: prompt.target.value, pane: prompt.pane })}
           onClose={() => setPrompt(null)}
         />
       )}
