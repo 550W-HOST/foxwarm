@@ -83,11 +83,12 @@ internal sealed partial class SessionManager
 
     // Every Main-local file and process effect checks this before it starts; without a master
     // Node it fails as a call to any unavailable Node does. `current`: master is only the
-    // Session's current Node, which without a master Node means it has none.
-    internal void RequireMasterNode(bool current = false)
+    // Session's current Node, which without a master Node means it has none. `named`: a Node
+    // argument of a tool call is master.
+    internal void RequireMasterNode(bool current = false, bool named = false)
     {
         if (!Capabilities.MasterNode)
-            throw current ? RuntimeCapabilities.NoCurrentNode() : RuntimeCapabilities.MasterUnavailable();
+            throw current ? RuntimeCapabilities.NoCurrentNode() : RuntimeCapabilities.MasterUnavailable(agentFolder: named);
     }
 
     // Master endpoints resolve like the invocation's own file tools: the Session working directory

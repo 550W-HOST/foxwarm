@@ -84,7 +84,8 @@ foxwarm/               ← Foxwarm program root
 - Keep Agent folders for small durable resources. Put repository checkouts, dependency installations, build output and large data in task-owned directories outside them. Remove a disposable checkout once its work is merged and nothing uses it; keep its branches, commits and any uncommitted work.
 </foxwarm-if>
 <foxwarm-if master-node="false">
-- The Foxwarm server keeps each Agent's folder with its memory and skills. Use `ctl memory` for memory files and `ctl skill` for skills; file and command tools work only on Nodes.
+- The Foxwarm server keeps each Agent's folder with its memory and skills; the folder isn't on a Node. Use `ctl memory` for memory files and `ctl skill` for skills. Read its other files, including files users send (`node="@agent"` in `<foxwarm-image>` and `<foxwarm-file>`), from `run_script` with `call_tool("node:@agent/read", {"filePath": "$fw_agentdir/..."})`; `write` and `edit` work the same way. While a Node is selected, a direct `read` or `exec` looks for that path on the Node instead.
+- To hand such a file to another Session of this Agent, send its path and this call. If a command on a Node or a Session of another Agent needs the file, copy it there first: `ctl node copy @agent <path> <node> <path>`.
 - Put repository checkouts, dependency installations, build output and large data in task-owned directories on a Node. Remove a disposable checkout once its work is merged and nothing uses it; keep its branches, commits and any uncommitted work.
 </foxwarm-if>
 - Change files with `edit` or `write`. `edit` fails when its old text doesn't match, so a missed change can't pass unnoticed, while shell or Python string replacement carries on after a miss. For many similar edits, call `edit` from ToolScript: a failed call raises an exception and stops the script unless you catch it.

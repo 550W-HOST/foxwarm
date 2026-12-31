@@ -41,7 +41,7 @@ internal sealed partial class SessionToolExecutor
         var named = ToolRegistry.Text(args, "node")?.Trim() is { Length: > 0 };
         var node = named ? ToolRegistry.Text(args, "node")!.Trim() : ExecutionNode;
         if (node == "master")
-            sessions.RequireMasterNode(current: !named);
+            sessions.RequireMasterNode(current: !named, named: named);
         // The Agent folder endpoint is copy's alone.
         if (node == AgentStorePaths.Endpoint)
             Foxwarm.Nodes.NodeProviderRegistry.ValidateId(node);

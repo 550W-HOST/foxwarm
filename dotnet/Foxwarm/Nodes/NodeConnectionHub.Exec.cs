@@ -68,6 +68,16 @@ internal sealed partial class NodeConnectionHub
     }
 
     /// <summary>
+    /// A resident Node's missing-file error with a hint after its text, or null for any other
+    /// error. Node clients begin that error's text with its code.
+    /// </summary>
+    internal static Exception? MissingFileWithHint(Exception error, string hint) =>
+        error is NodeToolException { Detail: { } detail } missing
+        && detail.StartsWith("ENOENT:", StringComparison.Ordinal)
+            ? missing.WithDetailSuffix((detail.EndsWith('.') ? " " : ". ") + hint)
+            : null;
+
+    /// <summary>
     /// Admission of one tool call to a resident Node (the tenant's limit on such calls in
     /// flight through Main); calls over it wait. Provider Nodes keep their Provider's limits.
     /// Null admits at once.

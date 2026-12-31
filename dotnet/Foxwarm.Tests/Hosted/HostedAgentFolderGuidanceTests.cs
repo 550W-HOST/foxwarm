@@ -1,0 +1,265 @@
+using System.Text.Json.Nodes;
+using Foxwarm.CliNode;
+using Foxwarm.Sessions;
+using Foxwarm.Tools;
+using Microsoft.AspNetCore.Builder;
+using Microsoft.AspNetCore.Hosting;
+using Microsoft.Extensions.Logging;
+using Xunit.Abstractions;
+using static Foxwarm.Tests.Hosted.HostedAgentFolderTests;
+
+namespace Foxwarm.Tests.Hosted;
+
+/// <summary>
+/// Reaching a file users sent without master: the `@agent` spelling of `ctl node copy`, and where
+/// a call that looked in the wrong place is pointed. File mode keeps its results.
+/// </summary>
+[Trait("Backend", "postgres")]
+public sealed class HostedAgentFolderGuidanceTests(ITestOutputHelper output)
+{
+    private const string MasterHint = "Node is not available: master. This Agent's folder is `@agent`.";
+    private const string Received = "$fw_agentdir/.temp/channel-files/telegram/photo.png";
+
+    private const string ReadHint =
+        "This looked on Node remote. For this Agent's folder on the server, use call_tool(\"node:@agent/read\", ...) in run_script.";
+
+    // A fixture in one mode, over the store without master or over folders with it.
+    private sealed class Mode : IAsyncDisposable
+    {
+        private HostedAgentStoreTests.StoreFixture? store;
+        internal HostedCapabilityProfileTests.Fixture Inner = null!;
+        private WebApplication? app;
+        private NodeCoreClient? node;
+
+        internal string NodeRoot => Path.Combine(Inner.Temp.Path, "node");
+
+        internal static async Task<Mode> CreateAsync(bool master)
+        {
+            var mode = new Mode();
+            if (master)
+                mode.Inner = await HostedCapabilityProfileTests.Fixture.Create(RuntimeCapabilities.File);
+            else
+            {
+                mode.store = await HostedAgentStoreTests.StoreFixture.Create(store: true);
+                mode.Inner = mode.store.Inner;
+            }
+            await SeedAsync(mode.Inner, "main");
+            await mode.Inner.Manager.FolderFiles.WriteAsync(
+                "main", Received["$fw_agentdir/".Length..], HostedWebUiFileDeliveryTests.Png, null, default
+            );
+            return mode;
+        }
+
+        // A real CLI Node client, selected by the fixture's Session.
+        internal async Task ConnectAsync()
+        {
+            var credential = Inner.Manager.Nodes.Registry.Create("remote");
+            Directory.CreateDirectory(Path.Combine(NodeRoot, "agents", "main"));
+            var builder = WebApplication.CreateBuilder();
+            builder.Logging.ClearProviders();
+            builder.WebHost.UseUrls("http://127.0.0.1:0");
+            app = builder.Build();
+            app.UseWebSockets();
+            app.Map("/node_ws", Inner.Manager.Nodes.HandleAsync);
+            Inner.Manager.Nodes.RegisterFileStreamRoutes(app);
+            await app.StartAsync();
+            node = new NodeCoreClient(
+                app.Urls.Single(),
+                NodeRoot,
+                nodeId: "remote",
+                authToken: credential["authToken"]!.GetValue<string>()
+            ).Start();
+            await node.State(NodeConnectionState.Registered);
+            await Inner.Manager.SelectNodeAsync(Inner.Owner, "remote");
+        }
+
+        internal Task<JsonObject> Call(string name, JsonObject args) => Inner.Call(name, args, Inner.Executor(Inner.Owner));
+
+        internal Task<JsonObject> Script(string code) => Call("run_script", new() { ["code"] = code });
+
+        public async ValueTask DisposeAsync()
+        {
+            if (node is not null)
+                await node.DisposeAsync();
+            if (app is not null)
+            {
+                await app.StopAsync();
+                await app.DisposeAsync();
+            }
+            if (store is not null)
+                await store.DisposeAsync();
+            else
+                await Inner.DisposeAsync();
+        }
+    }
+
+    private static JsonObject Copy(string source, string target, JsonObject? values = null)
+    {
+        var args = new JsonObject { ["command"] = $"node copy {source} docs/a.md {target} docs/b.md --overwrite" };
+        if (values is not null)
+            args["values"] = values;
+        return args;
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Node_copy_takes_the_Agent_folder_as_it_is_written_in_file_tags(bool master)
+    {
+        await using var mode = await Mode.CreateAsync(master);
+        Assert.Null((await mode.Call("ctl", Copy("@agent", "@agent"))).FailureMessage());
+        Assert.Equal("a\n", await mode.Inner.Manager.FolderFiles.ReadTextAsync("main", "docs/b.md", default));
+        Assert.Null((await mode.Call("ctl", Copy("@@agent", "@@agent"))).FailureMessage());
+        // A value of that name is still what @agent means.
+        var bound = await mode.Call("ctl", Copy("@agent", "@@agent", new() { ["agent"] = "nowhere" }));
+        Assert.Contains("nowhere", bound.FailureMessage());
+        // Other arguments and commands keep the general rule.
+        foreach (var command in new[] { "node copy @agent @agent @agent x", "node select @agent", "memory read @agent" })
+            Assert.Contains(
+                "`@agent` has no value: supply values.agent.",
+                (await mode.Call("ctl", new() { ["command"] = command })).FailureMessage()
+            );
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Both_spellings_are_authorized_alike(bool master)
+    {
+        await using var mode = await Mode.CreateAsync(master);
+        var layers = new (string Name, string Rules)[]
+        {
+            ("open", "[]"),
+            ("endpoint", """[{"id":"no-endpoint","node":{"exact":"@agent"},"action":"deny"}]"""),
+            ("nomaster", """[{"id":"no-master","node":{"exact":"master"},"action":"deny"}]"""),
+            ("nowrite", """[{"id":"no-write","op":"env.write","node":{"exact":"master"},"action":"deny"}]"""),
+            (
+                "within",
+                """[{"id":"copy","match":{"tool":{"source":"builtin","name":"copy_between_nodes"},"path":{"arg":["sourcePath","targetPath"],"allWithin":"${agent.dir}/docs"}},"action":"allow"},{"id":"rest","action":"deny"}]"""
+            ),
+        };
+        var decisions = new List<string>();
+        foreach (var (name, rules) in layers)
+        {
+            await mode.Inner.Manager.CreateAgentAsync(name, createMainSession: false, rules: JsonNode.Parse(rules)!.AsArray());
+            await SeedAsync(mode.Inner, name);
+            var owner = await mode.Inner.Manager.CreateNamedAsync(name, "s", null, null);
+            owner.Registry.TriggerOverride = _ => Task.CompletedTask;
+            var tools = mode.Inner.Executor(owner);
+            foreach (var (source, target) in new[] { ("agent", "agent"), ("agent", "remote"), ("remote", "agent") })
+            {
+                async Task<(string Explained, string Result)> RunAsync(string prefix)
+                {
+                    string Name(string id) => id == "agent" ? prefix + id : id;
+                    var call = Copy(Name(source), Name(target));
+                    var probe = new JsonObject { ["sessionId"] = owner.Id, ["command"] = call["command"]!.DeepClone() };
+                    var explained = await mode.Call("explain_tool_authorization", new() { ["probes"] = new JsonArray(probe) });
+                    Assert.Null(explained.FailureMessage());
+                    var text = SessionWait.Text(explained["output"]) is { } json ? JsonNode.Parse(json)! : explained;
+                    var facts = text["probes"]![0]!["active"]!.ToJsonString();
+                    return (facts, (await mode.Inner.Call("ctl", call, tools)).FailureMessage() ?? "OK");
+                }
+                var plain = await RunAsync("@");
+                Assert.Equal(await RunAsync("@@"), plain);
+                output.WriteLine($"{name} {source}->{target}: {plain.Result}\n  {plain.Explained}");
+                decisions.Add(plain.Explained);
+            }
+        }
+        Assert.Contains(decisions, text => text.Contains("\"decision\":\"allow\"", StringComparison.Ordinal));
+        Assert.Contains(decisions, text => text.Contains("\"decision\":\"deny\"", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task A_Node_argument_of_master_names_the_Agent_folder_only_without_master()
+    {
+        await using var hosted = await Mode.CreateAsync(master: false);
+        var calls = new (string Name, JsonObject Args)[]
+        {
+            ("ctl", new() { ["command"] = $"node copy master {Received} remote /tmp/photo.png" }),
+            ("ctl", new() { ["command"] = $"node copy remote /tmp/photo.png master {Received}" }),
+            ("ctl", new() { ["command"] = "node select master" }),
+            ("ctl", new() { ["command"] = "node inspect master" }),
+            ("ctl", new() { ["command"] = "node preview 8080 --node-id master" }),
+            ("ctl", new() { ["command"] = "skill copy demo /tmp/demo --node master" }),
+            ("ctl", new() { ["command"] = $"file send {Received} --node master" }),
+            ("ctl", new() { ["command"] = "tool call node:master/read --args @a", ["values"] = Values(new() { ["filePath"] = Received }) }),
+            ("run_script", new() { ["node"] = "master", ["filePath"] = "$fw_agentdir/x.py" }),
+            ("run_script", new() { ["code"] = "return call_tool('node:master/read', {'filePath': '" + Received + "'})" }),
+        };
+        foreach (var (name, args) in calls)
+        {
+            var error = (await hosted.Call(name, args)).FailureMessage();
+            Assert.True(error?.Contains(MasterHint, StringComparison.Ordinal) == true, $"{name} {args.ToJsonString()}: {error}");
+        }
+        var search = await hosted.Call("ctl", new() { ["command"] = "tool search --node-id master --source node" });
+        Assert.Contains(MasterHint, search.ToJsonString().Replace("\\u0060", "`").Replace("\\u0027", "'"));
+        // A Main-local file argument is no Node argument.
+        var bootstrap = await hosted.Call("node_bootstrap_info", new() { ["filePath"] = "/tmp/token" });
+        Assert.Equal("Node is not available: master", bootstrap.FailureMessage());
+
+        await using var file = await Mode.CreateAsync(master: true);
+        Assert.Null((await file.Call("ctl", new() { ["command"] = "node select master" })).FailureMessage());
+        var missing = await file.Call("ctl", new() { ["command"] = "node copy master /missing-file nowhere x" });
+        Assert.DoesNotContain("This Agent's folder", missing.FailureMessage());
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task A_missing_Agent_folder_path_on_a_Node_points_to_the_server_only_without_master(bool master)
+    {
+        await using var mode = await Mode.CreateAsync(master);
+        await mode.ConnectAsync();
+        var direct = (await mode.Call("read", new() { ["filePath"] = Received })).FailureMessage()!;
+        output.WriteLine(direct);
+        Assert.Contains("ENOENT", direct);
+        var scripted = (await mode.Script($"return call_tool('read', {{'filePath': '{Received}'}})")).FailureMessage()!;
+        Assert.Contains("ENOENT", scripted);
+        if (master)
+        {
+            Assert.DoesNotContain("This looked on Node", direct);
+            Assert.DoesNotContain("This looked on Node", scripted);
+        }
+        else
+        {
+            Assert.EndsWith(". " + ReadHint, direct);
+            Assert.Contains(ReadHint, scripted);
+        }
+        // Other missing paths and other tools say nothing about the folder.
+        foreach (
+            var (name, args) in new (string, JsonObject)[]
+            {
+                ("read", new() { ["filePath"] = "missing.txt" }),
+                ("edit", new() { ["filePath"] = Received, ["oldText"] = "a", ["newText"] = "b" }),
+            }
+        )
+            Assert.DoesNotContain("This looked on Node", (await mode.Call(name, args)).FailureMessage()!);
+        // The Node's own file of that name is read: a read is never redirected to the server.
+        var local = Path.Combine(mode.NodeRoot, "agents", "main", "docs");
+        Directory.CreateDirectory(local);
+        await File.WriteAllTextAsync(Path.Combine(local, "a.md"), "on the Node\n");
+        Assert.Contains("on the Node", (await mode.Call("read", new() { ["filePath"] = "$fw_agentdir/docs/a.md" })).ToJsonString());
+    }
+
+    // What the prompt says about a received image, with a Node selected.
+    [Fact]
+    public async Task The_prompts_calls_read_and_copy_a_received_image_while_a_Node_is_selected()
+    {
+        await using var mode = await Mode.CreateAsync(master: false);
+        await mode.ConnectAsync();
+        var read = $"return call_tool(\"node:@agent/read\", {{\"filePath\": \"{Received}\"}})";
+        var image = await mode.Script(read);
+        output.WriteLine(image.ToJsonString());
+        Assert.Null(image.FailureMessage());
+        Assert.Contains("image/png", image.ToJsonString());
+        // Another Session of this Agent, with no Node of its own, uses the same path and call.
+        var other = await mode.Inner.Manager.CreateNamedAsync("main", "other", null, null);
+        other.Registry.TriggerOverride = _ => Task.CompletedTask;
+        var handed = await mode.Inner.Call("run_script", new() { ["code"] = read }, mode.Inner.Executor(other));
+        Assert.Null(handed.FailureMessage());
+        Assert.Contains("image/png", handed.ToJsonString());
+        var target = Path.Combine(mode.NodeRoot, "photo.png");
+        Assert.Null((await mode.Call("ctl", new() { ["command"] = $"node copy @agent {Received} remote {target}" })).FailureMessage());
+        Assert.Equal(HostedWebUiFileDeliveryTests.Png, await File.ReadAllBytesAsync(target));
+    }
+}

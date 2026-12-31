@@ -107,9 +107,19 @@ internal sealed record RuntimeCapabilities(
             _ => throw new ArgumentOutOfRangeException(nameof(profile)),
         };
 
-    /// <summary>The error a call targeting the absent <c>master</c> Node fails with.</summary>
-    internal static InvalidDataException MasterUnavailable() =>
-        new("Node is not available: master");
+    /// <summary>
+    /// The error a call targeting the absent <c>master</c> Node fails with. A tool call whose Node
+    /// argument is <c>master</c> also learns the name of its Agent's folder.
+    /// </summary>
+    internal static InvalidDataException MasterUnavailable(bool agentFolder = false) =>
+        new("Node is not available: master" + (agentFolder ? ". This Agent's folder is `@agent`." : ""));
+
+    /// <summary>
+    /// Added to a missing-file error of a <c>read</c> of <c>$fw_agentdir/...</c> on a Node, where
+    /// the variable names that Node's own directory.
+    /// </summary>
+    internal static string AgentFolderReadHint(string node) =>
+        $"This looked on Node {node}. For this Agent's folder on the server, use call_tool(\"node:@agent/read\", ...) in run_script.";
 
     /// <summary>
     /// The error a call fails with when it would run on the current Node of a Session that has

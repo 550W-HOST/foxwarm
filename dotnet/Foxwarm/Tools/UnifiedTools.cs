@@ -143,7 +143,9 @@ internal static partial class UnifiedTools
         {
             try
             {
-                var nodeId = ToolRegistry.TargetNode(ToolRegistry.Text(args, "nodeId"), currentNode);
+                var nodeId = ToolRegistry.TargetNode(namedNode, currentNode);
+                if (!registry.MasterNode && namedNode?.Trim() == "master")
+                    throw RuntimeCapabilities.MasterUnavailable(agentFolder: true);
                 await registry.RefreshNodeAsync(nodeId, token);
                 foreach (var definition in registry.NodeDefinitions(nodeId, owner).OfType<JsonObject>())
                 {

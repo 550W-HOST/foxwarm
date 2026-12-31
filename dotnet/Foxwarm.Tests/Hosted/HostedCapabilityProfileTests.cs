@@ -425,7 +425,11 @@ public sealed class HostedCapabilityProfileTests
         foreach (var (name, args) in calls)
         {
             var error = Error(await f.Call(name, args));
-            Assert.True(error == "Node is not available: master", $"{name} {args.ToJsonString()}: {error}");
+            // Only a Node argument names the Agent folder; a Main-local file argument does not.
+            var expected = name.StartsWith("node_", StringComparison.Ordinal)
+                ? "Node is not available: master"
+                : "Node is not available: master. This Agent's folder is `@agent`.";
+            Assert.True(error == expected, $"{name} {args.ToJsonString()}: {error}");
         }
         // A configuration candidate is a file of the Agent folder there, never a master path.
         Assert.Equal(

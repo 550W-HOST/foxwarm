@@ -16,7 +16,7 @@ public sealed class HostedWebUiFileDeliveryTests
     private const string Node = "fixture/target";
     private const string SentFiles = ".temp/sent-files/webui";
 
-    private static readonly byte[] Png = Convert.FromBase64String(
+    internal static readonly byte[] Png = Convert.FromBase64String(
         "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII="
     );
 
