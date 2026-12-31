@@ -745,6 +745,7 @@ SELECT {Columns},total,busyTotal,queuedTotal,cachedTokens,inputTokens,outputToke
         string[] roots,
         string[] busy,
         string[] waiting,
+        string[] running,
         string[] local
     )
     {
@@ -756,33 +757,39 @@ SELECT {Columns},total,busyTotal,queuedTotal,cachedTokens,inputTokens,outputToke
             EnsureInitialized();
             var busyList = Parameters(busy.Length);
             var waitingList = Parameters(waiting.Length, busy.Length);
-            var localList = Parameters(local.Length, busy.Length + waiting.Length);
-            var rootList = Parameters(roots.Length, busy.Length + waiting.Length + local.Length);
-            // Local owners report their own state; persisted open requests count for the others.
-            // The local rows are found by ID through one list of both groups: an OR of two lists,
-            // one of them empty, makes SQLite read the whole catalog.
+            var runningList = Parameters(running.Length, busy.Length + waiting.Length);
+            var active = busy.Length + waiting.Length + running.Length;
+            var localList = Parameters(local.Length, active);
+            var rootList = Parameters(roots.Length, active + local.Length);
+            // Local owners report their own state; persisted open requests, waits and queues count
+            // for the others, each found through its partial index. The local rows are found by ID
+            // through one list of all groups: an OR of lists, one of them empty, makes SQLite read
+            // the whole catalog.
             var localStart =
-                busy.Length + waiting.Length == 0
+                active == 0
                     ? ""
-                    : $"SELECT session_id,parent_session_id,session_id IN ({busyList}),session_id IN ({waitingList}) FROM session_catalog WHERE session_id IN ({Parameters(busy.Length + waiting.Length)})\nUNION ALL ";
+                    : $"SELECT session_id,parent_session_id,session_id IN ({busyList}),session_id IN ({waitingList}),session_id IN ({runningList}) FROM session_catalog WHERE session_id IN ({Parameters(active)})\nUNION ALL ";
+            const string noRequest = "COALESCE(json_extract(metadata_json,'$.meta.questions.open'),0)<=0";
             var sql = $"""
-WITH RECURSIVE start(id,parent,is_busy,is_waiting) AS (
-{localStart}SELECT session_id,parent_session_id,0,1 FROM session_catalog WHERE json_extract(metadata_json,'$.meta.questions.open')>0 AND session_id NOT IN ({localList})),
-ancestors(start_id,is_busy,is_waiting,session_id,parent_session_id,trail) AS (
-SELECT id,is_busy,is_waiting,id,parent,'|'||hex(id)||'|' FROM start
-UNION ALL SELECT a.start_id,a.is_busy,a.is_waiting,p.session_id,p.parent_session_id,a.trail||hex(p.session_id)||'|' FROM ancestors a JOIN session_catalog p ON p.session_id=a.parent_session_id
+WITH RECURSIVE start(id,parent,is_busy,is_waiting,is_running) AS (
+{localStart}SELECT session_id,parent_session_id,0,1,0 FROM session_catalog WHERE json_extract(metadata_json,'$.meta.questions.open')>0 AND session_id NOT IN ({localList})
+UNION ALL SELECT session_id,parent_session_id,0,0,1 FROM session_catalog WHERE json_type(metadata_json,'$.meta.wait.id')='text' AND json_type(metadata_json,'$.meta.wait.waitQuestionIds') IS NULL AND {noRequest} AND session_id NOT IN ({localList})
+UNION ALL SELECT session_id,parent_session_id,0,0,1 FROM session_catalog WHERE queue_length>0 AND json_type(metadata_json,'$.meta.wait.id') IS NULL AND COALESCE(json_extract(metadata_json,'$.meta.llmFailed'),0)=0 AND {noRequest} AND session_id NOT IN ({localList})),
+ancestors(start_id,is_busy,is_waiting,is_running,session_id,parent_session_id,trail) AS (
+SELECT id,is_busy,is_waiting,is_running,id,parent,'|'||hex(id)||'|' FROM start
+UNION ALL SELECT a.start_id,a.is_busy,a.is_waiting,a.is_running,p.session_id,p.parent_session_id,a.trail||hex(p.session_id)||'|' FROM ancestors a JOIN session_catalog p ON p.session_id=a.parent_session_id
 WHERE instr(a.trail,'|'||hex(p.session_id)||'|')=0)
-SELECT session_id,count(DISTINCT CASE WHEN is_busy THEN start_id END),count(DISTINCT CASE WHEN is_waiting THEN start_id END) FROM ancestors
+SELECT session_id,count(DISTINCT CASE WHEN is_busy THEN start_id END),count(DISTINCT CASE WHEN is_waiting THEN start_id END),count(DISTINCT CASE WHEN is_running THEN start_id END) FROM ancestors
 WHERE session_id<>start_id AND session_id IN ({rootList}) GROUP BY session_id
 """;
             using var command = Command(
                 db!,
                 sql,
-                busy.Concat(waiting).Concat(local).Concat(roots).Cast<object?>().ToArray()
+                busy.Concat(waiting).Concat(running).Concat(local).Concat(roots).Cast<object?>().ToArray()
             );
             using var reader = command.ExecuteReader();
             while (reader.Read())
-                result[reader.GetString(0)] = new DescendantActivity(reader.GetInt32(1), reader.GetInt32(2));
+                result[reader.GetString(0)] = new DescendantActivity(reader.GetInt32(1), reader.GetInt32(2), reader.GetInt32(3));
             QueryObserved?.Invoke(sql, result.Count);
             return result;
         }

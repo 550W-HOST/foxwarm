@@ -109,6 +109,34 @@ internal static class SessionRuntimeState
         SessionCatalog.Flag(row["busy"])
         && !SessionCatalog.Flag((row["_runtimeState"] ?? row["runtimeState"])?["awaitingApproval"]);
 
+    /// <summary>
+    /// Whether a catalog row's work goes on: it runs, waits for a command, another Session or a
+    /// wake, or has something queued, and isn't failed or waiting for the user. The WebUI's
+    /// <c>progressState</c> calls the same Sessions running, and
+    /// <c>ISessionCatalogStore.DescendantActivity</c> applies the rule to persisted rows.
+    /// </summary>
+    internal static bool InProgress(JsonObject row)
+    {
+        var meta = row["meta"];
+        var runtime = row["_runtimeState"];
+        if (
+            SessionCatalog.Number(meta?["questions"]?["open"]) > 0
+            || SessionCatalog.Flag(runtime?["awaitingApproval"])
+            || SessionCatalog.Flag(runtime?["retry"]?["final"])
+        )
+            return false;
+        if (SessionCatalog.Flag(row["busy"]))
+            return true;
+        if (SessionCatalog.WaitProjection(meta?["wait"]) is { } wait)
+            return SessionWait.Strings(wait["waitQuestionIds"]).Length == 0;
+        return !SessionCatalog.Flag(meta?["llmFailed"])
+            && (
+                SessionCatalog.Number(row["queueLength"]) > 0
+                || SessionCatalog.Flag(runtime?["processing"])
+                || runtime?["compaction"] is not null
+            );
+    }
+
     private static string ExternalName(SessionMetadata meta) =>
         ExternalRuntimeState.SelectionDisplayName(
             SessionWait.Text(meta.ExternalRuntime?["runtimeName"]) ?? meta.Runtime

@@ -471,6 +471,7 @@ internal sealed partial class WebUIChannel
                                                 ["sessionId"] = id,
                                                 ["busy"] = activity.GetValueOrDefault(id).Busy,
                                                 ["waiting"] = activity.GetValueOrDefault(id).Waiting,
+                                                ["running"] = activity.GetValueOrDefault(id).Running,
                                             }
                                     )
                                     .ToArray()

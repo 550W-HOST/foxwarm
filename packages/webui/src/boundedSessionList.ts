@@ -22,7 +22,7 @@ interface SidebarPayload { version: 1; sessions: Session[]; nextCursor: string |
   groups?: SessionListGroup[]; presentationGroups?: Record<string, string>; questionSessions?: Session[] }
 interface CacheState { missingExactIds: string[]; rows: Map<string, Session>; rootIds: string[]; rootCursor: string | null; rootTarget: number
   childPages: Map<string, BoundedChildPage>; previewParents: Set<string>; ownedBranches: Map<string, number>
-  forcedChildren: Record<string, string[]>; searchIds: string[] | null; descendantBusy: Map<string, number>; invalidationVersion: number
+  forcedChildren: Record<string, string[]>; searchIds: string[] | null; descendantBusy: Map<string, number>; descendantRunning: Map<string, number>; invalidationVersion: number
   groups: SessionListGroup[]; groupPages: Map<string, BoundedGroupPage>; rootGroups: Record<string, string>; exactGroups: Record<string, string>
   /** Sessions with open questions, from the first Sidebar page; elevated wherever they sit. */
   questionIds: string[]
@@ -32,7 +32,7 @@ interface CacheState { missingExactIds: string[]; rows: Map<string, Session>; ro
   searchLoad: { query: string; state: BoundedListLoadState } | null }
 const emptyState = (rootTarget: number): CacheState => ({ missingExactIds: [], rows: new Map(), rootIds: [], rootCursor: null, rootTarget,
   childPages: new Map(), previewParents: new Set(), ownedBranches: new Map(), forcedChildren: {}, searchIds: null,
-  descendantBusy: new Map(), invalidationVersion: 0, groups: [], groupPages: new Map(), rootGroups: {}, exactGroups: {}, questionIds: [], rootLoad: LIST_LOADING, searchLoad: null })
+  descendantBusy: new Map(), descendantRunning: new Map(), invalidationVersion: 0, groups: [], groupPages: new Map(), rootGroups: {}, exactGroups: {}, questionIds: [], rootLoad: LIST_LOADING, searchLoad: null })
 /** Members a group's `Show N more` adds, as for a branch. */
 export const GROUP_PAGE_STEP = 10
 /** A group's disclosure chosen by hand; without one a group is open while its window has rows. */
@@ -58,7 +58,7 @@ function ownedKeepIds(state: CacheState, exactIds: readonly string[]): Set<strin
   return new Set([...structuralIds(state), ...exactIds, ...(state.searchIds || [])])
 }
 function clearBranchOwnership(current: CacheState): CacheState {
-  return { ...current, childPages: new Map(), previewParents: new Set(), ownedBranches: new Map(), forcedChildren: {}, descendantBusy: new Map() }
+  return { ...current, childPages: new Map(), previewParents: new Set(), ownedBranches: new Map(), forcedChildren: {}, descendantBusy: new Map(), descendantRunning: new Map() }
 }
 // A new mode or grouping owns none of the previous view's windows: it loads (or fails) in their place.
 // Rows stay in the cache for exact and notification consumers.
@@ -79,7 +79,9 @@ export interface BoundedSessionGroupView { grouping: SessionListGrouping; groups
   revealGroup: (key: string) => void; loadMoreGroup: (key: string) => void }
 
 export interface BoundedSessionListController { missingExactIds: string[]; sessions: Session[]; knownSessions: Session[]; mode: SessionListOrderMode; query: string; groupView: BoundedSessionGroupView
-  hasMoreRoots: boolean; childPages: Map<string, BoundedChildPage>; branchLoadStates: Map<string, BoundedBranchLoadState>; descendantBusy: Map<string, number>; invalidationVersion: number
+  hasMoreRoots: boolean; childPages: Map<string, BoundedChildPage>; branchLoadStates: Map<string, BoundedBranchLoadState>; descendantBusy: Map<string, number>;
+  /** Per Session, the descendants whose work goes on, as the Session panel counts them. */
+  descendantRunning: Map<string, number>; invalidationVersion: number
   setMode: (mode: SessionListOrderMode) => void; setQuery: (query: string) => void; loadMoreRoots: () => Promise<void>
   loadMoreChildren: (id: string) => Promise<void>; expandBranch: (id: string) => Promise<void>; expandBranches: (ids: string[]) => Promise<void>; retryBranch: (id: string) => Promise<void>; collapseBranch: (id: string) => void
   refresh: () => Promise<void>; invalidate: () => void; globalSummary: BoundedGlobalSummary | null
@@ -202,7 +204,7 @@ export function useBoundedSessionList(options: { focusIds: string[]; exactIds?: 
     if (!isCurrentOwner(ownerEpoch) || generation !== windowGenerationRef.current) return false
     const current = stateRef.current; const next: CacheState = { ...current, rootIds: roots.rootIds, rootCursor: roots.rootCursor, rootTarget,
       childPages: new Map(roots.childPages), previewParents: new Set(roots.previewParents), ownedBranches: new Map(branchTargets), forcedChildren: roots.forcedChildren,
-      descendantBusy: new Map(current.descendantBusy), rows: new Map(), groups: roots.groups, groupPages: groups.pages, rootGroups: roots.rootGroups, questionIds: roots.questionIds, rootLoad: LIST_READY }
+      descendantBusy: new Map(current.descendantBusy), descendantRunning: new Map(current.descendantRunning), rows: new Map(), groups: roots.groups, groupPages: groups.pages, rootGroups: roots.rootGroups, questionIds: roots.questionIds, rootLoad: LIST_READY }
     const rows = [...roots.rows, ...groups.rows]
     for (const [parent, preview] of groups.previews) { next.previewParents.add(parent); next.childPages.set(parent, { parentSessionId: parent, ids: preview.sessions.map(row => row.id), total: preview.total, nextCursor: null }); rows.push(...preview.sessions) }
     for (const [parent, replay] of branches) { next.childPages.set(parent, { parentSessionId: parent, ids: replay.items.map(row => row.id), total: replay.total, nextCursor: replay.nextCursor }); rows.push(...replay.items) }
@@ -238,10 +240,10 @@ export function useBoundedSessionList(options: { focusIds: string[]; exactIds?: 
   const badgeIds = (state: CacheState) => [...structuralIds(state), ...exactIdsRef.current.map(id => rowStoreRef.current.rows.has(id) ? id : [...rowStoreRef.current.rows.values()].find(row => row.aliases?.includes(id))?.id ?? id)]
   const loadBadges = useCallback(async (ids: string[]) => {
     if (!mountedRef.current) return
-    const ownerEpoch = ownerEpochRef.current; const requested = dedupe(ids); const generation = ++badgeGenerationRef.current; const counts = new Map<string, number>()
-    try { for (const batch of chunkBoundedIds(requested, 100)) { const payload = await fetchJson('/session-list/descendant-activity', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ ids: batch }) }); for (const item of payload.results || []) counts.set(item.sessionId, Number(item.busy || 0)) } }
+    const ownerEpoch = ownerEpochRef.current; const requested = dedupe(ids); const generation = ++badgeGenerationRef.current; const counts = new Map<string, number>(), running = new Map<string, number>()
+    try { for (const batch of chunkBoundedIds(requested, 100)) { const payload = await fetchJson('/session-list/descendant-activity', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ ids: batch }) }); for (const item of payload.results || []) { counts.set(item.sessionId, Number(item.busy || 0)); running.set(item.sessionId, Number(item.running || 0)) } } }
     catch (error) { reportErrorIfCurrent('Failed bounded Session descendant activity', error, ownerEpoch, generation, badgeGenerationRef); return }
-    if (!isCurrentOwner(ownerEpoch) || generation !== badgeGenerationRef.current) return; const next = { ...stateRef.current, descendantBusy: counts }; stateRef.current = next; setState(next)
+    if (!isCurrentOwner(ownerEpoch) || generation !== badgeGenerationRef.current) return; const next = { ...stateRef.current, descendantBusy: counts, descendantRunning: running }; stateRef.current = next; setState(next)
   }, [isCurrentOwner, reportErrorIfCurrent])
 
   const loadExact = useCallback(async () => trackHttpRowsRequest(rowStoreRef.current, async startEpoch => { if (!mountedRef.current) return false; const ownerEpoch = ownerEpochRef.current; const generation = ++exactGenerationRef.current; const rows: Session[] = []; const missing: string[] = []
@@ -452,6 +454,6 @@ export function useBoundedSessionList(options: { focusIds: string[]; exactIds?: 
   // Rows change only with their Map, so what depends on the known Sessions isn't computed for every render.
   const knownSessions = useMemo(() => [...state.rows.values()], [state.rows])
   return { missingExactIds: state.missingExactIds, sessions: visibleIds.map(id => state.rows.get(id)).filter((row): row is Session => !!row), knownSessions, mode, query, groupView,
-    hasMoreRoots: !query.trim() && !!state.rootCursor, childPages: query.trim() ? new Map() : state.childPages, branchLoadStates: query.trim() ? new Map() : branchLoadStates, descendantBusy: state.descendantBusy,
+    hasMoreRoots: !query.trim() && !!state.rootCursor, childPages: query.trim() ? new Map() : state.childPages, branchLoadStates: query.trim() ? new Map() : branchLoadStates, descendantBusy: state.descendantBusy, descendantRunning: state.descendantRunning,
     invalidationVersion: state.invalidationVersion, setMode, setQuery, loadMoreRoots, loadMoreChildren, expandBranch, expandBranches, retryBranch, collapseBranch, refresh, invalidate, globalSummary, loadState, retryLoad }
 }

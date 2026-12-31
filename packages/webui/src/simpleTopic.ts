@@ -78,7 +78,9 @@ export const reusableTopic = (topics: readonly TopicSummary[]): string | null =>
 /**
  * A background Session's card state. Failures come first, then anything that waits on the user,
  * then any activity. An idle Session is done when it has no Task or its Task completed; an idle
- * Session whose Task was cancelled or never completed has stopped.
+ * Session whose Task was cancelled or never completed has stopped. The server counts the running
+ * ones by the same rule (`SessionRuntimeState.InProgress`); mainHostDescendantActivity.e2e.mjs
+ * compares the two.
  */
 export function progressState(session: SubtreeSession): ProgressState {
   const runtime = session.runtimeState

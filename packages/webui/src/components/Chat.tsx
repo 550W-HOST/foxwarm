@@ -339,7 +339,7 @@ interface ChatProps {
   briefActions?: BriefActions & { openPane: () => void }
   /** Gives this Chat a Session panel (desktop App only). */
   sessionPanel?: Pick<SessionPanelProps, 'onOpenSession' | 'resolveSession'>
-  /** How many Sessions below this one are running, at any depth. */
+  /** How many Sessions below this one, at any depth, are at work: running, or waiting for more than the user. */
   runningChildren?: number
   sendKeyMode?: 'modEnter' | 'enter'
   historyMode?: HistoryMode

@@ -8,8 +8,8 @@ namespace Foxwarm.Tests;
 public sealed class SessionCatalogActivityPlanTests
 {
     // Every Session-list read with busy or waiting Sessions runs this query under the catalog
-    // gate, so it finds its starting rows by ID and its persisted requests through the partial
-    // index, never by reading the whole catalog, whichever of the local lists are empty.
+    // gate, so it finds its starting rows by ID and its persisted requests, waits and queues through
+    // partial indexes, never by reading the whole catalog, whichever of the local lists are empty.
     [Theory]
     [InlineData(1, 0)]
     [InlineData(0, 1)]
@@ -21,7 +21,13 @@ public sealed class SessionCatalogActivityPlanTests
         using var catalog = new SessionCatalog(temp.Path);
         var asking = SessionCatalogTests.Row("asking", 3, "topic");
         asking["meta"]!["questions"] = new JsonObject { ["open"] = 1, ["revision"] = 1 };
+        var paused = SessionCatalogTests.Row("paused", 5, "topic");
+        paused["meta"]!["wait"] = new JsonObject { ["id"] = "w", ["waitForInput"] = true };
+        var queued = SessionCatalogTests.Row("queued", 6, "topic");
+        queued["queueLength"] = 1;
         catalog.Upsert([
+            paused,
+            queued,
             SessionCatalogTests.Row("topic", 1),
             SessionCatalogTests.Row("working", 2, "topic"),
             asking,
@@ -37,11 +43,11 @@ public sealed class SessionCatalogActivityPlanTests
         string[] local = ["working", "local"];
         string[] roots = ["topic"];
 
-        var activity = catalog.DescendantActivity(roots, busy, waiting, local);
-        Assert.Equal(new DescendantActivity(busyCount, 1 + waitingCount), activity["topic"]);
+        var activity = catalog.DescendantActivity(roots, busy, waiting, busy, local);
+        Assert.Equal(new DescendantActivity(busyCount, 1 + waitingCount, 2 + busyCount), activity["topic"]);
 
         // Run the same statement and count the rows SQLite stepped through in full scans of a
-        // table or index: the partial index of open requests holds one row, the catalog 204.
+        // table or index: each partial index holds one row, the catalog 206.
         Assert.NotNull(sql);
         using var db = new SqliteConnection(
             $"Data Source={Path.Combine(temp.Path, "state", "catalog.sqlite")};Mode=ReadOnly;Pooling=False"
@@ -51,7 +57,7 @@ public sealed class SessionCatalogActivityPlanTests
         using (statement)
         {
             var index = 0;
-            foreach (var value in busy.Concat(waiting).Concat(local).Concat(roots))
+            foreach (var value in busy.Concat(waiting).Concat(busy).Concat(local).Concat(roots))
                 raw.sqlite3_bind_text(
                     statement,
                     raw.sqlite3_bind_parameter_index(statement, "$p" + index++),

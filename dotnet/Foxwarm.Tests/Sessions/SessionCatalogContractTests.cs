@@ -313,11 +313,11 @@ public abstract class SessionCatalogContractTests(ITestOutputHelper output)
         Assert.Equal(
             new Dictionary<string, DescendantActivity>
             {
-                ["one"] = new(1, 0),
-                ["two"] = new(1, 0),
-                ["three"] = new(0, 0),
+                ["one"] = new(1, 0, 1),
+                ["two"] = new(1, 0, 1),
+                ["three"] = new(0, 0, 0),
             },
-            catalog.DescendantActivity(["one", "two", "three"], ["three"], [], ["three"])
+            catalog.DescendantActivity(["one", "two", "three"], ["three"], [], ["three"], ["three"])
         );
         Assert.Equal(["two"], Ids(catalog.IdentityChildren("first")));
         Assert.Equal(
@@ -616,11 +616,55 @@ public abstract class SessionCatalogContractTests(ITestOutputHelper output)
         Assert.Equal(
             new Dictionary<string, DescendantActivity>
             {
-                ["topic"] = new(1, 2),
-                ["other"] = new(0, 1),
-                ["quiet"] = new(0, 0),
+                ["topic"] = new(1, 2, 0),
+                ["other"] = new(0, 1, 0),
+                ["quiet"] = new(0, 0, 0),
             },
-            catalog.DescendantActivity(["topic", "other", "quiet"], ["approving"], ["approving", "fresh"], ["approving", "answered", "fresh"])
+            catalog.DescendantActivity(["topic", "other", "quiet"], ["approving"], ["approving", "fresh"], [], ["approving", "answered", "fresh"])
+        );
+    }
+
+    [Fact]
+    public void Running_descendants_are_the_rows_whose_work_goes_on()
+    {
+        using var subject = Create();
+        var catalog = subject.Store;
+        JsonObject Child(string id, string? wait = null, int queue = 0, bool failed = false, int open = 0)
+        {
+            var row = Row(id, 2, "topic");
+            if (wait is not null)
+                row["meta"]!["wait"] = JsonNode.Parse(wait);
+            if (open > 0)
+                row["meta"]!["questions"] = new JsonObject { ["open"] = open, ["revision"] = 1 };
+            if (failed)
+                row["meta"]!["llmFailed"] = true;
+            row["queueLength"] = queue;
+            return row;
+        }
+        JsonObject[] rows =
+        [
+            Child("command", "{\"id\":\"w\",\"waitExecIds\":[\"calm-otter\"]}"),
+            Child("children", "{\"id\":\"w\",\"waitAll\":{\"sessions\":[\"a\",\"b\"]}}"),
+            Child("timer", "{\"id\":\"w\",\"startedAt\":1,\"timeoutSeconds\":5}", failed: true),
+            Child("input", "{\"id\":\"w\",\"waitForInput\":true}"),
+            Child("queued", queue: 1),
+            Child("queued-wait", "{\"id\":\"w\",\"waitExecIds\":[\"calm-otter\"]}", queue: 2),
+            Child("question", "{\"id\":\"w\",\"waitQuestionIds\":[\"q\"]}"),
+            Child("asking", "{\"id\":\"w\",\"waitExecIds\":[\"calm-otter\"]}", open: 1),
+            Child("asking-queued", queue: 1, open: 1),
+            Child("failed", failed: true),
+            Child("failed-queued", queue: 1, failed: true),
+            Child("idle"),
+        ];
+        catalog.Upsert([Row("topic", 1), .. rows]);
+        string[] going = ["command", "children", "timer", "input", "queued", "queued-wait"];
+        // The rule for single rows, which local owners use, and the query for the others agree.
+        Assert.Equal(going, rows.Where(SessionRuntimeState.InProgress).Select(row => row["id"]!.GetValue<string>()));
+        Assert.Equal(new DescendantActivity(0, 2, 6), catalog.DescendantActivity(["topic"], [], [], [], [])["topic"]);
+        // A local owner's own state replaces its persisted one.
+        Assert.Equal(
+            new DescendantActivity(1, 2, 5),
+            catalog.DescendantActivity(["topic"], ["idle"], [], ["idle"], ["idle", "command", "children"])["topic"]
         );
     }
 

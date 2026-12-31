@@ -1,6 +1,6 @@
 # Unit: webui-running-commands
 
-Files: packages/webui/src/components/RunningCommands.tsx, packages/webui/src/components/BackgroundActivity.tsx, packages/webui/test/mainHostStatusBackground.e2e.mjs, packages/webui/src/components/execLinks.tsx, packages/webui/test/chatExecLinks.e2e.mjs
+Files: packages/webui/src/components/RunningCommands.tsx, packages/webui/src/components/BackgroundActivity.tsx, packages/webui/test/mainHostStatusBackground.e2e.mjs, packages/webui/test/mainHostDescendantActivity.e2e.mjs, packages/webui/src/components/execLinks.tsx, packages/webui/test/chatExecLinks.e2e.mjs
 
 Secondary files: packages/webui/src/components/Chat.tsx, packages/webui/src/components/ProcessingStatus.tsx, packages/webui/src/components/SystemSessions.tsx, packages/webui/src/components/ChatTimeline.tsx, packages/webui/src/components/ToolTimelineItems.tsx
 
@@ -23,7 +23,7 @@ Shows a Session's [background commands](./tools-local-io.md#d-exec-list-stop) wi
 
 - Copy: `1 command running`, `2 child sessions running`, together `1 command · 2 child sessions running`; a zero part is left out. On a narrow screen the end is cut, never wrapped.
 - Nothing moves: the status slot is 56px, a 32px status line and this 24px line, which stays empty while nothing runs. A Session without a status keeps its text line empty too. A control's outcome (a failed Stop) takes the line while it is free, else one more below it.
-- The child number is `busy` of the [descendant-activity read](./webui-simple-mode.md#api), which the Session list already makes for its rows and which now includes every open Session (`badgeIds` in `boundedSessionList.ts`): all depths, listed or not, refreshed with the list and never polled. It counts Sessions executing now, as the list's branch icon does. A Session waiting for a command, a child or a timer, for approval or an answer, or that failed isn't running here, though the Session panel groups the first three with its running ones.
+- **[2027-01-01, user decision] The child number counts what the Session panel calls running**: Sessions that execute, wait for a command, another Session or a wake, or have something queued. One that waits only for the user (a question or an approval), failed, or stopped isn't counted. It is `running` of the [descendant-activity read](./webui-simple-mode.md#api), which the Session list already makes for its rows and which now includes every open Session (`badgeIds` in `boundedSessionList.ts`): all depths, listed or not, refreshed with the list and never polled. The list's own branch icon keeps `busy`: the list tells running and waiting Sessions apart everywhere. `mainHostDescendantActivity.e2e.mjs` compares the number with the panel's classification.
 - The command part opens its list. The Session part opens the [Session panel](./webui-session-panel.md) at Child sessions, unfolded; without a panel (phones, pop-up windows) it is plain text. Under a coarse pointer the touch areas reach past the line, mostly downward, without making it taller.
 - Simple mode, WebUI identities and members, who don't get these numbers, keep the one-line row with the status at its bottom.
 

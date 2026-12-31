@@ -73,19 +73,22 @@ internal sealed partial class SessionListQueries
         var local = snapshot?.Local ?? runtime.LocalProjections();
         if (visible is not null)
             return Task.FromResult(ids.Distinct().ToDictionary(id => id, id => new DescendantActivity(
-                Descendants(id).Count(row => row.Busy), Descendants(id).Count(row => row.Waiting))));
+                Descendants(id).Count(row => row.Busy), Descendants(id).Count(row => row.Waiting),
+                Descendants(id).Count(row => row.InProgress))));
         var busy = local.Where(SessionRuntimeState.Running).Select(Id).ToArray();
         // An open question or pending approval: the Session waits for the user.
         var waiting = local
             .Where(row => (SessionCatalog.Number(row["meta"]?["questions"]?["open"]) ?? 0) > 0)
             .Select(Id)
             .ToArray();
+        var running = local.Where(SessionRuntimeState.InProgress).Select(Id).ToArray();
         // Every busy Main-local owner is maintained in the visible overlay; no owner scan.
         return Catalog.QueryAsync(() =>
             Catalog.DescendantActivity(
                 ids.Distinct(StringComparer.Ordinal).ToArray(),
                 busy,
                 waiting,
+                running,
                 local.Select(Id).ToArray()
             )
         );
