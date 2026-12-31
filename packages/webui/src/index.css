@@ -384,7 +384,6 @@ html[data-foxwarm-component-treatment="console"] {
     height: calc(var(--foxwarm-app-height) - var(--foxwarm-notice-space, 0px));
     min-height: calc(var(--foxwarm-app-height) - var(--foxwarm-notice-space, 0px));
   }
-  [data-simple-setup] { margin-top: var(--foxwarm-notice-space, 0px); }
 }
 
 html, body {

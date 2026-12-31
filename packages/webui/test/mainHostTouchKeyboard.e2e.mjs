@@ -305,7 +305,7 @@ for (const [engine, phone, skip] of [['Chromium', phoneInChromium, false], ['Web
     }
   }))
 
-  test(`${engine}: simple mode's phone layers start below the status bar`, { skip }, () => phone(async (page, { visible, resize }) => {
+  test(`${engine}: simple mode's phone layers start below the status bar and end above the keyboard`, { skip }, () => phone(async (page, { visible, resize }) => {
     assert.equal((await host.api('POST', '/api/webui/settings', { mode: 'simple' })).status, 200)
     await page.goto(host.origin); await waitForWebUiReady(page)
     // Neither engine emulates a notch.
@@ -319,16 +319,28 @@ for (const [engine, phone, skip] of [['Chromium', phoneInChromium, false], ['Web
       assert.equal(surface, 0, `${layer} fills the space behind the status bar`)
       assert(top >= 47 && top < 47 + 24, `${selector} starts at ${top}`)
     }
-    await clear('[data-simple-drawer-open]', '[data-simple-app]')
+    // Neither engine raises a keyboard. With one up, iOS shows a lower part of the page, and
+    // main.tsx publishes which.
+    const followsKeyboard = async layer => assert.deepEqual(await page.evaluate(layer => {
+      const root = document.documentElement.style, box = () => { const { top, bottom } = document.querySelector(layer).getBoundingClientRect(); return [top, bottom] }
+      const before = box()
+      root.setProperty('--foxwarm-app-height', '300px'); root.setProperty('--foxwarm-app-top-offset', '200px')
+      const during = box()
+      root.removeProperty('--foxwarm-app-height'); root.setProperty('--foxwarm-app-top-offset', '0px')
+      return [during, box().join() === before.join()]
+    }, layer), [[200, 500], true], `${layer} keeps to what the keyboard leaves visible`)
+    await clear('[data-simple-drawer-open]', '[data-simple-app]'); await followsKeyboard('[data-simple-app]')
     await page.tap('[data-simple-drawer-open]')
     await clear('[data-simple-drawer] [data-simple-sidebar-toggle]', '[data-simple-sidebar="drawer"]')
     await page.tap('[data-simple-account-card]')
     await page.tap('[data-simple-menu-channels]')
-    await clear('[data-simple-setup-close]', '[data-simple-setup]')
+    await clear('[data-simple-setup-close]', '[data-simple-setup]'); await followsKeyboard('[data-simple-setup]')
     await page.tap('[data-simple-setup-close]')
-    await visible('[data-progress-finished]'); await page.tap('[data-progress-finished]')
+    // Finished work folds away once a newer message was sent.
+    await visible('[data-progress-finished], [data-progress-card="audit"]')
+    if (!await page.evaluate(() => !!document.querySelector('[data-progress-card="audit"]'))) await page.tap('[data-progress-finished]')
     await visible('[data-progress-card="audit"]'); await page.tap('[data-progress-card="audit"]')
-    await clear('[data-child-view-close]', '[data-child-view] aside')
+    await clear('[data-child-view-close]', '[data-child-view] aside'); await followsKeyboard('[data-child-view]')
     // Beside the page on a wider window, such as a tablet's.
     await resize(1024, 768)
     await page.evaluate(() => document.documentElement.style.setProperty('--foxwarm-safe-area-right', '14px'))

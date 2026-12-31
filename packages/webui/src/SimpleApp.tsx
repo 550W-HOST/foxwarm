@@ -490,7 +490,7 @@ export default function SimpleApp() {
     <LiveCallPanel focused={topicId} open={id => { closeDrawer(); openTopic(id); setTopicName(null) }}
       title={id => [subtree?.root, ...subtree?.sessions ?? [], ...topics].find(session => session?.id === id)?.displayName?.trim() || t('simple.header.untitled')} />
     {pushNotice}
-    <div data-simple-app className="foxwarm-safe-area-shell foxwarm-fixed-viewport-shell flex h-full min-h-0 overflow-hidden bg-fw-canvas">
+    <div data-simple-app className={`foxwarm-safe-area-shell foxwarm-fixed-viewport-shell flex h-full min-h-0 overflow-hidden bg-fw-canvas ${isMobile ? 'fixed inset-x-0' : ''}`}>
       {!isMobile && (sidebarCollapsed
         ? <SimpleSidebar variant="rail" {...sidebarProps} onToggle={toggleSidebar} account={accountCard('rail')} />
         : <SimpleSidebar variant="panel" {...sidebarProps} onToggle={toggleSidebar} account={accountCard('panel')} />)}
@@ -548,7 +548,7 @@ export default function SimpleApp() {
         onOpenSession={id => { if (!leaveSettings()) { closeSearch(true); return } closeSearch(false); if (id !== topicId) { openTopic(id); setTopicName(null) } else setDetail(null); beginComposerFocus()(id) }}
         onOpenHit={openHit} /></PageCatalog.Provider>}
       {setupNonce > 0 && (
-        <div data-simple-setup className="foxwarm-safe-area-shell fixed inset-0 z-50 flex flex-col bg-fw-canvas">
+        <div data-simple-setup className="foxwarm-safe-area-shell foxwarm-fixed-viewport-shell fixed inset-x-0 z-50 flex flex-col bg-fw-canvas">
           <div className="flex shrink-0 justify-end border-b border-fw-border px-3 py-2" data-frame-row="inline" data-frame-drag>
             <button type="button" data-simple-setup-close onClick={() => { if (confirmDiscardModels()) setSetupNonce(0) }} aria-label={t('common.close')} data-tooltip className="inline-flex h-9 w-9 items-center justify-center rounded-full text-fw-text hover:bg-fw-hover">
               <X className="h-5 w-5" aria-hidden="true" />
