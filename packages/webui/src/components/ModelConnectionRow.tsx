@@ -17,6 +17,7 @@ import {
   secretNameForModel,
   secretNameFromReference,
   type EffectiveModelLeaf,
+  type KnownServiceRow,
   type EffectiveProvider,
   type ModelConnectionFields,
   type ModelConnectionPatch,
@@ -30,6 +31,7 @@ interface ModelConnectionRowProps {
   leaf: EffectiveModelLeaf
   provider: Extract<EffectiveProvider, { kind: 'concrete' }> | null
   rawProvider?: RawProviderInfo
+  services: readonly KnownServiceRow[]
   connection?: ModelConnectionFields
   canMutate: boolean
   /** A connection field uses a YAML anchor, alias or merge key, so only YAML can change it. */
@@ -46,6 +48,7 @@ export default function ModelConnectionRow({
   leaf,
   provider,
   rawProvider,
+  services,
   connection,
   canMutate,
   locked,
@@ -191,7 +194,7 @@ export default function ModelConnectionRow({
     const key = testKey
     const token = testGuard.begin()
     setTest({ key, kind: 'testing' })
-    const checked = await checkProvider('test', key)
+    const checked = await checkProvider('test', testBody, services)
     const next: TestState = checked.ok ? { key, kind: 'ok' } : { key, kind: 'error', message: checked.failure.message, detail: checked.failure.detail }
     if (testGuard.isCurrent(token)) setTest(next)
   }

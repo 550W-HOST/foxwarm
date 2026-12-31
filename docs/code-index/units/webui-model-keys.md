@@ -27,7 +27,7 @@ How [Setup › Models](./webui-setup-view.md) finds out whose key a user has, at
 - A failed `/setup/models/list` or `/test` carries `reason` (`key-rejected`, `key-missing`, `access-denied`, `model-not-found`, `http`, `timeout`, `unreachable`, `invalid-response`, `secret-missing`) and, where there is one, the provider's `status`. `/list` adds a bounded `detail` without the key.
 - `ModelAttemptFailure.KeyRejected` also recognizes the 400 that xAI and Google send for a wrong key, for ordinary model requests too.
 - A service whose model list is public names a `keyCheckPath` (OpenRouter: `/key`), which is asked first. Only its 401 counts.
-- `providerFailure.ts` turns `reason` into a message in the interface language; the server's and the provider's own text go under **Details**. The message for a refused key also asks to check the service and region.
+- `providerFailure.ts` turns `reason` into a message in the interface language; the server's and the provider's own text go under **Details**. For a refused key it says what else to check, by the service the request named: the site for a service with two sites, that the key belongs to this service for another built-in one, or the API base URL for a written address (user, 2026-12-31).
 
 ## D-setup-replace-key
 

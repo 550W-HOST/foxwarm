@@ -84,7 +84,7 @@ export default function ReplaceKeyDialog({ providerKey, raw, effective, services
           : { providerType: providerType || 'openai-responses', baseUrl: effective?.baseUrl ?? raw.baseUrl ?? '' }),
         apiKey: key || raw.apiKey,
         ...(raw.extraHeaders && Object.keys(raw.extraHeaders).length > 0 ? { extraHeaders: raw.extraHeaders } : {}),
-      })
+      }, services)
       if (!result.ok && keyRefused(result.failure)) {
         setPhase('idle')
         setRefused(result.failure)

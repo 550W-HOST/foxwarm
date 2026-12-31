@@ -275,7 +275,7 @@ export default function ModelsOverview({
         if (raw.extraHeaders && Object.keys(raw.extraHeaders).length > 0) {
           body.extraHeaders = raw.extraHeaders
         }
-        const checked = await checkProvider('list', body)
+        const checked = await checkProvider('list', body, services)
         if (!checked.ok) {
           const failure = checked.failure
           settle({ kind: 'error', failure: svcId === CHATGPT_SERVICE && failure.code === 'models' ? { message: t('setup.chatgpt.modelsFailed'), detail: failure.detail } : failure })
@@ -304,7 +304,7 @@ export default function ModelsOverview({
         if (raw.extraHeaders && Object.keys(raw.extraHeaders).length > 0) {
           body.extraHeaders = raw.extraHeaders
         }
-        const checked = await checkProvider('test', body)
+        const checked = await checkProvider('test', body, services)
         settle(checked.ok ? { kind: 'tested' } : { kind: 'error', failure: checked.failure })
       }
     } catch (err) {
