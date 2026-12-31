@@ -12,6 +12,7 @@ import {
   type EffectivePricing,
   type EffectiveProvider,
   type KnownModelRow,
+  type KnownServiceRow,
   type ModelConnectionFields,
   type ModelConnectionPatch,
   type RawProviderInfo,
@@ -29,6 +30,7 @@ interface ModelSheetProps {
   /** Connection fields the model object declares in YAML. */
   connection?: ModelConnectionFields
   asOf: string
+  services: readonly KnownServiceRow[]
   knownModels: readonly KnownModelRow[]
   editability?: EditabilityInfo
   fieldEditability?: Record<string, EditabilityInfo>
@@ -61,6 +63,7 @@ export default function ModelSheet({
   rawProvider,
   connection,
   asOf,
+  services,
   knownModels,
   editability,
   fieldEditability,
@@ -873,6 +876,7 @@ export default function ModelSheet({
             leaf={leaf}
             provider={provider}
             rawProvider={rawProvider}
+            services={services}
             connection={connection}
             canMutate={canMutate && !connectionLocked}
             locked={editable && connectionLocked}

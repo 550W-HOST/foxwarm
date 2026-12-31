@@ -102,6 +102,14 @@ for (const locale of ['zh-CN', 'en']) test(`first run asks whose key it is, offe
     assert.equal(checks.length, 0, 'the key goes nowhere before the choice')
     await capture(page, `first-run-key-choice-${locale}`)
 
+    // A service with one site: the refusal asks whether the key is this service's.
+    await page.click('[data-paste-key-service="deepseek"]')
+    await page.waitForSelector('[data-add-list-error]')
+    assert.ok((await text(page, '[data-add-list-error]')).includes(strings.text('setup.failure.keyRejectedService')))
+    assert.deepEqual(checks.splice(0).map((check) => check.service), ['deepseek'])
+    await page.click('[data-add-back]')
+    await page.waitForSelector('[data-paste-key-choice]', { visible: true })
+
     await page.click('[data-paste-key-service="kimi"]')
     await page.waitForSelector('[data-add-list-error]')
     const [near, far] = locale === 'zh-CN' ? ['kimi-cn', 'kimi'] : ['kimi', 'kimi-cn']
@@ -109,7 +117,7 @@ for (const locale of ['zh-CN', 'en']) test(`first run asks whose key it is, offe
     // Neither the YAML nor protocol names are in the way of a ready-made service.
     assert.equal(await page.$('[data-add-yaml-preview]'), null)
     assert.doesNotMatch(await text(page, '[data-first-run-add-flow]'), /Chat Completions|Responses/)
-    assert.ok((await text(page, '[data-add-list-error]')).includes(strings.text('setup.failure.keyRejected')))
+    assert.ok((await text(page, '[data-add-list-error]')).includes(strings.text('setup.failure.keyRejectedSite')))
     assert.match(await text(page, '[data-add-list-error] [data-failure-details]'), /Invalid Authentication/)
     await capture(page, `first-run-form-${locale}`)
 
@@ -170,7 +178,7 @@ for (const [mode, locale, viewport] of [['full', 'en', DESKTOP], ['full', 'en', 
     await page.type('#replace-key-value', 'sk-synthetic-still-wrong-0003')
     await page.click('[data-replace-key-save]')
     await page.waitForSelector('[data-replace-key-refused]')
-    assert.ok((await text(page, '[data-replace-key-refused]')).includes(strings.text('setup.failure.keyRejected')))
+    assert.ok((await text(page, '[data-replace-key-refused]')).includes(strings.text('setup.failure.keyRejectedAddress')))
     await capture(page, `replace-key-refused-${mode}-${locale}`, sizes)
 
     await page.click('#replace-key-value', { count: 3 })

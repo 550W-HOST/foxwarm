@@ -1131,6 +1131,7 @@ export default function SetupView({ targets = [], navigate, onAvailability, onMc
           rawProvider={modelsOutline.ok ? modelsOutline.providers[selectedLeaf.providerKey] : undefined}
           connection={modelsOutline.ok ? modelsOutline.modelConnections[selectedLeaf.key] : undefined}
           asOf={effectivePreview?.asOf || servicesCatalog?.asOf || ''}
+          services={catalogServices}
           knownModels={catalogKnownModels}
           editability={modelsOutline.ok ? modelsOutline.modelEditability[selectedLeaf.key] : undefined}
           fieldEditability={modelsOutline.ok ? modelsOutline.modelFieldEditability[selectedLeaf.key] : undefined}

@@ -186,7 +186,7 @@ const zh: Translation<typeof en> = {
   'timeline.notice.cause.chatgptNotEligible': '这个 ChatGPT 账号不能在 Foxwarm 里使用套餐。请换一个模型。',
   'timeline.notice.cause.chatgptUnsupported': 'ChatGPT 套餐不支持这次请求里的某项内容。请换一个模型。',
   'timeline.notice.cause.missingApiKey': '这个模型服务还没有填写 API 密钥。请在模型设置里填写。',
-  'timeline.notice.cause.authentication': '模型服务不接受当前的 API 密钥。请在模型设置里更换密钥，并确认服务和地区选对了。',
+  'timeline.notice.cause.authentication': '模型服务不接受当前的 API 密钥。请在模型设置里更换密钥。',
   'timeline.notice.cause.permission': '模型服务拒绝使用模型 {model}。请换一个模型，或在模型设置里检查这个模型。',
   'timeline.notice.cause.modelNotFound': '模型服务找不到模型 {model}。请在模型设置里检查模型 ID，或换一个模型。',
   'timeline.notice.cause.rejected': '模型服务拒绝了这次请求。请检查模型设置。',

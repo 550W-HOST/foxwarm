@@ -424,6 +424,7 @@ export default function AddProviderDialog({
       const result = await checkProvider(
         'list',
         connectionPayload({ providerKey: pKey, serviceId: svcId, providerType: pType, baseUrl: url, apiKey: key, extraHeaders }),
+        services,
         controller.signal
       )
       if (gen !== listGenRef.current || controller.signal.aborted) return
@@ -721,7 +722,8 @@ export default function AddProviderDialog({
       setCheckingKey(true)
       const result = await checkProvider(
         'list',
-        connectionPayload({ serviceId: selectedService?.id ?? null, providerType, baseUrl, apiKey })
+        connectionPayload({ serviceId: selectedService?.id ?? null, providerType, baseUrl, apiKey }),
+        services
       )
       setCheckingKey(false)
       // The connection was edited meanwhile: the answer is about something else.
