@@ -76,11 +76,26 @@ File paths, home expansion, relative cwd, symlinks and file permissions use the 
 
 ## Command lifetime and retained data
 
-Start creates a UUID-named execution directory on the target, containing a command script, a detached Python supervisor, merged raw output, process identity, cwd and completion status. The supervisor and Bash command survive the initiating SSH and adapter processes exiting. Poll uses that UUID plus Linux process-start identity and boot identity rather than treating a reused PID as the same execution.
+Start creates a UUID-named execution directory on the target. A detached Python supervisor runs from a shared `runner-<digest>.py` file in `stateDir`. Each source version is installed atomically. A sweep can remove a version unused for 24 hours; already running supervisors have loaded their code. After the output pipe closes, a completed record normally contains only `output.log`, `status.json` and one process or retrieval marker. The supervisor and Bash command survive the initiating SSH and adapter processes exiting. Poll uses that UUID plus Linux process-start identity and boot identity rather than treating a reused PID as the same execution.
 
 Core persists the provider reference in its existing exec registry. Foreground timeout or Stop ends waiting, not the command. The Nodes declare `execStop`: the Bash command leads its own process group, so an explicit stop of a background command (`ctl exec stop` or the WebUI) sends that group TERM, then KILL after the grace period, and the supervisor still records the real exit status. Background completion and wait use Core's existing tracking path. A fresh Core process can query the same target records without starting the command again. Lost records or a missing original process produce `lost`, not a successful exit. Query connection failures are errors and retain tracking.
 
-Output and status remain in `stateDir` until an administrator removes them. There is no automatic machine cleanup, log-retention daemon, transaction or exactly-once launch promise. Core's normal 24-hour notification-tracking expiration does not delete target artifacts or stop commands. Removing active records can lose tracking; remove them only according to your own retention policy. One `stateDir` belongs to one configured target execution namespace, not a shared directory across unrelated machines.
+### Command log retention
+
+Give each target its own private `stateDir`. The SSH and container examples share the same Linux helper. **Copy out logs you need to keep.** On command completion, the helper periodically removes logs older than 24 hours from completion and trims collected records to the newest ones that fit both limits. There is no timer on an idle target.
+
+| State filesystem | Log per command | Collected records after a sweep |
+| --- | ---: | ---: |
+| 64 MiB project quota | 4 MiB | 24 MiB or 1,024 records |
+| 5 GiB sandbox or larger host | 64 MiB | 256 MiB or 8,192 records |
+
+These are retention targets, not hard filesystem quotas. Running commands and finished results still awaiting retrieval are protected. Allow room for these, an extra half-log while merging each large output, and filesystem metadata. Between sweeps, new records can temporarily exceed the targets. When space is low, a start can reclaim collected or expired records before launching. This emergency pass skips the latest hour unless less than 1 MiB remains. The helper sets aside 1 MiB on disk for saving exit status and starting a cleanup command. If the volume fills, remove unwanted files promptly so the helper can restore that reserve.
+
+`output.log` grows by appending only. Past the first half of the log budget, a notice points to `tail.previous.log` and `tail.log` in the same directory. These two files rotate; read them in that order to see recent output while the command is running. At end of output the helper appends an omitted-byte count and the retained tail to `output.log`. If the supervisor dies, check the tail paths in the `lost` response. For an exact, complete copy of a large or binary stream, redirect it into a workspace file.
+
+A service started with `&` may keep stdout or stderr open. The helper reports the shell exit promptly; `exec-stop` then returns `finished`. While the service still has a writer, the supervisor continues draining the pipe and protects the record against deletion, including low-space cleanup. At EOF the tail is merged and normal retention applies. For a service that needs to run independently of the supervisor, redirect both streams to a workspace file, for example `server > server.log 2>&1 &`.
+
+Existing commands keep their own supervisor through an upgrade. Previously completed records lack a retrieval marker, so they age out 24 hours after completion. This also applies to logs still open in services started by the old helper; restart those services if you need to keep following their logs. The first sweep can take longer on a large existing directory; it runs after the result is available.
 
 A lost start acknowledgement may mean the target command was submitted. Do not automatically repeat a command after an unknown start outcome. Inspect the adapter's target records through the SSH account instead.
 

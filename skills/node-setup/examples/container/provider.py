@@ -25,7 +25,6 @@ LABEL = "net.foxwarm."
 STATE_DIR = "/var/tmp/foxwarm-provider"
 HELPER = Path(__file__).resolve().parent.parent / "linux-ssh" / "target.py"
 SERVICES = {"vscode-fs": 1, "vscode-git": 2, "vscode-pty": 1}
-KEEP_ALIVE = ["-c", "import signal; signal.pause()"]
 PROFILE_FIELDS = {"image", "description", "user", "workdir", "cpus", "memory", "pids", "runtime", "services"}
 PROFILE_NAME = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$")
 # Core also allows ':' in local IDs; container names do not.
@@ -47,8 +46,9 @@ LIFECYCLE_DESCRIPTION = (
     "destroy removes the container together with its workspace and command logs."
 )
 DATA_RETENTION = (
-    "Workspace files and command logs stay in the container until destroy deletes them. Copy out "
-    "anything you need first. Running commands end when the container stops or is destroyed."
+    "Files stay until destroy, except command logs. A log is deleted 24 hours after its command ends, "
+    "or sooner when space runs low, and a very large log keeps only its beginning and most recent output. "
+    "Copy out what you need first. Running commands end when the container stops or is destroyed."
 )
 
 
@@ -318,7 +318,7 @@ def create(engine, config, provider_id, request):
         args += ["--pids-limit", str(profile["pids"])]
     if profile.get("runtime"):
         args += ["--runtime", profile["runtime"]]
-    args += ["--entrypoint", "python3", profile["image"], *KEEP_ALIVE]
+    args += ["--entrypoint", "sleep", profile["image"], "infinity"]
     status, _ = engine.run(args)
     if status:
         # Nothing existed before this request, so a half-created container is ours to remove.

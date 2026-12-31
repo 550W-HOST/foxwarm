@@ -13,7 +13,8 @@ DESCRIPTION = {
     "label": "Linux SSH",
     "description": "Existing Linux machines accessed with OpenSSH and Python 3. Commands use the SSH account's permissions; this provider is not a sandbox.",
     "lifecycle": [],
-    "dataRetention": "Command logs and execution records remain in each target's configured state directory until the administrator removes them. No automatic machine or data deletion is provided.",
+    "dataRetention": ("A log is deleted 24 hours after its command ends, or sooner when space runs low, "
+                      "and a very large log keeps only its beginning and most recent output. Copy out what you need first."),
 }
 
 
