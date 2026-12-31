@@ -2,10 +2,16 @@ import { buildAgentCreationBody, type AgentCreationRequest } from './agentCreati
 import { prefillComposer } from './composerSubmissions'
 import { API_BASE_PATH } from './config'
 import { t } from './i18n/core'
+import { markPreparedMessage } from './preparedMessage'
 
 /** The Agent exists, but a later step of its creation failed. Creating it again can't succeed. */
 export class AgentPartlyCreatedError extends Error {
   constructor(readonly agentId: string, message: string, readonly step?: 'timer') { super(message) }
+}
+
+/** Nothing was created: an Agent has this ID, or a deleted one had it and its history still does. */
+export class AgentIdTakenError extends Error {
+  constructor() { super(t('agentCreation.error.agentIdTaken')) }
 }
 
 /** Creates an Agent, then its timer and first message, and returns its main Session's ID. */
@@ -15,8 +21,12 @@ export async function createAgent(request: AgentCreationRequest): Promise<string
   })
   const payload = await response.json().catch(() => ({}))
   if (payload.agentCreated === true) throw new AgentPartlyCreatedError(request.agentId, payload.error || t('agentCreation.error.createAgent'))
+  if (payload.code === 'AGENT_ID_TAKEN') throw new AgentIdTakenError()
   if (!response.ok || typeof payload.sessionId !== 'string') throw new Error(payload.error || t('agentCreation.error.createAgent'))
-  if (request.firstMessage) prefillComposer(payload.sessionId, request.firstMessage)
+  if (request.firstMessage) {
+    prefillComposer(payload.sessionId, request.firstMessage)
+    markPreparedMessage(payload.sessionId)
+  }
   if (request.timer) {
     const timer = await fetch(`${API_BASE_PATH}/timers`, {
       method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ sessionId: payload.sessionId, ...request.timer }),

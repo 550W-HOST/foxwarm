@@ -7,6 +7,7 @@ import { getClientMessageId } from '../chatHistoryState'
 import { conversationQuery } from '../preparedChatHistory'
 import { isKnownCommand } from '../commandIngress'
 import { confirmDelivered, recoverPendingSend, useSessionSendState } from '../composerSubmissions'
+import { hasPreparedMessage } from '../preparedMessage'
 import { CONVERSATION_PAGE, CONVERSATION_WINDOW, useConversationPages } from './useConversationPages'
 import { CONTINUOUS_HISTORY_PAGE_SIZE, CONTINUOUS_HISTORY_WINDOW_SIZE, type Following, type HistoryMode, type ReaderRange } from '../continuousHistory'
 import { useContentBeforeResize } from '../contentResize'
@@ -72,7 +73,7 @@ import { ThreadCardHeightContext } from './useThreadCardHeightTransition'
 import { isSessionTurnIncomplete } from '../../../shared/src/sessionContinuation'
 import ChatHeaderSubtitle, { type ChatHeaderNodeLaunch } from './ChatHeaderSubtitle'
 import { useI18n } from '../i18n/react'
-import { sessionDisplayTitle } from '../sessionTitle'
+import { sessionDisplayTitle, useAgentNameChanges } from '../sessionTitle'
 import { useChildView, usePlainPresentation } from '../plainPresentation'
 import { createLatestRequestGate, loadPageOnce, MODEL_OPTIONS_CHANGED_EVENT, refreshModelOptions, runLatestModelOptionsRequest } from '../modelOptionsLoader'
 import { hasBrief, useBriefDocument, useBriefUnread } from '../sessionBrief'
@@ -362,6 +363,7 @@ type StreamingAsrSession = {
 
 const Chat = memo(function Chat({ sessionId, searchShortcutActive = true, canonicalSessionId, sessionDisplayName, sessionAliases = '', webUiIdentityMode = false, surface = 'workbench', aboveInput, onLatestUserInput, onBack, onNewSession, onOpenTerminal, onOpenCode, onOpenCodeFile, onOpenCodeCommit, onOpenModelSettings, onOpenConnections, onOpenSession, onOpenCommandSession, onOpenHistoryReference, resolveSessionName, nodeLaunch, briefActions, sessionPanel, sendKeyMode = 'modEnter', timelineView = 'conversation', historyMode: sourceMode = historyModeForTimelineView(timelineView), showUsageBadge = true, showUserMessageMetadata = false, showInterAgentMessages = true, onShowInterAgentMessagesChange = () => {}, showCommentary = true, onShowCommentaryChange = () => {}, fullWidth = true, onFullWidthChange = () => {}, onSendKeyModeChange = () => {}, onTimelineViewChange = () => {}, onShowUsageBadgeChange = () => {}, onShowUserMessageMetadataChange = () => {} }: ChatProps) {
   const { t } = useI18n()
+  useAgentNameChanges()
   const viewportSessionId = canonicalSessionId || sessionId
   const readOnly = surface === 'readonly'
   const workbench = surface === 'workbench'
@@ -3079,6 +3081,12 @@ const Chat = memo(function Chat({ sessionId, searchShortcutActive = true, canoni
         {workbench && !noControls && historyLoaded && !sessionMissing && !sessionBusy && !pendingSend && (tail?.controls.isEmpty ?? activeMessages.length === 0) && messages.length === 0 && queuedMessages.length === 0 && (!webUiIdentityMode && !isMember() && isFactReviewSession(viewportSessionId) ? (
           <div className="foxwarm-content-gutter absolute inset-x-0 top-0 z-[1] overflow-y-auto" style={{ bottom: 'var(--chat-composer-offset, 224px)', paddingTop: isMobile ? 'var(--chat-mobile-header-height, 60px)' : undefined }}>
             <FactReviewHome agent={ownerAgent || sessionAgent(viewportSessionId)} />
+          </div>
+        ) : hasPreparedMessage(viewportSessionId) ? (
+          // Right above the composer, where the message New agent wrote is waiting.
+          <div data-chat-prepared className="pointer-events-none absolute inset-x-0 top-0 flex flex-col items-center justify-end px-6 pb-6 text-center text-fw-ui" style={{ bottom: 'var(--chat-composer-offset, 224px)' }}>
+            <p className="font-medium text-fw-text-strong">{t('chat.prepared.title')}</p>
+            <p className="mt-1 text-fw-text-muted">{t('chat.prepared.body')}</p>
           </div>
         ) : (
           <div data-chat-empty className="pointer-events-none absolute inset-x-0 top-0 flex items-center justify-center px-6 pb-[10%] text-center text-fw-ui text-fw-text-muted" style={{ bottom: 'var(--chat-composer-offset, 224px)' }}>

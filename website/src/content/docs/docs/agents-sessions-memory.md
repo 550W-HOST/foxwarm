@@ -91,12 +91,20 @@ In **Management › Agents**, choose **New agent**. Start from a template, or ch
 
 ### Start from a template
 
-- **Project lead**: The one you talk to. Its main Session splits up the work, hands it to child Sessions, checks the results and reports back. When the work calls for it, it suggests adding Agents, such as a worker, one for shared memory, or product and testing roles, and creates them once you agree. It has no extra limits, so asking you first is an instruction in its memory, not a permission. The Agents that do the work can have limits.
+- **Project lead**: The one you talk to. It splits up the work, hands it to helpers, checks the results and reports back. When the work calls for it, it suggests adding Agents, such as one that does the work, one for shared memory, or ones for product and testing, and creates them once you agree. It has no extra limits: asking you first is an instruction in its prompt, and permissions don't enforce it. The Agents that do the work can have limits.
 - **Weekly check**: Checks one machine's disks, services, backups and updates.
 - **Channel assistant**: Answers other people's questions in a chat app.
 - **Topic watch**: Searches for what you follow and reports only what's new.
 
-Each template shows a sample result, what the Agent does first, its permissions and anything it still needs, such as a separate Node or a chat channel. Choose **Use this template**, check the form and create the Agent. The first message is then ready in the message box; nothing happens until you send it. If the template has a schedule, it runs only when you turn it on.
+Each template shows a sample result, what the Agent does first, its permissions and anything it still needs, such as a separate Node (another machine) or a chat channel. Choose **Use this template**, answer two or three questions and create the Agent.
+
+- Project lead needs only the project's name. Choose the project folder and it looks through the files there first to understand the project; leave it empty if there is no folder yet, and it talks the project over with you first.
+- With more than one Node available, the form asks for the **Node**, the machine the Agent works on.
+- Weekly check can look at another Node, or at `master`, the machine Foxwarm is installed on, if you select **Check this machine**. It can then run any command there. Channel assistant needs a separate Node.
+- **Permissions** says in a line what the Agent can do. Choose **Change** to pick others.
+- The display name, Agent ID and prompt are already filled in. Open **More settings** to change them.
+
+The first message is then ready in the message box. Change it if you like; the Agent starts working once you send it. If the template has a schedule, it runs by itself only when you select it. Topic watch can run on a schedule once the default model can search the web.
 
 To reuse a setup of your own, ask an agent to write a template for it. Your templates appear below the built-in ones.
 

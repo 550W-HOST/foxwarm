@@ -118,6 +118,32 @@ test('Agent group headers use the display name', async () => {
   await page.waitForSelector(row('coord/eval-host'))
 })
 
+test('an unnamed main Session is titled with its Agent\'s name, and nothing is stored', async () => {
+  const main = row('coord/main'), title = () => text(`${main} [data-session-title]`)
+  const tab = () => page.$$eval('[role="tab"]', tabs => tabs.map(item => item.textContent.trim()))
+  const stored = async () => (await host.api('GET', '/api/session-list/search?q=coord%2Fmain&limit=5')).body.sessions.find(item => item.id === 'coord/main').displayName ?? null
+  await page.waitForSelector(main)
+  assert.equal(await title(), '开发协调')
+  await page.evaluate(id => window.foxwarmTest.switchToSession(id), 'coord/main')
+  await until(async () => (await tab()).includes('开发协调'), 'the tab')
+  // The ID stays in the Chat header.
+  assert.match(await text('[data-chat-session-id="coord/main"]'), /coord\/main/)
+  assert.equal(await stored(), null)
+  await shoot('sidebar-main-session.png', '.foxwarm-sidebar-frame')
+  // Its own name comes first, and without one the Agent's shows again and follows a change.
+  const rename = async name => assert.equal((await host.api('POST', '/api/sessions/coord%2Fmain/name', { name })).status, 200)
+  await rename('导航改版')
+  await until(async () => await title() === '导航改版' && (await tab()).includes('导航改版'), 'its own name')
+  await rename('')
+  await until(async () => await title() === '开发协调', 'the Agent\'s name again')
+  assert.equal((await host.api('PUT', '/api/agents/coord', { displayName: '开发统筹' })).status, 200)
+  await page.evaluate(() => window.dispatchEvent(new Event('foxwarm:agents-changed')))
+  await until(async () => await title() === '开发统筹' && (await tab()).includes('开发统筹'), 'a changed Agent name')
+  assert.equal((await host.api('PUT', '/api/agents/coord', { displayName: '开发协调' })).status, 200)
+  await page.evaluate(() => window.dispatchEvent(new Event('foxwarm:agents-changed')))
+  await until(async () => await title() === '开发协调', 'the first name')
+})
+
 test('the New session picker names Agents by display name and shows the chosen Agent\'s description', async () => {
   await page.click('.foxwarm-sidebar-frame button[aria-haspopup="dialog"][aria-label="新建会话"]')
   await page.waitForSelector('[data-creation-agent="evals"]')
@@ -133,6 +159,37 @@ test('the New session picker names Agents by display name and shows the chosen A
   await shoot('new-session-picker.png', 'form[role="dialog"]')
   await page.keyboard.press('Escape')
   await page.waitForFunction(() => !document.querySelector('form[role="dialog"]'))
+})
+
+test('New session reads the Agents again when it opens, and tells apart those with one name', async () => {
+  const twins = async list => (await page.$$eval(list, items => items.map(item => item.textContent))).filter(name => name.startsWith('官网'))
+  const open = () => page.click('.foxwarm-sidebar-frame button[aria-haspopup="dialog"][aria-label="新建会话"]')
+  const add = async agentId => assert.equal((await host.api('POST', '/api/agents', { agentId, displayName: '官网' })).status, 201)
+  await add('site')
+  await open()
+  await page.waitForSelector('[data-creation-agent="site"]')
+  assert.deepEqual(await twins('[data-creation-agent]'), ['官网'])
+  assert.equal(await page.$('[data-creation-explained]'), null, 'with several Agents nothing is explained')
+  await page.keyboard.press('Escape')
+  await page.waitForFunction(() => !document.querySelector('form[role="dialog"]'))
+  await add('site-2')
+  // A new name elsewhere shows nowhere until the Agents are read again.
+  assert.equal((await host.api('PUT', '/api/agents/coord', { displayName: '开发组' })).status, 200)
+  await open()
+  await page.waitForSelector('[data-creation-agent="site-2"] [data-creation-agent-id]')
+  await until(async () => await text('[data-creation-agent="coord"]') === '开发组', 'the new name')
+  assert.deepEqual((await twins('[data-creation-agent]')).sort(), ['官网site', '官网site-2'])
+  assert.equal(await page.$('[data-creation-agent="evals"] [data-creation-agent-id]'), null)
+  await page.keyboard.press('Escape')
+  await page.evaluate(() => { location.hash = 'agents' })
+  await chooseManagementSection(page, 'agents')
+  await page.waitForSelector('[data-architecture-agent-id="site-2"] [data-agent-row-id]')
+  assert.equal(await page.$('[data-architecture-agent-id="evals"] [data-agent-row-id]'), null)
+})
+
+test('a Session of an Agent nobody listed yet brings its name', async () => {
+  assert.equal((await host.api('POST', '/api/agents', { agentId: 'cafe', displayName: '咖啡店' })).status, 201)
+  await until(async () => (await page.$(row('cafe/main'))) && await text(`${row('cafe/main')} [data-session-title]`) === '咖啡店', 'the new Agent in the Sidebar')
 })
 
 test('System › Agents edits the display name and description and the Sidebar follows', async () => {

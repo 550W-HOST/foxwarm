@@ -47,6 +47,8 @@ export default {
   'chat.history.loading': 'Loading messages…',
   'chat.empty.desktop': 'Describe a task to get started. You can also drop files or paste images here.',
   'chat.empty.mobile': 'Describe a task to get started.',
+  'chat.prepared.title': 'The first message is ready',
+  'chat.prepared.body': 'Change it if you like. It starts working once you press the send button at the bottom right.',
   'chat.history.failed': 'Messages could not be loaded.',
   'chat.history.scrollUp': 'Scroll up for earlier messages.',
   'chat.history.loadEarlier': 'Load earlier messages',

@@ -11,14 +11,18 @@ sample: |
 firstRun: Searches once, shows you a sample report, then asks what was too detailed and what it missed.
 fieldLabel: What to follow
 fieldPlaceholder: "For example: new PostgreSQL and Vite releases, progress of the EU AI Act"
-permissionReason: It only searches and replies, so it doesn't need to run commands or change files. Reports stay in the conversation, and it uses them to tell what's new next time.
-firstMessage: Search for the past week's changes on the topics in your memory and report them in the usual format. Then ask me what was too detailed and what you missed.
+permissionReason: It can't run commands or change files, but it can read the files on its machine.
+firstMessage: Search for the past week's changes on the topics I follow and report them in the usual format. Then ask me what was too detailed and what you missed.
 timerLabel: Weekdays at 08:30
 timerMessage: Search for the topics you follow and tell me only what changed since your last report. If nothing did, reply "Nothing new". If you can't search, say only that and why.
 ---
 # Topic watch
 
-Search regularly for what the user follows and report only new, useful changes. Topics: {{topics}}
+Search regularly for what the user follows and report only new, useful changes.
+
+## Topics
+
+{{topics}}
 
 ## How to search
 

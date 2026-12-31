@@ -36,6 +36,30 @@ public sealed class WebUiTemplateCreationTests
     }
 
     [Fact]
+    public async Task An_id_that_an_agent_has_or_a_deleted_one_had_is_refused_with_a_code()
+    {
+        using var temp = new TempDirectory();
+        await using var host = await StandaloneTransferTests.Boot(temp.Path);
+        using var client = AgentTransferHttpTests.Client(host);
+        async Task<(HttpStatusCode Status, string? Code)> Create(string agent)
+        {
+            using var response = await client.PostAsJsonAsync("api/agents", new JsonObject { ["agentId"] = agent });
+            return (response.StatusCode, (string?)(await response.Content.ReadFromJsonAsync<JsonObject>())!["code"]);
+        }
+
+        Assert.Equal((HttpStatusCode.Created, null), await Create("docs"));
+        Assert.Equal((HttpStatusCode.BadRequest, "AGENT_ID_TAKEN"), await Create("docs"));
+        using var request = new HttpRequestMessage(HttpMethod.Delete, "api/agents/docs")
+        {
+            Content = JsonContent.Create(new JsonObject { ["confirmAgentId"] = "docs" }),
+        };
+        using var deleted = await client.SendAsync(request);
+        Assert.True(deleted.IsSuccessStatusCode, await deleted.Content.ReadAsStringAsync());
+        Assert.Equal((HttpStatusCode.BadRequest, "AGENT_ID_TAKEN"), await Create("docs"));
+        Assert.Equal((HttpStatusCode.BadRequest, null), await Create("no spaces"));
+    }
+
+    [Fact]
     public async Task A_timer_is_created_for_its_session_and_an_invalid_one_is_not()
     {
         using var temp = new TempDirectory();

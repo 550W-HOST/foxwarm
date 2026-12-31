@@ -73,7 +73,7 @@ Which rows stay in memory: [loaded rows](./webui-chat-loaded-rows.md).
 
 - The message column retains full width by default; its optional 880px centered reading column is owned by [Chat preferences](./webui-settings-menu.md#behavior).
 - Responsive content follows the individual Chat root width; see [D-chat-container-layout](#d-chat-container-layout). App navigation remains viewport-owned.
-- [2026-12-19, user-approved UI review] A workbench Chat whose history has loaded empty, with nothing queued, sending or running, shows one muted starting line centered a little above the middle of the space over the composer (`data-chat-empty`): "Describe a task to get started. You can also drop files or paste images here.", only the first sentence on mobile. Simple mode, identity mode and read-only Chats show none.
+- [2026-12-19, user-approved UI review] A workbench Chat whose history has loaded empty, with nothing queued, sending or running, shows one muted starting line centered a little above the middle of the space over the composer (`data-chat-empty`): "Describe a task to get started. You can also drop files or paste images here.", only the first sentence on mobile. [New agent's first message](./webui-agent-creation.md#purpose-templates) has its own. Simple mode, identity mode and read-only Chats show none.
 - Files dragged anywhere over the Chat attach to its composer draft and show the composer's drop hint; outside any Chat the page refuses a file drop (`main.tsx`), so a stray drop never navigates the WebUI to the file.
 
 - Header state and cwd come from the per-session history/stream snapshot, including in Code leaf Chat.

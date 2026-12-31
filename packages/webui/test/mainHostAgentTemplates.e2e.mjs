@@ -1,19 +1,58 @@
 // New agent from a purpose template with an owned Main: what is missing is named with a way to set
-// it up, the form is filled in from the template, and Create makes the Agent with the template's
-// memory and permissions, its timer only when chosen, and leaves the first message unsent.
+// it up, the form asks only what the template can't answer, and Create makes the Agent with the
+// template's memory and permissions, its timer only when chosen, and leaves the first message unsent.
 import test, { after, before } from 'node:test'
 import assert from 'node:assert/strict'
-import { cp, mkdir, readFile, writeFile } from 'node:fs/promises'
+import { cp, mkdir, readFile, stat, writeFile } from 'node:fs/promises'
+import { catalog } from './i18nCatalog.mjs'
+import { chooseSelectOption } from './selectDriver.mjs'
+import { waitForWebUiReady } from './webuiReadiness.mjs'
 import { join } from 'node:path'
 import { chooseManagementSection, createHostFixture, until } from './mainHostFixture.mjs'
 
-const host = await createHostFixture('agent-templates')
+const options = { env: {} }
+const host = await createHostFixture('agent-templates', options)
+// `~` in a typed folder is this account's home directory.
+const home = options.env.HOME = join(host.data, 'home')
+const texts = await catalog('agentCreation')
 const rules = JSON.parse(await readFile(new URL('../../../skills/agent-management/references/memory-templates/restricted-worker.rules.json', import.meta.url), 'utf8'))
 let page
 
 const visible = selector => page.waitForSelector(selector, { visible: true })
 const press = async selector => { await visible(selector); await page.focus(selector); await page.click(selector) }
 const timers = async () => (await host.api('GET', '/api/timers')).body.timers
+const agent = async id => (await host.api('GET', '/api/agents')).body.agents.find(row => row.id === id)
+const memoryOf = id => readFile(join(host.data, `agents/${id}/memory/MEMORY.md`), 'utf8')
+const value = selector => page.$eval(selector, input => input.value)
+const text = selector => page.$eval(selector, element => element.textContent)
+const isOpen = selector => page.$eval(selector, element => element.open)
+const create = () => press('form[role="dialog"] button[type="submit"]')
+const alert = () => page.waitForSelector('form[role="dialog"] [role="alert"]').then(element => element.evaluate(node => node.textContent))
+const more = async () => { if (!await isOpen('[data-agent-template-more]')) await press('[data-agent-template-more] > summary') }
+/** Opens the form of a template, ready to be filled in. */
+async function start(template) {
+  await choose(template)
+  await press('[data-agent-template-use]')
+  await visible('[data-agent-template-fields]')
+}
+async function discard() {
+  await page.keyboard.press('Escape')
+  await press('[data-confirm-dialog-confirm]')
+  await page.waitForSelector('form[role="dialog"]', { hidden: true })
+}
+/** Another page whose Node directory lists these Nodes. */
+async function withNodes(nodes, run) {
+  const other = await page.browser().newPage(), main = page
+  await other.setViewport({ width: 1440, height: 900 })
+  await other.setRequestInterception(true)
+  other.on('request', request => new URL(request.url()).pathname === '/api/nodes' && request.method() === 'GET'
+    ? request.respond({ contentType: 'application/json', body: JSON.stringify({ nodes, masterNode: true }) }) : request.continue())
+  await other.goto(host.origin)
+  await waitForWebUiReady(other)
+  page = other
+  try { await run() } finally { page = main; await other.close(); await main.bringToFront() }
+}
+const cliNode = (id, online = true) => ({ id, type: 'cli-node', displayName: id, online, services: { 'vscode-fs': 1 } })
 const composer = () => page.evaluate(() => [...document.querySelectorAll('.foxwarm-chat-composer-form .cm-content')].find(editor => editor.getClientRects().length)?.textContent || '')
 
 async function choose(template) {
@@ -25,6 +64,7 @@ async function choose(template) {
 }
 
 before(async () => {
+  await mkdir(home, { recursive: true })
   // The installation's own templates: one like a built-in one, one that can't be read.
   const shared = join(host.data, 'agents/@skills/agent-templates')
   await mkdir(join(shared, 'broken'), { recursive: true })
@@ -43,7 +83,7 @@ before(async () => {
 })
 after(() => host.cleanup())
 
-test('Project lead comes first and creates an Agent without rules, needs or a directory', async () => {
+test('Project lead comes first and needs only a name', async () => {
   await page.click('[data-sidebar-nav="management"]')
   await chooseManagementSection(page, 'agents')
   await press('[data-management-actions] button[aria-haspopup="dialog"]')
@@ -51,21 +91,212 @@ test('Project lead comes first and creates an Agent without rules, needs or a di
   await visible('[data-agent-template-detail="project-lead"]')
   assert.equal(await page.$eval('[data-agent-template]', row => row.dataset.agentTemplate), 'project-lead')
   assert.equal(await page.$('[data-agent-template-detail] [data-agent-template-need]'), null)
-  assert.match(await page.$eval('[data-agent-template-detail]', detail => detail.textContent), /Permissions: No extra limits/)
   await press('[data-agent-template-use]')
-  await visible('[data-agent-template-answer]')
-  assert.match(await page.$eval('label:has([data-agent-default-cwd])', label => label.textContent), /Project directory \(optional\)/)
+  await visible('[data-agent-template-name]')
+  // The questions come first; with one machine there is none about it, and the rest is folded.
+  assert.deepEqual(await page.$$eval('[data-agent-template-fields] :is(input, textarea, [role="combobox"])', fields => fields.filter(field => field.checkVisibility()).map(field => Object.keys(field.dataset)[0])), ['agentTemplateName', 'agentDefaultCwd', 'agentTemplateAnswer'])
+  assert.equal(await page.$('[data-agent-default-node]'), null)
   assert.equal(await page.$('[data-permission-node-warning]'), null)
-  await page.type('[data-agent-template-answer]', 'A recipe site')
-  await press('form[role="dialog"] button[type="submit"]')
-  await until(async () => (await composer()).startsWith('Look through the project directory'), 'the first message')
-  const agent = (await host.api('GET', '/api/agents')).body.agents.find(row => row.id === 'project-lead')
-  assert.deepEqual([agent.rules ?? [], agent.defaultCwd ?? null, agent.defaultNode ?? null], [[], null, null])
-  assert.match(await readFile(join(host.data, 'agents/project-lead/memory/MEMORY.md'), 'utf8'), /^# Project lead\n[\s\S]*Project: A recipe site/)
+  assert.equal(await page.$('[data-agent-memory-choice]'), null)
+  assert.equal(await text('[data-agent-template-ability]'), texts.text('agentCreation.ability.all', { place: texts.text('agentCreation.place.master') }))
+  await create()
+  assert.match(await alert(), /Project name/)
+  await page.waitForFunction(() => document.activeElement?.matches('[data-agent-template-name][aria-invalid="true"]'))
+  await page.keyboard.type('Recipes 菜谱')
+  assert.equal(await page.$('form[role="dialog"] [role="alert"]'), null)
+  await create()
+  await until(async () => (await composer()).startsWith('Let\'s talk about the project “Recipes 菜谱”'), 'the first message')
+  await visible('[data-chat-prepared]')
+  // The Session is listed under the project's name before its first message.
+  await until(() => page.$eval('[data-session-id="recipes/main"] [data-session-title]', title => title.textContent.trim()).then(title => title === 'Recipes 菜谱', () => false), 'the project in the Sidebar')
+  const created = await agent('recipes')
+  assert.deepEqual([created.displayName, created.rules ?? [], created.defaultCwd ?? null, created.defaultNode ?? null], ['Recipes 菜谱', [], null, null])
+  assert.match(await memoryOf('recipes'), /^# Project lead\n[\s\S]*\n## This project\n\nName: Recipes 菜谱\n\n## Project directory\n/)
+  // The hint outlives a reload, as the draft does.
+  await page.reload()
+  await visible('[data-chat-prepared]')
+  await waitForWebUiReady(page)
+})
+
+test('a second project gets its own name and ID, also after one with that ID was deleted', async () => {
+  for (const [name, id, displayName] of [['菜谱', 'project-lead', '菜谱'], ['菜谱', 'project-lead-2', '菜谱 2']]) {
+    await start('project-lead')
+    await page.type('[data-agent-template-name]', name)
+    await more()
+    assert.deepEqual([await value('[data-agent-id]'), await value('[data-agent-display-name]')], [id, displayName])
+    await create()
+    await until(() => agent(id), id)
+    await page.waitForSelector('form[role="dialog"]', { hidden: true })
+    assert.equal((await agent(id)).displayName, displayName)
+  }
+  assert.equal((await host.api('DELETE', '/api/agents/project-lead-2', { confirmAgentId: 'project-lead-2' })).status, 200)
+  await page.evaluate(() => window.dispatchEvent(new Event('foxwarm:agents-changed')))
+  await start('project-lead')
+  await page.type('[data-agent-template-name]', '菜谱')
+  await page.type('[data-agent-template-answer]', 'Collect recipes.\nPrint them.')
+  await create()
+  await until(() => agent('project-lead-3'), 'the next free ID')
+  await page.waitForSelector('form[role="dialog"]', { hidden: true })
+  await until(async () => (await composer()).includes('“菜谱”'), 'the main Session to open')
+  assert.match(await memoryOf('project-lead-3'), /Name: 菜谱( 2)?\n\nCollect recipes\.\nPrint them\.\n\n## Project directory\n/)
+})
+
+test('what has to be corrected opens the part it is folded in', async () => {
+  await start('project-lead')
+  await page.type('[data-agent-template-name]', 'Recipes')
+  await more()
+  await page.$eval('[data-agent-id]', input => input.select())
+  await page.keyboard.type('project-lead-2')
+  await press('[data-agent-template-more] > summary')
+  assert.equal(await isOpen('[data-agent-template-more]'), false)
+  await create()
+  assert.equal(await alert(), texts.text('agentCreation.error.agentIdTaken'))
+  assert.equal(await isOpen('[data-agent-template-more]'), true)
+  await page.waitForFunction(() => document.activeElement?.matches('[data-agent-id][aria-invalid="true"]'))
+  // Emptied, the ID follows the name again.
+  await page.$eval('[data-agent-id]', input => input.select())
+  await page.keyboard.press('Backspace')
+  assert.equal(await page.$eval('[data-agent-id]', input => input.placeholder), 'recipes-2')
+  await press('[data-agent-template-permissions-toggle]')
+  await chooseSelectOption(page, '[data-agent-permission-preset]', 'agent')
+  await press('[data-agent-template-permissions-toggle]')
+  await create()
+  assert.equal(await alert(), texts.text('agentCreation.error.permissionSource'))
+  await visible('[data-agent-permission-source]')
+  await page.type('[data-agent-default-cwd]', 'recipes')
+  await create()
+  assert.equal(await alert(), texts.text('agentCreation.error.fullPath'))
+  await discard()
+})
+
+test('the project folder can be picked', async () => {
+  await mkdir(join(host.data, 'projects/website/src'), { recursive: true })
+  await writeFile(join(host.data, 'projects/notes.txt'), '')
+  await start('project-lead')
+  await page.type('[data-agent-default-cwd]', join(host.data, 'projects'))
+  await press('[data-agent-choose-folder]')
+  await visible('[data-node-folder="website"]')
+  assert.deepEqual(await page.$$eval('[data-node-folder]', rows => rows.map(row => row.dataset.nodeFolder)), ['website'])
+  await press('[data-node-folder="website"]')
+  await visible('[data-node-folder="src"]')
+  await press('[data-node-folder="src"]')
+  await page.waitForFunction(path => document.querySelector('[data-node-folder-path]').textContent === path, {}, join(host.data, 'projects/website/src'))
+  await press('[data-node-folder-up]')
+  await visible('[data-node-folder="src"]')
+  await press('[data-node-folder-use]')
+  await page.waitForSelector('[data-node-folder-dialog]', { hidden: true })
+  assert.equal(await value('[data-agent-default-cwd]'), join(host.data, 'projects/website'))
+  // A path that isn't there starts at the home directory, and Escape closes only the picker.
+  await page.$eval('[data-agent-default-cwd]', input => input.select())
+  await page.keyboard.type('/no/such/folder')
+  await press('[data-agent-choose-folder]')
+  await page.waitForFunction(() => document.querySelector('[data-node-folder-path]')?.textContent.startsWith('/'))
+  assert.equal(await page.$('[data-node-folder-dialog] [role="alert"]'), null)
+  await page.keyboard.press('Escape')
+  await page.waitForSelector('[data-node-folder-dialog]', { hidden: true })
+  assert.equal(await value('[data-agent-default-cwd]'), '/no/such/folder')
+  await discard()
+})
+
+test('a typed folder is written out in full and looked at before the Agent is created', async () => {
+  const problem = () => page.waitForSelector('[data-agent-folder-problem]').then(element => element.evaluate(node => [node.dataset.agentFolderProblem, node.querySelector('p').textContent]))
+  const type = async path => { await page.$eval('[data-agent-default-cwd]', input => input.select()); await page.keyboard.type(path) }
+  await mkdir(join(home, 'blog'))
+  await writeFile(join(home, 'notes.txt'), '')
+  await start('project-lead')
+  await page.type('[data-agent-template-name]', 'Notes')
+  await type('~/notes.txt')
+  await create()
+  assert.equal((await problem())[0], 'directoryNotFolder')
+  await page.waitForFunction(() => document.activeElement?.matches('[data-agent-default-cwd][aria-invalid="true"]'))
+  // The missing folder and the one above it are made only when asked for.
+  await type('~/drafts/2027')
+  assert.equal(await page.$('[data-agent-folder-problem]'), null)
+  await create()
+  const missing = join(home, 'drafts/2027')
+  assert.deepEqual(await problem(), ['directoryMissing', texts.text('agentCreation.folder.missing', { path: missing })])
+  assert.equal(await value('[data-agent-default-cwd]'), missing)
+  assert.equal(await agent('notes'), undefined)
+  await assert.rejects(stat(join(home, 'drafts')))
+  await press('[data-agent-make-folder]')
+  await until(() => agent('notes'), 'the Agent')
+  assert.equal((await agent('notes')).defaultCwd, missing)
+  assert.ok((await stat(missing)).isDirectory())
+  await page.waitForSelector('form[role="dialog"]', { hidden: true })
+  await until(async () => (await composer()).startsWith('Look through the project folder of “Notes”'), 'the first message for a folder')
+  await start('project-lead')
+  await page.type('[data-agent-template-name]', 'Blog')
+  await type('~/blog/')
+  await create()
+  await until(() => agent('blog'), 'the Agent')
+  assert.equal((await agent('blog')).defaultCwd, join(home, 'blog'))
+  await page.waitForSelector('form[role="dialog"]', { hidden: true })
+})
+
+test('a node that does not answer holds up only a folder under its home directory', () => withNodes([cliNode('studio')], async () => {
+  await start('weekly-check')
+  await more()
+  await page.$eval('[data-agent-id]', input => input.select())
+  await page.keyboard.type('log-check')
+  await page.type('[data-agent-default-cwd]', '~/logs')
+  await create()
+  assert.equal(await page.waitForSelector('[data-agent-folder-problem]').then(element => element.evaluate(node => node.dataset.agentFolderProblem)), 'directoryNoHome')
+  await page.$eval('[data-agent-default-cwd]', input => input.select())
+  await page.keyboard.type('/srv/logs')
+  await create()
+  await until(() => agent('log-check'), 'the Agent')
+  const created = await agent('log-check')
+  assert.deepEqual([created.defaultNode, created.defaultCwd, created.rules], ['studio', '/srv/logs', rules])
+  await page.waitForSelector('form[role="dialog"]', { hidden: true })
+}))
+
+test('the machine is asked about only when there is a choice', async () => {
+  await withNodes([cliNode('studio'), cliNode('attic', false)], async () => {
+    await start('project-lead')
+    await visible('[data-agent-default-node]')
+    assert.equal(await text('[data-agent-template-ability]'), texts.text('agentCreation.ability.everywhere', { place: texts.text('agentCreation.place.master') }))
+    await chooseSelectOption(page, '[data-agent-default-node]', 'studio')
+    assert.match(await text('[data-agent-template-ability]'), /studio/)
+    await discard()
+    // The first other machine is filled in where the template needs one.
+    await start('weekly-check')
+    assert.match(await text('[data-agent-default-node]'), /studio/)
+    assert.equal(await page.$('[data-permission-node-warning]'), null)
+    // Master is checked only when that is chosen too; another node takes the choice back.
+    const on = () => page.$eval('[data-agent-template-on-master]', input => input.checked)
+    await chooseSelectOption(page, '[data-agent-default-node]', '')
+    assert.equal(await on(), false)
+    await create()
+    assert.match(await alert(), /Check this machine/)
+    await press('[data-agent-template-on-master]')
+    assert.match(await text('[data-agent-template-ability]'), /run commands/)
+    await chooseSelectOption(page, '[data-agent-default-node]', 'studio')
+    assert.equal(await page.$('[data-agent-template-on-master]'), null)
+    assert.equal(await text('[data-agent-template-ability]'), texts.text('agentCreation.ability.ownMachine', { place: texts.text('agentCreation.place.node', { node: 'studio' }) }))
+    // That is what the form opened with, so there is nothing to discard.
+    await page.keyboard.press('Escape')
+    await page.waitForSelector('form[role="dialog"]', { hidden: true })
+    // Other people talk to a channel assistant, so it has no such choice.
+    await start('channel-assistant')
+    await chooseSelectOption(page, '[data-agent-default-node]', '')
+    assert.equal(await page.$('[data-agent-template-on-master]'), null)
+    assert.equal(await text('[data-permission-node-warning] p'), texts.text('agentCreation.machine.refused', { place: texts.text('agentCreation.place.master') }))
+    await discard()
+  })
+  await withNodes([cliNode('attic', false)], async () => {
+    await start('project-lead')
+    assert.equal(await page.$eval('[data-agent-default-node]', field => field.checkVisibility()), false)
+    await more()
+    await visible('[data-agent-default-node]')
+    await page.keyboard.press('Escape')
+    await page.waitForSelector('form[role="dialog"]', { hidden: true })
+  })
 })
 
 test('a missing node is named and Add node opens Nodes', async () => {
   await choose('weekly-check')
+  assert.equal(await page.$('[data-agent-template-need="node"]'), null)
+  await press('[data-agent-template="channel-assistant"]')
   await visible('[data-agent-template-need="node"][data-ready="false"]')
   await press('[data-agent-template-need="node"] button')
   await visible('[data-node-onboarding-open]')
@@ -76,24 +307,32 @@ test('a template fills in the form and Create makes the Agent, its timer and an 
   await choose('weekly-check')
   await press('[data-agent-template-use]')
   await visible('[data-agent-template-answer]')
-  assert.equal(await page.$eval('[data-agent-id]', input => input.value), 'weekly-check')
+  assert.equal(await value('[data-agent-id]'), 'weekly-check')
   assert.equal(await page.$eval('[data-agent-template-timer]', input => input.checked), false)
-  await visible('[data-permission-node-warning]')
-  // What the timer will do is shown before it is turned on.
-  assert.match(await page.$eval('[data-agent-template-timer-message]', message => message.textContent), /compare with the previous result/)
-  await page.type('[data-agent-default-cwd]', '/srv/tidepool')
+  // The permissions refuse the only machine, so it is a choice nobody makes for the user, next to a way to add one.
+  await visible('[data-agent-template-add-node]')
+  assert.equal(await page.$eval('[data-agent-template-on-master]', input => input.checked), false)
+  await create()
+  assert.equal(await alert(), texts.text('agentCreation.error.nodeOrMaster', { choice: 'Check this machine' }))
+  await page.waitForFunction(() => document.activeElement?.matches('[data-agent-template-on-master]'))
+  await page.keyboard.press('Space')
+  assert.equal(await text('[data-agent-template-ability]'), texts.text('agentCreation.ability.all', { place: texts.text('agentCreation.place.master') }))
+  await more()
+  await page.type('[data-agent-default-cwd]', home)
   await page.type('[data-agent-template-answer]', 'nginx must be running')
   assert.match(await page.$eval('[data-agent-template-memory]', input => input.value), /nginx must be running/)
   await press('[data-agent-template-timer]')
-  await press('form[role="dialog"] button[type="submit"]')
+  // What the timer sends is shown before anything is created.
+  assert.match(await text('[data-agent-template-timer-message]'), /compare with the previous result/)
+  await create()
   await page.waitForFunction(() => [...document.querySelectorAll('.foxwarm-chat-composer-form .cm-content')].some(editor => editor.getClientRects().length && editor.textContent.startsWith('Check this machine')))
   const agent = (await host.api('GET', '/api/agents')).body.agents.find(row => row.id === 'weekly-check')
-  assert.deepEqual(agent.rules, rules)
-  assert.equal(agent.defaultCwd, '/srv/tidepool')
-  assert.match(await readFile(join(host.data, 'agents/weekly-check/memory/MEMORY.md'), 'utf8'), /^# Weekly check\n[\s\S]*nginx must be running/)
+  assert.deepEqual(agent.rules ?? [], [])
+  assert.equal(agent.defaultCwd, home)
+  assert.match(await readFile(join(host.data, 'agents/weekly-check/memory/MEMORY.md'), 'utf8'), /^# Weekly check\n[\s\S]*\n### Also check for the user\n\nnginx must be running\n\n## How to report/)
   const [timer] = await timers()
   assert.deepEqual([timer.sessionId, timer.cron, timer.paused], ['weekly-check/main', '0 9 * * 1', false])
-  assert.equal(((await host.api('GET', '/api/sessions/weekly-check%2Fmain/history')).body.history || []).filter(row => row.role === 'user').length, 0, 'nothing is sent')
+  assert.equal(((await host.api('GET', '/api/sessions/weekly-check%2Fmain/history')).body.messages).filter(row => row.role === 'user').length, 0, 'nothing is sent')
 })
 
 test('an unchecked schedule creates no timer, and a taken ID gets the next number', async () => {
@@ -106,6 +345,7 @@ test('an unchecked schedule creates no timer, and a taken ID gets the next numbe
   await visible('[data-agent-template-detail="weekly-check"]')
   await press('[data-agent-template-use]')
   await visible('[data-agent-template-answer]')
+  await press('[data-agent-template-on-master]')
   await press('form[role="dialog"] button[type="submit"]')
   await until(async () => (await host.api('GET', '/api/agents')).body.agents.some(row => row.id === 'weekly-check-2'), 'weekly-check-2')
   await until(async () => (await composer()).startsWith('Check this machine'), 'the first message')
@@ -113,7 +353,7 @@ test('an unchecked schedule creates no timer, and a taken ID gets the next numbe
 })
 
 test('focus stays in the field being typed in when the form has just opened', async () => {
-  // The form focuses Agent ID on a timer, which a busy page runs late.
+  // The form focuses its first field on a timer, which a busy page runs late.
   await page.evaluate(() => { const real = window.setTimeout; window.restoreTimeout = () => { window.setTimeout = real }; window.setTimeout = (run, delay, ...rest) => real(run, delay || 300, ...rest) })
   await choose('project-lead')
   await page.evaluate(() => {
@@ -146,38 +386,53 @@ test('an optional question left empty leaves no unfinished line', async () => {
   await choose('weekly-check')
   await press('[data-agent-template-use]')
   await visible('[data-agent-template-answer]')
-  const memory = () => page.$eval('[data-agent-template-memory]', input => input.value)
-  assert.doesNotMatch(await memory(), /^- Also|\{\{/m)
+  const memory = () => value('[data-agent-template-memory]')
+  assert.doesNotMatch(await memory(), /Also check|\{\{|\n{3}/)
   await page.type('[data-agent-template-answer]', 'certificates')
-  assert.match(await memory(), /^- Also: certificates$/m)
+  assert.match(await memory(), /\n### Also check for the user\n\ncertificates\n\n## /)
   await page.keyboard.press('Escape')
   await press('[data-confirm-dialog-confirm]')
   await page.waitForSelector('form[role="dialog"]', { hidden: true })
 })
 
-test('the question goes away once it no longer changes the memory', async () => {
-  await choose('channel-assistant')
-  await press('[data-agent-template-use]')
-  await visible('[data-agent-template-answer]')
-  // A required answer is asked for before anything is created.
-  await page.type('[data-agent-default-cwd]', '/srv/tidepool')
-  await press('form[role="dialog"] button[type="submit"]')
-  assert.match(await page.$eval('form[role="dialog"] [role="alert"]', alert => alert.textContent), /What it helps with/)
-  await page.$eval('[data-agent-default-cwd]', input => input.select())
-  await page.keyboard.press('Backspace')
-  await press('[data-agent-memory-choice="copy"]')
-  await page.waitForSelector('[data-agent-template-answer]', { hidden: true })
-  await press('[data-agent-memory-choice="template"]')
-  await visible('[data-agent-template-answer]')
-  await page.type('[data-agent-template-memory]', '- Extra')
-  await page.waitForSelector('[data-agent-template-answer]', { hidden: true })
-  // Nor is an answer asked for: only the directory is still missing.
-  await press('form[role="dialog"] button[type="submit"]')
-  assert.match(await page.$eval('form[role="dialog"] [role="alert"]', alert => alert.textContent), /Reference files/)
-  await page.keyboard.press('Escape')
-  await press('[data-confirm-dialog-confirm]')
+test('an Agent whose permissions refuse the only machine isn\'t created until they are changed', async () => {
+  await start('channel-assistant')
+  await page.type('[data-agent-template-answer]', 'Answers questions')
+  await page.type('[data-agent-default-cwd]', home)
+  await create()
+  assert.equal(await alert(), texts.text('agentCreation.error.node'))
+  await visible('[data-permission-node-warning] [data-agent-template-add-node]')
+  assert.equal(await agent('channel-assistant'), undefined)
+  await press('[data-agent-template-permissions-toggle]')
+  await chooseSelectOption(page, '[data-agent-permission-preset]', 'readOnly')
+  assert.equal(await page.$('[data-permission-node-warning]'), null)
+  await create()
+  await until(() => agent('channel-assistant'), 'the Agent')
   await page.waitForSelector('form[role="dialog"]', { hidden: true })
 })
+
+test('an edited prompt takes the place of the answer until it is restored', () => withNodes([cliNode('studio')], async () => {
+  await start('channel-assistant')
+  // A required answer is asked for before anything is created.
+  await page.type('[data-agent-default-cwd]', '/srv/tidepool')
+  await create()
+  assert.match(await alert(), /What it helps with/)
+  await page.waitForFunction(() => document.activeElement?.matches('[data-agent-template-answer][aria-invalid="true"]'))
+  await page.$eval('[data-agent-default-cwd]', input => input.select())
+  await page.keyboard.press('Backspace')
+  await more()
+  await page.type('[data-agent-template-memory]', '- Extra')
+  assert.equal(await page.$eval('[data-agent-template-answer]', input => input.disabled), true)
+  // Nor is an answer asked for: only the folder is still missing.
+  await create()
+  assert.match(await alert(), /reference files/)
+  await press('[data-agent-template-memory-reset]')
+  assert.equal(await page.$eval('[data-agent-template-answer]', input => input.disabled), false)
+  assert.doesNotMatch(await value('[data-agent-template-memory]'), /- Extra/)
+  // Nothing is filled in any more, so nothing is asked.
+  await page.keyboard.press('Escape')
+  await page.waitForSelector('form[role="dialog"]', { hidden: true })
+}))
 
 test('web search follows the default model, not its provider', async () => {
   const search = () => page.$eval('[data-agent-template-need="webSearchModel"]', need => need.dataset.ready)
@@ -187,6 +442,12 @@ test('web search follows the default model, not its provider', async () => {
     await choose('topic-watch')
     await visible('[data-agent-template-need="webSearchModel"][data-ready]')
     assert.equal(await search(), ready, model)
+    // Without it, a schedule would only report that it can't search.
+    await press('[data-agent-template-use]')
+    assert.equal(await page.$eval('[data-agent-template-timer]', input => input.disabled), ready === 'false')
+    assert.equal(!!await page.$('[data-agent-template-timer-needs] button'), ready === 'false')
+    await press('[data-agent-template-back]')
+    await visible('[data-agent-template-detail]')
     await page.keyboard.press('Escape')
     await page.waitForSelector('[data-agent-template-chooser]', { hidden: true })
   }
@@ -199,11 +460,11 @@ test('without master and without any node, a node is named as missing', async ()
   other.on('request', request => new URL(request.url()).pathname === '/api/nodes' && request.method() === 'GET'
     ? request.respond({ contentType: 'application/json', body: JSON.stringify({ nodes: [], masterNode: false }) }) : request.continue())
   await other.goto(host.origin)
-  await other.waitForSelector('[data-sidebar-nav="management"]', { visible: true })
+  await waitForWebUiReady(other)
   const main = page
   page = other
   try {
-    await choose('weekly-check')
+    await choose('channel-assistant')
     await visible('[data-agent-template-need="node"][data-ready="false"] button')
   } finally { page = main; await other.close() }
 })

@@ -11,6 +11,13 @@ internal sealed class AgentRulesChangedException(string name)
 
 internal sealed partial class AgentCatalog
 {
+    private const string IdTakenKey = "Foxwarm.AgentIdTaken";
+
+    /// <summary>A new Agent can't have this ID: an Agent, or what a deleted one left behind, still does.</summary>
+    internal static InvalidDataException IdTaken(string message) => new(message) { Data = { [IdTakenKey] = true } };
+
+    internal static bool IsIdTaken(Exception error) => error.Data.Contains(IdTakenKey);
+
     internal string? CreatedBy(string name) => Creator(MetadataSnapshot(), name);
 
     internal string? DefaultNode(string name)

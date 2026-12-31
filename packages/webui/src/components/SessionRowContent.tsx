@@ -226,7 +226,7 @@ export default function SessionRowContent({
         {leading}
         <span className={"min-w-0 flex-1 truncate text-sm font-medium text-fw-text-strong"} title={`${title} · ${session.id}`} {...hook('data-session-title')}>
           {title}{externalRuntimeLabel(session) && <span className="ml-1 text-xs font-normal text-fw-text-muted">{externalRuntimeLabel(session)}</span>}
-          {mobileList && formatRelativeTime(session.lastMessageTime) && <span className="mt-0.5 block truncate text-xs font-normal text-fw-text-muted">{newResult && <span className="font-medium text-fw-accent">{t('sessionRow.newResult')} · </span>}{session.agent ? `${agentName || session.agent} · ` : ''}{formatRelativeTime(session.lastMessageTime)}</span>}
+          {mobileList && formatRelativeTime(session.lastMessageTime) && <span className="mt-0.5 block truncate text-xs font-normal text-fw-text-muted">{newResult && <span className="font-medium text-fw-accent">{t('sessionRow.newResult')} · </span>}{session.agent && (agentName || session.agent) !== title ? `${agentName || session.agent} · ` : ''}{formatRelativeTime(session.lastMessageTime)}</span>}
         </span>
         {agentTagBadge}
         {questionBadge}

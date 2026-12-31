@@ -9,13 +9,14 @@ sample: |
   Services  None have failed
   Backup  Latest today at 03:10, 18.2 GB
   Updates  12 available, 2 of them security updates
-firstRun: Checks the node it runs on, tells you what it covered and what it couldn't check, then asks what to add or drop.
+firstRun: Checks the machine it runs on, tells you what it covered and what it couldn't check, then asks what to add or drop.
+masterLabel: Check this machine
 fieldLabel: What else to check
 fieldPlaceholder: "For example: backups are in /data/backup; nginx and postgres must be running"
-permissionReason: Checking disks and services takes commands, so it can run them on its own node and no other. “Look, don't change” is an instruction in its memory; permissions don't enforce it.
-firstMessage: Check this machine and report using the checklist in your memory. End with what you couldn't check and why, and ask me what to add or drop.
+permissionReason: Checking disks and services takes commands, so it can run them on its own machine and no other. If you have it check the machine Foxwarm is installed on, it has no extra limits. “Look, don't change” is an instruction in its prompt; permissions don't enforce it.
+firstMessage: Check this machine using your checklist and tell me the results. End with what you couldn't check and why, and ask me what to add or drop.
 timerLabel: Mondays at 09:00
-timerMessage: Check this machine using the checklist in your memory, compare with the previous result and put what needs attention first.
+timerMessage: Check this machine using your checklist, compare with the previous result and put what needs attention first.
 ---
 # Weekly check
 
@@ -27,7 +28,10 @@ Check the node this session runs on and tell the user whether anything needs att
 - Services: any that failed or keep restarting.
 - Backups: time and size of the latest one. Report it if there has been none for 8 days or its size drops suddenly. If you don't know where backups are, say so.
 - Updates: how many are available, with security updates listed separately.
-- Also: {{extra}}
+
+### Also check for the user
+
+{{extra}}
 
 ## How to report
 

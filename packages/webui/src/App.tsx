@@ -31,7 +31,7 @@ import type { NodeFileRef } from './nodeFiles'
 import VscodeWebFrameHost, { createCodeFrame, useCodeFrames } from './components/VscodeWebFrameHost'
 import type { SessionMoveRequest } from './components/SessionListCore'
 import { API_BASE_PATH } from './config'
-import { AGENTS_CHANGED_EVENT, notifyAgentsChanged, publishFrozenAgents } from './agentTransfers'
+import { AGENTS_CHANGED_EVENT, notifyAgentsChanged, publishFrozenAgents, useAgentsOfSessions } from './agentTransfers'
 import { applyCustomTabIcon, normalizeWebUiBranding, webUiTitle, type WebUiBranding } from './webUiBranding'
 import { isSessionRuntimeActive, isSessionTurnActive } from './sessionRuntimeState'
 import { selectVisibleSessionIds } from './sessionIdleAttention'
@@ -73,7 +73,7 @@ import { useDragAccessibility } from './components/dragAccessibility'
 import { BriefReader } from './components/SessionBrief'
 import type { OpenCodeFileHandler } from './components/CodeFileLink'
 import { modalUiActive, shortcutPlatform, terminalFocused, workbenchShortcut } from './workbenchShortcuts'
-import { sessionDisplayTitle } from './sessionTitle'
+import { publishAgentNames, sessionDisplayTitle } from './sessionTitle'
 import { isAppNavigation, setAppHash } from './appNavigation'
 import type { TimelineScope } from './components/SessionTimeline'
 import type { SystemViewProps } from './components/SystemView'
@@ -706,7 +706,9 @@ function App({ initialSetupPending }: { initialSetupPending: boolean }) {
 
   const fetchAgents = async () => {
     if (isMember()) {
-      setAgents(memberAgents(t('members.personalAssistant')))
+      const agents = memberAgents(t('members.personalAssistant'))
+      publishAgentNames(agents)
+      setAgents(agents)
       return
     }
     try {
@@ -714,6 +716,7 @@ function App({ initialSetupPending }: { initialSetupPending: boolean }) {
       if (res.ok) {
         const data = await res.json()
         const agents = Array.isArray(data.agents) ? data.agents : []
+        publishAgentNames(agents)
         setAgents(agents)
         publishFrozenAgents(agents)
       }
@@ -843,6 +846,7 @@ function App({ initialSetupPending }: { initialSetupPending: boolean }) {
     window.addEventListener(AGENTS_CHANGED_EVENT, onChanged)
     return () => window.removeEventListener(AGENTS_CHANGED_EVENT, onChanged)
   }, [])
+  useAgentsOfSessions(sessions, agents)
 
   useEffect(() => {
     void fetchAgents()
@@ -906,7 +910,7 @@ function App({ initialSetupPending }: { initialSetupPending: boolean }) {
         updateTab(tab.id, (current) => current.type === 'search' ? { ...current, title: nextTitle } : current)
       }
     })
-  }, [allTabs, sessions, locale])
+  }, [allTabs, sessions, agents, locale])
 
   // Tabs are views of terminals: the registry refreshes their titles, but neither adds a tab
   // for every running terminal nor removes a tab whose terminal ended (the view shows that).

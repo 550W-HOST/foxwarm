@@ -508,7 +508,7 @@ test('the embedded sidebar opens the page of a Custom Agent and of one created h
   await agents.waitForSelector('[data-management-nav="agents"]')
   const create = async id => {
     await (await sidebar.waitForSelector('button[aria-haspopup="dialog"][aria-label="New session"]', { visible: true })).click()
-    await (await sidebar.waitForSelector('button[aria-label="New agent"]', { visible: true })).click()
+    await (await sidebar.waitForSelector('[data-creation-new-agent]', { visible: true })).click()
     await (await sidebar.waitForSelector('[data-agent-template-blank]', { visible: true })).click()
     await sidebar.waitForSelector('[data-agent-id]')
     await sidebar.type('[data-agent-id]', id)

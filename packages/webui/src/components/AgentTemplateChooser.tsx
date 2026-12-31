@@ -9,13 +9,12 @@ import type { WebUiNodeTarget } from '../nodeTargets'
 import { useI18n } from '../i18n/react'
 import { useMasterNodeOffered } from '../masterNode'
 import { MarkdownContent } from './AssistantMarkdown'
-import { TimerMessage } from './AgentSettingsFields'
+import { TimerMessage } from './AgentTemplateFields'
 import SetupLoadState from './SetupLoadState'
 
 const ICONS: Record<AgentTemplate['icon'], LucideIcon> = {
   workflow: Workflow, 'git-pull-request': GitPullRequest, stethoscope: Stethoscope, 'book-open-check': BookOpenCheck, 'messages-square': MessagesSquare, newspaper: Newspaper, bot: Bot,
 }
-const PRESET_LABEL = { none: 'agentCreation.permissions.none', readOnly: 'agentCreation.permissions.readOnly', restrictedWorker: 'agentCreation.permissions.restrictedWorker', channelAssistant: 'agentCreation.permissions.channelAssistant' } as const
 const NEEDS = {
   node: { label: 'agentCreation.templates.need.node', missing: 'agentCreation.templates.missing.node', action: 'agentCreation.templates.addNode', section: 'nodes' },
   channel: { label: 'agentCreation.templates.need.channel', missing: 'agentCreation.templates.missing.channel', action: 'agentCreation.templates.addChannel', section: 'channels' },
@@ -31,6 +30,9 @@ function usePhoneLayout() {
     return () => query.removeEventListener('change', onChange)
   }, () => window.matchMedia(PHONE).matches)
 }
+
+/** What has to be set up first; a template that also works on master can do without another Node. */
+const needsOf = (template: AgentTemplate) => template.needs.filter(need => need !== 'node' || !template.masterLabel)
 
 /** What the installation has; null while unknown. */
 type Readiness = Record<AgentTemplateNeed, boolean | null>
@@ -55,6 +57,7 @@ function useReadiness(nodes: readonly WebUiNodeTarget[], webSearchModel: boolean
 function Detail({ template, ready, onOpenSection }: { template: AgentTemplate; ready: Readiness; onOpenSection?: (section: ManagementSection) => void }) {
   const { t } = useI18n()
   const Icon = ICONS[template.icon]
+  const needs = needsOf(template)
   const part = (title: string, children: ReactNode) => <section className="mt-4"><h3 className="text-fw-control font-semibold text-fw-text-strong">{title}</h3><div className="mt-1 text-fw-control text-fw-text">{children}</div></section>
   return (
     <div data-agent-template-detail={template.id}>
@@ -65,14 +68,14 @@ function Detail({ template, ready, onOpenSection }: { template: AgentTemplate; r
         <MarkdownContent text={template.sample.replace(/([^\n])\n(?!\n)/g, '$1  \n')} />
       </div>
       {part(t('agentCreation.templates.firstRun'), template.firstRun)}
-      {part(t('agentCreation.templates.permissions', { preset: t(PRESET_LABEL[template.permissions]) }), template.permissionReason)}
+      {part(t('agentCreation.permissions.title'), template.permissionReason)}
       {template.timer ? part(t('agentCreation.templates.schedule'), <>
         <p>{t('agentCreation.templates.scheduleOff', { schedule: template.timerLabel! })}</p>
         <TimerMessage text={template.timerMessage!} />
       </>) : null}
-      {template.needs.length ? part(t('agentCreation.templates.needs'), (
+      {needs.length ? part(t('agentCreation.templates.needs'), (
         <ul className="space-y-1">
-          {template.needs.map(need => (
+          {needs.map(need => (
             <li key={need} className="flex flex-wrap items-center gap-x-1.5" data-agent-template-need={need} data-ready={ready[need] ?? undefined}>
               {ready[need] === false ? <AlertTriangle className="h-4 w-4 shrink-0 text-fw-warning" aria-hidden="true" /> : ready[need] ? <CircleCheck className="h-4 w-4 shrink-0 text-fw-success" aria-hidden="true" /> : null}
               {t(NEEDS[need].label)}
@@ -92,8 +95,8 @@ export default function AgentTemplateChooser({ nodes, initial, canCopy, onChoose
   initial?: string
   /** Whether there is another Agent to copy. */
   canCopy: boolean
-  /** Null for a blank Agent. */
-  onChoose: (template: AgentTemplate | null) => void
+  /** Null for a blank Agent. `searchesWeb`: whether the default model does; null while unknown. */
+  onChoose: (template: AgentTemplate | null, searchesWeb: boolean | null) => void
   onCopyAgent: () => void
   onClose: () => void
   closeLabel: string
@@ -133,14 +136,14 @@ export default function AgentTemplateChooser({ nodes, initial, canCopy, onChoose
   }, [loaded])
   useEffect(() => { detailRef.current?.scrollTo(0, 0) }, [shown?.id])
   const detailOnly = phone && !!shown
-  const use = shown ? <button type="button" data-agent-template-use className="fw-button fw-button-primary max-sm:h-11 max-sm:flex-1" onClick={() => onChoose(shown)}>{t('agentCreation.templates.use')}</button> : null
+  const use = shown ? <button type="button" data-agent-template-use className="fw-button fw-button-primary max-sm:h-11 max-sm:flex-1" onClick={() => onChoose(shown, searchesWeb)}>{t('agentCreation.templates.use')}</button> : null
   return (
     <div ref={dialogRef} role="dialog" aria-modal="true" aria-labelledby="creation-dialog-title" data-agent-template-chooser
       className="flex h-[100dvh] w-full min-w-0 flex-col overflow-hidden bg-fw-surface pb-[var(--foxwarm-app-safe-area-bottom)] pt-[var(--foxwarm-app-safe-area-top)] sm:h-[min(720px,calc(100dvh-2rem))] sm:max-w-[880px] sm:rounded-fw-lg sm:border sm:border-fw-border sm:p-0 sm:shadow-fw-float">
       <header className="flex items-center gap-2 border-b border-fw-border-muted px-5 py-3.5">
         {detailOnly ? <button type="button" onClick={() => setPicked(null)} aria-label={t('common.back')} className="foxwarm-touch-target -ml-1 rounded-md p-1 text-fw-text-muted hover:bg-fw-hover"><ArrowLeft className="h-5 w-5" /></button> : null}
         <h1 id="creation-dialog-title" className="min-w-0 flex-1 truncate text-fw-title font-semibold text-fw-text-strong">{t('agentCreation.title.agent')}</h1>
-        {detailOnly ? null : <button type="button" data-agent-template-blank className="fw-button fw-button-compact" onClick={() => onChoose(null)}><Plus className="h-3.5 w-3.5" aria-hidden="true" />{t('agentCreation.templates.blank')}</button>}
+        {detailOnly ? null : <button type="button" data-agent-template-blank className="fw-button fw-button-compact" onClick={() => onChoose(null, searchesWeb)}><Plus className="h-3.5 w-3.5" aria-hidden="true" />{t('agentCreation.templates.blank')}</button>}
         <button type="button" onClick={onClose} aria-label={closeLabel} data-tooltip className="foxwarm-touch-target foxwarm-touch-target-28 rounded-md p-1 text-fw-text-muted hover:bg-fw-hover"><X className="h-5 w-5" /></button>
       </header>
       <div className="flex min-h-0 flex-1">
@@ -149,7 +152,7 @@ export default function AgentTemplateChooser({ nodes, initial, canCopy, onChoose
             {loaded ? null : <SetupLoadState error={loadError} onRetry={() => { setLoadError(null); setAttempt(count => count + 1) }} />}
             {templates.map((template, index) => {
               const Icon = ICONS[template.icon]
-              const missing = template.needs.find(need => ready[need] === false)
+              const missing = needsOf(template).find(need => ready[need] === false)
               const selected = !phone && template.id === shown?.id
               return (
                 <Fragment key={template.id}>

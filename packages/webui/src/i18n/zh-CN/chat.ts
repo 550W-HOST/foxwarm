@@ -45,6 +45,8 @@ const zh: Translation<typeof en> = {
   'chat.history.loading': '正在加载消息…',
   'chat.empty.desktop': '说说要做什么。也可以把文件拖到这里，或直接粘贴图片。',
   'chat.empty.mobile': '说说要做什么。',
+  'chat.prepared.title': '第一条消息已经写好了',
+  'chat.prepared.body': '可以先改一改。点右下角的发送按钮，它就开始工作。',
   'chat.history.failed': '无法加载消息。',
   'chat.history.scrollUp': '向上滚动查看更早的消息。',
   'chat.history.loadEarlier': '加载更早的消息',

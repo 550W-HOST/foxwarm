@@ -10,6 +10,7 @@ import CreateTabButton from './components/CreateTabButton'
 import { API_BASE_PATH } from './config'
 import { useI18n } from './i18n/react'
 import { createAgent as postAgent } from './createAgent'
+import { publishAgentNames, sessionDisplayTitle } from './sessionTitle'
 import { buildSessionCreationBody, type AgentCreationRequest, type AgentSummary, type SessionRuntimeSelection } from './agentCreation'
 import { postFoxwarmEmbedHostMessage, readEmbeddedSessionLink, readFoxwarmActiveTargetMessage, readFoxwarmFocusModelsMessage, readFoxwarmShowAgentMessage, readFoxwarmVisibleSessionIdsMessage, type FoxwarmAgentPage, type FoxwarmActiveTarget, type FoxwarmEmbeddedTarget } from './embeddedWebUi'
 import { useNewResults } from './sessionSeen'
@@ -20,7 +21,7 @@ import { useChatPreferences } from './chatPreferences'
 import { getNodeTargetAvailability, parseWebUiNodeTargets, type WebUiNodeTarget } from './nodeTargets'
 import { requireNodeTarget, useMasterNodeRoot } from './masterNode'
 import { useDragAccessibility } from './components/dragAccessibility'
-import { AGENTS_CHANGED_EVENT, publishFrozenAgents, useFrozenAgentsSource } from './agentTransfers'
+import { AGENTS_CHANGED_EVENT, publishFrozenAgents, useAgentsOfSessions, useFrozenAgentsSource } from './agentTransfers'
 
 const StandaloneManagement = lazy(() => import('./management/StandaloneManagement'))
 
@@ -56,6 +57,7 @@ export function EmbeddedSidebarApp({ target }: { target: Extract<FoxwarmEmbedded
     if (!response.ok) return
     const data = await response.json()
     const agents = Array.isArray(data.agents) ? data.agents : []
+    publishAgentNames(agents)
     setAgents(agents)
     publishFrozenAgents(agents)
   }, [])
@@ -73,6 +75,7 @@ export function EmbeddedSidebarApp({ target }: { target: Extract<FoxwarmEmbedded
     window.addEventListener(AGENTS_CHANGED_EVENT, reload)
     return () => window.removeEventListener(AGENTS_CHANGED_EVENT, reload)
   }, [fetchAgents])
+  useAgentsOfSessions(sessions, agents)
 
   useEffect(() => {
     void fetchAgents()
@@ -95,7 +98,7 @@ export function EmbeddedSidebarApp({ target }: { target: Extract<FoxwarmEmbedded
   const openSession = (sessionId: string) => {
     setActiveTarget({ kind: 'session', sessionId })
     const session = sessions.find(item => item.id === sessionId || item.aliases?.includes(sessionId))
-    postFoxwarmEmbedHostMessage(target.nonce, { type: 'open-session', sessionId, title: session?.displayName || session?.id || sessionId })
+    postFoxwarmEmbedHostMessage(target.nonce, { type: 'open-session', sessionId, title: sessionDisplayTitle(session ?? { id: sessionId }) })
   }
   notificationOpenSessionRef.current = openSession
 

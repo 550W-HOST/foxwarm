@@ -287,6 +287,12 @@ internal sealed partial class WebUIChannel
                 {
                     return FrozenConflict(error);
                 }
+                catch (InvalidDataException error) when (AgentCatalog.IsIdTaken(error))
+                {
+                    return Results.BadRequest(
+                        new JsonObject { ["error"] = error.Message, ["code"] = "AGENT_ID_TAKEN" }
+                    );
+                }
                 catch (Exception error)
                     when (error
                             is InvalidDataException

@@ -2,6 +2,7 @@
   "agentId": "weekly-check",
   "icon": "stethoscope",
   "permissions": "restrictedWorker",
+  "onMaster": true,
   "directory": false,
   "field": {
     "id": "extra",

@@ -1341,7 +1341,8 @@ export default function SessionListCore({ sessions, currentSession, onSelectSess
     const title = sessionDisplayTitle(session, displayId)
     // Top-level rows and children of another Agent's Session name their Agent, except inside an Agent group.
     const agentTagId = showAgentTags && !inAgentGroup ? getSessionListAgentTag(session, title, parentSession) : null
-    const agentTag = agentTagId ? { id: agentTagId, label: agentName(agentTagId) } : null
+    // A main Session titled with its Agent's name doesn't repeat it as a tag.
+    const agentTag = agentTagId && agentName(agentTagId) !== title ? { id: agentTagId, label: agentName(agentTagId) } : null
     const isCurrentSession = resolvedCurrentSessionId === session.id
     // While the row menu is open its row is outlined, so it's clear what the menu acts on.
     const isMenuTarget = contextMenu?.sessionId === session.id

@@ -106,6 +106,17 @@ export function agentDisplayName(agentId: string, agent?: Pick<AgentSummary, 'di
   return agent?.displayName?.trim() || agentId
 }
 
+/** The names several of these Agents are shown by, so that a list adds their IDs. */
+export function repeatedAgentNames(agents: readonly AgentSummary[]): ReadonlySet<string> {
+  const seen = new Set<string>(), repeated = new Set<string>()
+  for (const agent of agents) {
+    const name = agentDisplayName(agent.id, agent)
+    if (seen.has(name)) repeated.add(name)
+    seen.add(name)
+  }
+  return repeated
+}
+
 /** Display names by Agent ID, for surfaces that only know a Session's Agent ID. */
 export function agentDisplayNames(agents: readonly AgentSummary[] | undefined): ReadonlyMap<string, string> {
   const names = new Map<string, string>()

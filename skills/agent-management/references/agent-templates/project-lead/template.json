@@ -3,8 +3,9 @@
   "icon": "workflow",
   "permissions": "none",
   "directory": false,
+  "asksName": true,
   "field": {
     "id": "project",
-    "required": true
+    "required": false
   }
 }

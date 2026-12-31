@@ -101,7 +101,7 @@ function useInstallationRules(agentId: string) {
 }
 
 /** What binds the source Agent but doesn't come with a copy of its rules. Nothing when it is complete. */
-function CopyGaps({ source, agents, target, targetId }: { source: AgentSummary; agents: readonly AgentSummary[]; target?: AgentSummary; targetId: string }) {
+export function CopyGaps({ source, agents, target, targetId }: { source: AgentSummary; agents: readonly AgentSummary[]; target?: AgentSummary; targetId: string }) {
   const { t } = useI18n()
   const { loaded, retry } = useInstallationRules(source.id)
   const name = agentDisplayName(source.id, source)
@@ -151,7 +151,7 @@ export function startsWhereRefused(choice: PermissionChoice, startNode: string |
   return startNode === 'master' && template !== null && template !== 'readOnly'
 }
 
-export default function AgentPermissionPicker({ value, onChange, agents, target, targetId = target?.id ?? '', startNode, startNodeLabel, disabled = false }: {
+export default function AgentPermissionPicker({ value, onChange, agents, target, targetId = target?.id ?? '', startNode, startNodeLabel, explained = false, disabled = false }: {
   value: PermissionChoice
   onChange: (next: PermissionChoice) => void
   agents: readonly AgentSummary[]
@@ -162,6 +162,8 @@ export default function AgentPermissionPicker({ value, onChange, agents, target,
   /** Where the Agent's new Sessions start; null without a Node. */
   startNode: string | null
   startNodeLabel: string
+  /** The form already says in a line what the Agent can do and warns about where it starts. */
+  explained?: boolean
   disabled?: boolean
 }) {
   const { t } = useI18n()
@@ -189,7 +191,8 @@ export default function AgentPermissionPicker({ value, onChange, agents, target,
           placeholder={t('agentCreation.chooseAgent')} onChange={id => onChange({ ...value, source: sources.find(agent => agent.id === id) ?? null })}
           options={agentOptions(sources).map((option, index) => sources[index].rulesError ? { ...option, disabled: true, detail: t('agentCreation.permissions.invalidSource') } : option)} />
       ) : null}
-      {value.preset === 'none' ? <p className="text-fw-small text-fw-text-muted">{t('agentCreation.permissions.noneHint')}</p>
+      {explained && (value.preset === 'none' || value.preset === 'custom') ? null
+        : value.preset === 'none' ? <p className="text-fw-small text-fw-text-muted">{t('agentCreation.permissions.noneHint')}</p>
         : value.preset === 'custom' ? <p className="text-fw-small text-fw-text-muted">{t('agentCreation.permissions.customHint')}</p>
         : source && sourceSummary ? (
           <p data-permission-source-summary className="text-fw-small text-fw-text-muted">
@@ -198,7 +201,7 @@ export default function AgentPermissionPicker({ value, onChange, agents, target,
           </p>
         ) : null}
       {template ? <TemplateAbilities template={template} /> : null}
-      {startsWhereRefused(value, startNode) ? <WarningNote data-permission-node-warning><p>{t('agentCreation.permissions.masterWarning', { node: startNodeLabel })}</p></WarningNote> : null}
+      {!explained && startsWhereRefused(value, startNode) ? <WarningNote data-permission-node-warning><p>{t('agentCreation.permissions.masterWarning', { node: startNodeLabel })}</p></WarningNote> : null}
       {source ? <CopyGaps source={source} agents={agents} target={target} targetId={targetId} /> : null}
       {rules.length ? <RulesDisclosure rules={rules} /> : null}
     </div>
