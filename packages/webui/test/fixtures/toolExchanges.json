@@ -1,0 +1,72 @@
+[
+  {
+    "name": "a call, its results and display-only rows between them",
+    "rows": [
+      { "role": "user", "parts": [{ "text": "Question" }], "__meta": { "seq": 1 } },
+      { "role": "model", "parts": [{ "functionCall": { "id": "a", "name": "exec", "args": {} } }], "__meta": { "seq": 2 } },
+      { "role": "tool", "parts": [{ "functionResponse": { "tool_use_id": "a", "name": "exec", "response": "ok" } }], "__meta": { "seq": 3 } },
+      { "role": "model", "modelVisible": false, "parts": [{ "text": "Notice" }], "__meta": { "seq": 4 } },
+      { "role": "user", "parts": [{ "system": "<foxwarm-system kind=\"session-boundary\" event=\"compact-completed\" />" }], "__meta": { "seq": 5 } },
+      { "role": "tool", "parts": [{ "functionResponse": { "tool_use_id": "b", "name": "exec", "response": "ok" } }], "__meta": { "seq": 6 } },
+      { "role": "model", "parts": [{ "text": "Answer" }], "__meta": { "seq": 7 } }
+    ],
+    "exchanges": [[1, 5]]
+  },
+  {
+    "name": "a search answered by the next response, which has text and another search",
+    "rows": [
+      { "role": "user", "parts": [{ "text": "Question" }], "__meta": { "seq": 1 } },
+      { "role": "model", "parts": [
+        { "providerMeta": { "anthropic": { "sourceModelId": "a/wire", "contentBlocks": [{ "type": "server_tool_use", "id": "s1", "name": "web_search", "input": {} }] } } },
+        { "functionCall": { "id": "a", "name": "task", "args": {} } }
+      ], "__meta": { "seq": 2 } },
+      { "role": "tool", "parts": [{ "functionResponse": { "tool_use_id": "a", "name": "task", "response": "ok" } }], "__meta": { "seq": 3 } },
+      { "role": "model", "parts": [
+        { "providerMeta": { "anthropic": { "sourceModelId": "a/wire", "contentBlocks": [{ "type": "web_search_tool_result", "tool_use_id": "s1", "content": [] }] } } },
+        { "text": "Findings" },
+        { "providerMeta": { "anthropic": { "sourceModelId": "a/wire", "contentBlocks": [{ "type": "server_tool_use", "id": "s2", "name": "web_search", "input": {} }] } } }
+      ], "__meta": { "seq": 4 } },
+      { "role": "model", "parts": [
+        { "providerMeta": { "anthropic": { "sourceModelId": "a/wire", "contentBlocks": [{ "type": "web_search_tool_result", "tool_use_id": "s2", "content": [] }] } } },
+        { "text": "More findings" }
+      ], "__meta": { "seq": 5 } },
+      { "role": "model", "parts": [{ "text": "Answer" }], "__meta": { "seq": 6 } }
+    ],
+    "exchanges": [[1, 4]]
+  },
+  {
+    "name": "a search answered in its own response, and one abandoned by the user",
+    "rows": [
+      { "role": "model", "parts": [
+        { "providerMeta": { "anthropic": { "sourceModelId": "a/wire", "contentBlocks": [
+          { "type": "server_tool_use", "id": "s1", "name": "web_search", "input": {} },
+          { "type": "web_search_tool_result", "tool_use_id": "s1", "content": [] }
+        ] } } }
+      ], "__meta": { "seq": 1 } },
+      { "role": "model", "parts": [{ "text": "Answer" }], "__meta": { "seq": 2 } },
+      { "role": "model", "parts": [
+        { "providerMeta": { "anthropic": { "sourceModelId": "a/wire", "contentBlocks": [{ "type": "server_tool_use", "id": "s2", "name": "web_search", "input": {} }] } } }
+      ], "__meta": { "seq": 3 } },
+      { "role": "user", "parts": [{ "text": "Something else" }], "__meta": { "seq": 4 } },
+      { "role": "model", "parts": [{ "text": "Answer" }], "__meta": { "seq": 5 } }
+    ],
+    "exchanges": []
+  },
+  {
+    "name": "summaries, kept messages, repeated and missing numbers end an exchange",
+    "rows": [
+      { "role": "model", "parts": [{ "functionCall": { "id": "a", "name": "exec", "args": {} } }], "__meta": { "seq": 1 } },
+      { "role": "model", "parts": [{ "text": "Summary" }], "__meta": { "contextBlock": { "id": 1 } } },
+      { "role": "model", "parts": [{ "functionCall": { "id": "b", "name": "exec", "args": {} } }], "__meta": { "seq": 4, "preservedFromBlockId": 1 } },
+      { "role": "tool", "parts": [{ "functionResponse": { "tool_use_id": "b", "name": "exec", "response": "ok" } }], "__meta": { "seq": 5, "preservedFromBlockId": 1 } },
+      { "role": "model", "parts": [{ "functionCall": { "id": "c", "name": "exec", "args": {} } }], "__meta": { "seq": 6 } },
+      { "role": "tool", "parts": [{ "functionResponse": { "tool_use_id": "c", "name": "exec", "response": "ok" } }], "__meta": { "seq": 7, "preservedFromBlockId": 1 } },
+      { "role": "model", "parts": [{ "functionCall": { "id": "d", "name": "exec", "args": {} } }], "__meta": { "seq": 8 } },
+      { "role": "tool", "parts": [{ "functionResponse": { "tool_use_id": "d", "name": "exec", "response": "ok" } }], "__meta": {} },
+      { "role": "model", "parts": [{ "functionCall": { "id": "e", "name": "exec", "args": {} } }], "__meta": { "seq": 9 } },
+      { "role": "tool", "parts": [{ "functionResponse": { "tool_use_id": "e", "name": "exec", "response": "ok" } }], "__meta": { "seq": 10 } },
+      { "role": "tool", "parts": [{ "functionResponse": { "tool_use_id": "e", "name": "exec", "response": "ok" } }], "__meta": { "seq": 10 } }
+    ],
+    "exchanges": [[2, 3]]
+  }
+]

@@ -1,8 +1,14 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
+import { readFile } from 'node:fs/promises'
 import { build } from 'esbuild'
+globalThis.window ??= { location: { pathname: '/', origin: 'http://localhost', href: 'http://localhost/', search: '', hash: '' }, setTimeout, clearTimeout, addEventListener() {}, removeEventListener() {} }
 const bundle = await build({ entryPoints: [new URL('../src/messageSelection.ts', import.meta.url).pathname], bundle: true, platform: 'node', format: 'esm', write: false, define: { 'import.meta.env': '{}' } })
 const { SelectableHistory, selectionKey, selectionReference, selectionTargets } = await import(`data:text/javascript;base64,${Buffer.from(bundle.outputFiles[0].text).toString('base64')}`)
+
+const exchangesBundle = await build({ entryPoints: [new URL('../src/toolExchanges.ts', import.meta.url).pathname], bundle: true, platform: 'node', format: 'esm', write: false })
+const { toolExchanges } = await import(`data:text/javascript;base64,${Buffer.from(exchangesBundle.outputFiles[0].text).toString('base64')}`)
+const cases = JSON.parse(await readFile(new URL('./fixtures/toolExchanges.json', import.meta.url), 'utf8'))
 
 const row = (seq, role, parts, extra = {}) => ({ role, parts, __meta: { seq }, ...extra })
 const said = (seq, role = 'user') => row(seq, role, [{ text: 'word '.repeat(40) }])
@@ -17,10 +23,22 @@ test('only committed messages and summaries can be chosen', () => {
   assert.deepEqual(['b4', 'm7'].map(selectionReference), ['B#4', 'msg#7'])
   assert.deepEqual(selectionTargets(['b4', 'm7', 'm9']), { messages: [7, 9], blocks: [4] })
 })
-test('a tool call goes with all its results and counts once', () => {
+// InContextCompactTests runs the same cases against the server's grouping.
+for (const { name, rows, exchanges } of cases) test('exchanges: ' + name, () => {
+  assert.deepEqual(toolExchanges(rows).filter(({ start, end }) => end > start).map(({ start, end }) => [start, end]), exchanges)
+})
+test('a search and the reply that answers it are chosen, counted and estimated together', () => {
+  const rows = new SelectableHistory(cases[1].rows), all = ['m2', 'm3', 'm4', 'm5']
+  for (const key of all) assert.deepEqual([...rows.set(new Set(), key, key, true)], all)
+  const whole = rows.summary(new Set(all))
+  assert.equal(whole.count, 3, 'the call with its result, and two replies')
+  assert(whole.tokens > rows.summary(new Set(['m2', 'm3'])).tokens)
+})
+test('a tool call goes with all its results, and the count is of rows', () => {
   const rows = history(), all = ['m11', 'm12', 'm13', 'm14']
   for (const key of all) assert.deepEqual([...rows.set(new Set(), key, key, true)], all)
-  assert.equal(rows.summary(new Set(all)).count, 1)
+  assert.equal(rows.summary(new Set(all)).count, 3)
+  assert.equal(rows.summary(rows.set(new Set(), 'm10', 'm10', true)).count, 1)
   assert.deepEqual([...rows.set(new Set([...all, 'm15']), 'm14', 'm14', false)], ['m15'])
 })
 test('ranges run either way and the rest starts at the earliest choice', () => {

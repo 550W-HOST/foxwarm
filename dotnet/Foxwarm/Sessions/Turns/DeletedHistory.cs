@@ -133,11 +133,40 @@ internal sealed class HistoryMembership(IArchiveSession archive)
 
     // Only a block over messages proves membership: the span of a block over blocks can hold
     // gaps, so it resolves to the message blocks below it. Ordered and disjoint.
-    internal List<(long First, long Last)> Covered(SessionSnapshot snapshot)
+    internal List<(long First, long Last)> Covered(SessionSnapshot snapshot) => Union(Summaries(snapshot.History).Ranges);
+
+    /// <summary>
+    /// A message kept beside its summary is the only copy once no summary stands for it any more:
+    /// without the mark, compaction treats it like any other message instead of a spare one.
+    /// </summary>
+    internal SessionHistory ReleasePreserved(SessionHistory history)
     {
-        var pending = new Stack<long>(snapshot.History.Select(BlockId).OfType<long>());
+        if (!history.Any(row => PreservedFrom(row) is not null))
+            return history;
+        var summaries = Summaries(history).Blocks;
+        return SessionHistory.FromMessages(history.Select(row =>
+        {
+            if (PreservedFrom(row) is not long block || summaries.Contains(block))
+                return row;
+            var message = row.ToJson();
+            ((JsonObject)message["__meta"]!).Remove("preservedFromBlockId");
+            return HistoryMessage.FromJson(message);
+        }));
+    }
+
+    private static long? PreservedFrom(HistoryMessage row) =>
+        row.Data.TryGetProperty("__meta", out var meta)
+        && meta.ValueKind == JsonValueKind.Object
+        && meta.TryGetProperty("preservedFromBlockId", out var block)
+            ? HistoryMessage.Integer(block)
+            : null;
+
+    // Every summary the history holds, directly or below another one, and the spans of those over messages.
+    private (HashSet<long> Blocks, List<(long First, long Last)> Ranges) Summaries(SessionHistory history)
+    {
+        var pending = new Stack<long>(history.Select(BlockId).OfType<long>());
         if (pending.Count == 0)
-            return [];
+            return ([], []);
         blocks ??= archive.EffectiveBlockTopology().DistinctBy(row => row.Id).ToDictionary(row => row.Id);
         var seen = new HashSet<long>();
         var ranges = new List<(long First, long Last)>();
@@ -154,6 +183,6 @@ internal sealed class HistoryMembership(IArchiveSession archive)
                 foreach (var child in blocks.Keys.Where(key => key >= block.First && key <= block.Last))
                     pending.Push(child);
         }
-        return Union(ranges);
+        return (seen, ranges);
     }
 }

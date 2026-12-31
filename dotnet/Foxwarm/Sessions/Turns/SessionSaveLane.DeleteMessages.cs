@@ -36,16 +36,16 @@ public sealed partial class SessionSaveLane
     }
 
     /// <summary>
-    /// Deletes the named messages and summaries, with the rest of any tool exchange one of them
-    /// belongs to. Null when the history is no longer the one they were chosen from.
+    /// Deletes the named messages and summaries. Refused as "changed" when the history is no longer
+    /// the one they were chosen from, and as "partial" when they leave out part of a tool exchange.
     /// </summary>
-    internal async Task<(int Deleted, int Remaining)?> DeleteSelectedAsync(
+    internal async Task<SelectedDeletion> DeleteSelectedAsync(
         IReadOnlySet<long> messages,
         IReadOnlySet<long> blocks,
         long historyVersion
     )
     {
-        (int Deleted, int Remaining)? result = null;
+        var result = new SelectedDeletion("changed");
         await EnqueueOperationAsync(async () =>
             {
                 using var admission = entry.AdmitMutation();
@@ -69,9 +69,14 @@ public sealed partial class SessionSaveLane
                 if (found < messages.Count + blocks.Count)
                     return;
                 foreach (var (start, end) in CompactCandidateBuilder.Exchanges(before.History.Materialize()))
-                    if (end > start && Enumerable.Range(start, end - start + 1).Any(selected.Contains))
-                        selected.UnionWith(Enumerable.Range(start, end - start + 1));
-                result = (selected.Count, before.History.Count - selected.Count);
+                {
+                    var named = Enumerable.Range(start, end - start + 1).Count(selected.Contains);
+                    if (named == 0 || named == end - start + 1)
+                        continue;
+                    result = new("partial");
+                    return;
+                }
+                result = new(null, selected.Count, before.History.Count - selected.Count);
                 await CommitDeletionAsync(
                     before,
                     AcpHistory.Read(before.AuthorityEnvelope),
@@ -91,7 +96,12 @@ public sealed partial class SessionSaveLane
         bool changed
     )
     {
+        var archive = ((ISessionAuthority)store).Archive;
         var history = SessionHistory.FromMessages(before.History.Where((_, index) => !deletes(index)));
+        // In an ACP window the marked rows also hold its place after the summaries, and nothing
+        // compacts it here. They lose the mark when the Session returns to Foxwarm.
+        if (prefix.Count == 0)
+            history = new HistoryMembership(archive).ReleasePreserved(history);
         var envelope = (JsonObject)before.AuthorityEnvelope.DeepClone();
         prefix.Write(envelope);
         if (envelope["externalRuntime"] is JsonObject checkpoint
@@ -118,7 +128,7 @@ public sealed partial class SessionSaveLane
             Meta = meta,
         };
         var gone = DeletedHistory.Read(envelope);
-        gone.Add(((ISessionAuthority)store).Archive, before, staged);
+        gone.Add(archive, before, staged);
         gone.Write(envelope);
         staged = await PrepareGoalOnlyAsync(staged).ConfigureAwait(false);
         void Publish(SessionState state)

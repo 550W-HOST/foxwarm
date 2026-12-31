@@ -413,7 +413,7 @@ const Chat = memo(function Chat({ sessionId, searchShortcutActive = true, canoni
   const {
     messages: activeMessages, windowedHistory, queuedMessages, queueFooterCount, queuedOmitted, pendingSend, sessionRecord, sessionMissing, sessionBusy, sessionQueueLength,
     persistentMemorySnapshot, memorySize, streamingAssistantDraft, toolScriptProgress, toolCallActivity,
-    historyLoaded, isFullHistoryLoaded, earlierHistoryError, connectionState, reconnectCountdown, stateUnavailableReason,
+    historyLoaded, isFullHistoryLoaded, representedHistoryVersion, earlierHistoryError, connectionState, reconnectCountdown, stateUnavailableReason,
     pendingControl, controlFeedback, loading, retryEarlierHistory, sendMessage, sendSessionCommand, changeQueuedMessage, mergeConfirmedSettings, changeAcpSelection,
   } = sync
   const showConnectionNotice = useConnectionNotice(connectionState, stateUnavailableReason !== null)
@@ -2382,7 +2382,7 @@ const Chat = memo(function Chat({ sessionId, searchShortcutActive = true, canoni
   // Find over the whole Session (D-webui-find-whole-session). It counts messages, newest first,
   // so earlier ones found later never move the current one. A match loads and shows like any
   // message jump; one the view can't show leaves the timeline where it is.
-  const wholeFind = useSessionFind(viewportSessionId, searchQuery, timelineView === 'conversation' ? 'conversation' : 'detailed', searchOpen && findWholeSession)
+  const wholeFind = useSessionFind(viewportSessionId, searchQuery, timelineView === 'conversation' ? 'conversation' : 'detailed', searchOpen && findWholeSession, sessionRecord?.historyVersion ?? 0)
   const [wholeFindSeq, setWholeFindSeq] = useState<number | null>(null)
   const [wholeFindHidden, setWholeFindHidden] = useState(false)
   const wholeFindSeqRef = useRef<number | null>(null)
@@ -2413,17 +2413,27 @@ const Chat = memo(function Chat({ sessionId, searchShortcutActive = true, canoni
     wholeFindJumpRef.current = jumpRef.current
   }, [revealMessage])
   // Another query or view, closing Find and leaving the whole-Session scope end this Find.
-  useLayoutEffect(() => {
+  const leaveWholeFind = useCallback(() => {
     if (wholeFindJumpRef.current && jumpRef.current === wholeFindJumpRef.current) dropJump()
     wholeFindJumpRef.current = null
     wholeFindSeqRef.current = null
     setWholeFindSeq(null)
     setWholeFindHidden(false)
+  }, [dropJump])
+  useLayoutEffect(() => {
+    leaveWholeFind()
     if (wholeFind.key) setSearchMatchId(null)
-  }, [dropJump, wholeFind.key])
+  }, [leaveWholeFind, wholeFind.key])
   useEffect(() => {
     if (wholeFindSeq === null && wholeFindSeqRef.current === null && wholeFind.seqs.length) goToWholeFind(wholeFind.seqs[0])
   }, [goToWholeFind, wholeFind.seqs, wholeFindSeq])
+  // A rewritten history is searched again. The reader keeps the current match; one that is gone
+  // gives way to the match before it.
+  useEffect(() => {
+    if (wholeFind.status !== 'done' || wholeFindSeq === null || wholeFind.seqs.includes(wholeFindSeq)) return
+    if (wholeFind.seqs.length) goToWholeFind(wholeFind.seqs.find(seq => seq < wholeFindSeq) ?? wholeFind.seqs[wholeFind.seqs.length - 1])
+    else leaveWholeFind()
+  }, [goToWholeFind, leaveWholeFind, wholeFind.seqs, wholeFind.status, wholeFindSeq])
   const stepWholeFind = (direction: -1 | 1) => {
     const { seqs, status } = wholeFind
     if (!seqs.length) return
@@ -2894,7 +2904,7 @@ const Chat = memo(function Chat({ sessionId, searchShortcutActive = true, canoni
   const renderQueuedCard = useCallback((message: Message) => <ChatTimeline sessionId={sessionId} messages={[message]} isMobile={isMobile} {...queuedCardView(message)} showUsageBadge={false} showTimeDividers={false} showUserMessageMetadata={showUserMessageMetadata} onOpenCodeFile={onOpenCodeFile} onOpenCodeCommit={onOpenCodeCommit} />,
     [sessionId, isMobile, showUserMessageMetadata, onOpenCodeFile, onOpenCodeCommit])
   const queueState = sessionRecord?.runtimeState?.state
-  const deletion = useMessageDeletion(sessionId, selecting, activeMessages, sessionRecord?.historyVersion ?? 0)
+  const deletion = useMessageDeletion(sessionId, selecting, activeMessages, isFullHistoryLoaded ? representedHistoryVersion : null, sessionRecord?.historyVersion ?? 0)
   const startSelecting = () => {
     selectionReturn.current = captureCurrentViewportState() ?? currentViewportStateRef.current
     setSelectingSession(sessionId)

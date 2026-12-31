@@ -10,7 +10,7 @@ internal sealed record ClearHistoryResult(
     int DroppedQueueItems = 0
 );
 
-/// <summary>`Refused` is "running" or "changed", with nothing deleted.</summary>
+/// <summary>`Refused` is "running", "changed" or "partial", with nothing deleted.</summary>
 internal sealed record SelectedDeletion(string? Refused, int Deleted = 0, int Remaining = 0);
 
 internal sealed partial class SessionManager
@@ -36,9 +36,7 @@ internal sealed partial class SessionManager
         {
             if (busy)
                 return new("running");
-            return await owner.Entry.SaveLane.DeleteSelectedAsync(messages, blocks, historyVersion) is { } result
-                ? new(null, result.Deleted, result.Remaining)
-                : new("changed");
+            return await owner.Entry.SaveLane.DeleteSelectedAsync(messages, blocks, historyVersion);
         }
         finally
         {

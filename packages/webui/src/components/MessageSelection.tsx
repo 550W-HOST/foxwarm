@@ -44,9 +44,12 @@ export function MessageDeletionBar({ deletion, running, shortcuts, onClose, onHe
   onHeightChange: (height: number) => void
 }) {
   const { t } = useI18n()
-  const [confirming, setConfirming] = useState(false)
+  // How many messages the open confirmation is about.
+  const [confirming, setConfirming] = useState<number | null>(null)
   const rootRef = useRef<HTMLDivElement>(null)
-  const { count } = deletion
+  const { count, changed } = deletion
+  // Nothing is left to confirm.
+  useEffect(() => { if (changed) setConfirming(null) }, [changed])
   useEffect(() => {
     const root = rootRef.current!
     const report = () => onHeightChange(root.getBoundingClientRect().height)
@@ -57,7 +60,7 @@ export function MessageDeletionBar({ deletion, running, shortcuts, onClose, onHe
   }, [onHeightChange])
   useEffect(() => { rootRef.current?.querySelector<HTMLElement>('[data-deletion-bar]')?.focus({ preventScroll: true }) }, [])
   useEffect(() => {
-    if (!shortcuts || confirming) return
+    if (!shortcuts || confirming !== null) return
     const leave = (event: KeyboardEvent) => {
       if (event.key !== 'Escape' || event.defaultPrevented || document.querySelector('dialog[open], [data-session-ui-settings-menu]')) return
       event.preventDefault()
@@ -81,12 +84,12 @@ export function MessageDeletionBar({ deletion, running, shortcuts, onClose, onHe
           <div className="foxwarm-deletion-actions flex items-center gap-2">
             <button type="button" data-deletion-rest className="fw-button fw-button-ghost" disabled={!deletion.hasRest} onClick={deletion.selectRest}><ListEnd size={16} aria-hidden="true" />{t('chat.deleteMessages.rest')}</button>
             <button type="button" data-deletion-cancel className="fw-button fw-button-secondary" onClick={onClose}>{t('common.cancel')}</button>
-            <button type="button" data-deletion-delete className="fw-button fw-button-danger" disabled={!count || running} onClick={() => setConfirming(true)}>{t('chat.deleteMessages.delete')}</button>
+            <button type="button" data-deletion-delete className="fw-button fw-button-danger" disabled={!count || running || !deletion.ready} onClick={() => setConfirming(count)}>{t('chat.deleteMessages.delete')}</button>
           </div>
         </div>
       </div>
-      {confirming && <ConfirmDialog title={t('chat.deleteMessages.confirm', { count })} body={t('chat.deleteMessages.consequence')} confirmLabel={t('common.delete')}
-        onConfirm={async () => { if (await deletion.remove()) onClose() }} onClose={() => setConfirming(false)} />}
+      {confirming !== null && !changed && <ConfirmDialog title={t('chat.deleteMessages.confirm', { count: confirming })} body={t('chat.deleteMessages.consequence')} confirmLabel={t('common.delete')}
+        onConfirm={async () => { if (await deletion.remove()) onClose() }} onClose={() => setConfirming(null)} />}
     </div>
   )
 }

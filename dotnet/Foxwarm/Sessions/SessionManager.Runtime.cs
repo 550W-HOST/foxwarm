@@ -143,7 +143,7 @@ internal sealed partial class SessionManager
             {
                 var native = RuntimeTransfer.ForNative(snapshot, owner.Archive, catalog, envelope,
                     owner.Agent, Clock.TenantZone, ModelDefinitions(CaptureModelTools(owner, returningToNative: true), model!));
-                history = native.History;
+                history = new HistoryMembership(owner.Archive).ReleasePreserved(native.History);
                 blocks = native.Blocks;
                 if (blocks.Count > 0)
                     envelope["nextBlockId"] = blocks[^1].Id + 1;

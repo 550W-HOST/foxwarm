@@ -211,6 +211,8 @@ export interface MessagePart {
   phase?: 'commentary' | 'final_answer'
   text?: string
   system?: string
+  /** The text is part of the system content it stands with. */
+  systemPayload?: boolean
   /** Request bookkeeping replayed by per-message-effort models; never displayed. */
   effortChange?: { modelId: string; previousEffort: string; effort: string }
   thinking?: string

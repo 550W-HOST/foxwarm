@@ -436,10 +436,18 @@ internal sealed partial class WebUIChannel
                     return result.Refused is { } refused
                         ? Results.Conflict(new JsonObject
                         {
-                            ["error"] = refused == "running"
-                                ? "The Session is running. Delete once it stops."
-                                : "The conversation changed. Choose the messages again.",
-                            ["code"] = refused == "running" ? "SESSION_RUNNING" : "HISTORY_CHANGED",
+                            ["error"] = refused switch
+                            {
+                                "running" => "The Session is running. Delete once it stops.",
+                                "partial" => "A tool call and its results can only be deleted together.",
+                                _ => "The conversation changed. Choose the messages again.",
+                            },
+                            ["code"] = refused switch
+                            {
+                                "running" => "SESSION_RUNNING",
+                                "partial" => "SELECTION_INCOMPLETE",
+                                _ => "HISTORY_CHANGED",
+                            },
                         })
                         : Results.Ok(new JsonObject { ["deleted"] = result.Deleted, ["remaining"] = result.Remaining });
                 }

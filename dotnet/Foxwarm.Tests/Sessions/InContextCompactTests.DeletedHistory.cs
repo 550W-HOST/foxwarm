@@ -84,10 +84,70 @@ public sealed partial class InContextCompactTests
         f.Owner.Entry.ReleaseProcessor();
         Assert.Equal(history.Count(), f.Owner.History().Count());
 
-        Assert.Equal(2, (await Delete(f, [result])).Deleted);
+        Assert.Equal("partial", (await Delete(f, [result])).Refused);
+        Assert.Equal("partial", (await Delete(f, [1, call])).Refused);
+        Assert.Equal(history.Count(), f.Owner.History().Count());
+        Assert.Equal(2, (await Delete(f, [call, result])).Deleted);
         Assert.DoesNotContain(call, Shown(f.Owner));
         Assert.DoesNotContain(result, Shown(f.Owner));
         Assert.Equal($"[[{call},{result}]]", Deleted(f.Owner));
+    }
+
+    // The browser's grouping runs the same cases (messageSelection.test.mjs).
+    [Fact]
+    public void Tool_exchanges_match_the_cases_shared_with_the_browser()
+    {
+        var path = Path.Combine(VectorFixture.Repository(), "packages", "webui", "test", "fixtures", "toolExchanges.json");
+        foreach (var item in JsonNode.Parse(File.ReadAllText(path))!.AsArray())
+            Assert.Equal(
+                item!["exchanges"]!.ToJsonString(),
+                new JsonArray(CompactCandidateBuilder.Exchanges([.. item["rows"]!.AsArray().OfType<JsonObject>()])
+                    .Where(range => range.End > range.Start)
+                    .Select(range => (JsonNode)new JsonArray(range.Start, range.End)).ToArray()).ToJsonString()
+            );
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task A_kept_message_loses_its_summary_mark_with_the_last_summary_that_stands_for_it(bool command)
+    {
+        await using var f = await Fixture.CreateAsync(3, (_, i, _) =>
+        {
+            var plan = i == 0 ? Plan(2, 4) : Plan(1);
+            if (i == 0)
+                plan["preserveMessages"] = new JsonArray(3);
+            else
+            {
+                plan["replaceAsBlocks"]![0]!["level"] = 2;
+                plan["replaceAsBlocks"]![0]!["sourceKind"] = "block";
+            }
+            return Task.FromResult(i == 2 ? Final() : new JsonArray(Call("plan" + i, "submit_compact_plan", plan)));
+        });
+        await f.AppendAsync(Text("Later context."));
+        await f.RunAsync();
+        JsonNode? Mark() => f.Owner.History().Single(row => row["__meta"]!["seq"]?.GetValue<long>() == 3)["__meta"]!["preservedFromBlockId"];
+        bool Spare() => CompactCandidateBuilder.Build([.. f.Owner.History()], inContext: true).Preserved.Any(item => item.Seq == 3);
+        Assert.Equal(2, f.Owner.History().Select(row => row["__meta"]!["contextBlock"]?["id"]?.GetValue<long>()).Single(id => id is not null));
+        Assert.Equal(1, Mark()!.GetValue<long>());
+
+        // The summary above the one that is named still stands for it.
+        if (command)
+            await f.Owner.Entry.SaveLane.DeleteMessagesAsync(1);
+        else
+            Assert.Null((await Delete(f, [1])).Refused);
+        Assert.Equal(1, Mark()!.GetValue<long>());
+        Assert.True(Spare());
+
+        if (command)
+            await f.Owner.Entry.SaveLane.DeleteMessagesAsync(1);
+        else
+            Assert.Null((await Delete(f, [], 2)).Refused);
+        Assert.Null(Mark());
+        Assert.False(Spare());
+        Assert.Contains(3L, Shown(f.Owner));
+        var saved = f.Manager.Storage.Authority;
+        Assert.NotNull(await saved.ReadEnvelopeAsync(f.Owner.Id, f.Owner.Agent));
     }
 
     [Fact]

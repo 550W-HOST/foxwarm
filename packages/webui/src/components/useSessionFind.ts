@@ -21,13 +21,15 @@ const IDLE: SessionFind = { status: 'idle', seqs: [], capped: false }
  * Find in Chat over the whole Session (D-webui-find-whole-session): literal matches from the
  * server, read in bounded requests from the newest message back. A changed query waits for a
  * pause in typing; `flush` runs it now, or runs a failed search again. Any change, and turning
- * it off, aborts the request in flight.
+ * it off, aborts the request in flight. A rewritten history (`historyVersion`) runs it again under
+ * the same `key`; new messages don't.
  */
-export function useSessionFind(sessionId: string, query: string, view: SessionFindView, enabled: boolean): SessionFind & { key: string; flush: () => void } {
+export function useSessionFind(sessionId: string, query: string, view: SessionFindView, enabled: boolean, historyVersion: number): SessionFind & { key: string; flush: () => void } {
   const text = query.trim()
   const active = enabled && !!text
   const key = active ? `${sessionId}\n${view}\n${text}` : ''
-  const [state, setState] = useState<{ key: string; find: SessionFind }>({ key: '', find: IDLE })
+  const source = `${key}\n${historyVersion}`
+  const [state, setState] = useState<{ source: string; find: SessionFind }>({ source: '', find: IDLE })
   const [run, setRun] = useState(0)
   // The query last run: typing waits, turning Find on and a new view don't.
   const lastText = useRef<string | null>(null)
@@ -38,7 +40,7 @@ export function useSessionFind(sessionId: string, query: string, view: SessionFi
     if (!enabled) lastText.current = null
     if (!active) { immediate.current = false; return }
     const controller = new AbortController()
-    const publish = (find: SessionFind) => { if (!controller.signal.aborted) setState({ key, find }) }
+    const publish = (find: SessionFind) => { if (!controller.signal.aborted) setState({ source, find }) }
     const search = async () => {
       lastText.current = text
       const seqs: number[] = []
@@ -65,8 +67,8 @@ export function useSessionFind(sessionId: string, query: string, view: SessionFi
     const timer = window.setTimeout(() => void search(), pause)
     publish({ status: 'waiting', seqs: [], capped: false })
     return () => { window.clearTimeout(timer); controller.abort() }
-  }, [active, enabled, key, run, sessionId, text, view])
+  }, [active, enabled, source, run, sessionId, text, view])
 
-  const find = !active ? IDLE : state.key === key ? state.find : { ...IDLE, status: 'waiting' as const }
+  const find = !active ? IDLE : state.source === source ? state.find : { ...IDLE, status: 'waiting' as const }
   return { ...find, key, flush }
 }
