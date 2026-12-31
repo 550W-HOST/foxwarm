@@ -356,7 +356,6 @@ function DraggableSessionRow({
   /** What the drag overlay shows for this row. */
   preview: ReactNode
 }) {
-  const { t } = useI18n()
   const title = sessionDisplayTitle(session)
   const suppressClickRef = useRef(false)
   const { attributes, listeners, setNodeRef, isDragging } = useDraggable({
@@ -408,7 +407,11 @@ function DraggableSessionRow({
       data-session-current={current || undefined}
       data-session-menu-target={menuTarget || undefined}
       className={`${className} ${isDragging ? 'opacity-50' : ''}`}
-      title={dragEnabled ? (session.pinned ? t('sessionList.row.dragPinned') : t('sessionList.row.drag')) : t('sessionList.row.open', { name: title })}
+      // The whole name, only while the row cuts it off. Status icons and tags in the row keep their own.
+      onPointerOver={event => {
+        const name = event.currentTarget.querySelector('[data-session-title]')
+        event.currentTarget.title = name && name.scrollWidth > name.clientWidth ? title : ''
+      }}
       onPointerDownCapture={handlePointerDownCapture}
       onClick={handleClick}
       onDoubleClick={onDoubleClick}
@@ -1416,7 +1419,6 @@ export default function SessionListCore({ sessions, currentSession, onSelectSess
                 agentTag={agentTag}
                 agentName={session.agent ? agentName(session.agent) : undefined}
                 paddingLeft="12px"
-                displayId={displayId}
                 detailedFields={detailedFields}
                 disclosureColumn={treeColumn}
                 now={detailedNow}
@@ -1437,7 +1439,6 @@ export default function SessionListCore({ sessions, currentSession, onSelectSess
                 agentTag={agentTag}
                 agentName={session.agent ? agentName(session.agent) : undefined}
                 paddingLeft={contentPaddingLeft}
-                displayId={displayId}
                 leading={compact ? (hasChildren ? disclosure : treeColumn ? <span className="session-compact-disclosure w-4 shrink-0" aria-hidden="true" /> : null) : undefined}
                 childTotal={hasChildren ? childTotal : null}
                 isExpanded={isExpanded}

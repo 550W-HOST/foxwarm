@@ -50,9 +50,6 @@ export default {
   'sessionList.questionHint': { one: '{count} session waiting for your answer', other: '{count} sessions waiting for your answer' },
 
   'sessionList.drop.child': 'Assign as child',
-  'sessionList.row.dragPinned': 'Pinned session: drag to open in a pane; unpin before changing its parent',
-  'sessionList.row.drag': 'Drag in the sidebar or open in a pane',
-  'sessionList.row.open': 'Open {name}',
   'sessionList.row.moreOptions': 'More options',
   'sessionList.row.moreOptionsFor': 'More options for {name}',
   'sessionList.children.expand': 'Expand child sessions',

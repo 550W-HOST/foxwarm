@@ -51,9 +51,6 @@ const zh: Translation<typeof en> = {
   'sessionList.questionHint': '{count} 个会话在等你回答',
 
   'sessionList.drop.child': '设为子会话',
-  'sessionList.row.dragPinned': '置顶会话：可拖到窗格中打开；要更改父会话，请先取消置顶',
-  'sessionList.row.drag': '在侧栏中拖动，或拖到窗格中打开',
-  'sessionList.row.open': '打开「{name}」',
   'sessionList.row.moreOptions': '更多选项',
   'sessionList.row.moreOptionsFor': '{name} 的更多选项',
   'sessionList.children.expand': '展开子会话',
