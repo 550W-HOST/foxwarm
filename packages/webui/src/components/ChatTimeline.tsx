@@ -52,7 +52,8 @@ import {
   type ViewMode,
 } from './chatShared'
 import { copyTextToClipboard } from '../clipboard'
-import ImageParts, { ImageItem, imagePartMimeType, imagePartSource, isImagePart, WebUiImageSessionContext } from './ImageParts'
+import ImageParts, { ImageItem, imagePartMimeType, imagePartSource, imagePreviewProps, isImagePart, WebUiImageSessionContext } from './ImageParts'
+import ImageStrip, { hasStripImage } from './ImageStrip'
 import { AudioCard } from './AudioParts'
 import ReasoningCard from './ReasoningCard'
 import { getReasoningRuns, type ReasoningRunPart, type ReasoningBadgeInfo, type ReasoningPresentation } from './reasoningParts'
@@ -579,7 +580,7 @@ function AttachmentHistoryGrid({ correlations, imageParts, audioParts, pending }
   {tiles.length > 0 && <div data-search-exclude role="list" aria-label={t('timeline.attachments.label')} className="foxwarm-history-attachment-grid" style={{gridTemplateColumns: `repeat(${Math.min(tiles.length, 3)}, minmax(0, 96px))`}}>
     {tiles.map(({key, ref, kind, name, mimeType, imagePart, number}) => <div key={key} role="listitem" data-attachment-ref={ref} className="foxwarm-history-attachment" title={`${name}${mimeType ? ` · ${mimeType}` : ''}`}>
       {kind === 'image' && imagePart
-        ? <ImageItem part={imagePart} label={name} imageClassName="h-full w-full object-contain" />
+        ? <ImageItem part={imagePart} label={name} fill />
         : <span className="flex flex-col items-center gap-1 text-fw-text-muted">{kind === 'image' ? <ImageIcon size={24} aria-hidden="true" /> : <FileIcon size={24} aria-hidden="true" />}{kind === 'image' && pending !== 'sending' && <span className="text-[10px]">{pending ? t('timeline.attachments.queued') : t('common.unavailable')}</span>}</span>}
       <span className="composer-attachment-number" aria-hidden="true">{number}</span>
       <span className="composer-attachment-filename">{name}</span>
@@ -1311,6 +1312,9 @@ const TimelineGroup = memo(function TimelineGroup({ group, rows, rowProps, onTog
   const expand = useCallback(() => { prepare(); onToggle(group.key, true) }, [group.key, onToggle, prepare])
   const collapse = useCallback(() => { prepare(); onToggle(group.key, false) }, [group.key, onToggle, prepare])
   const first = rows[0]
+  // Model messages keep their own images outside the card.
+  const images = useMemo(() => expanded ? [] : rows.flatMap(row => [row.msg, row.pairedToolResponse]
+    .flatMap(message => message && message.role !== 'model' ? messageImages(message) : [])), [expanded, rows])
   return (
     <div className="foxwarm-tool-group-slot min-w-0 max-w-full">
       <div
@@ -1328,6 +1332,7 @@ const TimelineGroup = memo(function TimelineGroup({ group, rows, rowProps, onTog
             {rows.map((row, index) => <MessageRow key={`${row.key}-ordinary`} row={row} {...rowProps} groupFirst={index === 0} surface="ordinary" />)}
             <div className="foxwarm-tool-group-card-frame relative min-w-0 max-w-full">
               <ToolGroupSummaryCard items={group.summaryItems} onExpand={expanded ? collapse : expand} expanded={expanded}
+                images={hasStripImage(images.map(image => image.part)) ? <ImageStrip images={images} /> : undefined}
                 headerEnd={!expanded && first.usageBadge && !rowProps.isMobile ? <ModelUsageBadge inline usage={first.usageBadge.usage} isMobile={false} callCount={first.usageBadge.callCount} attribution={first.usageBadge.attribution} sessionId={rowProps.sessionId} /> : undefined}>
                 {rows.map((row, index) => (
                   <MessageRow key={row.key} row={row} {...rowProps} groupFirst={index === 0} surface="grouped" />
@@ -1474,6 +1479,9 @@ const TimelineActivity = memo(function TimelineActivity({ row, identityKey, expa
   const preview = activity.preview
   const clock = position?.inlineTime !== undefined ? <time className="mr-2 tabular-nums" dateTime={new Date(position.inlineTime).toISOString()}>{formatDateTime(new Date(position.inlineTime), { hour: '2-digit', minute: '2-digit', hourCycle: 'h23' })}</time> : null
   const showPreview = preview && !expanded
+  // The images behind the summary; the open details show them in their cards, plain steps don't.
+  const images = useMemo(() => (position?.attachments ?? []).flatMap(messageImages), [position?.attachments])
+  const showImages = (!expanded || plain) && hasStripImage(images.map(image => image.part))
   const previewKey = preview ? getMessageStableKey(preview.message, 0) : undefined
   const previewSearch = previewKey && rowProps.searchTarget?.rowKey === row.key
     ? { ...rowProps.searchTarget, rowKey: previewKey } : null
@@ -1521,6 +1529,7 @@ const TimelineActivity = memo(function TimelineActivity({ row, identityKey, expa
         onClick={() => { prepare(); onToggle(identityKey, false); requestAnimationFrame(() => toggleRef.current?.focus({ preventScroll: true })) }}>
         <ChevronRight size={13} className="-rotate-90" aria-hidden="true"/>{t('timeline.activity.collapse')}
       </button>}
+      {showImages && <div data-activity-images className="px-2 pb-3 pt-1"><ImageStrip images={images} /></div>}
       {activity.files && <TurnFilesLine files={activity.files} isMobile={!!rowProps.isMobile} onOpenCodeFile={rowProps.onOpenCodeFile} onResize={prepareDetails} />}
       {showPreview && <div data-conversation-preview data-search-row={row.key} data-quote-source={quoteSource(preview.message)} className="min-w-0">
         <AssistantTextCard sessionId={rowProps.sessionId} conversation text={preview.message.parts[preview.partIndex].text || ''} message={preview.message} searchPartIndex={preview.partIndex} searchReveal={rowProps.searchTarget?.rowKey === row.key} onOpenCodeCommit={rowProps.onOpenCodeCommit} onOpenCodeFile={rowProps.onOpenCodeFile} />
@@ -1597,7 +1606,7 @@ function buildTimelineImageGallery(messages: readonly Message[], groupedRows: re
     if (!src || !isSafeImagePreviewMime(mimeType)) return
     const key = `part:${getMessageStableKey(message, indices.get(message) ?? -1)}:${index}`
     keys.set(part, key)
-    entries.push({ key, src, mimeType, title })
+    entries.push({ key, title, ...imagePreviewProps(part, src) })
   }
   const addMessage = (message: Message, only?: number) => {
     for (const image of messageImages(message)) {

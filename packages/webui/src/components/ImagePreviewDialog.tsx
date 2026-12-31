@@ -32,6 +32,9 @@ interface Props {
   src: string
   mimeType: string
   title: string
+  thumbnail?: string
+  width?: number
+  height?: number
   onClose: () => void
   onDownload?: () => void
   downloadPending?: boolean
@@ -71,6 +74,18 @@ type Area = { x: number; y: number; width: number; height: number }
 const parseRegion = (region: string | undefined): Area | null => {
   const [x, y, width = 0, height = 0] = region?.split(',').map(Number) ?? []
   return x === undefined || y === undefined ? null : { x, y, width, height }
+}
+
+/**
+ * The original's size while only its thumbnail is there, so the view doesn't move when the original
+ * replaces it. The recorded size is the file's; the thumbnail is upright like the browser's view.
+ */
+function thumbnailSize({ thumbnail, width, height }: ImageGalleryEntry) {
+  if (!thumbnail || !width || !height) return { width: 0, height: 0 }
+  // The thumbnail that was just pressed is available at once.
+  const shown = new Image()
+  shown.src = thumbnail
+  return shown.naturalWidth && (shown.naturalWidth - shown.naturalHeight) * (width - height) < 0 ? { width: height, height: width } : { width, height }
 }
 
 /** Marked places on the image, in its own pixels, and the choice of a new one. */
@@ -131,7 +146,7 @@ function Preview({ image, own, index, count, titleId, onNavigate, onClose, notes
   onClose: () => void
 }) {
   const { t } = useI18n()
-  const { src, mimeType, title } = image
+  const { src, mimeType, title, thumbnail } = image
   const bodyRef = useRef<HTMLDivElement>(null)
   const stageRef = useRef<HTMLDivElement>(null)
   const surfaceRef = useRef<HTMLDivElement>(null)
@@ -146,7 +161,10 @@ function Preview({ image, own, index, count, titleId, onNavigate, onClose, notes
   const [failed, setFailed] = useState(!isSafeImagePreviewMime(mimeType))
   const [loaded, setLoaded] = useState(false)
   const [{ scale, actualSize }, setView] = useState({ scale: 1, actualSize: false })
-  const [natural, setNatural] = useState({ width: 0, height: 0 })
+  const [natural, setNatural] = useState(() => thumbnailSize(image))
+  // Without its size the thumbnail can't stand in for the original.
+  const [thumbnailFailed, setThumbnailFailed] = useState(false)
+  const placeholder = thumbnail && natural.width && !loaded && !thumbnailFailed ? thumbnail : undefined
   const [bounds, setBounds] = useState({ width: 0, height: 0, left: 0, top: 0 })
   const [dragging, setDragging] = useState(false)
   const fit = natural.width && bounds.width ? Math.min(1, bounds.width / natural.width, bounds.height / natural.height) : 1
@@ -365,9 +383,17 @@ function Preview({ image, own, index, count, titleId, onNavigate, onClose, notes
         onClickCapture={event => { if (suppressClick.current) { event.preventDefault(); event.stopPropagation() } }}
         onClick={event => { if (!actualSize && (event.target === event.currentTarget || event.target === surfaceRef.current)) onClose() }}>
         {failed ? <span role="status">{t('timeline.files.imageUnavailable')}</span> : <>
-          {!loaded && <span role="status" className="image-preview-loading">{t('timeline.image.loading')}</span>}
+          {!loaded && <span role="status" className={placeholder ? 'image-preview-loading image-preview-loading-original' : 'image-preview-loading'}>{t('timeline.image.loading')}</span>}
           <div ref={surfaceRef} className="image-preview-surface" style={{ width: Math.max(bounds.width, imageWidth), height: Math.max(bounds.height, imageHeight) }}>
-            <img ref={imageRef} src={src} alt={title} draggable={false} style={{ width: imageWidth, height: imageHeight }} onLoad={event => { setNatural({ width: event.currentTarget.naturalWidth, height: event.currentTarget.naturalHeight }); setLoaded(true) }} onError={() => { setFailed(true); setLoaded(false) }} onClick={() => { toggleSize(); stageRef.current?.focus({ preventScroll: true }) }} />
+            {placeholder && <img src={placeholder} alt="" aria-hidden="true" draggable={false} data-preview-thumbnail onError={() => setThumbnailFailed(true)} style={{ width: imageWidth, height: imageHeight, objectPosition: 'left top' }} />}
+            {/* Above its thumbnail even while loading, so that the browser's own Copy and Save take the original. */}
+            <img ref={imageRef} src={src} alt={title} draggable={false} data-preview-original style={{ width: imageWidth, height: imageHeight, opacity: placeholder ? 0 : undefined }} onLoad={event => {
+              const element = event.currentTarget
+              const show = () => { setNatural({ width: element.naturalWidth, height: element.naturalHeight }); setLoaded(true) }
+              // Decoded first, so that nothing is blank between the thumbnail and the original.
+              if (thumbnail) void element.decode().then(show, show)
+              else show()
+            }} onError={() => { setFailed(true); setLoaded(false) }} onClick={() => { if (!loaded) return; toggleSize(); stageRef.current?.focus({ preventScroll: true }) }} />
             {loaded && (notes.enabled || reveal) && <div className="pointer-events-none absolute left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2" style={{ width: imageWidth, height: imageHeight }}><ImageNotes notes={notes} natural={natural} reveal={reveal} /></div>}
           </div>
         </>}
@@ -383,14 +409,14 @@ function Preview({ image, own, index, count, titleId, onNavigate, onClose, notes
 
 const isEditable = (target: EventTarget | null) => target instanceof HTMLElement && (target.isContentEditable || /^(?:INPUT|TEXTAREA|SELECT)$/.test(target.tagName))
 
-export default function ImagePreviewDialog({ src, mimeType, title, onClose, onDownload, downloadPending, downloadError, galleryItem, noteSource, reveal }: Props) {
+export default function ImagePreviewDialog({ src, mimeType, title, thumbnail, width, height, onClose, onDownload, downloadPending, downloadError, galleryItem, noteSource, reveal }: Props) {
   const dialogRef = useRef<HTMLDialogElement>(null)
   const titleId = useId()
   const gallery = useContext(ImageGalleryContext)
   const entries = useSyncExternalStore(gallery?.subscribe ?? noSubscribe, gallery?.entries ?? noEntries, gallery?.entries ?? noEntries)
   const ownKey = galleryItem !== undefined ? gallery?.keyOf(galleryItem) : undefined
   // The opener's own image always uses its own props: URL, MIME type and download state.
-  const ownImage = useMemo<ImageGalleryEntry>(() => ({ key: OWN_KEY, src, mimeType, title }), [src, mimeType, title])
+  const ownImage = useMemo<ImageGalleryEntry>(() => ({ key: OWN_KEY, src, mimeType, title, thumbnail, width, height }), [src, mimeType, title, thumbnail, width, height])
   const ownIndex = ownKey === undefined ? -1 : entries.findIndex(entry => entry.key === ownKey)
   const sequence = useMemo(() => ownIndex < 0 ? [ownImage] : entries.map((entry, index) => index === ownIndex ? ownImage : entry), [entries, ownImage, ownIndex])
   const [currentKey, setCurrentKey] = useState(OWN_KEY)

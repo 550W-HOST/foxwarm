@@ -253,6 +253,7 @@ export default {
   'timeline.files.downloadImage': 'Download image attachment',
   'timeline.files.fileUnavailable': 'File unavailable',
   'timeline.files.imageUnavailable': 'Image unavailable',
+  'timeline.images.more': { one: 'Show {count} more image', other: 'Show {count} more images' },
   'timeline.audio.label': 'Audio: {name}',
   'timeline.audio.fallbackName': 'audio',
   'timeline.audio.download': 'Download audio',

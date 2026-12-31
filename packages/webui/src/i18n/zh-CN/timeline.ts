@@ -255,6 +255,7 @@ const zh: Translation<typeof en> = {
   'timeline.files.downloadImage': '下载图片附件',
   'timeline.files.fileUnavailable': '文件不可用',
   'timeline.files.imageUnavailable': '图片不可用',
+  'timeline.images.more': '查看另外 {count} 张图片',
   'timeline.audio.label': '音频：{name}',
   'timeline.audio.fallbackName': '音频',
   'timeline.audio.download': '下载音频',

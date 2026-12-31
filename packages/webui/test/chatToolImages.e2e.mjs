@@ -83,8 +83,8 @@ after(async () => { await browser?.close(); if (server) await new Promise(resolv
 
 // Cards in timeline order; the fixture's calls render in the order of `forms`, then the exec.
 const cards = () => page.$$eval('[data-chat-timeline="committed"] .foxwarm-tool-card', elements => elements.map(card => ({
-  indicator: card.querySelector('[data-tool-image-indicator]')?.getAttribute('data-tool-image-indicator') ?? null,
-  label: card.querySelector('[data-tool-image-indicator]')?.getAttribute('aria-label') ?? null,
+  strip: card.querySelector('[data-image-strip]')?.getAttribute('data-image-strip') ?? null,
+  label: card.querySelector('[data-image-strip]')?.getAttribute('aria-label') ?? null,
   tags: card.querySelectorAll('[data-tool-tag-tone]').length,
   images: card.querySelectorAll('.foxwarm-image-item img').length,
 })))
@@ -109,7 +109,7 @@ const settled = () => page.waitForFunction(() => new Promise(resolve => {
   requestAnimationFrame(tick)
 }))
 
-test('ToolScript runs in every call form show their images when expanded and mark them when collapsed', async () => {
+test('ToolScript runs in every call form show their images once, collapsed and expanded', async () => {
   await page.setViewport({ width: 1000, height: 1400 })
   await page.goto(fixtureUrl, { waitUntil: 'load' })
   await page.waitForFunction(() => document.querySelector('[data-chat-timeline="committed"]')?.textContent.includes('Reference answer'))
@@ -118,12 +118,12 @@ test('ToolScript runs in every call form show their images when expanded and mar
   assert.equal(collapsed.length, forms.length + 1, JSON.stringify(collapsed))
   forms.forEach((form, index) => {
     const card = collapsed[index]
-    assert.equal(card.indicator, form === 'ctl-script' ? '2' : '1', form)
+    assert.equal(card.strip, form === 'ctl-script' ? '2' : '1', form)
     assert(card.label && /\d/.test(card.label), form)
     assert(card.tags >= 2, form + ' shows its sub-call tag')
-    assert.equal(card.images, 0, form)
+    assert.equal(card.images, form === 'ctl-script' ? 2 : 1, form)
   })
-  assert.equal(collapsed[forms.length].indicator, null)
+  assert.equal(collapsed[forms.length].strip, null)
 
   for (const [index, form] of forms.entries()) {
     const handle = (await page.$$('[data-chat-timeline="committed"] .foxwarm-tool-card'))[index]
@@ -136,6 +136,6 @@ test('ToolScript runs in every call form show their images when expanded and mar
     await settled()
     const card = (await cards())[index]
     assert.equal(card.images, form === 'ctl-script' ? 2 : 1, form)
-    assert.equal(card.indicator, null, form)
+    assert.equal(card.strip, null, form)
   }
 })

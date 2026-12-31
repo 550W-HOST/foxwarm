@@ -10,6 +10,10 @@ export type ImageGalleryEntry = {
   src: string
   mimeType: string
   title: string
+  /** Shown in the image's place while `src` loads; needs the size of the original, before rotation. */
+  thumbnail?: string
+  width?: number
+  height?: number
   download?: (signal: AbortSignal) => Promise<void>
 }
 
