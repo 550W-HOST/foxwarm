@@ -233,10 +233,13 @@ internal sealed partial class ModelRequestOwner
         var requestCause = failed.RequestCause;
         var final = decision.Final;
         var cause = decision.Cause;
+        // Known secrets are masked before the summary cuts the text: history masks it again, but
+        // can't recognize a value that was cut.
+        var message = ConfiguredModelRequests.SafeReason(failure.Message, leaf);
         var reason = failure.Platform is not null
             ? failure.Message
             : ModelAttemptFailure.Summary(
-                ConfiguredModelRequests.SafeReason(failure.Message, leaf)
+                secrets?.Redact(message, "provider-error", spec.SessionId) ?? message
             ) + (sizeDiagnostic is null ? "" : "\n" + sizeDiagnostic);
         var explanation = cause is null
             ? null

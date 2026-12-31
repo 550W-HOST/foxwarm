@@ -175,7 +175,8 @@ public sealed partial class LlmFailureStateTests
             Func<int, HttpResponseMessage> response,
             Action<AtomicJsonWriteStage, string>? stage = null,
             Func<int, CancellationToken, Task>? delay = null,
-            HostModels? models = null
+            HostModels? models = null,
+            Foxwarm.Secrets.InstanceSecrets? secrets = null
         )
         {
             this.response = response;
@@ -196,7 +197,8 @@ public sealed partial class LlmFailureStateTests
                 {
                     Delays.Add(milliseconds);
                     return delay?.Invoke(milliseconds, token) ?? Task.CompletedTask;
-                }
+                },
+                secrets: secrets
             );
             var agents = new AgentCatalog(temp.Path, Path.Combine(temp.Path, "work"));
             var memory = new AgentMemory(
