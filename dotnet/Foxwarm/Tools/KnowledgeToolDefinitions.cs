@@ -103,7 +103,7 @@ internal static class KnowledgeToolDefinitions
                             ["type"] = "boolean",
                             ["default"] = false,
                             ["description"] =
-                                "Refresh snapshots now for this agent and its inheriting agents, skipping sessions inactive for more than one hour because they refresh automatically when their next turn starts. Defaults to false.",
+                                "Refresh snapshots now for this agent and its inheriting agents, skipping sessions inactive for more than one hour because they refresh automatically when their next turn starts. Each refreshed session loses its prompt cache and processes its whole context again on its next request. Defaults to false.",
                         },
                     },
                 },

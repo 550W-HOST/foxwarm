@@ -1199,7 +1199,7 @@
     {
       "path": "session refresh-snapshot",
       "summary": "Rebuild a Session's prompt snapshot now.",
-      "help": "Use after changes to memory, inheritance or available skills, without waiting for an automatic refresh.",
+      "help": "Applies changes to memory, inheritance or available skills without waiting for an automatic refresh. It replaces the start of the Session's context, so the next request can't use the prompt cache and processes the whole context again, which is slow and expensive in a long Session.",
       "ingress": [
         "model",
         "user"
@@ -1982,7 +1982,7 @@
           "name": "refreshSnapshots",
           "type": "boolean",
           "kind": "flag",
-          "help": "Refresh snapshots now for this Agent and its inheriting Agents, skipping Sessions inactive for more than one hour because they refresh automatically when their next turn starts. Defaults to false.",
+          "help": "Refresh snapshots now for this Agent and its inheriting Agents, skipping Sessions inactive for more than one hour because they refresh automatically when their next turn starts. Each refreshed Session loses its prompt cache and processes its whole context again on its next request. Defaults to false.",
           "ingress": [
             "model"
           ]
