@@ -4,7 +4,7 @@ Files: packages/webui/src/components/SessionRowContent.tsx, packages/webui/src/s
 
 ## Purpose
 
-Owns Session row presentation across Normal (compact) and Detailed densities, including browser-local density and Detailed-row field preferences, status-line priority resolution, Node indicator formatting, and drag-overlay preview parity. List tree structure, grouping, bounded replay, context menus, and drag/drop live in [webui-session-list](./webui-session-list.md).
+Owns Session row presentation across Normal (compact) and Detailed densities, including browser-local density and Detailed-row field preferences, status-line priority resolution, Node indicator formatting, and drag-overlay preview parity. List tree structure, grouping, bounded replay, and context menus live in [webui-session-list](./webui-session-list.md), drag/drop in [webui-session-drag](./webui-session-drag.md).
 
 ## Function Index
 

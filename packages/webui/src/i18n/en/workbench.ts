@@ -94,7 +94,6 @@ export default {
   'workbench.drag.item': 'the item',
   'workbench.drag.pane': 'the pane',
   'workbench.drag.target.child': 'under “{name}”',
-  'workbench.drag.target.root': 'to the top level',
   'workbench.drag.target.tabs': 'to the tab bar',
   'workbench.drag.target.pane': 'to this pane',
   'workbench.drag.target.left': 'to a new pane on the left',

@@ -10,7 +10,7 @@ import type { TaskFocusRequest } from './components/TasksView'
 import type { ProposalFocusRequest } from './components/ProposalsView'
 import { OPEN_PROPOSALS_EVENT, useOpenProposalCount, type OpenProposalsDetail } from './proposals'
 import { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from 'react'
-import { DndContext, DragOverlay, PointerSensor, pointerWithin, useSensor, useSensors, type DropAnimation, type DragEndEvent, type DragStartEvent, type Modifier } from '@dnd-kit/core'
+import { DndContext, DragOverlay, PointerSensor, pointerWithin, useSensor, useSensors, type DropAnimation, type DragCancelEvent, type DragEndEvent, type DragStartEvent, type Modifier } from '@dnd-kit/core'
 import { getEventCoordinates } from '@dnd-kit/utilities'
 import { Plus } from 'lucide-react'
 import WorkbenchChat from './components/WorkbenchChat'
@@ -18,6 +18,7 @@ import SessionList, { type HomeTab } from './components/SessionList'
 import Sidebar from './components/Sidebar'
 import SearchView from './components/SearchView'
 import GlobalSearchPalette from './components/GlobalSearchPalette'
+import { isOverSessionList, isSessionRowInView, useSessionListAutoScroll } from './sessionListDrag'
 import { beginJump, checkReference, noteRevealPlace, parseSearchReference, readSessionsById, recordRecentSession, requestMessageReveal } from './globalSearch'
 import { beginComposerFocus, type FocusComposer } from './composerFocus'
 import WorkbenchContentHost, { WorkbenchContentLayer, WorkbenchContentProvider, WorkbenchContentSlot } from './components/WorkbenchContentHost'
@@ -490,7 +491,8 @@ function App({ initialSetupPending }: { initialSetupPending: boolean }) {
   const canReopenClosedTabs = useWorkbenchStore((state) => state.closedTabBatches.length > 0)
 
   const [draggingItem, setDraggingItem] = useState<{ type: 'tab' | 'session' | 'pane'; id: string; title: string; tabId?: string; active?: boolean; more?: number; preview?: ReactNode } | null>(null)
-  const [dropSucceeded, setDropSucceeded] = useState(false)
+  // How the overlay leaves: undefined returns it to its source, null removes it at once.
+  const [dropAnimation, setDropAnimation] = useState<DropAnimation | null | undefined>(undefined)
   const [tabRevealRequest, setTabRevealRequest] = useState<{ tabId: string } | null>(null)
 
   const pendingRouteTabIdRef = useRef<string | null>(null)
@@ -2291,8 +2293,16 @@ function App({ initialSetupPending }: { initialSetupPending: boolean }) {
   const draggingTab = draggingItem?.type === 'tab' && draggingItem.id ? (tabsById[draggingItem.id] || null) : null
   const paneOverlayTab = draggingItem?.type === 'pane' && draggingItem.tabId ? (tabsById[draggingItem.tabId] || null) : null
 
+  const sessionListAutoScroll = useSessionListAutoScroll(dragging)
+
+  // dnd-kit scrolls the source back into view before either animation, which would move the list.
+  const endDrag = (active: DragEndEvent['active'], performed: boolean) => {
+    const data = active.data.current as { type?: string; sessionId?: string } | undefined
+    const hidden = data?.type === 'session' && !isSessionRowInView(data.sessionId ?? '')
+    setDropAnimation(hidden ? null : performed ? fulfilledDropAnimation : undefined)
+  }
+
   const handleDragStart = (event: DragStartEvent) => {
-    setDropSucceeded(false)
     const activeId = String(event.active.id)
     const activeData = event.active.data.current as { type?: string; title?: string; sessionId?: string; paneId?: string; preview?: ReactNode } | undefined
     if (activeData?.type === 'pane' && activeData.paneId) {
@@ -2343,12 +2353,7 @@ function App({ initialSetupPending }: { initialSetupPending: boolean }) {
         }
       } else if (activeData.type === 'session') {
         const draggedSessionId = activeData.sessionId || activeId
-        if (overData?.type === 'sidebar-root-drop') {
-          if (!activeData.sessionPinned) {
-            void handleMoveSession(draggedSessionId, { parentSessionId: null })
-            performed = true
-          }
-        } else if (overData?.type === 'sidebar-session-child' && overData.sessionId) {
+        if (overData?.type === 'sidebar-session-child' && overData.sessionId) {
           if (!activeData.sessionPinned && overData.sessionId !== draggedSessionId) {
             void handleMoveSession(draggedSessionId, { parentSessionId: overData.sessionId })
             performed = true
@@ -2409,12 +2414,12 @@ function App({ initialSetupPending }: { initialSetupPending: boolean }) {
       }
     }
 
-    setDropSucceeded(performed)
+    endDrag(event.active, performed)
   }
 
-  const handleDragCancel = () => {
+  const handleDragCancel = (event: DragCancelEvent) => {
     setDraggingItem(null)
-    setDropSucceeded(false)
+    endDrag(event.active, false)
   }
 
   const getPaneCollapseDirection = (node: WorkbenchLayoutNode, paneId: string, parentDirection: 'row' | 'column' = 'column'): 'row' | 'column' => {
@@ -2452,11 +2457,15 @@ function App({ initialSetupPending }: { initialSetupPending: boolean }) {
     <DndContext
       sensors={dragSensors}
       accessibility={dragAccessibility}
+      autoScroll={sessionListAutoScroll}
       collisionDetection={(args) => {
         const hits = pointerWithin(args)
-        // A tab scrolled out of its strip still has its box there, over the next pane's strip.
+        // A tab scrolled out of its strip still has its box there, over the next pane's strip, and
+        // so has a Session row scrolled out of the list, behind the sidebar's other parts.
+        const overSessionList = isOverSessionList(args.pointerCoordinates)
         const collisions = hits.filter(hit => {
           const data = args.droppableContainers.find(container => container.id === hit.id)?.data.current
+          if (data?.type === 'sidebar-session-child') return overSessionList
           return data?.type !== 'tab' || hits.some(other => other.id === `tab-row:${data.paneId}`)
         })
         if (args.active.data.current?.type === 'pane') {
@@ -2467,7 +2476,6 @@ function App({ initialSetupPending }: { initialSetupPending: boolean }) {
         }
         const priorityByType: Record<string, number> = {
           'sidebar-session-child': 1,
-          'sidebar-root-drop': 1,
           tab: 0,
           'tab-row': 1,
           'pane-edge': 2,
@@ -2552,7 +2560,7 @@ function App({ initialSetupPending }: { initialSetupPending: boolean }) {
           </div>
         )}
         <DragOverlay
-          dropAnimation={dropSucceeded ? fulfilledDropAnimation : undefined}
+          dropAnimation={dropAnimation}
           style={draggingItem?.type === 'session' ? undefined : { width: 'max-content', height: 'auto' }}
           modifiers={draggingItem?.type === 'pane' ? [snapCenterToPointer] : undefined}
         >

@@ -4,7 +4,7 @@ import { useState, useRef, useEffect, useMemo, type ReactNode } from 'react'
 import { usePrimaryPointerCoarse } from '../pointerQueries'
 import { useDndContext, useDraggable, useDroppable } from '@dnd-kit/core'
 import { API_BASE_PATH } from '../config'
-import { SlidersHorizontal, MoreHorizontal, MoreVertical, Plus, Settings, Archive, ArchiveRestore, GitFork, Pencil, Trash2, ArrowUpFromDot, Search, X, CornerDownRight, Pin, PinOff, Bell, BellRing, ChevronDown, Copy, SquarePlus, Lightbulb, Snowflake } from 'lucide-react'
+import { SlidersHorizontal, MoreHorizontal, MoreVertical, Plus, Settings, Archive, ArchiveRestore, GitFork, Pencil, Trash2, ArrowUpFromDot, Search, X, Pin, PinOff, Bell, BellRing, ChevronDown, Copy, SquarePlus, Lightbulb, Snowflake } from 'lucide-react'
 import { notifyAgentsChanged, useUnfreezeAgent } from '../agentTransfers'
 import { requestSessionReview } from '../proposals'
 import SessionRowContent from './SessionRowContent'
@@ -301,39 +301,6 @@ function SidebarDropZone({
   )
 }
 
-function SidebarRootDropZone({ visible, disabled }: { visible: boolean; disabled?: boolean }) {
-  const { t } = useI18n()
-  const { setNodeRef, isOver } = useDroppable({
-    id: 'sidebar-root-drop',
-    disabled: disabled || !visible,
-    data: {
-      type: 'sidebar-root-drop',
-      parentSessionId: null,
-    },
-  })
-
-  if (!visible) return null
-
-  return (
-    <div
-      ref={setNodeRef}
-      className={`mb-2 rounded-lg border border-dashed px-3 py-2 text-xs transition-colors ${
-        isOver && !disabled
-          ? 'border-fw-accent-border bg-fw-accent-surface text-fw-accent dark:border-fw-accent-border/70 dark:bg-fw-accent-surface-strong/40 dark:text-fw-accent'
-          : disabled
-            ? 'border-fw-border bg-fw-surface-sunken text-fw-text-muted dark:border-fw-border dark:bg-fw-canvas/50 dark:text-fw-text-muted'
-            : 'border-fw-border bg-fw-surface-sunken text-fw-text-muted dark:border-fw-border dark:bg-fw-canvas/50 dark:text-fw-text-muted'
-      }`}
-    >
-      <div className="flex items-center gap-2 font-medium">
-        <CornerDownRight className="h-3.5 w-3.5 rotate-180" />
-        <span>{t('sessionList.drop.root')}</span>
-      </div>
-      <div className="mt-0.5 text-[11px] opacity-80">{t('sessionList.drop.rootHint')}</div>
-    </div>
-  )
-}
-
 function SessionRowDropLayer({ session, disabled }: { session: Session; disabled?: boolean }) {
   const { t } = useI18n()
   return (
@@ -392,7 +359,6 @@ function DraggableSessionRow({
   const { t } = useI18n()
   const title = sessionDisplayTitle(session)
   const suppressClickRef = useRef(false)
-  const pointerStartRef = useRef<{ x: number; y: number } | null>(null)
   const { attributes, listeners, setNodeRef, isDragging } = useDraggable({
     id: `session:${session.id}`,
     disabled: !dragEnabled,
@@ -406,18 +372,10 @@ function DraggableSessionRow({
     },
   })
 
-  const handlePointerDownCapture = (event: React.PointerEvent<HTMLDivElement>) => {
-    suppressClickRef.current = false
-    pointerStartRef.current = dragEnabled ? { x: event.clientX, y: event.clientY } : null
-  }
+  // A drag that ends or is cancelled over its own row isn't a click; a press that never became one is.
+  useEffect(() => { if (isDragging) suppressClickRef.current = true }, [isDragging])
 
-  const handlePointerMoveCapture = (event: React.PointerEvent<HTMLDivElement>) => {
-    const start = pointerStartRef.current
-    if (!start) return
-    if (Math.abs(event.clientX - start.x) > 4 || Math.abs(event.clientY - start.y) > 4) {
-      suppressClickRef.current = true
-    }
-  }
+  const handlePointerDownCapture = () => { suppressClickRef.current = false }
 
   const handleClick = (event: React.MouseEvent<HTMLDivElement>) => {
     if (isDragging || suppressClickRef.current) {
@@ -452,7 +410,6 @@ function DraggableSessionRow({
       className={`${className} ${isDragging ? 'opacity-50' : ''}`}
       title={dragEnabled ? (session.pinned ? t('sessionList.row.dragPinned') : t('sessionList.row.drag')) : t('sessionList.row.open', { name: title })}
       onPointerDownCapture={handlePointerDownCapture}
-      onPointerMoveCapture={handlePointerMoveCapture}
       onClick={handleClick}
       onDoubleClick={onDoubleClick}
       onContextMenu={onContextMenu}
@@ -1436,7 +1393,7 @@ export default function SessionListCore({ sessions, currentSession, onSelectSess
         {parentSession && !lastInBranch && trunk(level - 1, parentSession.id)}
         <DraggableSessionRow
           session={session}
-          className={`group session-row relative flex items-center rounded cursor-pointer active:cursor-grabbing mt-0.5 ${compact ? 'session-row-compact' : ''} ${
+          className={`group session-row relative flex items-center rounded cursor-pointer mt-0.5 ${compact ? 'session-row-compact' : ''} ${
             isCurrentSession
               ? 'bg-fw-accent-surface dark:bg-fw-accent-surface-strong/30'
               : isMenuTarget ? 'bg-fw-hover' : 'hover:bg-fw-hover dark:hover:bg-fw-hover'
@@ -1787,8 +1744,6 @@ export default function SessionListCore({ sessions, currentSession, onSelectSess
               <SlidersHorizontal className="h-3.5 w-3.5" />
             </button>
           </div>
-          {/* Only a child Session can move to the top level; a root Session is already there. */}
-          <SidebarRootDropZone visible={sessionDragEnabled && !!draggingSessionId && allowParentDrop && !!sessionMap.get(draggingSessionId)?.parentSessionId} disabled={!sessionDragEnabled || isFiltering || draggingPinnedSession} />
         </div>
 
         )}

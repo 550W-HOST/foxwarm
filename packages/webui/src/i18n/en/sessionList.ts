@@ -49,8 +49,6 @@ export default {
   'sessionList.showMore': 'Show {count} more',
   'sessionList.questionHint': { one: '{count} session waiting for your answer', other: '{count} sessions waiting for your answer' },
 
-  'sessionList.drop.root': 'Drop here to detach to root',
-  'sessionList.drop.rootHint': 'Keeps this thread in the sidebar, but removes its parent.',
   'sessionList.drop.child': 'Assign as child',
   'sessionList.row.dragPinned': 'Pinned session: drag to open in a pane; unpin before changing its parent',
   'sessionList.row.drag': 'Drag in the sidebar or open in a pane',

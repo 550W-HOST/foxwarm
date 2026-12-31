@@ -24,7 +24,6 @@ function targetName(over: Over, t: Translate): string {
   const data = over.data.current
   switch (data?.type) {
     case 'sidebar-session-child': return t('workbench.drag.target.child', { name: String(data.label ?? '') })
-    case 'sidebar-root-drop': return t('workbench.drag.target.root')
     case 'tab-row': return t('workbench.drag.target.tabs')
     case 'pane-center': return t('workbench.drag.target.pane')
     case 'pane-edge': return t(EDGE_KEYS[data.edge as keyof typeof EDGE_KEYS] ?? 'workbench.drag.target.pane')
