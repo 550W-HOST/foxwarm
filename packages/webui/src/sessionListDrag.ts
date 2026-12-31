@@ -12,10 +12,12 @@ const LIST = '[data-session-list-scroll-container]'
 /** How far the pointer has to move toward an edge of the list before the list scrolls, about a row. */
 const SCROLL_TRAVEL_PX = 24
 
-/** Whether a point is over the visible part of the Session list; rows scrolled out keep their boxes outside it. */
-export function isOverSessionList(point: { x: number; y: number } | null): boolean {
-  const list = document.querySelector(LIST)?.getBoundingClientRect()
-  return !!point && !!list && point.x >= list.left && point.x <= list.right && point.y >= list.top && point.y <= list.bottom
+/** The Session whose row can be seen at a point of the list: not scrolled out, and not under anything but the dragged row. */
+export function sessionRowAt(point: { x: number; y: number } | null): string | null {
+  if (!point) return null
+  const dragged = document.querySelector('[data-session-drag-overlay]')?.parentElement
+  const top = document.elementsFromPoint(point.x, point.y).find(element => !dragged?.contains(element))
+  return top?.closest(LIST) ? top.closest<HTMLElement>('[data-session-id]')?.dataset.sessionId ?? null : null
 }
 
 /** Whether a Session's row can be seen in the list. */

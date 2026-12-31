@@ -6,7 +6,9 @@
 // never lands on a row that is scrolled out of view.
 import test from 'node:test'
 import assert from 'node:assert/strict'
+import { once } from 'node:events'
 import { writeFile } from 'node:fs/promises'
+import { createServer } from 'node:http'
 import { createHostFixture, sleep, until } from './mainHostFixture.mjs'
 
 const LIST = '[data-session-list-scroll-container]'
@@ -235,6 +237,48 @@ test('dragging a Session leaves the list where it is', { timeout: 180_000 }, asy
   }
 })
 
+function sessionsOf(fixture) {
+  const api = async (method, path, body) => {
+    const response = await fixture.api(method, path, body)
+    assert.ok(response.status < 300, `${method} ${path}: ${response.status} ${JSON.stringify(response.body)}`)
+    return response.body
+  }
+  const route = id => `/api/sessions/${encodeURIComponent(id)}`
+  const create = async (sessionId, { parent, agentId = 'main', name, pinned } = {}) => {
+    const id = (await api('POST', '/api/sessions', { agentId, sessionId, ...(parent ? { parentSessionId: parent } : {}) })).sessionId
+    if (name) await api('POST', route(id) + '/name', { name })
+    if (pinned) await api('POST', route(id) + '/pin', { pinned: true })
+    return id
+  }
+  const state = async id => (await api('GET', route(id) + '/state')).session
+  const parentOf = async id => (await state(id)).parentSessionId ?? null
+  return { api, route, create, state, parentOf }
+}
+
+function dragging(page) {
+  const box = async id => (await page.waitForSelector(row(id), { visible: true })).boundingBox()
+  const childHint = id => page.$eval(row(id), item => item.textContent.includes('Assign as child'))
+  const lift = async id => {
+    const at = await box(id)
+    await page.mouse.move(at.x + at.width * 0.4, at.y + at.height / 2)
+    await page.mouse.down()
+    await page.mouse.move(at.x + at.width * 0.4 + 10, at.y + at.height / 2, { steps: 3 })
+    await page.waitForSelector('[data-session-drag-overlay]', { timeout: 5000 })
+  }
+  const over = async id => {
+    // Near an edge the list scrolls under the pointer; aim again once it rests.
+    for (let previous; ;) {
+      const at = await box(id)
+      await page.mouse.move(at.x + at.width / 2, at.y + at.height / 2, { steps: 5 })
+      await sleep(300)
+      if (previous === at.y) return childHint(id)
+      previous = at.y
+    }
+  }
+  const settled = async () => { await page.waitForFunction(() => !document.querySelector('[data-session-drag-overlay]')); await sleep(200) }
+  return { box, childHint, lift, over, settled }
+}
+
 // Dropping on the Pinned section changes the real parent, whatever is pinned; and a row's hover
 // text is its whole name, only while the row cuts it off.
 test('a Session dropped on a pinned one becomes its child', { timeout: 180_000 }, async () => {
@@ -242,20 +286,7 @@ test('a Session dropped on a pinned one becomes its child', { timeout: 180_000 }
   try {
     await writeFile(fixture.modelPath, 'default: local/wire\nproviders:\n  local:\n    providerType: openai-responses\n    baseUrl: http://127.0.0.1:9\n    models: [wire]\n')
     await fixture.start()
-    const api = async (method, path, body) => {
-      const response = await fixture.api(method, path, body)
-      assert.ok(response.status < 300, `${method} ${path}: ${response.status} ${JSON.stringify(response.body)}`)
-      return response.body
-    }
-    const route = id => `/api/sessions/${encodeURIComponent(id)}`
-    const create = async (sessionId, { parent, agentId = 'main', name, pinned } = {}) => {
-      const id = (await api('POST', '/api/sessions', { agentId, sessionId, ...(parent ? { parentSessionId: parent } : {}) })).sessionId
-      if (name) await api('POST', route(id) + '/name', { name })
-      if (pinned) await api('POST', route(id) + '/pin', { pinned: true })
-      return id
-    }
-    const state = async id => (await api('GET', route(id) + '/state')).session
-    const parentOf = async id => (await state(id)).parentSessionId ?? null
+    const { api, route, create, state, parentOf } = sessionsOf(fixture)
     const LONG = 'Compare the storage layouts of the three candidate databases before the review'
     await api('POST', '/api/agents', { agentId: 'second' })
     for (let index = 0; index < 20; index++) await create(`filler-${index}`)
@@ -271,26 +302,7 @@ test('a Session dropped on a pinned one becomes its child', { timeout: 180_000 }
     const page = await fixture.openApp()
     await page.setViewport({ width: 1280, height: 800 })
     await page.waitForSelector(row(first))
-    const box = async id => (await page.waitForSelector(row(id), { visible: true })).boundingBox()
-    const childHint = id => page.$eval(row(id), item => item.textContent.includes('Assign as child'))
-    const lift = async id => {
-      const at = await box(id)
-      await page.mouse.move(at.x + at.width * 0.4, at.y + at.height / 2)
-      await page.mouse.down()
-      await page.mouse.move(at.x + at.width * 0.4 + 10, at.y + at.height / 2, { steps: 3 })
-      await page.waitForSelector('[data-session-drag-overlay]', { timeout: 5000 })
-    }
-    const over = async id => {
-      // Near an edge the list scrolls under the pointer; aim again once it rests.
-      for (let previous; ;) {
-        const at = await box(id)
-        await page.mouse.move(at.x + at.width / 2, at.y + at.height / 2, { steps: 5 })
-        await sleep(300)
-        if (previous === at.y) return childHint(id)
-        previous = at.y
-      }
-    }
-    const settled = async () => { await page.waitForFunction(() => !document.querySelector('[data-session-drag-overlay]')); await sleep(200) }
+    const { box, lift, over, settled } = dragging(page)
     const cancel = async () => { await page.keyboard.press('Escape'); await settled(); await page.mouse.up() }
     const places = id => page.$$eval(row(id), items => items.map(item => item.closest('[data-session-section], [data-session-group]')?.dataset.sessionSection ?? 'group'))
     const drop = async (id, parent) => {
@@ -376,5 +388,148 @@ test('a Session dropped on a pinned one becomes its child', { timeout: 180_000 }
     throw error
   } finally {
     await fixture.cleanup()
+  }
+})
+
+// Drops that settle late, badly or in turn: each new parent opens once the server has moved the
+// Session, the list then rests, a refused move changes nothing, and a row under the floating hint
+// takes no drop.
+test('drops in turn, refused, under the hint and answered late', { timeout: 180_000 }, async () => {
+  const model = createServer(async (request, response) => {
+    for await (const _ of request) { /* Every turn asks the same. */ }
+    const output = [{ type: 'function_call', call_id: 'ask', name: 'ask_user', arguments: JSON.stringify({ afterAsk: 'wait', questions: [{ question: 'Which colour?', options: [{ label: 'Red' }, { label: 'Blue' }] }] }) }]
+    response.writeHead(200, { 'content-type': 'text/event-stream' })
+    response.end('data: ' + JSON.stringify({ type: 'response.completed', response: { output, usage: { input_tokens: 40, output_tokens: 4 } } }) + '\n\n')
+  })
+  model.listen(0, '127.0.0.1'); await once(model, 'listening')
+  const fixture = await createHostFixture('session-drag-late')
+  try {
+    await writeFile(fixture.modelPath, `default: local/wire\nproviders:\n  local:\n    providerType: openai-responses\n    baseUrl: http://127.0.0.1:${model.address().port}\n    models: [wire]\n`)
+    await fixture.start()
+    const { route, api, create, parentOf } = sessionsOf(fixture)
+    const fillers = []
+    for (let index = 0; index < 30; index++) fillers.push(await create(`filler-${index}`))
+    const middle = await create('chain-middle', { parent: await create('chain-top') })
+    const chainEnd = await create('chain-end', { parent: await create('chain-grand', { parent: middle }), pinned: true })
+    const existing = await create('chain-existing', { parent: chainEnd })
+    const top = await create('top', { pinned: true })
+    const busy = await create('busy', { pinned: true })
+    const busyChild = await create('busy-child', { parent: busy })
+    const asking = await create('asking')
+    const [one, two, three, four, five] = [await create('one'), await create('two'), await create('three'), await create('four'), await create('five')]
+    await api('POST', route(asking) + '/message', { text: 'Ask me' })
+
+    const page = await fixture.openApp()
+    await page.setViewport({ width: 1280, height: 1400 })
+    await page.waitForSelector(`${LIST} [data-session-section="questions"] [data-session-id="${asking}"]`)
+    const { lift, over, settled, childHint } = dragging(page)
+    let requests = []
+    page.on('request', request => { const path = new URL(request.url()).pathname; if (/\/session-list\//.test(path)) requests.push(path.split('/').at(-1)) })
+    const count = name => requests.filter(item => item === name).length
+    const dialogs = []
+    page.on('dialog', dialog => { dialogs.push(dialog.message()); void dialog.accept() })
+    const onto = async (id, target) => { await lift(id); assert.equal(await over(target), true, `${target} takes ${id}`); requests = []; await page.mouse.up() }
+
+    // Twice in turn, each onto a Session that had no children: first under a pinned one, then under
+    // one that waits for an answer. Both children show, and the list stops asking the server.
+    for (const [root, child, grandchild] of [[top, one, two], [asking, three, four]]) {
+      await onto(child, root)
+      await page.waitForSelector(row(child))
+      await until(async () => await parentOf(child) === root, `${child} moved`)
+      await page.waitForFunction((child, root) => document.querySelector(child)?.closest('[data-session-section]') === document.querySelector(root).closest('[data-session-section]'), {}, row(child), row(root))
+      await settled()
+      await onto(grandchild, child)
+      await until(async () => await parentOf(grandchild) === child, `${grandchild} moved`)
+      await page.waitForFunction((child, root) => document.querySelector(child)?.closest('[data-session-section]') === document.querySelector(root).closest('[data-session-section]'), {}, row(grandchild), row(root))
+      await settled()
+      await sleep(1000)
+      const asked = { children: count('children'), sidebar: count('sidebar') }
+      assert.ok(asked.children >= 1 && asked.children <= 6 && asked.sidebar <= 6, `${grandchild}: ${JSON.stringify(asked)}`)
+      await sleep(1500)
+      assert.deepEqual({ children: count('children'), sidebar: count('sidebar') }, asked, 'the list rests')
+      assert.ok(await page.$(row(child)) && await page.$(row(grandchild)))
+    }
+
+    // The list doesn't know the rows between, so the server refuses the loop: the reason shows and
+    // the target stays closed.
+    assert.equal(await page.$(row(middle)), null)
+    assert.equal(await page.$(row(existing)), null)
+    await onto('chain-top', chainEnd)
+    await until(() => dialogs.length === 1, 'the refusal')
+    assert.match(dialogs[0], /Could not move that session there\.[\s\S]*parent\/child loop/)
+    await settled()
+    await sleep(600)
+    assert.equal(await parentOf('chain-top'), null)
+    assert.equal(await page.$(row(existing)), null)
+
+    // The parent opens with the server's answer, not with the drop, and a choice made meanwhile stands.
+    await page.evaluate(() => {
+      const real = window.fetch.bind(window)
+      window.fetch = async (input, init) => {
+        const response = await real(input, init)
+        while (window.__late && /\/move$/.test(String(input))) await new Promise(done => setTimeout(done, 10))
+        return response
+      }
+      window.__late = true
+    })
+    const toggle = `${row(busy)} button[aria-expanded]`
+    if (await page.$eval(toggle, button => button.getAttribute('aria-expanded')) === 'true') await page.click(toggle)
+    await page.waitForFunction(selector => !document.querySelector(selector), {}, row(busyChild))
+    await onto(five, busy)
+    await until(async () => await parentOf(five) === busy, 'five moved')
+    await settled()
+    assert.equal(await page.$(row(busyChild)), null)
+    await page.click(toggle)
+    await page.waitForSelector(row(busyChild))
+    await page.click(toggle)
+    await page.waitForFunction(selector => !document.querySelector(selector), {}, row(busyChild))
+    await page.evaluate(() => { window.__late = false })
+    await sleep(1000)
+    assert.equal(await page.$(row(busyChild)), null)
+    await onto(fillers[29], busy)
+    await page.waitForSelector(row(busyChild))
+    assert.equal(await parentOf(fillers[29]), busy)
+    await settled()
+
+    // Under the hint that floats over the list a row is covered and takes no drop.
+    await page.setViewport({ width: 1280, height: 700 })
+    await page.$eval(LIST, list => { list.scrollTop = 600 })
+    const HINT = '[data-session-question-hint]'
+    await page.waitForSelector(HINT, { visible: true })
+    const place = () => page.evaluate((list, hint) => {
+      const button = document.querySelector(hint).getBoundingClientRect(), middle = button.top + button.height / 2
+      const rows = [...document.querySelectorAll(`${list} [data-session-id^="filler-"]`)]
+      const index = rows.findIndex(item => item.getBoundingClientRect().bottom > middle)
+      const box = rows[index].getBoundingClientRect(), next = rows[index + 1].getBoundingClientRect()
+      return { off: box.top + box.height / 2 - middle, covered: rows[index].dataset.sessionId, dragged: rows[index + 1].dataset.sessionId, x: button.left + button.width / 2, y: middle, from: next.top + 0.8 }
+    }, LIST, HINT)
+    let at = await place()
+    for (let tries = 0; tries < 5 && Math.abs(at.off) > 0.6; tries++) {
+      await page.$eval(LIST, (list, off) => { list.scrollTop += off }, at.off)
+      await sleep(300)
+      at = await place()
+    }
+    // Less than the travel that makes the list scroll.
+    assert.ok(at.from - at.y < 24, JSON.stringify(at))
+    await page.mouse.move(at.x - 10, at.from)
+    await page.mouse.down()
+    await page.mouse.move(at.x, at.from, { steps: 3 })
+    await page.waitForSelector('[data-session-drag-overlay]')
+    await page.mouse.move(at.x, at.y, { steps: 4 })
+    await sleep(300)
+    assert.ok(Math.abs((await place()).off) < 1.5, 'the list stays, so the same row is under the pointer')
+    assert.equal(await childHint(at.covered), false)
+    const moves = []
+    page.on('request', request => { if (/\/move$/.test(request.url())) moves.push(request.url()) })
+    await page.mouse.up()
+    await settled()
+    assert.deepEqual([moves, await parentOf(at.dragged)], [[], null])
+    assert.equal(dialogs.length, 1)
+  } catch (error) {
+    await fixture.retainDiagnostics()
+    throw error
+  } finally {
+    await fixture.cleanup()
+    await new Promise(done => model.close(done))
   }
 })

@@ -2,7 +2,7 @@ import { isMember, canWork } from '../memberAccess'
 import { agentDisplayNames, distinctAgentNames, type AgentSummary, type SessionRuntimeKind } from '../agentCreation'
 import { useState, useRef, useEffect, useMemo, type ReactNode } from 'react'
 import { usePrimaryPointerCoarse } from '../pointerQueries'
-import { useDndContext, useDndMonitor, useDraggable, useDroppable } from '@dnd-kit/core'
+import { useDndContext, useDraggable, useDroppable } from '@dnd-kit/core'
 import { API_BASE_PATH } from '../config'
 import { SlidersHorizontal, MoreHorizontal, MoreVertical, Plus, Settings, Archive, ArchiveRestore, GitFork, Pencil, Trash2, ArrowUpFromDot, Search, X, Pin, PinOff, Bell, BellRing, ChevronDown, Copy, SquarePlus, Lightbulb, Snowflake } from 'lucide-react'
 import { notifyAgentsChanged, useUnfreezeAgent } from '../agentTransfers'
@@ -301,13 +301,7 @@ function SidebarDropZone({
   )
 }
 
-/** Reports the row a dragged Session is dropped on. Mounted only during a drag, so a DndContext is there. */
-function SessionDropWatch({ onDrop }: { onDrop: (parentId: string) => void }) {
-  useDndMonitor({ onDragEnd: ({ over }) => { if (over?.data.current?.type === 'sidebar-session-child') onDrop(over.data.current.sessionId) } })
-  return null
-}
-
-function SessionRowDropLayer({ session, disabled }: { session: Session; disabled?: boolean }) {
+function SessionRowDropLayer({ session, disabled, prepareOpen }: { session: Session; disabled?: boolean; prepareOpen: (sessionId: string) => () => void }) {
   const { t } = useI18n()
   return (
     <div className={`pointer-events-none absolute inset-0 z-10 rounded ${disabled ? 'hidden' : ''}`}>
@@ -318,6 +312,7 @@ function SessionRowDropLayer({ session, disabled }: { session: Session; disabled
           type: 'sidebar-session-child',
           sessionId: session.id,
           parentSessionId: session.id,
+          prepareOpen: () => prepareOpen(session.id),
           label: sessionDisplayTitle(session),
         }}
         className="pointer-events-none absolute inset-x-0 top-[28%] bottom-[28%]"
@@ -823,7 +818,10 @@ export default function SessionListCore({ sessions, currentSession, onSelectSess
     return () => window.cancelAnimationFrame(frame)
   }, [renameSessionId])
 
+  // How often each branch was opened or closed here, to tell whether the user has done so since a drop.
+  const branchChoicesRef = useRef(new Map<string, number>())
   const toggleExpand = (sessionId: string, displayedExpanded: boolean) => {
+    branchChoicesRef.current.set(sessionId, (branchChoicesRef.current.get(sessionId) ?? 0) + 1)
     const wasExpanded = displayedExpanded
     const newExpanded = wasExpanded
       ? collapseSessionListExpandedBranch(expandedSessions, childrenMap, sessionId)
@@ -840,6 +838,14 @@ export default function SessionListCore({ sessions, currentSession, onSelectSess
       bounded.onExpandBranch(sessionId)
     }
     setExpandedSessions(newExpanded)
+  }
+
+  const openBranchRef = useRef<(sessionId: string) => void>(() => {})
+  openBranchRef.current = sessionId => { if (!isFiltering && viewMode !== 'flat-time') toggleExpand(sessionId, false) }
+  /** For a drop on this row: opens its branch once the move has succeeded, unless the user opened or closed it meanwhile. */
+  const prepareOpen = (sessionId: string) => {
+    const choices = branchChoicesRef.current.get(sessionId)
+    return () => { if (branchChoicesRef.current.get(sessionId) === choices) openBranchRef.current(sessionId) }
   }
 
   // Handle right click
@@ -1437,7 +1443,7 @@ export default function SessionListCore({ sessions, currentSession, onSelectSess
         >
           <>
             {rowConnector}
-              {allowParentDrop && <SessionRowDropLayer session={session} disabled={disableSidebarDrop} />}
+              {allowParentDrop && <SessionRowDropLayer session={session} disabled={disableSidebarDrop} prepareOpen={prepareOpen} />}
               <SessionRowContent
                 session={session}
                 title={title}
@@ -1758,8 +1764,6 @@ export default function SessionListCore({ sessions, currentSession, onSelectSess
         <ContextMenu open={!!mobileViewAnchor} entries={displayEntries} anchor={mobileViewAnchor} preferredPlacement="bottom-end" title={t('sessionList.display.label')} onClose={() => {setMobileViewAnchor(null); mobileViewRef.current?.focus({preventScroll:true})}} />
         <div className="relative flex min-h-0 flex-1 flex-col">
           <SessionListQuestionHint currentSession={resolvedCurrentSessionId} scroller={listScroller} section={questionSection} count={questionRoots.length} />
-          {/* The dropped Session shows under its new parent. */}
-          {draggingSessionId && <SessionDropWatch onDrop={parentId => { if (!expandedSessions.has(parentId)) toggleExpand(parentId, false) }} />}
           <div ref={setListScroller} className="min-h-0 flex-1 touch-pan-y overflow-y-auto" data-session-list-scroll-container>
             <div className={listContainerClassName}>
               {rootSessions.length > 0 || (groupedRoots && groupView!.groups.length > 0) ? (

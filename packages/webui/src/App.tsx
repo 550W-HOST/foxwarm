@@ -18,7 +18,7 @@ import SessionList, { type HomeTab } from './components/SessionList'
 import Sidebar from './components/Sidebar'
 import SearchView from './components/SearchView'
 import GlobalSearchPalette from './components/GlobalSearchPalette'
-import { isOverSessionList, isSessionRowInView, useSessionListAutoScroll } from './sessionListDrag'
+import { isSessionRowInView, sessionRowAt, useSessionListAutoScroll } from './sessionListDrag'
 import { beginJump, checkReference, noteRevealPlace, parseSearchReference, readSessionsById, recordRecentSession, requestMessageReveal } from './globalSearch'
 import { beginComposerFocus, type FocusComposer } from './composerFocus'
 import WorkbenchContentHost, { WorkbenchContentLayer, WorkbenchContentProvider, WorkbenchContentSlot } from './components/WorkbenchContentHost'
@@ -1915,7 +1915,7 @@ function App({ initialSetupPending }: { initialSetupPending: boolean }) {
     })
   }
 
-  const handleMoveSession = async (sessionId: string, move: SessionMoveRequest) => {
+  const handleMoveSession = async (sessionId: string, move: SessionMoveRequest, onMoved?: () => void) => {
     if (isMember()) return
     try {
       const token = getStoredAuthToken()
@@ -1930,6 +1930,7 @@ function App({ initialSetupPending }: { initialSetupPending: boolean }) {
       if (!res.ok) {
         throw new Error(formatSessionMoveError(await readApiErrorDetails(res)))
       }
+      onMoved?.()
       await fetchSessions()
     } catch (error) {
       console.error('Failed to move session:', error)
@@ -2336,6 +2337,7 @@ function App({ initialSetupPending }: { initialSetupPending: boolean }) {
       edge?: 'left' | 'right' | 'top' | 'bottom'
       sessionId?: string
       parentSessionId?: string | null
+      prepareOpen?: () => () => void
     } | undefined
 
     let performed = false
@@ -2355,7 +2357,7 @@ function App({ initialSetupPending }: { initialSetupPending: boolean }) {
         const draggedSessionId = activeData.sessionId || activeId
         if (overData?.type === 'sidebar-session-child' && overData.sessionId) {
           if (!activeData.sessionPinned && overData.sessionId !== draggedSessionId) {
-            void handleMoveSession(draggedSessionId, { parentSessionId: overData.sessionId })
+            void handleMoveSession(draggedSessionId, { parentSessionId: overData.sessionId }, overData.prepareOpen?.())
             performed = true
           }
         } else if (overData?.type === 'tab' && overData.paneId) {
@@ -2461,11 +2463,11 @@ function App({ initialSetupPending }: { initialSetupPending: boolean }) {
       collisionDetection={(args) => {
         const hits = pointerWithin(args)
         // A tab scrolled out of its strip still has its box there, over the next pane's strip, and
-        // so has a Session row scrolled out of the list, behind the sidebar's other parts.
-        const overSessionList = isOverSessionList(args.pointerCoordinates)
+        // so has a Session row scrolled out of the list or lying under something that floats over it.
+        const pointedRow = sessionRowAt(args.pointerCoordinates)
         const collisions = hits.filter(hit => {
           const data = args.droppableContainers.find(container => container.id === hit.id)?.data.current
-          if (data?.type === 'sidebar-session-child') return overSessionList
+          if (data?.type === 'sidebar-session-child') return data.sessionId === pointedRow
           return data?.type !== 'tab' || hits.some(other => other.id === `tab-row:${data.paneId}`)
         })
         if (args.active.data.current?.type === 'pane') {

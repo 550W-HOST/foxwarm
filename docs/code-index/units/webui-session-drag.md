@@ -13,7 +13,7 @@ Dragging Session rows out of the [Session list](./webui-session-list.md) into a 
 |---|---|---|
 | `shouldEnableSessionListDrag(requested, primaryPointerCoarse)` | sessionListDrag.ts | Disables row drag affordances when the list opts out or the primary pointer is coarse |
 | `useSessionListAutoScroll(dragging)` | sessionListDrag.ts | dnd-kit auto-scroll options for the workbench: when the list may scroll during a drag |
-| `isOverSessionList(point)`, `isSessionRowInView(sessionId)` | sessionListDrag.ts | Whether a point is over the visible list, and whether a row can be seen in it |
+| `sessionRowAt(point)`, `isSessionRowInView(sessionId)` | sessionListDrag.ts | The Session whose row can be seen at a point, and whether a row can be seen in the list |
 | `shouldActivateSessionListDrag(enabled, pointerType)` | sessionListDrag.ts | Lets only mouse pointer events activate the dnd-kit row sensor, preventing touch/pen swipe activation |
 
 ## Behavior
@@ -23,7 +23,7 @@ Dragging Session rows out of the [Session list](./webui-session-list.md) into a 
 - `dragEnabled={false}` keeps all normal selection/search/context-menu behavior but removes draggable row/drop affordances. The mobile full-page `SessionList` and Code's sidebar-only leaf use this because neither exposes a reliable row-drag workflow. `SessionListCore` also disables drag when `(pointer: coarse)` is the primary input and filters touch/pen activations even when drag remains enabled for a mouse.
 - The list scroll container declares `touch-action: pan-y` (`touch-pan-y`), so vertical touch movement belongs to native scrolling from the start rather than briefly entering a drag overlay/state.
 - Rows in the Pinned section take a dropped Session like any other row ([D-session-drag-pinned](#d-session-drag-pinned)). A pinned Session itself can be dragged into a pane but not reparented until it is unpinned.
-- A row the Session is dropped on expands, so the Session shows under its new parent.
+- The row a Session was dropped on expands once the server has moved it, so the Session shows under its new parent. A refused move changes no row and shows the reason; the server also decides where the list can't, such as a descendant below rows that aren't loaded. If the user opens or closes that row while the server answers, their choice stands (`prepareOpen`).
 - With groups, a drop onto another group's row is disabled, because it would look like a change of Agent or Node. Rows above the groups (Pinned, Needs your answer) belong to none and take a Session from any group; it keeps its Agent and Node, and its row names its Agent when that differs from the parent's.
 - The row says that it can be dragged through dnd-kit's description (`workbench.drag.instructions`), for screen readers only. Its hover text is its name ([Session row](./webui-session-row.md)).
 
@@ -38,7 +38,7 @@ Dragging Session rows out of the [Session list](./webui-session-list.md) into a 
 The same rule covers what else moved the list or acted unasked:
 
 - **Scrolling.** The list scrolls during a drag only while the pointer is within its width and has moved about a row toward that edge; dnd-kit alone scrolled it for any drag at that height, also outside the sidebar. A drag that ends with its row out of view leaves the list where it is.
-- **Drops.** Rows scrolled out of the list take no drop, although their boxes lie behind the toolbar and the areas below.
+- **Drops.** Only the row that can be seen under the pointer takes a drop (`sessionRowAt`, a hit test that ignores the dragged row). Rows scrolled out of the list don't, although their boxes lie behind the toolbar and the areas below, and neither does a row under the [question hint](./webui-session-question-hint.md) that floats over the list.
 - **Clicks.** A press opens the row unless it became a drag.
 
 ### D-session-drag-pinned
@@ -47,4 +47,4 @@ The same rule covers what else moved the list or acted unasked:
 
 ## Tests
 
-`mainHostSessionDrag.e2e.mjs` drags with a real mouse and compares rows, list box and scroll position every frame, from the middle and both edges of the list; it also covers the cursor, scrolling at the edges, cancelled drags, drops over the toolbar, clicks and dropping on a row. A second test covers drops on pinned rows, grouped and not, and the rows' hover text. `mainHostDragOverlay.e2e.mjs` covers how the overlay leaves.
+`mainHostSessionDrag.e2e.mjs` drags with a real mouse and compares rows, list box and scroll position every frame, from the middle and both edges of the list; it also covers the cursor, scrolling at the edges, cancelled drags, drops over the toolbar, clicks and dropping on a row. A second test covers drops on pinned rows, grouped and not, and the rows' hover text. A third covers two drops in turn with the number of list requests, a refused move, a late answer and a drop on the question hint. `mainHostDragOverlay.e2e.mjs` covers how the overlay leaves.

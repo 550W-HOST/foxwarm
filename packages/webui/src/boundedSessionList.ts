@@ -217,9 +217,11 @@ export function useBoundedSessionList(options: { focusIds: string[]; exactIds?: 
       const page = current.childPages.get(id)
       if (page) next.childPages.set(id, page)
     }
-    // Keep only expanded branches still connected to a current root/focus path.
-    const reachable = new Set([...roots.rootIds, ...[...groups.pages.values()].flatMap(page => page.ids)]); for (const [parent, children] of Object.entries(roots.forcedChildren)) { reachable.add(parent); children.forEach(id => reachable.add(id)) }
-    let changed = true; while (changed) { changed = false; for (const [parent] of next.ownedBranches) if (reachable.has(parent)) for (const id of next.childPages.get(parent)?.ids || []) if (!reachable.has(id)) { reachable.add(id); changed = true } }
+    // Keep only expanded branches of rows that are still shown. A row can also be shown by its
+    // parent's preview, or above the list while it waits for an answer; dropping its branch would
+    // make the list ask for it again after every refresh.
+    const reachable = new Set([...roots.rootIds, ...roots.questionIds, ...Object.keys(roots.rootGroups), ...[...groups.pages.values()].flatMap(page => page.ids)]); for (const [parent, children] of Object.entries(roots.forcedChildren)) { reachable.add(parent); children.forEach(id => reachable.add(id)) }
+    let changed = true; while (changed) { changed = false; for (const [parent, page] of next.childPages) if (reachable.has(parent)) for (const id of page.ids) if (!reachable.has(id)) { reachable.add(id); changed = true } }
     for (const parent of [...next.ownedBranches.keys()]) if (!reachable.has(parent)) { next.ownedBranches.delete(parent); continuations.current.delete(parent); if (!next.previewParents.has(parent)) next.childPages.delete(parent) }
     branchTargetsRef.current = new Map(next.ownedBranches)
     publish(next, rows, startEpoch); void loadBadges(structuralIds(next))
@@ -336,7 +338,8 @@ export function useBoundedSessionList(options: { focusIds: string[]; exactIds?: 
       const target = branchExpansionTarget(targets.get(id), initialBranchTarget(current.childPages.get(id)?.ids.length || 0, opened))
       if (target === null) continue
       const knownTotal = current.childPages.get(id)?.total ?? current.rows.get(id)?.childTotal
-      if (knownTotal === 0) continue
+      // Opened after a drop, a branch has children that this list hasn't heard of yet.
+      if (knownTotal === 0 && !opened) continue
       targets.set(id, target); acquired.push(id)
     }
     if (!acquired.length) return
