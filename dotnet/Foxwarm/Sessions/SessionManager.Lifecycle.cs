@@ -10,8 +10,53 @@ internal sealed record ClearHistoryResult(
     int DroppedQueueItems = 0
 );
 
+/// <summary>`Refused` is "running" or "changed", with nothing deleted.</summary>
+internal sealed record SelectedDeletion(string? Refused, int Deleted = 0, int Remaining = 0);
+
 internal sealed partial class SessionManager
 {
+    /// <summary>
+    /// Deletes chosen messages and summaries while no turn runs. A waiting Session is not running.
+    /// The history rewrite retires a background compaction's snapshot like any other.
+    /// </summary>
+    public async Task<SelectedDeletion> DeleteSelectedAsync(
+        SessionOwner owner,
+        IReadOnlySet<long> messages,
+        IReadOnlySet<long> blocks,
+        long historyVersion
+    )
+    {
+        if (!Accepting)
+            throw new HostShuttingDownException();
+        ExternalRuntimeState.RequireFoxwarm(owner, "Deleting selected messages");
+        using var mutation = BeginOwnerMutation(owner);
+        if (!owner.Entry.TryBeginHistoryMutation(out var busy, out _))
+            return new("running");
+        try
+        {
+            if (busy)
+                return new("running");
+            return await owner.Entry.SaveLane.DeleteSelectedAsync(messages, blocks, historyVersion) is { } result
+                ? new(null, result.Deleted, result.Remaining)
+                : new("changed");
+        }
+        finally
+        {
+            owner.Entry.EndHistoryMutation(!busy);
+            ResumeAfterHistoryMutation(owner);
+        }
+    }
+
+    private void ResumeAfterHistoryMutation(SessionOwner owner)
+    {
+        if (
+            Accepting
+            && !owner.Entry.WithState(state => state.Busy || state.Stopping)
+            && owner.Registry.HasRunnableWork(owner.Entry)
+        )
+            _ = owner.StartProcessing();
+    }
+
     public async Task<ClearHistoryResult> ClearAsync(SessionOwner owner)
     {
         if (!Accepting)
@@ -38,12 +83,7 @@ internal sealed partial class SessionManager
         finally
         {
             owner.Entry.EndHistoryMutation(!busy);
-            if (
-                Accepting
-                && !owner.Entry.WithState(state => state.Busy || state.Stopping)
-                && owner.Registry.HasRunnableWork(owner.Entry)
-            )
-                _ = owner.StartProcessing();
+            ResumeAfterHistoryMutation(owner);
         }
     }
 
@@ -188,6 +228,7 @@ internal sealed partial class SessionManager
                 )
                     if (original.AuthorityEnvelope.ContainsKey(field))
                         envelope[field] = original.AuthorityEnvelope[field]?.DeepClone();
+                DeletedHistory.Read(original.AuthorityEnvelope).Write(envelope);
                 // A fork stays in its Agent, so it follows the parent's current Node.
                 envelope["currentNode"] = initialNode ?? CurrentNode(parent);
                 if (

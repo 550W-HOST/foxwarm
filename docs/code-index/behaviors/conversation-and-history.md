@@ -99,14 +99,15 @@ The projection contract clarified on 2026-10-21 follows representation, not the 
 2. A raw row absent from active history can appear only if a surviving CTX represents it.
 3. A message-backed CTX represents its recorded raw members. A higher-level CTX represents the actual members of its children, recursively, not every sequence inside its broad minimum/maximum envelope. Gaps between children remain gaps.
 4. Removing one representation does not remove another surviving representation of the same original.
+5. A row that nothing represents after a deletion stays deleted. A summary made later can record a span across the gap; that doesn't bring the row back.
 
-This makes current deletion and pruning visible while preserving continuous reading across compaction. It does not require Archive deletion or persistent per-message exclusion records.
+This makes current deletion and pruning visible while preserving continuous reading across compaction. It does not require Archive deletion. Rule 5 needs a record of the deleted sequences, kept with every Session ([D-deleted-history-record](../units/webui-message-deletion.md#d-deleted-history-record); user decision, 2027-01-01, which replaces the earlier rule that no per-message exclusion record is needed).
 
 ### Actions and consequences
 
 `/review [range]` reads the Session's snapshot in a detached job and changes nothing in it: no history row, notice, busy state or prompt-cache change. Its outcome is posted to the conversation that asked and its proposals go to `/proposals` ([review job](../units/proposals.md#d-proposals-review-job)).
 
-`/session delete-messages N` removes up to N entries from the beginning of active history; a negative N removes that many from its end. Counts are active entries, not rendered bubbles, original Archive rows, or CTX descendants. A CTX is one active entry. The command is not permanent erasure of historical originals.
+`/session delete-messages N` removes up to N entries from the beginning of active history; a negative N removes that many from its end. Counts are active entries, not rendered bubbles, original Archive rows, or CTX descendants. A CTX is one active entry. The command is not permanent erasure of historical originals. An administrator can also [choose messages in the Chat](../units/webui-message-deletion.md) and delete them, with the same consequences.
 
 `/session clear-reasoning` removes provider reasoning from every active-history row: thinking text, signatures, redacted or encrypted reasoning, reasoning summaries, native reasoning blocks and reasoning fields in message-scoped opaque provider metadata. Ordinary text, tool calls/results, images, system content and usage accounting remain, and Archive originals are unchanged. A model row left with no content other than the removed reasoning leaves active history. The command joins the ordered save lane, advances `historyVersion` and has no idle-only gate or forced Stop; a request already in flight keeps its payload while the next request reads cleared history. It does not invent replacement signed reasoning blocks, so a provider that requires them for an in-progress tool loop may reject the next request.
 
@@ -116,8 +117,8 @@ A clear request against a busy Session can request interruption and return `clea
 | --- | --- | --- | --- |
 | Prune a retained tool result | The active result becomes the bounded/pruned payload. | Shows that active payload, not the old full result. | Original remains independently inspectable. |
 | Compact a range | Summaries replace selected active entries; explicitly preserved raw rows may remain. | Shows loaded originals represented by surviving summaries, with retained raw overrides. | Original messages and generated block records remain traceable. |
-| Delete an ordinary active row with no surviving CTX representation | Removes that current entry. | The row disappears, including after reload or paging. | Original remains. |
-| Delete a separately preserved row still represented by a CTX | Removes the independent current entry/override. | The original can still appear through that CTX. | Original remains; no exclusion is written. |
+| Delete an ordinary active row with no surviving CTX representation | Removes that current entry. | The row disappears, including after reload, paging or a later compaction across it. | Original remains. |
+| Delete a separately preserved row still represented by a CTX | Removes the independent current entry/override. | The original can still appear through that CTX. | Original remains; the row is still represented, so it isn't recorded as deleted. |
 | Delete a CTX | Removes that summary from current context. | Its originals disappear unless another surviving CTX or ordinary active row still represents them. | Block and original records remain. |
 | Successful `/session clear` | Clears active history and queued input, removes the armed wait, discards pending compact work, and rotates prompt-cache lineage. It is not Agent-memory deletion. | Becomes empty; later input starts a new visible conversation. Reload does not reconnect the old conversation. | Originals remain available through independent History/recall. Block identities are not reused. |
 
