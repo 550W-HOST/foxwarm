@@ -4,7 +4,10 @@ import { ctlAsUnified } from '../ctlCall'
 
 type WithoutSize<T> = T extends unknown ? Omit<T, 'sizeBytes'> & { sizeBytes?: number } : never
 /** A delivered file: a physical download path, or an Agent-store location (receipt version 2). */
-export type ReplyFile = WithoutSize<FileDeliveryArtifact>
+export type ReplyFile = WithoutSize<FileDeliveryArtifact> & {
+  /** What the sender wrote with the file, as plain text. */
+  caption?: string
+}
 export interface ReplyFileGroup { key: string; files: ReplyFile[]; startIndex: number; endIndex: number }
 
 const localTarget = (file: FileDeliveryArtifact, sessionId: string) => file.targetKind === 'session'
@@ -53,6 +56,8 @@ function inputBoundary(message: Message) {
 }
 
 export function buildReplyFileGroups(messages: readonly Message[], sessionId: string): ReplyFileGroup[] {
+  // Captions of files a script sent, by delivery ID; a direct call has its own in its arguments.
+  const captions = new Map<string, string>()
   const calls = new Map<string, FunctionCall>(), seen = new Set<string>(), groups: ReplyFileGroup[] = []
   let startIndex = 0, files: ReplyFile[] = []
   const flush = (endIndex: number) => {
@@ -66,6 +71,7 @@ export function buildReplyFileGroups(messages: readonly Message[], sessionId: st
     if (message.role === 'model') return
     for (const part of message.parts) {
       const resp = part.functionResponse
+      for (const { fileCaption } of resp?.__meta?.toolScriptSubCalls ?? []) if (fileCaption) captions.set(fileCaption.deliveryId, fileCaption.text)
       if (!resp || resp.response?.error || (resp.response as any)?.isError) continue
       const call = resp.tool_use_id ? calls.get(resp.tool_use_id) : undefined
       if (!isSend(resp.name) && !sendArgs(call) && !['run_script', 'continue_script', 'call_tool', 'ctl'].includes(resp.name.replace(/^functions\./, ''))) continue
@@ -74,7 +80,13 @@ export function buildReplyFileGroups(messages: readonly Message[], sessionId: st
         const old = legacyFile(call, resp.response, `legacy:${resp.tool_use_id}`, sessionId)
         if (old) found = [old]
       }
-      for (const file of found) if (!seen.has(file.deliveryId)) { seen.add(file.deliveryId); files.push(file) }
+      const written = sendArgs(call)?.caption
+      for (const file of found) {
+        if (seen.has(file.deliveryId)) continue
+        seen.add(file.deliveryId)
+        const caption = (captions.get(file.deliveryId) ?? (typeof written === 'string' ? written : '')).trim()
+        files.push(caption ? { ...file, caption } : file)
+      }
     }
   })
   flush(messages.length - 1)

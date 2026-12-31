@@ -4,6 +4,7 @@ import { buildAgentFileDownloadUrl, buildPathDownloadUrl, requestAgentFileDownlo
 import type { ReplyFile } from './replyFiles'
 import ImagePreviewDialog, { isSafeImagePreviewMime } from './ImagePreviewDialog'
 import FileViewerDialog, { fileMediaKind, formatFileSize } from './FileViewerDialog'
+import { FileCaption } from './FileCaption'
 import type { ImageGalleryEntry } from './imageGallery'
 import { useI18n } from '../i18n/react'
 
@@ -32,6 +33,7 @@ export function replyFileGalleryEntry(file: ReplyFile): ImageGalleryEntry | null
     src: resource.previewUrl,
     mimeType: file.mimeType,
     title: file.fileName,
+    caption: file.caption,
     download: async signal => {
       const signedUrl = await resource.sign(signal)
       if (!signal.aborted) triggerBrowserDownload(signedUrl, file.fileName)
@@ -70,17 +72,34 @@ function ReplyFileTile({ file }: { file: ReplyFile }) {
   const type = file.fileName.split('.').length > 1 ? file.fileName.split('.').at(-1)!.slice(0, 8).toUpperCase() : t('timeline.files.file')
   const media = image ? null : fileMediaKind(file.fileName, file.mimeType)
   const Icon = image ? ImageIcon : media === 'video' ? FileVideo : media === 'audio' ? FileAudio : File
-  return <div role="listitem" className="reply-file-tile" data-delivery-id={file.deliveryId}>
-    <button type="button" className="reply-file-main" title={file.fileName} aria-label={image ? t('timeline.files.preview', { name: file.fileName }) : t('timeline.files.view', { name: file.fileName })} onClick={() => setPreview(true)}>
+  const details = [type, formatFileSize(file.sizeBytes)].filter(Boolean).join(' · ')
+  const { caption } = file
+  const open = () => setPreview(true)
+  const downloadButton = <button type="button" disabled={pending} className="reply-file-download reply-file-icon-button" aria-label={t('timeline.files.download', { name: file.fileName })} data-tooltip onClick={() => { void download() }}><Download size={15} /></button>
+  return <div role="listitem" className="reply-file-tile" data-delivery-id={file.deliveryId} data-captioned={caption ? '' : undefined}>
+    <button type="button" className="reply-file-main" title={file.fileName} aria-label={image ? t('timeline.files.preview', { name: file.fileName }) : t('timeline.files.view', { name: file.fileName })} onClick={open}>
       <span className="reply-file-thumbnail">{image && (file.sizeBytes === undefined || file.sizeBytes <= 8 * 1024 * 1024) && !previewFailed ? <img src={previewUrl} alt="" loading="lazy" onError={() => setPreviewFailed(true)} /> : <Icon size={28} className="text-fw-text-muted" />}</span>
-      <span className="block truncate px-2 pt-1 text-xs text-fw-text-strong">{file.fileName}</span>
-      <span className="block truncate px-2 pb-1.5 pt-0.5 text-[11px] text-fw-text-muted">{[type, formatFileSize(file.sizeBytes)].filter(Boolean).join(' · ')}</span>
+      {!caption && <>
+        <span className="block truncate px-2 pt-1 text-fw-small text-fw-text-strong">{file.fileName}</span>
+        <span className="block truncate px-2 pb-1.5 pt-0.5 text-fw-caption text-fw-text-muted">{details}</span>
+      </>}
     </button>
-    <button type="button" disabled={pending} className="reply-file-download reply-file-icon-button" aria-label={t('timeline.files.download', { name: file.fileName })} data-tooltip onClick={() => { void download() }}><Download size={15} /></button>
-    {error && <div role="alert" className="px-2 pb-2 text-[11px] text-fw-warning">{error}</div>}
+    {caption ? <div className="reply-file-text">
+      <FileCaption text={caption} lines={4} />
+      <div className="reply-file-details">
+        {/* The thumbnail is the same button for the keyboard. */}
+        <button type="button" tabIndex={-1} className="reply-file-name" title={file.fileName} onClick={open}>{file.fileName}</button>
+        <span className="shrink-0">· {details}</span>
+        {downloadButton}
+      </div>
+      {error && <div role="alert" className="pb-1 text-fw-small text-fw-warning">{error}</div>}
+    </div> : <>
+      {downloadButton}
+      {error && <div role="alert" className="px-2 pb-2 text-fw-caption text-fw-warning">{error}</div>}
+    </>}
     {preview && (image
-      ? <ImagePreviewDialog title={file.fileName} mimeType={file.mimeType} src={previewUrl} galleryItem={replyFileGalleryKey(file)} downloadError={error} downloadPending={pending} onDownload={() => { void download() }} noteSource={noteSource} onClose={() => setPreview(false)} />
-      : <FileViewerDialog title={file.fileName} content={{ kind: 'file', url: resource.url, size: file.sizeBytes, mimeType: file.mimeType, ...(media ? { previewUrl } : {}) }} downloadError={error} downloadPending={pending} onDownload={() => { void download() }} noteSource={noteSource} onClose={() => setPreview(false)} />)}
+      ? <ImagePreviewDialog title={file.fileName} caption={caption} mimeType={file.mimeType} src={previewUrl} galleryItem={replyFileGalleryKey(file)} downloadError={error} downloadPending={pending} onDownload={() => { void download() }} noteSource={noteSource} onClose={() => setPreview(false)} />
+      : <FileViewerDialog title={file.fileName} caption={caption} content={{ kind: 'file', url: resource.url, size: file.sizeBytes, mimeType: file.mimeType, ...(media ? { previewUrl } : {}) }} downloadError={error} downloadPending={pending} onDownload={() => { void download() }} noteSource={noteSource} onClose={() => setPreview(false)} />)}
   </div>
 }
 

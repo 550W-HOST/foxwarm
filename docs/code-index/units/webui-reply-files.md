@@ -1,6 +1,6 @@
 # Unit: WebUI reply files
 
-Files: packages/webui/src/components/replyFiles.ts, packages/webui/src/components/ReplyFileGrid.tsx, packages/webui/test/replyFiles.test.mjs
+Files: packages/webui/src/components/replyFiles.ts, packages/webui/src/components/ReplyFileGrid.tsx, packages/webui/src/components/FileCaption.tsx, packages/webui/test/replyFiles.test.mjs, packages/webui/test/mainHostFileCaptions.e2e.mjs
 Secondary files: packages/webui/src/components/ChatTimeline.tsx, packages/webui/src/components/downloadShared.ts, packages/webui/src/index.css
 
 ## Purpose
@@ -10,7 +10,8 @@ Projects delivered assistant files into visible, input-bounded reply grids indep
 ## Public symbols and function index
 
 - `buildReplyFileGroups(messages, sessionId)` — bounded receipt extraction, exact-target/success filtering, replay deduplication, legacy paired-intent compatibility, and source-span ownership. Recognizes direct/unified calls and structured ToolScript returns without reading stdout strings.
-- `ReplyFile`, `ReplyFileGroup` — display records; legacy size is absent rather than fabricated.
+- `ReplyFile`, `ReplyFileGroup` — display records with the [caption](../threads/webui-attachment-presentation.md#d-reply-file-captions) a file was sent with; legacy size is absent rather than fabricated.
+- `FileCaption`, `ViewerCaption` — that caption in a card and under a viewer's title, clamped with Show more.
 - `ReplyFileGrid` — fixed-footprint, wrapping output file tiles, safe raster thumbnails/preview, and View for other files in the [shared file viewer](./webui-file-viewer.md) (reading the unsigned resource selected by `replyFileResource`; video and audio tiles show their own icon and play from the inline `preview=1` URL); every tile has a Download button.
 - `ReplyFileTile` — per-delivery thumbnail/error/download state; aborts pending signing requests on unmount and reports missing downloads without navigation.
 - `buildPathDownloadUrl` / `requestPathDownloadUrl` / `triggerBrowserDownload` — deployment-prefixed canonical resource URLs, action-time authenticated signature issuance, and native browser handoff.
@@ -23,4 +24,4 @@ Projects delivered assistant files into visible, input-bounded reply grids indep
 
 ## Verification
 
-Pure tests cover current targets, failure/invalid metadata, distinct same-name deliveries, idempotent replays, separate inputs, legacy direct calls, and structured nested results. Built-CSS browser tests cover mobile/desktop, Conversation/Detailed/Grouped, reload, image loading, live final text with an open modal, focus/Escape and missing files. The browser fixture uses production HTTP signing/download routes, verifies a real cookie-less native download under a nested prefix, and covers the expanded tool download action.
+Pure tests cover current targets, failure/invalid metadata, distinct same-name deliveries, idempotent replays, separate inputs, legacy direct calls, and structured nested results. Built-CSS browser tests cover mobile/desktop, Conversation/Detailed/Grouped, reload, image loading, live final text with an open modal, focus/Escape and missing files. The browser fixture uses production HTTP signing/download routes, verifies a real cookie-less native download under a nested prefix, and covers the expanded tool download action. `mainHostFileCaptions.e2e.mjs` sends captioned and plain files each way a model can on a real Main, and checks layout, order, both viewers, every view, a phone and that requests don't repeat a script's caption.

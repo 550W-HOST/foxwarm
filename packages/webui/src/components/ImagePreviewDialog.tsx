@@ -4,6 +4,7 @@ import { createPortal, flushSync } from 'react-dom'
 import { onDialogCancel } from './backdropDismiss'
 import { ChevronLeft, ChevronRight, Download, X, ZoomIn, ZoomOut } from 'lucide-react'
 import { requestImageDownloadUrl, triggerBrowserDownload } from './downloadShared'
+import { ViewerCaption } from './FileCaption'
 import { ImageGalleryContext, type ImageGallery, type ImageGalleryEntry } from './imageGallery'
 import { useI18n } from '../i18n/react'
 import type { DocumentQuote } from '../messageQuote'
@@ -32,6 +33,7 @@ interface Props {
   src: string
   mimeType: string
   title: string
+  caption?: string
   thumbnail?: string
   width?: number
   height?: number
@@ -377,6 +379,7 @@ function Preview({ image, own, index, count, titleId, onNavigate, onClose, notes
       <button type="button" className="image-preview-action" data-preview-control="download" disabled={own?.onDownload ? own.downloadPending : pending} aria-label={t('timeline.files.download', { name: title })} data-tooltip={t('timeline.image.download')} onClick={() => { void download() }}><Download size={20} /></button>
       <button type="button" className="image-preview-action" data-preview-control="close" aria-label={t('timeline.image.close')} data-tooltip={t('common.close')} onClick={onClose}><X size={22} /></button>
     </header>
+    {image.caption && <ViewerCaption text={image.caption} />}
     {notes.picking && <NotePickHint image />}
     <div ref={bodyRef} className="image-preview-body">
       <div ref={stageRef} className="image-preview-stage" data-actual-size={actualSize || undefined} data-dragging={dragging || undefined} tabIndex={0} aria-label={t('timeline.image.preview')}
@@ -423,14 +426,14 @@ export function ImageGalleryViewer({ gallery }: { gallery: ImageGallery }) {
 
 const isEditable = (target: EventTarget | null) => target instanceof HTMLElement && (target.isContentEditable || /^(?:INPUT|TEXTAREA|SELECT)$/.test(target.tagName))
 
-export default function ImagePreviewDialog({ src, mimeType, title, thumbnail, width, height, onClose, onDownload, downloadPending, downloadError, galleryItem, noteSource, reveal }: Props) {
+export default function ImagePreviewDialog({ src, mimeType, title, caption, thumbnail, width, height, onClose, onDownload, downloadPending, downloadError, galleryItem, noteSource, reveal }: Props) {
   const dialogRef = useRef<HTMLDialogElement>(null)
   const titleId = useId()
   const gallery = useContext(ImageGalleryContext)
   const entries = useSyncExternalStore(gallery?.subscribe ?? noSubscribe, gallery?.entries ?? noEntries, gallery?.entries ?? noEntries)
   const ownKey = galleryItem !== undefined ? gallery?.keyOf(galleryItem) : undefined
   // The opener's own image always uses its own props: URL, MIME type and download state.
-  const ownImage = useMemo<ImageGalleryEntry>(() => ({ key: OWN_KEY, src, mimeType, title, thumbnail, width, height }), [src, mimeType, title, thumbnail, width, height])
+  const ownImage = useMemo<ImageGalleryEntry>(() => ({ key: OWN_KEY, src, mimeType, title, caption, thumbnail, width, height }), [src, mimeType, title, caption, thumbnail, width, height])
   const ownIndex = ownKey === undefined ? -1 : entries.findIndex(entry => entry.key === ownKey)
   const sequence = useMemo(() => ownIndex < 0 ? [ownImage] : entries.map((entry, index) => index === ownIndex ? ownImage : entry), [entries, ownImage, ownIndex])
   const [currentKey, setCurrentKey] = useState(OWN_KEY)

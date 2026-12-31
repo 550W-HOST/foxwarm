@@ -267,6 +267,8 @@ export interface ToolScriptSubCall {
   /** Rows written before delivery lists kept one delivery. */
   sessionMessage?: { targetSessionId: string; message: string; truncated?: boolean };
   sessionMessages?: SessionDeliveryRecord[];
+  /** The caption of a file this call delivered; its receipt is in the script's result. */
+  fileCaption?: { deliveryId: string; text: string }
   id: string
   name: string
   status: 'running' | 'completed' | 'failed'

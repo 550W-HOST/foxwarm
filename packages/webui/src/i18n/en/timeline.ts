@@ -245,6 +245,8 @@ export default {
   'timeline.mermaid.errorTitle': 'Mermaid could not render this diagram.',
   'timeline.mermaid.rendering': 'Rendering diagram…',
   'timeline.files.label': 'Reply files',
+  'timeline.files.captionMore': 'Show more',
+  'timeline.files.captionLess': 'Show less',
   'timeline.files.file': 'File',
   'timeline.files.preview': 'Preview {name}',
   'timeline.files.download': 'Download {name}',

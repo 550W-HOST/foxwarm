@@ -88,7 +88,7 @@ internal static partial class ConversationAttachments
             {
                 var send = Fields(call, "id");
                 send["name"] = "send_file";
-                send["args"] = Fields(args, "filePath", "sessionId", "channelTargetId", "node");
+                send["args"] = Fields(args, "filePath", "sessionId", "channelTargetId", "node", "caption");
                 (item ??= new())["functionCall"] = send;
             }
             if (part["functionResponse"] is JsonObject response)
@@ -112,10 +112,16 @@ internal static partial class ConversationAttachments
                     AddReceipts(selected, body);
                     if (name is "send_file" or "call_tool" or "ctl" && !body.ContainsKey("fileDelivery") && Text(body["fullPath"]) is string path) selected["fullPath"] = path;
                 }
-                if (selected?.Count > 0)
+                // A paused run can return a file in a later result than the one that sent it.
+                var captions = new JsonArray();
+                foreach (var subcall in (response["__meta"]?["toolScriptSubCalls"] as JsonArray ?? []).OfType<JsonObject>())
+                    if (subcall["fileCaption"] is JsonObject caption)
+                        captions.Add(new JsonObject { ["fileCaption"] = Fields(caption, "deliveryId", "text") });
+                if (selected?.Count > 0 || captions.Count > 0)
                 {
                     var result = Fields(response, "name", "tool_use_id");
-                    result["response"] = selected;
+                    result["response"] = selected ?? new();
+                    if (captions.Count > 0) result["__meta"] = new JsonObject { ["toolScriptSubCalls"] = captions };
                     (item ??= new())["functionResponse"] = result;
                 }
             }

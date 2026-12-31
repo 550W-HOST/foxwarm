@@ -247,6 +247,8 @@ const zh: Translation<typeof en> = {
   'timeline.mermaid.errorTitle': 'Mermaid 无法渲染此图表。',
   'timeline.mermaid.rendering': '正在渲染图表…',
   'timeline.files.label': '回复文件',
+  'timeline.files.captionMore': '展开',
+  'timeline.files.captionLess': '收起',
   'timeline.files.file': '文件',
   'timeline.files.preview': '预览 {name}',
   'timeline.files.download': '下载 {name}',

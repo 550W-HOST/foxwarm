@@ -245,6 +245,20 @@ internal sealed partial class SessionToolExecutor
                         }
                     if (execution.ExecPlacement is { } placement)
                         context.ExecPlacementObserved?.Invoke(placement);
+                    // A direct call's caption is in its arguments; a script's are not kept.
+                    if (
+                        resolved.Name == "send_file"
+                        && SessionWait.Text(resolved.Args["caption"])?.Trim() is { Length: > 0 } caption
+                        && (execution.Response as JsonObject)?["fileDelivery"] is JsonObject sent
+                        && SessionWait.Text(sent["deliveryId"]) is { } deliveryId
+                    )
+                        context.FileCaptioned?.Invoke(
+                            new JsonObject
+                            {
+                                ["deliveryId"] = deliveryId,
+                                ["text"] = SessionOwner.Bound(caption, 32768),
+                            }
+                        );
                     if (execution.Target is { } target)
                         context.TargetObserved?.Invoke(target);
                     if (execution.ResolvedPaths is { Count: > 0 } paths)

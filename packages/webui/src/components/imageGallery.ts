@@ -10,6 +10,8 @@ export type ImageGalleryEntry = {
   src: string
   mimeType: string
   title: string
+  /** What the image was sent with, shown under the title. */
+  caption?: string
   /** Shown in the image's place while `src` loads; needs the size of the original, in either orientation. */
   thumbnail?: string
   width?: number

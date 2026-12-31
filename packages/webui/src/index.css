@@ -3477,6 +3477,33 @@ html .foxwarm-inline-file-ref:focus-visible { outline: 2px solid currentColor; o
 .reply-file-download { position: absolute; right: 3px; top: 3px; background: var(--foxwarm-color-surface-raised); }
 .reply-file-main:focus-visible, .reply-file-icon-button:focus-visible { outline: 2px solid var(--foxwarm-color-focus-ring); outline-offset: -2px; }
 @media (pointer: coarse) { .reply-file-icon-button { width: 40px; height: 40px; } }
+/* A file with a caption has a line of its own: the picture on the left, what was written beside it. */
+.reply-file-tile[data-captioned] { display: flex; width: 100%; max-width: 640px; margin-right: max(0px, 100% - 640px); }
+.reply-file-tile[data-captioned] > .reply-file-main { position: relative; flex: none; width: 144px; min-height: 96px; background: var(--foxwarm-color-surface-sunken); }
+/* Out of the flow, so that neither a tall picture nor a long caption changes the other. */
+.reply-file-tile[data-captioned] .reply-file-thumbnail { position: absolute; inset: 0; height: auto; max-height: 144px; background: none; }
+.reply-file-text { display: flex; flex: 1; min-width: 0; flex-direction: column; justify-content: space-between; gap: 4px; padding: 8px 4px 2px 12px; }
+.reply-file-text > .file-caption { padding-right: 8px; }
+.reply-file-details { display: flex; min-width: 0; align-items: center; gap: 4px; color: var(--foxwarm-color-text-muted); font-size: var(--foxwarm-small-font-size-px); }
+.reply-file-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; text-align: left; }
+.reply-file-name:hover { color: var(--foxwarm-color-text-strong); text-decoration: underline; }
+.reply-file-details > .reply-file-download { position: static; margin-left: auto; background: none; }
+.reply-file-details > .reply-file-download:hover { background: var(--foxwarm-color-hover); }
+@container foxwarm-chat (max-width: 479px) {
+  .reply-file-tile[data-captioned] > .reply-file-main { width: 96px; }
+  .reply-file-tile[data-captioned] .reply-file-thumbnail { max-height: 112px; }
+  .reply-file-text { padding-left: 10px; }
+}
+.file-caption-text { margin: 0; overflow: hidden; display: -webkit-box; -webkit-box-orient: vertical; white-space: pre-wrap; overflow-wrap: anywhere; color: var(--foxwarm-color-text); font-size: var(--foxwarm-ui-font-size-px); line-height: 1.45; }
+.file-caption[data-expanded] > .file-caption-text { display: block; }
+.file-caption-more { display: inline-flex; align-items: center; gap: 4px; margin-top: 2px; padding: 2px 0; border-radius: 4px; color: var(--foxwarm-color-text-muted); font-size: var(--foxwarm-small-font-size-px); font-weight: 500; }
+.file-caption-more:hover { color: var(--foxwarm-color-text-strong); }
+.file-caption-more:focus-visible, .file-caption-text:focus-visible { outline: 2px solid var(--foxwarm-color-focus-ring); outline-offset: 1px; }
+@media (pointer: coarse) { .file-caption-more { min-height: 36px; } }
+/* Under a viewer's title. Expanded, it scrolls and leaves the file most of the screen. */
+.viewer-caption { flex: none; padding: 0 max(16px, env(safe-area-inset-right)) 10px max(12px, env(safe-area-inset-left)); border-bottom: 1px solid var(--foxwarm-color-border); }
+.viewer-caption .file-caption { max-width: 880px; }
+.viewer-caption .file-caption[data-expanded] > .file-caption-text { max-height: min(35dvh, 320px); overflow-y: auto; overscroll-behavior: contain; }
 
 /* A shared full-viewport viewer for composer, history/tool images and reply files. */
 .image-preview-dialog { position: fixed; inset: 0; width: 100%; height: 100dvh; max-width: none; max-height: none; margin: 0; padding: 0; border: 0; border-radius: 0; overflow: hidden; overscroll-behavior: none; background: var(--foxwarm-color-canvas); color: var(--foxwarm-color-text); }
@@ -3516,6 +3543,11 @@ html .foxwarm-inline-file-ref:focus-visible { outline: 2px solid currentColor; o
 @media (prefers-reduced-motion: reduce) { .image-preview-nav { transition: none; } }
 .image-preview-stage > [role="status"] { position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%); }
 .image-preview-loading { position: absolute; color: var(--foxwarm-color-text-muted); font-size: 14px; }
+/* The caption continues the header; its text can be selected, unlike the image's surroundings. */
+.image-preview-header:has(+ .viewer-caption) { border-bottom-color: transparent; }
+.image-preview-dialog > .viewer-caption { background: var(--foxwarm-color-surface); }
+.image-preview-dialog .file-caption-text { -webkit-user-select: text; user-select: text; -webkit-touch-callout: default; }
+html[data-foxwarm-frame] .image-preview-dialog > .viewer-caption { padding-left: var(--foxwarm-frame-layer-start); border-bottom: 0; background: transparent; }
 /* Over the thumbnail, and only when the original takes a while. */
 .image-preview-stage > .image-preview-loading-original { top: auto; bottom: 24px; z-index: 1; transform: translateX(-50%); padding: 4px 12px; border: 1px solid var(--foxwarm-color-border); border-radius: 999px; background: var(--foxwarm-color-surface); font-size: 12px; pointer-events: none; animation: image-preview-loading-in 1ms 500ms both; }
 @keyframes image-preview-loading-in { from { opacity: 0; } to { opacity: 1; } }

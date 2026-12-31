@@ -45,6 +45,9 @@ internal sealed record ToolScriptContext(
     internal SkillEntry? SourceSkill { get; init; }
     internal Action<JsonObject>? SessionMessageDelivered { get; set; }
     internal Action<JsonObject>? ExecPlacementObserved { get; set; }
+
+    // The caption of a delivered file with its receipt's delivery ID, for the timeline's card.
+    internal Action<JsonObject>? FileCaptioned { get; set; }
     internal Action<JsonObject>? TargetObserved { get; set; }
 
     // The file paths a nested call resolved (display and activity evidence, like a tool row's).

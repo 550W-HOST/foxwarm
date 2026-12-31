@@ -46,6 +46,15 @@ Safe raster files support lazy thumbnails and a keyboard-accessible preview with
 
 [2026-12-03] The expanded `send_file` row offers a download only for a location its result names: a receipt's store location or path, or `fullPath`. Results before 2026-04-17 had no `fullPath` (text, or a WebUI target's `webuiDownload` link); for them the row uses the link's path, or the call's `filePath` when it is absolute and the call's Node is absent or `master`, which are the old records whose Main file can still download. Every later success names its location when it has one, so a result without one (structured results carry `delivered` since 2026-11-20; external-channel sends without master have neither receipt nor `fullPath`) has no action. A relative `filePath` or a path on another Node never named a file the path route can serve, and failures have no action.
 
+### D-reply-file-captions
+
+**[2027-01-01, user decision] A file sent with a caption has a line of its own: its thumbnail on the left, the caption on the right as the main text, and name, type, size and Download in small text below it.** Before, `send_file`'s `caption` (`ctl file send --caption`) was visible only in the expanded tool call. The place stays the grid at the end of the reply, in every view, Simple mode and on phones. Files without a caption keep the small card, side by side; delivery order is never changed to fill a line.
+
+- The caption is plain text with its line breaks: Markdown and links aren't rendered. A card shows four lines and then Show more. Both viewers show it under the title, two lines until expanded; expanded there it scrolls within about a third of the screen, so it never takes the image's room, and it changes with the image.
+- **Source.** A direct call's caption is read from its arguments, so files sent earlier have theirs too. A script's sends keep no arguments; Main records `fileCaption: {deliveryId, text}` with the script's subcall in `__meta.toolScriptSubCalls`, matched to the receipt by delivery ID because a paused run can return a file in a later result than the one that sent it. Captions of files a script sent before this have no record.
+- The caption is deliberately not in the receipt: the receipt is part of the tool result and goes to the model, which wrote the caption itself. `__meta` never does ([request projection](../units/model-common-wire.md)), so requests keep their prefix. Conversation's folded activity carries both sources (`ConversationAttachments`).
+- What external channels receive is unchanged.
+
 Implementation is owned by [reply files](../units/webui-reply-files.md), [file delivery](../units/shared-file-delivery.md), and [WebUI channel](../units/dotnet-webui-core.md).
 
 ## Verification
