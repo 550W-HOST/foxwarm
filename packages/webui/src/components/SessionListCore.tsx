@@ -2,7 +2,7 @@ import { isMember, canWork } from '../memberAccess'
 import { agentDisplayNames, distinctAgentNames, type AgentSummary, type SessionRuntimeKind } from '../agentCreation'
 import { useState, useRef, useEffect, useMemo, type ReactNode } from 'react'
 import { usePrimaryPointerCoarse } from '../pointerQueries'
-import { useDndContext, useDraggable, useDroppable } from '@dnd-kit/core'
+import { useDndContext, useDndMonitor, useDraggable, useDroppable } from '@dnd-kit/core'
 import { API_BASE_PATH } from '../config'
 import { SlidersHorizontal, MoreHorizontal, MoreVertical, Plus, Settings, Archive, ArchiveRestore, GitFork, Pencil, Trash2, ArrowUpFromDot, Search, X, Pin, PinOff, Bell, BellRing, ChevronDown, Copy, SquarePlus, Lightbulb, Snowflake } from 'lucide-react'
 import { notifyAgentsChanged, useUnfreezeAgent } from '../agentTransfers'
@@ -299,6 +299,12 @@ function SidebarDropZone({
       {children?.(isOver && !disabled)}
     </div>
   )
+}
+
+/** Reports the row a dragged Session is dropped on. Mounted only during a drag, so a DndContext is there. */
+function SessionDropWatch({ onDrop }: { onDrop: (parentId: string) => void }) {
+  useDndMonitor({ onDragEnd: ({ over }) => { if (over?.data.current?.type === 'sidebar-session-child') onDrop(over.data.current.sessionId) } })
+  return null
 }
 
 function SessionRowDropLayer({ session, disabled }: { session: Session; disabled?: boolean }) {
@@ -1314,11 +1320,11 @@ export default function SessionListCore({ sessions, currentSession, onSelectSess
       || isFiltering
       || !allowParentDrop
       || draggingPinnedSession
-      || !!session.pinned
       || draggingSessionId === session.id
       || isDescendantOf(session.id, draggingSessionId)
-      // A drop across groups would change a Session's Agent or Node.
-      || !!draggingSessionId && rowGroupKeys.get(session.id) !== rowGroupKeys.get(draggingSessionId)
+      // A drop into another group would look like a change of Agent or Node. Rows above the groups
+      // (pinned, waiting for an answer) belong to none.
+      || rowGroupKeys.has(session.id) && rowGroupKeys.get(session.id) !== rowGroupKeys.get(draggingSessionId)
 
     const disclosureButton = hasChildren && (
       <button
@@ -1752,6 +1758,8 @@ export default function SessionListCore({ sessions, currentSession, onSelectSess
         <ContextMenu open={!!mobileViewAnchor} entries={displayEntries} anchor={mobileViewAnchor} preferredPlacement="bottom-end" title={t('sessionList.display.label')} onClose={() => {setMobileViewAnchor(null); mobileViewRef.current?.focus({preventScroll:true})}} />
         <div className="relative flex min-h-0 flex-1 flex-col">
           <SessionListQuestionHint currentSession={resolvedCurrentSessionId} scroller={listScroller} section={questionSection} count={questionRoots.length} />
+          {/* The dropped Session shows under its new parent. */}
+          {draggingSessionId && <SessionDropWatch onDrop={parentId => { if (!expandedSessions.has(parentId)) toggleExpand(parentId, false) }} />}
           <div ref={setListScroller} className="min-h-0 flex-1 touch-pan-y overflow-y-auto" data-session-list-scroll-container>
             <div className={listContainerClassName}>
               {rootSessions.length > 0 || (groupedRoots && groupView!.groups.length > 0) ? (

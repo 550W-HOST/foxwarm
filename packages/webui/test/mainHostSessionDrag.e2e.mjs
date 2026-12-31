@@ -234,3 +234,147 @@ test('dragging a Session leaves the list where it is', { timeout: 180_000 }, asy
     await fixture.cleanup()
   }
 })
+
+// Dropping on the Pinned section changes the real parent, whatever is pinned; and a row's hover
+// text is its whole name, only while the row cuts it off.
+test('a Session dropped on a pinned one becomes its child', { timeout: 180_000 }, async () => {
+  const fixture = await createHostFixture('session-drag-pinned')
+  try {
+    await writeFile(fixture.modelPath, 'default: local/wire\nproviders:\n  local:\n    providerType: openai-responses\n    baseUrl: http://127.0.0.1:9\n    models: [wire]\n')
+    await fixture.start()
+    const api = async (method, path, body) => {
+      const response = await fixture.api(method, path, body)
+      assert.ok(response.status < 300, `${method} ${path}: ${response.status} ${JSON.stringify(response.body)}`)
+      return response.body
+    }
+    const route = id => `/api/sessions/${encodeURIComponent(id)}`
+    const create = async (sessionId, { parent, agentId = 'main', name, pinned } = {}) => {
+      const id = (await api('POST', '/api/sessions', { agentId, sessionId, ...(parent ? { parentSessionId: parent } : {}) })).sessionId
+      if (name) await api('POST', route(id) + '/name', { name })
+      if (pinned) await api('POST', route(id) + '/pin', { pinned: true })
+      return id
+    }
+    const state = async id => (await api('GET', route(id) + '/state')).session
+    const parentOf = async id => (await state(id)).parentSessionId ?? null
+    const LONG = 'Compare the storage layouts of the three candidate databases before the review'
+    await api('POST', '/api/agents', { agentId: 'second' })
+    for (let index = 0; index < 20; index++) await create(`filler-${index}`)
+    const owner = await create('owner')
+    const lifted = await create('lifted', { parent: owner, pinned: true })
+    const pinned = await create('pinned', { pinned: true })
+    const tree = await create('tree', { pinned: true })
+    const leaf = await create('leaf', { parent: tree })
+    const foreign = await create('foreign', { agentId: 'second', name: 'Elsewhere' })
+    const long = await create('long', { name: LONG })
+    const [first, second, short] = [await create('first'), await create('second-drop'), await create('short', { name: 'Short' })]
+
+    const page = await fixture.openApp()
+    await page.setViewport({ width: 1280, height: 800 })
+    await page.waitForSelector(row(first))
+    const box = async id => (await page.waitForSelector(row(id), { visible: true })).boundingBox()
+    const childHint = id => page.$eval(row(id), item => item.textContent.includes('Assign as child'))
+    const lift = async id => {
+      const at = await box(id)
+      await page.mouse.move(at.x + at.width * 0.4, at.y + at.height / 2)
+      await page.mouse.down()
+      await page.mouse.move(at.x + at.width * 0.4 + 10, at.y + at.height / 2, { steps: 3 })
+      await page.waitForSelector('[data-session-drag-overlay]', { timeout: 5000 })
+    }
+    const over = async id => {
+      // Near an edge the list scrolls under the pointer; aim again once it rests.
+      for (let previous; ;) {
+        const at = await box(id)
+        await page.mouse.move(at.x + at.width / 2, at.y + at.height / 2, { steps: 5 })
+        await sleep(300)
+        if (previous === at.y) return childHint(id)
+        previous = at.y
+      }
+    }
+    const settled = async () => { await page.waitForFunction(() => !document.querySelector('[data-session-drag-overlay]')); await sleep(200) }
+    const cancel = async () => { await page.keyboard.press('Escape'); await settled(); await page.mouse.up() }
+    const places = id => page.$$eval(row(id), items => items.map(item => item.closest('[data-session-section], [data-session-group]')?.dataset.sessionSection ?? 'group'))
+    const drop = async (id, parent) => {
+      const scroll = await page.$eval(LIST, list => list.scrollTop)
+      await page.mouse.up()
+      await until(async () => await parentOf(id) === parent, `${id} moved under ${parent}`)
+      // Shown once, with the pinned rows, right where its new parent is.
+      await page.waitForFunction((list, id) => {
+        const items = document.querySelectorAll(`${list} [data-session-id="${id}"]`)
+        return items.length === 1 && items[0].closest('[data-session-section]')?.dataset.sessionSection === 'pinned'
+      }, { timeout: 10_000 }, LIST, id)
+      await settled()
+      assert.equal(await page.$eval(LIST, list => list.scrollTop), scroll, 'the list keeps its place')
+    }
+
+    // Hover text: only for a name that is cut off, on the whole row; parts of the row keep theirs.
+    const hover = async (id, share) => {
+      const at = await box(id)
+      await page.mouse.move(at.x + at.width * share, at.y + at.height / 2, { steps: 3 })
+      return page.evaluate(selector => {
+        const row = document.querySelector(selector)
+        return { shown: [...document.querySelectorAll(':hover')].at(-1).closest('[title]:not([title=""])')?.title ?? null, row: row.title,
+          described: document.getElementById(row.getAttribute('aria-describedby'))?.textContent }
+      }, row(id))
+    }
+    for (const share of [0.02, 0.4]) assert.deepEqual(await hover(long, share), { shown: LONG, row: LONG, described: 'Drag with a mouse or finger to move it.' })
+    assert.deepEqual(await hover(short, 0.4), { shown: null, row: '', described: 'Drag with a mouse or finger to move it.' })
+    assert.equal((await hover(pinned, 0.4)).shown, null)
+    const tag = await (await page.$(`${row(foreign)} [data-session-agent-tag]`)).boundingBox()
+    await page.mouse.move(tag.x + tag.width / 2, tag.y + tag.height / 2)
+    assert.match(await page.evaluate(() => [...document.querySelectorAll(':hover')].at(-1).closest('[title]').title), /second/)
+
+    // On a pinned Session without children, then on a child shown under another pinned one.
+    await page.$eval(LIST, list => { list.scrollTop = 12 })
+    await lift(first)
+    assert.equal(await over(pinned), true)
+    await drop(first, pinned)
+    assert.deepEqual([(await state(pinned)).pinned ?? false, (await state(first)).pinned ?? false, await parentOf(pinned)], [true, false, null])
+    if (!await page.$(row(leaf))) await page.click(`${row(tree)} button[aria-expanded]`)
+    await lift(second)
+    assert.equal(await over(leaf), true)
+    await drop(second, leaf)
+
+    // A pinned Session itself isn't reparented, and nothing goes under its own descendant, although
+    // that one is pinned and so isn't shown below it.
+    await lift(pinned)
+    assert.equal(await over(tree), false)
+    await cancel()
+    await page.$eval(row(owner), item => item.scrollIntoView({ block: 'center' }))
+    if (!await page.$eval(LIST, list => list.scrollTop < 40)) await page.setViewport({ width: 1280, height: 1400 })
+    await lift(owner)
+    assert.equal(await over(lifted), false)
+    await cancel()
+    assert.deepEqual([await parentOf(pinned), await parentOf(owner), await parentOf(lifted)], [null, null, owner])
+
+    // Unpinned, the parent keeps its child: the relation isn't part of the pin.
+    await api('POST', route(pinned) + '/pin', { pinned: false })
+    await page.waitForFunction(selector => document.querySelector(selector)?.closest('[data-session-section]')?.dataset.sessionSection === 'sessions', {}, row(pinned))
+    assert.equal(await parentOf(first), pinned)
+    await page.waitForFunction(selector => document.querySelector(selector)?.closest('[data-session-section]')?.dataset.sessionSection === 'sessions', {}, row(first))
+    await api('POST', route(pinned) + '/pin', { pinned: true })
+
+    // Grouped by Agent: not onto another group's row, but onto a pinned one, which keeps the Agent.
+    await page.evaluate(() => localStorage.setItem('foxwarm_session_list_grouping_v1', 'agent'))
+    await page.setViewport({ width: 1280, height: 1400 })
+    await page.reload({ waitUntil: 'networkidle0' })
+    await page.waitForSelector('[data-session-group="second"]')
+    for (const group of ['main', 'second']) {
+      const collapsed = await page.$(`[data-session-group="${group}"] [data-session-group-toggle][aria-expanded="false"]`)
+      if (collapsed) await collapsed.click()
+    }
+    await page.waitForSelector(row(short))
+    await page.waitForSelector(row(foreign))
+    assert.deepEqual(await places(foreign), ['group'])
+    await lift(foreign)
+    assert.equal(await over(short), false)
+    assert.equal(await over(pinned), true)
+    await drop(foreign, pinned)
+    assert.equal((await state(foreign)).agent, 'second')
+    assert.ok(await page.$(`${row(foreign)} [data-session-agent-tag="second"]`), 'its row names its Agent')
+  } catch (error) {
+    await fixture.retainDiagnostics()
+    throw error
+  } finally {
+    await fixture.cleanup()
+  }
+})

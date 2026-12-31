@@ -22,7 +22,10 @@ Dragging Session rows out of the [Session list](./webui-session-list.md) into a 
 - The drag overlay is the row's own `SessionRowContent` (same density, title, Agent tag, status line/markers, and Detailed row field selection with non-interactive child summary) inside a card, built by `renderSession` and handed to `App` through the row's drag data. It carries no interactive disclosure button, menu button, New result dot, descendant marker or selection state, no `data-session-*` hooks, and is `aria-hidden` and pointer-transparent. The real row's DOM and hooks are unchanged. Successful drops settle this shared overlay in place while canceled or no-op drops keep the return animation; [workbench drag-and-drop](./webui-workbench.md) owns that overlay behavior.
 - `dragEnabled={false}` keeps all normal selection/search/context-menu behavior but removes draggable row/drop affordances. The mobile full-page `SessionList` and Code's sidebar-only leaf use this because neither exposes a reliable row-drag workflow. `SessionListCore` also disables drag when `(pointer: coarse)` is the primary input and filters touch/pen activations even when drag remains enabled for a mouse.
 - The list scroll container declares `touch-action: pan-y` (`touch-pan-y`), so vertical touch movement belongs to native scrolling from the start rather than briefly entering a drag overlay/state.
-- Pinned sessions remain draggable into workbench panes, but cannot act as sidebar parent targets and cannot be reparented until unpinned; this prevents presentation elevation from being mistaken for a real root parent.
+- Rows in the Pinned section take a dropped Session like any other row ([D-session-drag-pinned](#d-session-drag-pinned)). A pinned Session itself can be dragged into a pane but not reparented until it is unpinned.
+- A row the Session is dropped on expands, so the Session shows under its new parent.
+- With groups, a drop onto another group's row is disabled, because it would look like a change of Agent or Node. Rows above the groups (Pinned, Needs your answer) belong to none and take a Session from any group; it keeps its Agent and Node, and its row names its Agent when that differs from the parent's.
+- The row says that it can be dragged through dnd-kit's description (`workbench.drag.instructions`), for screen readers only. Its hover text is its name ([Session row](./webui-session-row.md)).
 
 ## Design Decisions
 
@@ -38,6 +41,10 @@ The same rule covers what else moved the list or acted unasked:
 - **Drops.** Rows scrolled out of the list take no drop, although their boxes lie behind the toolbar and the areas below.
 - **Clicks.** A press opens the row unless it became a drag.
 
+### D-session-drag-pinned
+
+[2026-12-31] User decision, replacing the rule that pinned Sessions and the rows below them take no drop: an ordinary Session can be dropped on a pinned Session, or on a child shown under one, and becomes its child. The old rule kept the pin, a place in the list, from being mistaken for a real top-level parent. The drop doesn't depend on the pin: `POST /api/sessions/{id}/move` writes the target as the real `parentSessionId`, the pin flags stay as they are, and unpinning the parent keeps the child. Dropping on a descendant stays disabled, also for a descendant that is pinned and so not shown below its ancestor.
+
 ## Tests
 
-`mainHostSessionDrag.e2e.mjs` drags with a real mouse and compares rows, list box and scroll position every frame, from the middle and both edges of the list; it also covers the cursor, scrolling at the edges, cancelled drags, drops over the toolbar, clicks and dropping on a row. `mainHostDragOverlay.e2e.mjs` covers how the overlay leaves.
+`mainHostSessionDrag.e2e.mjs` drags with a real mouse and compares rows, list box and scroll position every frame, from the middle and both edges of the list; it also covers the cursor, scrolling at the edges, cancelled drags, drops over the toolbar, clicks and dropping on a row. A second test covers drops on pinned rows, grouped and not, and the rows' hover text. `mainHostDragOverlay.e2e.mjs` covers how the overlay leaves.
