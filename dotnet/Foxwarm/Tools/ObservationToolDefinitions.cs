@@ -90,7 +90,7 @@ internal static class ObservationToolDefinitions
             ),
             Definition(
                 "view_session",
-                "Read a Session's current conversation and execution state. Defaults to the latest 10 visible records, with tools summarized by name and count. Use parts to select content and the returned older-page call to continue reading. Use recall for archived originals.",
+                "Read a Session's current conversation and execution state. Defaults to the latest 10 visible records, with tools summarized by name and count. While the Session is generating, the newest page ends with the unfinished message, marked as in progress. Use parts to select content and the returned older-page call to continue reading. Use recall for archived originals.",
                 new JsonObject
                 {
                     ["sessionId"] = Field("string", "Session to read."),

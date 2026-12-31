@@ -132,7 +132,7 @@ const page = result.structuredContent;
 
 读取默认按时间顺序返回最新的 10 条符合条件的源记录。用 `start` 向后读（可以用负数表示从末尾往前数），或者用不包含边界的 `before` 往前读，两者不要同时使用。预览里带有可直接调用的 `foxwarm_session` 上一页、下一页描述，保留你的选项和 `historyVersion`。继续读取已有范围时，请传入这个版本。如果历史结构发生变化，结果会是 MCP `isError: true`，结构化的 `error: 'stale_history_boundary'`，其中保留分页和版本信息，并附上重新读取的说明；追加新消息不会让已有的边界失效。
 
-结果包含 `sessionId`、`start`、不包含在内的 `end`、`count`、`total`、`historyVersion`、`executionState` 和有长度上限的文本 `preview`。`count` 是在文本筛选和预览截断之前选中的源记录数。读取接受非负的安全整数作为数量，没有单独的 50 条上限；`count: 0` 只返回执行状态和分页信息。列出会话的结果仍限制在 1 到 50 条。
+结果包含 `sessionId`、`start`、不包含在内的 `end`、`count`、`total`、`historyVersion`、`executionState` 和有长度上限的文本 `preview`。`count` 是在文本筛选和预览截断之前选中的源记录数。会话工作时，`executionState` 还包含 `generating`、`tool` 或 `retry`；最新一页的 `preview` 末尾是还没写完的消息。读取接受非负的安全整数作为数量，没有单独的 50 条上限；`count: 0` 只返回执行状态和分页信息。列出会话的结果仍限制在 1 到 50 条。
 
 可选的 `parts` 在计数之前选择 `text`、`tools` 和/或 `images`。字面量的 `contentFilter` 和不区分大小写的 `includeRegex`/`excludeRegex` 只作用于选中的这一页，所以没有匹配结果并不说明更早的历史里也没有。`toolDetail` 默认是 `names`，还可以用 `snippets` 和 `full`。`previewLength` 省略或为 0 时使用 6,000 个字符；其他数值取整后限制在 1,000 到 20,000 之间。只用于读取的选项用在 list 或 send 上会被拒绝。
 

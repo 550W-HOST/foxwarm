@@ -125,7 +125,7 @@
   "commands": [
     {
       "path": "session status",
-      "summary": "Show a Session's status: Node, working directory, model, context usage and recent children.",
+      "summary": "Show a Session's status: what it is doing now, Node, working directory, model, context usage and recent children.",
       "ingress": [
         "model",
         "user"
@@ -424,7 +424,7 @@
     {
       "path": "session view",
       "summary": "Read a Session's current conversation and execution state.",
-      "help": "Defaults to the latest 10 visible records, with tools summarized by name and count. Use --parts to select content and the returned older-page command to continue reading. Use `ctl history recall` for archived originals.",
+      "help": "Defaults to the latest 10 visible records, with tools summarized by name and count. While the Session is generating, the newest page ends with the unfinished message, marked as in progress. Use --parts to select content and the returned older-page command to continue reading. Use `ctl history recall` for archived originals.",
       "ingress": [
         "model",
         "external"
@@ -516,7 +516,7 @@
       "copy": {
         "external": {
           "summary": "Read a Session's current conversation and execution state.",
-          "help": "Defaults to the latest 10 visible records, with tools summarized by name and count. Use --parts to select content and the returned older-page arguments to continue reading.",
+          "help": "Defaults to the latest 10 visible records, with tools summarized by name and count. While the Session is generating, the newest page ends with the unfinished message, marked as in progress. Use --parts to select content and the returned older-page arguments to continue reading.",
           "params": {}
         }
       }
