@@ -1,12 +1,12 @@
 import { TriangleAlert } from 'lucide-react'
 import { useI18n } from '../i18n/react'
-import { addressWithHost, loopbackHost, networkAccessView, type NodeSetupListener } from '../nodeSetupAddress'
+import { addressWithHost, loopbackHost, networkAccessView, onlyTurnsOff, type NodeSetupListener } from '../nodeSetupAddress'
 
 /**
  * Warns in New nodes when another computer can't reach Main with the entered address: the
  * address is this computer's own (127.0.0.1, localhost), or the Desktop app accepts only local
  * connections. Offers this computer's network addresses. While Main accepts only local
- * connections, `NodeNetworkAccess` above says so and this stays silent.
+ * connections, or should, `NodeNetworkAccess` above says so and this stays silent.
  */
 export default function NodeAddressNotice({ address, listener, editable, onUseAddress }: {
   address: string
@@ -25,7 +25,7 @@ export default function NodeAddressNotice({ address, listener, editable, onUseAd
   // The app's listener can't be opened; elsewhere a local-only Main at another address is
   // reached through something that forwards to it.
   const app = localOnly && !listener?.configurable
-  if (!host && !app || localOnly && networkAccessView(listener)) return null
+  if (!host && !app || (localOnly || onlyTurnsOff(listener)) && networkAccessView(listener)) return null
   const code = (text: string) => <code className="rounded-fw-sm bg-fw-surface px-1 font-mono text-fw-small text-fw-text-strong">{text}</code>
   const title = host ? t('nodeSetup.address.loopbackTitle') : t('nodeSetup.address.appLocalOnlyTitle')
   const body = !host ? null

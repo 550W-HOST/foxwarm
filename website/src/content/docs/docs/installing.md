@@ -234,7 +234,7 @@ If you no longer have it, print it again with `./foxwarm/foxwarmctl link` (`.\fo
 
 A new installation listens on port 3001 of this computer only. To let other devices connect, open the WebUI on this computer, go to **Nodes › New nodes** and turn on **Allow other devices to connect**. It takes effect at once and stays on after a restart; without a network connection, it waits for the restart. If this computer moves to another network, turn the switch off and on again to use the new address. Every device on the same network can then open the sign-in page, and the connection isn't encrypted, so use it only on a network you trust. Turning it off takes effect after a [restart](#restart).
 
-The switch isn't shown where Foxwarm is reached another way: when `url` is set to anything other than this computer's own `localhost` or `127.0.0.1`, in a container, in the desktop app, or on a computer with a public IP address of its own. For access over the internet, use a [reverse proxy](#reverse-proxy) with HTTPS.
+The switch isn't shown where Foxwarm is reached another way: when `url` is set to anything other than this computer's own `localhost` or `127.0.0.1`, in a container, in the desktop app, or on a computer with a public IP address of its own. If other devices can already connect when the computer gets a public IP address, the switch stays so that you can turn it off; then [restart](#restart) Foxwarm. For access over the internet, use a [reverse proxy](#reverse-proxy) with HTTPS.
 
 The switch edits `bot.httpHost` in `state/config.yaml`. You can also set it yourself and restart:
 

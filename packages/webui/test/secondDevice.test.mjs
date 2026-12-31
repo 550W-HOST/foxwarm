@@ -11,7 +11,7 @@ async function load(entry) {
   return import(`data:text/javascript;base64,${Buffer.from(result.outputFiles[0].text).toString('base64')}`)
 }
 
-const { loopbackHost, addressWithHost, networkAccessView, usesOwnListener, waitsForNetwork } = await load('../src/nodeSetupAddress.ts')
+const { loopbackHost, addressWithHost, networkAccessView, usesOwnListener, usesPublicListener, waitsForNetwork } = await load('../src/nodeSetupAddress.ts')
 
 test('loopback addresses are recognized by host', () => {
   for (const [address, host] of [
@@ -63,5 +63,14 @@ test('a pairing code waits while its address reaches only this computer', () => 
     assert.equal(waitsForNetwork('https://fox.example.com', listener), false)
   }
   assert.equal(waitsForNetwork('http://127.0.0.1:3001', { ...off, localOnly: false }), false)
+  window.location.origin = 'http://localhost'
+})
+
+test('an open Main on the internet hands out neither its public nor a loopback address', () => {
+  window.location.origin = 'http://127.0.0.1:3001'
+  const listener = { localOnly: false, configurable: true, networkAddresses: ['192.168.1.20'], publicNetwork: true, networkAccess: { open: true, saved: true, publicAddresses: ['203.0.113.9'] } }
+  for (const address of ['http://127.0.0.1:3001', 'http://203.0.113.9:3001']) assert.equal(waitsForNetwork(address, listener), true, address)
+  for (const address of ['http://192.168.1.20:3001', 'https://203.0.113.9', 'https://fox.example.com']) assert.equal(waitsForNetwork(address, listener), false, address)
+  assert.equal(usesPublicListener('http://127.0.0.1:3001', listener), false)
   window.location.origin = 'http://localhost'
 })

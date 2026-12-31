@@ -124,6 +124,7 @@ export default {
   'nodeSetup.network.title': 'Allow other devices to connect',
   'nodeSetup.network.off': 'Only this computer, where Foxwarm is installed, can connect now. When on, every device on the same network can open the sign-in page, and the connection isn’t encrypted. Use it only on a network you trust.',
   'nodeSetup.network.on': 'Every device on the same network can open the sign-in page. The connection isn’t encrypted.',
+  'nodeSetup.network.exposed': 'This computer is now directly on the internet. Devices anywhere may be able to open the sign-in page, and the connection isn’t encrypted. Turn this off, then restart Foxwarm.',
   'nodeSetup.network.first': 'Turn on “Allow other devices to connect” first.',
   'nodeSetup.network.unavailable': 'Couldn’t turn it on: Foxwarm can’t use {address}. Another program may be using that port. Nothing was changed.',
   'nodeSetup.network.unreadable': 'Couldn’t turn it on: Foxwarm can’t read this computer’s network addresses right now. Try again in a moment.',

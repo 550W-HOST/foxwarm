@@ -78,8 +78,13 @@ internal sealed class NetworkAccess(
     internal JsonObject ToJson()
     {
         var network = NodeListener.HostAddresses(interfaces);
-        // A computer directly on the internet would put an unencrypted Main there.
-        var exposed = listener.Configurable && !listener.Container && network?.Any(item => item.Public) == true;
+        // A computer directly on the internet would put an unencrypted Main there: the switch can
+        // then only be turned off, and there is none once Main accepts just this computer.
+        var publicAddresses =
+            listener.Configurable && !listener.Container
+                ? (network ?? []).Where(item => item.Public).Select(item => item.Address).ToArray()
+                : [];
+        var exposed = publicAddresses.Length > 0;
         var saved = configuration.SavedListenAddress() is { } address
             ? address == HttpServerSettings.WildcardAddress
             : Open;
@@ -87,23 +92,26 @@ internal sealed class NetworkAccess(
         var json = listener.ToJson(ConfiguredUrl, served);
         json["localOnly"] = !Open;
         json["publicNetwork"] = exposed;
-        json["networkAccess"] = Switchable && !exposed
+        json["networkAccess"] = Switchable && (!exposed || Open || saved)
             ? new JsonObject
             {
                 ["open"] = Open,
                 ["saved"] = saved,
                 // The computer moved to another network since the switch was turned on.
-                ["changed"] = saved && added.Length > 0
+                ["changed"] = !exposed && saved && added.Length > 0
                     && listener.NetworkAddresses(network).Any(item => !served.Contains(item)),
+                ["publicAddresses"] = new JsonArray(publicAddresses.Select(item => (JsonNode)item).ToArray()),
             }
             : null;
         return json;
     }
 
     // Addresses to suggest. Once the switch added listeners, only those Main really serves: the
-    // computer can have moved to another network since.
+    // computer can have moved to another network since. Never a public one the switch opens.
     private IReadOnlyList<string> ServedAddresses(IReadOnlyList<NodeListener.HostAddress>? network)
     {
+        if (Switchable)
+            network = network?.Where(item => !item.Public).ToArray();
         if (added.Length == 0)
             return listener.NetworkAddresses(network);
         var bound = urls().ToHashSet(StringComparer.Ordinal);

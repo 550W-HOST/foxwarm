@@ -19,9 +19,10 @@ export type NodeSetupListener = {
   /**
    * "Allow other devices to connect": whether they can now, whether the saved setting lets them
    * after the next start, and whether this computer has moved to a network Main doesn't serve
-   * yet. Null where Main is reached another way (a proxy, a container).
+   * yet. With `publicAddresses` the computer is directly on the internet and the switch can only
+   * be turned off. Null where Main is reached another way (a proxy, a container).
    */
-  networkAccess?: { open: boolean; saved: boolean; changed?: boolean } | null
+  networkAccess?: { open: boolean; saved: boolean; changed?: boolean; publicAddresses?: string[] } | null
   restart?: RestartGuide | null
 }
 
@@ -67,18 +68,31 @@ export function loopbackHost(address: string): string | null {
  * proxy or tunnel the user entered, reaches Main its own way.
  */
 export function usesOwnListener(address: string, listener: NodeSetupListener | undefined): boolean {
-  if (loopbackHost(address)) return true
-  const url = addressUrl(address)
-  const port = (value: URL) => value.port || (value.protocol === 'https:' ? '443' : '80')
-  return !!url && !!listener?.networkAddresses.includes(url.hostname) && port(url) === port(new URL(window.location.origin))
+  return !!loopbackHost(address) || !!listener && atOwnPort(address, listener.networkAddresses)
 }
 
+function atOwnPort(address: string, hosts: string[]): boolean {
+  const url = addressUrl(address)
+  const port = (value: URL) => value.port || (value.protocol === 'https:' ? '443' : '80')
+  return !!url && hosts.includes(url.hostname) && port(url) === port(new URL(window.location.origin))
+}
+
+/** Main is open, or will be, on a computer directly on the internet: the switch only turns off. */
+export const onlyTurnsOff = (listener: NodeSetupListener | undefined) => !!listener?.networkAccess?.publicAddresses?.length
+
+/** The address is Main's own unencrypted listener on the internet, where no credential should go. */
+export const usesPublicListener = (address: string, listener: NodeSetupListener | undefined) =>
+  atOwnPort(address, listener?.networkAccess?.publicAddresses ?? [])
+
 /**
- * Another computer can't use the address yet: it leads to a listener that accepts only this
- * computer, and New nodes says above what to do about it (the switch or the proxy advice).
+ * Another computer can't or shouldn't use the address: it leads to a listener that accepts only
+ * this computer or is about to be closed to others, and New nodes says above what to do about it.
  */
-export const waitsForNetwork = (address: string, listener: NodeSetupListener | undefined) =>
-  !!listener?.localOnly && networkAccessView(listener) !== null && usesOwnListener(address, listener)
+export function waitsForNetwork(address: string, listener: NodeSetupListener | undefined): boolean {
+  if (networkAccessView(listener) === null) return false
+  if (onlyTurnsOff(listener) && (loopbackHost(address) || usesPublicListener(address, listener))) return true
+  return !!listener?.localOnly && usesOwnListener(address, listener)
+}
 
 /** The address with its host replaced, keeping scheme, port and path. */
 export function addressWithHost(address: string, host: string): string {

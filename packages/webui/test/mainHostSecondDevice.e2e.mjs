@@ -320,6 +320,55 @@ test('behind a public address or in a container, the notice points there', async
   } finally { page.off('request', patch); await page.setRequestInterception(false) }
 })
 
+test('on a computer that is now on the internet, the switch only turns off', async () => {
+  // Main's interfaces can't change here, so its answers get the facts such a computer has.
+  let access = { open: true, saved: true }, turnedOff = 0
+  const listener = () => ({ localOnly: !access?.open, publicNetwork: true, networkAddresses: [], networkAccess: access && { ...access, changed: false, publicAddresses: ['203.0.113.9'] } })
+  const patch = async request => {
+    const path = new URL(request.url()).pathname
+    if (!/\/onboarding\/(commands|listener|network-access)$/.test(path)) return request.continue()
+    if (path.endsWith('network-access')) {
+      assert.deepEqual(JSON.parse(request.postData()), { allow: false })
+      turnedOff++; access = { open: true, saved: false }
+    }
+    const facts = (await host.api('GET', '/api/nodes/onboarding/listener')).body
+    if (!path.endsWith('commands')) return request.respond({ status: 200, contentType: 'application/json', body: JSON.stringify({ ...facts, ...listener(), failure: null }) })
+    const response = await fetch(request.url(), { method: 'POST', headers: request.headers(), body: request.postData() })
+    const body = await response.json()
+    request.respond({ status: response.status, contentType: 'application/json', body: JSON.stringify({ ...body, listener: { ...body.listener, ...listener() } }) })
+  }
+  const toggle = '[data-node-network] [role="switch"]'
+  await page.setRequestInterception(true); page.on('request', patch)
+  try {
+    await openNewNodes()
+    await clickEnabled('[data-node-platform="windows"]')
+    assert.match(await page.$eval('[data-node-network-exposed]', node => node.textContent), /directly on the internet.*Turn this off, then restart Foxwarm\.$/)
+    assert.equal(await page.$eval(toggle, node => node.getAttribute('aria-checked')), 'true')
+    assert.equal(await page.$('[data-node-network-address]'), null)
+    // No pairing code with an address that is public or only works here.
+    await page.waitForSelector('[data-node-app-connect]:disabled')
+    assert.equal(await page.$('[data-node-network-first]'), null)
+    await enter('Reachable address', `http://203.0.113.9:${host.port}`)
+    await page.waitForSelector('[data-node-app-connect]:disabled')
+    await enter('Reachable address', 'https://fox.example.com')
+    await page.waitForSelector('[data-node-app-connect]:not(:disabled)')
+    await shot('exposed-desktop-en')
+
+    await clickEnabled(toggle)
+    await page.waitForSelector('[data-node-network-waiting] [data-restart-steps]')
+    assert.ok((await page.$eval('[data-node-network]', node => node.textContent)).includes('Other devices can no longer connect after you restart Foxwarm.'))
+    assert.equal(await page.$('[data-node-network-exposed]'), null)
+    await page.waitForSelector(toggle + '[aria-checked="false"]:disabled')
+    await shot('exposed-off-desktop-en')
+    // The restart leaves the advice for a computer on the internet.
+    access = null
+    await page.waitForSelector('[data-node-network="public"]', { timeout: 10000 })
+    assert.equal(await page.$(toggle), null)
+    assert.equal(turnedOff, 1)
+    await page.keyboard.press('Escape')
+  } finally { page.off('request', patch); await page.setRequestInterception(false) }
+})
+
 test('the composer names master, except on a phone, where the Session menu does', async () => {
   assert.equal(await page.$eval('[data-node-picker-name]', node => node.textContent), 'master')
   await phone(); await openSession()

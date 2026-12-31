@@ -1,7 +1,7 @@
 import { useEffect, useId, useRef, useState } from 'react'
 import { API_BASE_PATH } from '../config'
 import { useI18n } from '../i18n/react'
-import { networkAccessView, type NodeSetupListener } from '../nodeSetupAddress'
+import { networkAccessView, onlyTurnsOff, type NodeSetupListener } from '../nodeSetupAddress'
 import RestartSteps, { installingDocs } from './RestartSteps'
 import Switch from './Switch'
 
@@ -66,7 +66,8 @@ export function useNetworkAccess(listener: NodeSetupListener | undefined, onList
 /**
  * "Allow other devices to connect", at the top of New nodes on the computer that runs Foxwarm.
  * Turning it on takes effect at once; a choice that needs a restart says how and notices when it
- * happened. A computer directly on the internet gets advice instead of the switch.
+ * happened. A computer directly on the internet gets advice instead of the switch,
+ * or, while Main is open there, a switch that only turns off.
  */
 export default function NodeNetworkAccess({ listener, network, disabled, onOpenConfig }: {
   listener: NodeSetupListener | undefined
@@ -91,17 +92,19 @@ export default function NodeNetworkAccess({ listener, network, disabled, onOpenC
 
   const { open, saved, changed } = listener!.networkAccess!
   const { error, waiting } = network
+  const offOnly = onlyTurnsOff(listener)
   return <div data-node-network={open ? 'open' : 'closed'} data-node-network-waiting={waiting || undefined} className={box}>
     <div className="flex items-start justify-between gap-4">
       <div className="min-w-0">
         <p id={label} className="font-medium text-fw-text-strong">{t('nodeSetup.network.title')}</p>
-        <p className="mt-0.5 text-fw-small text-fw-text-muted">{open ? t('nodeSetup.network.on') : t('nodeSetup.network.off')}</p>
+        {offOnly ? null : <p className="mt-0.5 text-fw-small text-fw-text-muted">{open ? t('nodeSetup.network.on') : t('nodeSetup.network.off')}</p>}
       </div>
-      <Switch checked={saved} disabled={disabled || network.busy} aria-labelledby={label} onChange={allow => void network.change(allow)} className="mt-0.5 shrink-0" />
+      <Switch checked={saved} disabled={disabled || network.busy || offOnly && !saved} aria-labelledby={label} onChange={allow => void network.change(allow)} className="mt-0.5 shrink-0" />
     </div>
+    {offOnly && saved ? <p data-node-network-exposed className="mt-2">{t('nodeSetup.network.exposed')}</p> : null}
     {error ? <p role="alert" className="mt-2 text-fw-danger">{error}</p> : null}
     {changed ? <p data-node-network-changed className="mt-2">{t('nodeSetup.network.changed')}</p> : null}
-    {waiting ? <div role="status" className="mt-3 space-y-2 border-t border-fw-border pt-3">
+    {waiting && !(offOnly && saved) ? <div role="status" className="mt-3 space-y-2 border-t border-fw-border pt-3">
       <p className="font-medium text-fw-text-strong">{saved ? t('nodeSetup.network.restartToOpen') : t('nodeSetup.network.restartToClose')}</p>
       <RestartSteps guide={listener?.restart} />
     </div> : null}

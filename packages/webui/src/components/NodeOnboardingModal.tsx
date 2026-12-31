@@ -10,7 +10,7 @@ import NodeNetworkAccess, { useNetworkAccess } from './NodeNetworkAccess'
 import CopyLine from './CopyLine'
 import SegmentedControl from './SegmentedControl'
 import NodePendingList, { type PendingRequest } from './NodePendingList'
-import { networkAccessView, onMainComputer, waitsForNetwork, type NodeSetupListener } from '../nodeSetupAddress'
+import { networkAccessView, onlyTurnsOff, onMainComputer, usesPublicListener, waitsForNetwork, type NodeSetupListener } from '../nodeSetupAddress'
 import { API_BASE_PATH } from '../config'
 import Select from './Select'
 import { useBackdropDismiss } from './backdropDismiss'
@@ -454,7 +454,7 @@ export default function NodeOnboardingModal({ pending, onClose, onNodesChanged, 
     {!created ? <div className="mt-3 flex flex-wrap items-center gap-2">
       <button type="button" data-node-app-connect disabled={busy || network.busy || !baseUrl || !appNodeName || !!existingId || networkFirst} onClick={() => void connectApp()} className="fw-button fw-button-primary">{elsewhere ? <Plus className="h-4 w-4" /> : <Link className="h-4 w-4" />}{elsewhere ? t('nodeSetup.app.createCodeButton') : t('nodeSetup.app.connectButton')}</button>
       {busy ? <span role="status" className="text-fw-small text-fw-text-muted">{t('nodeSetup.loading')}</span>
-        : networkFirst && networkAccessView(listener) === 'switch' ? <span data-node-network-first className="text-fw-small text-fw-text-muted">{t('nodeSetup.network.first')}</span> : null}
+        : networkFirst && networkAccessView(listener) === 'switch' && !onlyTurnsOff(listener) ? <span data-node-network-first className="text-fw-small text-fw-text-muted">{t('nodeSetup.network.first')}</span> : null}
     </div> : <div className="mt-4"><NodeAppPairing pairing={created.androidPairing} elsewhere={elsewhere} /></div>}
     {error ? <p role="alert" className="mt-3 text-sm text-fw-danger">{error}</p> : null}
     {elsewhere ? <>
@@ -546,7 +546,7 @@ export default function NodeOnboardingModal({ pending, onClose, onNodesChanged, 
         {selected.options.includes('background') ? <label className="mt-3 flex items-center gap-2 text-sm"><input type="checkbox" disabled={busy} checked={background} onChange={event => { setBackground(event.target.checked); setCopied(false) }} />{t('nodeSetup.background')}</label> : null}
         {selected.options.includes('compose') ? <label className="mt-3 flex items-center gap-2 text-sm"><input type="checkbox" disabled={busy} checked={compose} onChange={event => { setCompose(event.target.checked); setCopied(false) }} />{t('nodeSetup.compose')}</label> : null}
         <div className="mt-3 flex items-center gap-2">
-          {direct && !created ? <button type="button" disabled={busy || !address || !name || !!existingId} onClick={() => void createNode()} className="inline-flex items-center gap-2 rounded-lg bg-fw-accent px-3 py-2 text-sm font-medium text-fw-accent-text disabled:opacity-50"><Plus className="h-4 w-4" />{t('nodeSetup.create')}</button> : !shellOnly && method !== 'android' ? <button type="button" disabled={busy || !address || !name} onClick={() => void updateCommands()} className="inline-flex items-center gap-2 rounded-lg border border-fw-border px-3 py-2 text-sm hover:bg-fw-hover disabled:opacity-50"><RefreshCw className="h-4 w-4" />{t('nodeSetup.updateCommand')}</button> : null}
+          {direct && !created ? <button type="button" disabled={busy || !address || !name || !!existingId || usesPublicListener(address, listener)} onClick={() => void createNode()} className="inline-flex items-center gap-2 rounded-lg bg-fw-accent px-3 py-2 text-sm font-medium text-fw-accent-text disabled:opacity-50"><Plus className="h-4 w-4" />{t('nodeSetup.create')}</button> : !shellOnly && method !== 'android' ? <button type="button" disabled={busy || !address || !name} onClick={() => void updateCommands()} className="inline-flex items-center gap-2 rounded-lg border border-fw-border px-3 py-2 text-sm hover:bg-fw-hover disabled:opacity-50"><RefreshCw className="h-4 w-4" />{t('nodeSetup.updateCommand')}</button> : null}
           {busy ? <span role="status" className="text-xs text-fw-text-muted">{t('nodeSetup.loading')}</span> : null}
         </div>
         {method === 'android' ? <>

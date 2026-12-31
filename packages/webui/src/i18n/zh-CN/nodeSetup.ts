@@ -124,6 +124,7 @@ const zh: Translation<typeof en> = {
   'nodeSetup.network.title': '允许其他设备连接',
   'nodeSetup.network.off': '现在只有安装 Foxwarm 的这台电脑能连接。打开后，同一网络里的设备都能打开登录页，而且连接没有加密。请只在信任的网络里打开。',
   'nodeSetup.network.on': '同一网络里的设备都能打开登录页，连接没有加密。',
+  'nodeSetup.network.exposed': '这台电脑现在直接连着公网，互联网上的设备也可能打开登录页，而且连接没有加密。请关掉这个开关，再重启 Foxwarm。',
   'nodeSetup.network.first': '请先打开“允许其他设备连接”。',
   'nodeSetup.network.unavailable': '没能打开：Foxwarm 无法使用 {address}，这个端口可能被其他程序占用了。设置没有改动。',
   'nodeSetup.network.unreadable': '没能打开：Foxwarm 暂时读不到这台电脑的网络地址。请稍后再试。',

@@ -140,6 +140,50 @@ public sealed class NetworkAccessTests : IDisposable
         Assert.Equal(Local, File.ReadAllText(ConfigPath));
     }
 
+    [Theory]
+    // Opened with the switch before the computer got a public address.
+    [InlineData(true)]
+    // Written into the config file and already listened on.
+    [InlineData(false)]
+    public async Task On_the_internet_an_open_Main_can_only_be_closed(bool opened)
+    {
+        var configuration = Configuration(opened ? Local : Local.Replace("127.0.0.1", "0.0.0.0"));
+        var access = Access(configuration, bind: opened ? "127.0.0.1" : "0.0.0.0", addresses: ["192.168.1.20"]);
+        if (opened)
+            Assert.Null(await access.SetAsync(true));
+        interfaces = [Network("wwan0", "203.0.113.9")];
+        var before = File.ReadAllText(ConfigPath);
+
+        Assert.Equal((true, true), State(access));
+        Assert.Equal("203.0.113.9", Assert.Single(Switch(access)!["publicAddresses"]!.AsArray())!.GetValue<string>());
+        Assert.False(Switch(access)!["changed"]!.GetValue<bool>());
+        // The public address is neither suggested nor used for a new Node.
+        Assert.Empty(access.ToJson()["networkAddresses"]!.AsArray());
+        Assert.Equal("http://127.0.0.1:3001", access.ReachableAddress("http://127.0.0.1:3001"));
+        await Assert.ThrowsAsync<InvalidDataException>(() => access.SetAsync(true));
+        Assert.Equal(before, File.ReadAllText(ConfigPath));
+
+        Assert.Null(await access.SetAsync(false));
+        Assert.Equal((true, false), State(access));
+        Assert.Equal("127.0.0.1", configuration.SavedListenAddress());
+        await Assert.ThrowsAsync<InvalidDataException>(() => access.SetAsync(true));
+        // After the restart only the advice is left.
+        var restarted = Access(configuration);
+        interfaces = [Network("wwan0", "203.0.113.9")];
+        Assert.Null(Switch(restarted));
+        Assert.True(restarted.ToJson()["publicNetwork"]!.GetValue<bool>());
+    }
+
+    [Fact]
+    public async Task On_the_internet_a_saved_choice_that_waits_for_a_restart_can_be_taken_back()
+    {
+        var configuration = Configuration(Local.Replace("127.0.0.1", "0.0.0.0"));
+        var access = Access(configuration, addresses: ["203.0.113.9"]);
+        Assert.Equal((false, true), State(access));
+        Assert.Null(await access.SetAsync(false));
+        Assert.Null(Switch(access));
+    }
+
     [Fact]
     public async Task Unreadable_interfaces_refuse_to_open_and_allow_closing()
     {
