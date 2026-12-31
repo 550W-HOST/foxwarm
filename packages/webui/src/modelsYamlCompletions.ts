@@ -1,5 +1,6 @@
 import type { CompletionContext, CompletionResult, CompletionSource } from '@codemirror/autocomplete'
 import { isAlias, isMap, isScalar, isSeq, parseDocument, type Alias } from 'yaml'
+import { connectionFields, providerFields } from './modelsYamlConnections'
 import { KNOWN_PROVIDER_TYPES } from './yamlConfigSchemas'
 
 // The YAML scalar "word" that completion replaces. Scalar values commonly contain model punctuation
@@ -180,28 +181,6 @@ function resolveNode(doc: any, node: any): any {
   return current
 }
 
-function scalarString(doc: any, map: any, key: string, trim = true): string | undefined {
-  const node = resolveNode(doc, map?.get?.(key, true))
-  if (!isScalar(node) || typeof node.value !== 'string') return undefined
-  const value = trim ? node.value.trim() : node.value
-  return value || undefined
-}
-
-function scalarHeaders(doc: any, map: any): Record<string, string | number | boolean> | undefined | null {
-  const node = resolveNode(doc, map?.get?.('extraHeaders', true))
-  if (!isMap(node)) return undefined
-  const headers: Record<string, string | number | boolean> = {}
-  const seen = new Set<string>()
-  for (const pair of node.items) {
-    const name = isScalar(pair?.key) && typeof pair.key.value === 'string' ? pair.key.value.trim() : ''
-    const value = resolveNode(doc, pair?.value)
-    if (!name || seen.has(name) || !isScalar(value) || !['string', 'number', 'boolean'].includes(typeof value.value)) return null
-    seen.add(name)
-    headers[name] = value.value as string | number | boolean
-  }
-  return Object.keys(headers).length > 0 ? headers : undefined
-}
-
 function hasInvalidConnectionFields(doc: any, providerNode: any): boolean {
   for (const key of ['service', 'providerType', 'provider', 'baseUrl', 'apiKey']) {
     const raw = providerNode.get?.(key, true)
@@ -297,19 +276,13 @@ export function getProviderModelCompletionContext(rawYaml: string, offset: numbe
 
   const providerNode = resolveNode(document, found.providerNode)
   if (!isMap(providerNode) || hasDuplicateConnectionKeys(providerNode) || hasInvalidConnectionFields(document, providerNode)) return null
-  const service = scalarString(document, providerNode, 'service')
-  const declaredProviderType = scalarString(document, providerNode, 'providerType', false)
-    || scalarString(document, providerNode, 'provider', false)
-  const baseUrl = scalarString(document, providerNode, 'baseUrl')
+  const { service, providerType: declaredProviderType, baseUrl, apiKey, extraHeaders } = connectionFields(providerFields(rawYaml)[providerKey])
   if (service && baseUrl) return null
   if (declaredProviderType && !REMOTE_MODEL_PROVIDER_TYPES.has(declaredProviderType)) return null
   const providerType = service ? declaredProviderType : (declaredProviderType || 'openai')
   if (providerType && !REMOTE_MODEL_PROVIDER_TYPES.has(providerType)) return null
   const replacement = scalarReplacementOffsets(found.node)
   if (!replacement) return null
-  const extraHeaders = scalarHeaders(document, providerNode)
-  if (extraHeaders === null) return null
-  const apiKey = scalarString(document, providerNode, 'apiKey')
 
   // Include `providerKey` only when the connection omits `apiKey` or endpoint (`service`/`baseUrl`),
   // so legacy saved providers relying on `llm.*ApiKey`/`llm.*BaseUrl` can still list models while

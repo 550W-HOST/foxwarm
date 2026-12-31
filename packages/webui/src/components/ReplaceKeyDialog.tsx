@@ -1,8 +1,8 @@
 import { useEffect, useRef, useState } from 'react'
 import { ExternalLink, X } from 'lucide-react'
 import { useI18n } from '../i18n/react'
-import { secretNameFromReference, serviceSites, type KnownServiceRow } from '../setupModels'
-import { headersWithKey, keyCheckRequest, targetId, useSecretScope, type KeyConnection, type KeyTarget, type SecretPlace } from '../providerKeys'
+import { extractHostDisplay, secretNameFromReference, serviceSites, type KnownServiceRow } from '../setupModels'
+import { connectionRequest, headersWithKey, targetId, useSecretScope, type KeyConnection, type KeyTarget, type SecretPlace } from '../providerKeys'
 import { checkProvider, keyRefused, type ProviderCheck, type ProviderFailure } from '../providerFailure'
 import { ServiceMark } from './BrandMarks'
 import { ModelDialog } from './modelUiHelpers'
@@ -21,32 +21,31 @@ export interface KeyReplacement {
   check: ProviderCheck | null
   /** The other uses of the secret the dialog showed. */
   others: readonly SecretPlace[]
+  /** The secret this dialog already stored, so a save that is tried again uses it instead of another. */
+  stored: { current: string | null }
 }
 
 /** `changed`: the configuration or the key's uses are no longer what the dialog showed, so nothing was saved. */
 export type KeyReplacementResult = { ok: true } | { ok: false; error: string; detail?: string; changed?: boolean }
 
 /**
- * Replaces the key of a provider, or of a model that has its own, in a single step: checks the new
- * key, then saves it. A refused key stops here with the choice to save it anyway; a check that
+ * Replaces the saved key of a provider, or of a model that has its own, in a single step: checks the
+ * new key, then saves it. A refused key stops here with the choice to save it anyway; a check that
  * couldn't finish doesn't stop the save.
  */
-export default function ReplaceKeyDialog({ target, connection, resolved, draft, services, siteEditable, hasOtherKeys, inPlace, canSeparate, keysStay, onSave, onOpenSettings, onOpenYaml, onClose }: {
+export default function ReplaceKeyDialog({ target, connection, resolved, notice, services, siteEditable, hasOtherKeys, canSeparate, onSave, onOpenSettings, onOpenYaml, onClose }: {
   target: KeyTarget
   connection: KeyConnection
-  /** The endpoint Main resolved for this draft; null while it is unknown. */
+  /** The endpoint Main resolved for this connection; null while it is unknown. */
   resolved: { service?: string | null; baseUrl?: string | null; providerType?: string } | null
-  /** The unsaved models YAML. */
-  draft: string
+  /** Why the user has to fill this in again. */
+  notice?: string
   services: readonly KnownServiceRow[]
   siteEditable: boolean
   /** Other keys go to the provider's address too, so Provider settings asks about them when it changes. */
   hasOtherKeys: boolean
-  /** The key's secret may take the new value; otherwise the new key gets a secret of its own. */
-  inPlace: boolean
   /** The key field can be written here, so the new key can be stored apart from a shared secret. */
   canSeparate: boolean
-  keysStay: (connection: KeyConnection) => boolean
   onSave: (replacement: KeyReplacement) => Promise<KeyReplacementResult>
   onOpenSettings: () => void
   onOpenYaml: () => void
@@ -63,14 +62,15 @@ export default function ReplaceKeyDialog({ target, connection, resolved, draft, 
   const siteChanged = !!declared && !!site && site.id !== declared.id
   const [value, setValue] = useState('')
   // Another site's key gets its own secret, saved together with the site: neither is ever used alone.
-  const overwrites = inPlace && !siteChanged
   const secret = secretNameFromReference(connection.apiKey)
-  const scope = useSecretScope(inPlace ? secret : null, target, draft)
+  const overwrites = secret !== null && !siteChanged
+  const scope = useSecretScope(secret, target)
+  const stored = useRef<string | null>(null)
   const shared = overwrites ? scope.others : []
   const [onlyHere, setOnlyHere] = useState(false)
   const [phase, setPhase] = useState<'idle' | 'checking' | 'saving'>('idle')
   const [refused, setRefused] = useState<ProviderFailure | null>(null)
-  const [error, setError] = useState<{ message: string; detail?: string } | null>(null)
+  const [error, setError] = useState<{ message: string; detail?: string } | null>(notice ? { message: notice } : null)
   const busy = phase !== 'idle'
   const locked = !overwrites && !canSeparate
   const open = useRef(true)
@@ -91,10 +91,10 @@ export default function ReplaceKeyDialog({ target, connection, resolved, draft, 
     const next: KeyConnection = {
       ...connection,
       ...(siteChanged ? { service: site!.id } : {}),
+      apiKey: key,
       extraHeaders: headersWithKey(connection.extraHeaders, overwrites && !separate ? secret : null, key),
     }
-    const request = keysStay({ ...next, apiKey: undefined }) && (!site || site.listModels)
-      ? keyCheckRequest({ target, connection: next, resolved, apiKey: key }) : null
+    const request = !site || site.listModels ? connectionRequest(target, next, resolved) : null
     let check: ProviderCheck | null = refused ? { ok: false, failure: refused } : null
     if (!saveRefusedKey && request) {
       setPhase('checking')
@@ -108,7 +108,7 @@ export default function ReplaceKeyDialog({ target, connection, resolved, draft, 
       }
     }
     setPhase('saving')
-    const saved = await onSave({ value: key, onlyHere: separate, check, others: scope.others, ...(siteChanged && site ? { service: site } : {}) })
+    const saved = await onSave({ value: key, onlyHere: separate, check, others: scope.others, stored, ...(siteChanged && site ? { service: site } : {}) })
     if (!saved.ok) {
       setPhase('idle')
       setError({ message: saved.error, detail: saved.detail })
@@ -124,9 +124,12 @@ export default function ReplaceKeyDialog({ target, connection, resolved, draft, 
       >
         <div className="flex items-center gap-3 border-b border-fw-border px-5 py-4">
           <ServiceMark serviceId={service?.id} />
-          <h3 id="replace-key-title" className="min-w-0 flex-1 truncate text-fw-title font-semibold text-fw-text-strong">
-            {t('setup.models.key.replaceTitle', { provider: target.modelId === undefined && service?.id === target.providerKey ? service.name : targetId(target) })}
-          </h3>
+          <div className="min-w-0 flex-1">
+            <h3 id="replace-key-title" className="truncate text-fw-title font-semibold text-fw-text-strong">
+              {t('setup.models.key.replaceTitle', { provider: target.modelId === undefined && service?.id === target.providerKey ? service.name : targetId(target) })}
+            </h3>
+            <p data-replace-key-address className="truncate text-fw-small text-fw-text-muted">{extractHostDisplay(connection.baseUrl || site?.baseUrl || resolved?.baseUrl)}</p>
+          </div>
           <button type="button" onClick={onClose} disabled={busy} aria-label={t('common.close')} data-tooltip className="fw-button fw-button-ghost fw-button-icon">
             <X className="h-4 w-4" />
           </button>

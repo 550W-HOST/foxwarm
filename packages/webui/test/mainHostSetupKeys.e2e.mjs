@@ -215,7 +215,7 @@ for (const [mode, locale, viewport] of [['full', 'en', DESKTOP], ['full', 'en', 
   }
 })
 
-test('replacing a shared key can leave the old one to the other provider, and keeps an unsaved draft', async () => {
+test('a key is replaced only without unsaved changes, and a shared one can stay with the other provider', async () => {
   const service = await startService()
   const fixture = await createHostFixture('setup-keys-shared')
   const provider = (name) => `  ${name}:\n    providerType: openai-completions\n    baseUrl: ${service.baseUrl}\n    apiKey: \${secret:shared-key}\n    models: [chat]\n`
@@ -231,7 +231,7 @@ test('replacing a shared key can leave the old one to the other provider, and ke
     await page.evaluate(() => { location.hash = 'setup' })
     await chooseManagementSection(page, 'models')
     await page.waitForSelector('[data-provider-key="one"]', { visible: true })
-    // An unsaved edit elsewhere in the draft is neither saved nor lost.
+    // An unsaved edit elsewhere keeps the dialog closed until it is saved or discarded.
     await page.$eval('[data-provider-row="two"] > button[aria-expanded="false"]', (button) => button.click())
     await page.waitForSelector('[data-provider-add-models="two"]:enabled', { visible: true })
     await page.$eval('[data-provider-add-models="two"]', (button) => button.click())
@@ -240,6 +240,18 @@ test('replacing a shared key can leave the old one to the other provider, and ke
     await page.keyboard.press('Enter')
     await page.click('[data-add-confirm]')
     await page.waitForSelector('[data-models-unsaved]')
+    await page.$eval('[data-provider-key="one"]', (button) => button.click())
+    await page.waitForFunction(() => /Save or discard your changes/.test(document.querySelector('[data-save-feedback="models"]')?.textContent ?? ''))
+    assert.equal(await page.$(REPLACE), null)
+    await capture(page, 'replace-key-unsaved-en', ['desktop'])
+    await page.$eval('[data-provider-settings="two"]', (button) => button.click())
+    await page.waitForSelector('[data-provider-settings-dialog] [data-replace-key-unsaved]')
+    assert.ok(await page.$('[data-provider-replace-key]:disabled'))
+    await capture(page, 'provider-settings-unsaved-en', ['desktop'])
+    await page.keyboard.press('Escape')
+    await page.waitForSelector('[data-provider-settings-dialog]', { hidden: true })
+    await page.evaluate(() => [...document.querySelectorAll('[data-models-save-bar] button')].find((button) => button.textContent.trim() === 'Cancel').click())
+    await page.waitForSelector('[data-models-unsaved]', { hidden: true })
 
     await page.$eval('[data-provider-key="one"]', (button) => button.click())
     await page.waitForSelector('[data-replace-key-shared]', { visible: true })
@@ -254,8 +266,7 @@ test('replacing a shared key can leave the old one to the other provider, and ke
     assert.equal(saved.providers.two.apiKey, '${secret:shared-key}')
     assert.deepEqual(saved.providers.two.models, ['chat'])
     assert.deepEqual(await secretNames(fixture), ['one-key', 'shared-key'])
-    assert.ok(await page.$('[data-models-unsaved]'), 'the other edit is still waiting to be saved')
-    assert.ok(await page.$('[data-model-row="two/draft-only"]'))
+    assert.equal(await page.$('[data-models-unsaved]'), null)
   } catch (error) {
     await fixture.retainDiagnostics()
     throw error
@@ -266,8 +277,10 @@ test('replacing a shared key can leave the old one to the other provider, and ke
 })
 
 /** Management › Models of a Main with this configuration and these stored secrets. */
-async function openModels(name, yaml, secrets = {}, { viewport = DESKTOP, locale = 'en' } = {}) {
+async function openModels(name, yaml, secrets = {}, { viewport = DESKTOP, locale = 'en', llm = '' } = {}) {
   const fixture = await createHostFixture(name)
+  const configPath = join(fixture.data, 'state/config.yaml')
+  if (llm) await writeFile(configPath, `${await readFile(configPath, 'utf8')}  ${llm}\n`)
   await fixture.start()
   for (const [secret, value] of Object.entries(secrets)) assert.equal((await fixture.api('PUT', `/api/setup/secrets/${secret}`, { value })).status, 200)
   await fixture.save(yaml)
@@ -333,20 +346,13 @@ for (const [locale, viewport] of [['en', DESKTOP], ['zh-CN', PHONE]]) test(`a sa
     await page.keyboard.press('Escape')
     await page.waitForSelector('[data-add-provider-dialog]', { hidden: true })
 
-    // Replacing the key of the changed draft leaves the secret the saved address uses alone.
-    const seen = old.requests.length
+    // The draft names another address than the file, so the saved key isn't replaced from here.
     await press('[data-provider-key="relay"]')
-    await page.waitForSelector('#replace-key-value', { visible: true })
-    await page.type('#replace-key-value', 'sk-synthetic-new-address-0004')
-    await page.click('[data-replace-key-save]')
-    await page.waitForSelector('[data-replace-key-refused]')
-    await page.click('[data-replace-key-anyway]')
-    await page.waitForSelector(REPLACE, { hidden: true })
-    assert.equal(old.requests.length, seen, 'the new key never goes to the old address')
+    await page.waitForSelector('[data-save-feedback="models"][role="alert"]')
+    assert.equal(await page.$(REPLACE), null)
     assert.equal((await secret('relay-key')).retiredVersions, 0)
     assert.equal((await saved()).providers.relay.baseUrl, old.baseUrl)
-    assert.equal((await saved()).providers.relay.apiKey, '${secret:relay-key}')
-    assert.deepEqual(await secretNames(fixture), ['relay-key', 'relay-key-2'])
+    assert.deepEqual(await secretNames(fixture), ['relay-key'])
     assert.ok(await page.$('[data-models-unsaved]'))
   }, [old, next])
 })
@@ -420,22 +426,16 @@ test('switching sites saves the site and its key together, or neither', async ()
     await page.waitForSelector(`${REPLACE} [role="alert"]`)
     assert.equal((await saved()).providers.kimi.service, 'kimi')
     assert.equal((await secret('kimi-key')).retiredVersions, 0)
-    await until(async () => (await secret('kimi-key-2'))?.isSet === false, 'the unused key is removed')
-    // After an unclear answer the file may be saved, so the new key stays.
-    failSave = 502
-    await press('[data-replace-key-save]')
-    await until(async () => (await secret('kimi-key-3') ?? await secret('kimi-key-2'))?.isSet, 'the second new key')
+    // The new secret stays, and the next try uses it again.
     await page.waitForSelector('[data-replace-key-save]:enabled')
-    const kept = (await secretNames(fixture)).at(-1)
-    await new Promise((resolve) => setTimeout(resolve, 500))
-    assert.equal((await secret(kept)).isSet, true)
     failSave = 0
     await press('[data-replace-key-save]')
     await page.waitForSelector(REPLACE, { hidden: true })
     const provider = (await saved()).providers.kimi
     assert.equal(provider.service, 'kimi-cn')
-    assert.notEqual(provider.apiKey, '${secret:kimi-key}')
+    assert.equal(provider.apiKey, '${secret:kimi-key-2}')
     assert.equal((await secret('kimi-key')).retiredVersions, 0)
+    assert.deepEqual(await secretNames(fixture), ['kimi-key', 'kimi-key-2'])
   }, [])
 })
 
@@ -713,14 +713,15 @@ test('a save from another page stops the replacement until the user looks again'
   }, [service])
 })
 
-test('a save whose answer is lost keeps the key the file now uses', async () => {
+// Main itself answers 400 when it saved the file but couldn't confirm that on disk.
+for (const status of [400, 502]) test(`a save answered with ${status} keeps the key the file may now use`, async () => {
   const service = await startService()
   await run(openModels('setup-keys-lost-answer', twoYaml(service.baseUrl), { 'relay-key': BAD }), async ({ fixture, page, press, expand, secret, saved }) => {
     await page.setRequestInterception(true)
     page.on('request', async (request) => {
       if (request.method() !== 'POST' || !new URL(request.url()).pathname.endsWith('/setup/models')) return void request.continue()
       assert.equal((await fixture.api('POST', '/api/setup/models', JSON.parse(request.postData()))).status, 200)
-      await request.respond({ status: 502, contentType: 'text/html', body: 'Bad gateway' })
+      await request.respond({ status, contentType: 'application/json', body: '{"error":"Unclear"}' })
     })
     await expand('relay')
     await press('[data-provider-key="relay"]')
@@ -732,5 +733,127 @@ test('a save whose answer is lost keeps the key the file now uses', async () => 
     await settle()
     assert.equal((await saved()).providers.relay.apiKey, '${secret:relay-key-2}')
     assert.equal((await secret('relay-key-2')).isSet, true)
+    // Another try finds the saved file and goes on with the key it names.
+    await press('[data-replace-key-save]')
+    await page.waitForFunction(() => document.querySelector('#replace-key-value')?.value === '')
+    await page.type('#replace-key-value', GOOD)
+    await press('[data-replace-key-save]')
+    await page.waitForSelector(REPLACE, { hidden: true })
+    assert.deepEqual(await secretNames(fixture), ['relay-key', 'relay-key-2'])
+  }, [service])
+})
+
+test('a draft never loses the addresses of its keys to a save from another page', async () => {
+  const [one, other, changed] = [await startService(), await startService(), await startService()]
+  const yaml = (two, key = 'two-key') => relayYaml(one.baseUrl, `  two:\n    providerType: openai-completions\n    baseUrl: ${two}\n    apiKey: \${secret:${key}}\n    models: [chat]\n`)
+  await run(openModels('setup-keys-draft-baseline', yaml(other.baseUrl), { 'relay-key': BAD, 'two-key': GOOD, 'new-key': GOOD }), async ({ fixture, page, press, expand }) => {
+    await writeDraft(page, JSON.stringify(YAML.parse(yaml(changed.baseUrl))))
+    await openOverview(page)
+    await expand('relay')
+    await press('[data-provider-key="relay"]')
+    await page.waitForSelector('[data-save-feedback="models"][role="alert"]')
+    assert.equal(await page.$(REPLACE), null)
+    await fixture.save(yaml(other.baseUrl, 'new-key'))
+    await expand('two')
+    await page.waitForSelector('[data-provider-row="two"] [data-key-moved]')
+    await press('[data-provider-add-models="two"]')
+    await page.waitForSelector('[data-add-provider-dialog] [data-key-moved]')
+    await settle()
+    assert.deepEqual(changed.requests, [])
+  }, [one, other, changed])
+})
+
+test('a key entered for one address is not used after another page changed the address', async () => {
+  const [old, next] = [await startService(), await startService()]
+  await run(openModels('setup-keys-address-conflict', relayYaml(old.baseUrl), { 'relay-key': BAD, 'other-key': BAD }), async ({ fixture, page, press, expand, secret }) => {
+    await expand('relay')
+    await press('[data-provider-key="relay"]')
+    await page.waitForSelector('#replace-key-value', { visible: true })
+    await page.type('#replace-key-value', GOOD)
+    await page.waitForSelector('[data-replace-key-save]:enabled')
+    await fixture.save(relayYaml(next.baseUrl).replace('relay-key', 'other-key'))
+    await press('[data-replace-key-save]')
+    await page.waitForSelector(`${REPLACE} [role="alert"]`)
+    assert.equal(await page.$eval('#replace-key-value', (input) => input.value), '')
+    assert.ok((await text(page, '[data-replace-key-address]')).includes(new URL(next.baseUrl).host))
+    assert.ok(await page.$('[data-replace-key-save]:disabled'))
+    await capture(page, 'replace-key-new-address-en', ['desktop'])
+    await settle()
+    assert.deepEqual(next.requests, [])
+    assert.equal((await secret('other-key')).retiredVersions, 0)
+    await page.type('#replace-key-value', GOOD)
+    await press('[data-replace-key-save]')
+    await page.waitForSelector(REPLACE, { hidden: true })
+    assert.deepEqual(next.requests.map((request) => request.auth), [`Bearer ${GOOD}`])
+    assert.equal((await secret('other-key')).retiredVersions, 1)
+  }, [old, next])
+})
+
+test('a draft without the other keys cannot switch the site of the saved ones', async () => {
+  const yaml = 'default: kimi/kimi-k3\nproviders:\n  kimi:\n    service: kimi\n    apiKey: ${secret:kimi-key}\n    extraHeaders: { Authorization: "Bearer ${secret:header-key}" }\n    models:\n      - kimi-k3\n      - { id: fast, apiKey: "${secret:fast-key}" }\n'
+  await run(openModels('setup-keys-draft-site', yaml, { 'kimi-key': BAD, 'header-key': GOOD, 'fast-key': GOOD }), async ({ fixture, page, press, expand }) => {
+    const before = await readFile(fixture.modelPath, 'utf8')
+    await writeDraft(page, JSON.stringify({ default: 'kimi/kimi-k3', providers: { kimi: { service: 'kimi', apiKey: '${secret:kimi-key}', models: ['kimi-k3'] } } }))
+    await openOverview(page)
+    await expand('kimi')
+    await press('[data-provider-key="kimi"]')
+    await page.waitForSelector('[data-save-feedback="models"][role="alert"]')
+    assert.equal(await page.$(REPLACE), null)
+    assert.equal(await readFile(fixture.modelPath, 'utf8'), before)
+  }, [])
+})
+
+test('an address from a merge key is judged, confirmed and used as one address', async () => {
+  const [actual, changed] = [await startService(), await startService()]
+  const yaml = (baseUrl) => `default: relay/chat\nbase: &base\n  baseUrl: ${baseUrl}\nproviders:\n  relay:\n    <<: *base\n    providerType: openai-completions\n    apiKey: \${secret:relay-key}\n    models: [chat]\n`
+  await run(openModels('setup-keys-merge', yaml(actual.baseUrl), { 'relay-key': GOOD }), async ({ page, press, expand }) => {
+    await expand('relay')
+    await press('[data-provider-test="relay"]')
+    await until(() => actual.requests.length === 1, 'the test at the saved address')
+    assert.equal(await page.$('[data-key-moved]'), null)
+
+    // The editor indents pasted lines, so the draft is one line of YAML.
+    await writeDraft(page, `{default: relay/chat, base: &base {baseUrl: "${changed.baseUrl}"}, providers: {relay: {<<: *base, providerType: openai-completions, apiKey: "\${secret:relay-key}", models: [chat]}}}`)
+    await openOverview(page)
+    await expand('relay')
+    await page.waitForSelector('[data-provider-row="relay"] [data-key-moved]')
+    assert.ok(await page.$('[data-provider-test="relay"]:disabled'))
+    await settle()
+    assert.deepEqual(changed.requests, [])
+    await page.click('[data-provider-row="relay"] [data-key-moved-keep]')
+    await press('[data-provider-test="relay"]')
+    await until(() => changed.requests.length === 1, 'the test after the user agreed')
+  }, [actual, changed])
+})
+
+test('the app’s default address and a merge key added to it are different addresses', async () => {
+  const [old, merged] = [await startService(), await startService()]
+  const root = old.baseUrl.replace(/\/v1$/, '/tenant%2Fproject/v1')
+  await run(openModels('setup-keys-default-address', 'default: relay/chat\nproviders:\n  relay:\n    providerType: openai-completions\n    apiKey: ${secret:relay-key}\n    models: [chat]\n', { 'relay-key': GOOD }, { llm: `openaiBaseUrl: ${root}` }), async ({ page, press, expand }) => {
+    await expand('relay')
+    await press('[data-provider-test="relay"]')
+    await until(() => old.requests.length === 1, 'the test at the default address')
+    assert.equal(old.requests[0].path, '/tenant%2Fproject/v1/models')
+    await writeDraft(page, `{default: relay/chat, base: &base {baseUrl: "${merged.baseUrl}"}, providers: {relay: {<<: *base, providerType: openai-completions, apiKey: "\${secret:relay-key}", models: [chat]}}}`)
+    await openOverview(page)
+    await expand('relay')
+    await page.waitForSelector('[data-provider-row="relay"] [data-key-moved]')
+    assert.ok(await page.$('[data-provider-test="relay"]:disabled'))
+    await settle()
+    assert.deepEqual(merged.requests, [])
+  }, [old, merged])
+})
+
+test('an encoded slash in the address reaches the service as written', async () => {
+  const service = await startService()
+  const baseUrl = service.baseUrl.replace(/\/v1$/, '/tenant%2Fproject/v1')
+  await run(openModels('setup-keys-encoded', relayYaml(baseUrl), { 'relay-key': GOOD }), async ({ page, press, expand }) => {
+    await expand('relay')
+    assert.equal(await page.$('[data-key-moved]'), null)
+    await press('[data-provider-test="relay"]')
+    await until(() => service.requests.length === 1, 'the connection test')
+    await press('[data-provider-add-models="relay"]')
+    await until(() => service.requests.length === 2, 'the listing')
+    assert.deepEqual(service.requests.map((request) => request.path), Array(2).fill('/tenant%2Fproject/v1/models'))
   }, [service])
 })

@@ -1,5 +1,6 @@
 import modelFields from '../../shared/src/modelFields.json'
 import { formatCompactCount, t } from './i18n'
+import { connectionFields, providerFields } from './modelsYamlConnections'
 import {
   Alias,
   Document,
@@ -534,10 +535,6 @@ export async function replaceSecretValue(apiBasePath: string, name: string, valu
     return { ok: false, locked: false, error: t('setup.failure.offline'), detail: err instanceof Error ? err.message : String(err) }
   }
 }
-
-/** Removes a secret that was stored a moment ago and that nothing refers to. */
-export const deleteSecret = (apiBasePath: string, name: string) =>
-  fetch(`${apiBasePath}/setup/secrets/${encodeURIComponent(name)}`, { method: 'DELETE' }).then(() => {}, () => {})
 
 export function maskApiKey(value: string | undefined | null): { kind: 'secret' | 'key' | 'placeholder' | 'none'; text: string } {
   const trimmed = (value ?? '').trim()
@@ -1187,6 +1184,7 @@ export function inspectModelsYaml(raw: string, hasPlatform = false): ModelsYamlO
   let advisorConflict = false
   let advisorEditability: EditabilityInfo = providersEditability
   const providers: Record<string, RawProviderInfo> = {}
+  const merged = providerFields(raw)
   const providerOrder: string[] = []
   const allEntryKeys: string[] = []
   const modelEditability: Record<string, EditabilityInfo> = {}
@@ -1366,11 +1364,7 @@ export function inspectModelsYaml(raw: string, hasPlatform = false): ModelsYamlO
       providerOrder.push(pKey)
       providers[pKey] = {
         key: pKey,
-        service: scalarString(resolveYamlAlias(doc, resolvedVal.get('service', true)))?.trim(),
-        providerType: pType?.trim(),
-        baseUrl: scalarString(resolveYamlAlias(doc, resolvedVal.get('baseUrl', true)))?.trim(),
-        apiKey: scalarString(resolveYamlAlias(doc, resolvedVal.get('apiKey', true))),
-        extraHeaders: readExtraHeaders(doc, resolvedVal),
+        ...connectionFields(merged[pKey]),
         listPrices: rawListPrices,
         contextLimit: scalarNumber(resolveYamlAlias(doc, resolvedVal.get('contextLimit', true))),
         maxOutput: scalarNumber(resolveYamlAlias(doc, resolvedVal.get('maxOutput', true))),
@@ -2288,7 +2282,6 @@ export function buildModelTestRequest(input: ModelTestInput): Record<string, unk
     if (eff.providerType) body.providerType = eff.providerType
   } else {
     body.providerType = eff.providerType || 'openai-responses'
-    // The configured URL is exact; the preview's URL is for display and may be decoded.
     const providerUrl = raw.baseUrl || eff.baseUrl
     if (providerUrl) body.baseUrl = providerUrl
   }

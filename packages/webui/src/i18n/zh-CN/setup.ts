@@ -306,7 +306,7 @@ const setup: Translation<typeof en> = {
   'setup.models.key.sharedAll': '全部换成新密钥',
   'setup.models.key.sharedOnlyThis': '只更换这里，其他地方继续用原来的密钥',
   'setup.models.key.replaced': '密钥已更换。',
-  'setup.models.key.replacedDraft': '密钥已填入，保存模型后生效。',
+  'setup.models.key.unsaved': '先保存或放弃未保存的修改，再更换密钥。',
   'setup.models.key.moved': '地址变了，原来的密钥不会自动用在新地址。',
   'setup.models.key.moveNew': '填写新密钥',
   'setup.models.key.moveKeep': '继续用原来的密钥',

@@ -18,7 +18,6 @@ import {
 import { API_BASE_PATH } from '../config'
 import { useI18n } from '../i18n/react'
 import {
-  deleteSecret,
   defaultServiceSite,
   extractHostDisplay,
   formatTokenCount,
@@ -150,7 +149,7 @@ export default function AddProviderDialog({
     existingProvider?.resolvedProviderType || existingProvider?.raw.providerType || 'openai-completions'
   )
   const [baseUrl, setBaseUrl] = useState(
-    existingProvider?.resolvedBaseUrl || existingProvider?.raw.baseUrl || ''
+    existingProvider?.raw.baseUrl || existingProvider?.resolvedBaseUrl || ''
   )
   const [apiKey, setApiKey] = useState(existingProvider?.raw.apiKey ?? '')
   const [showKey, setShowKey] = useState(false)
@@ -493,7 +492,7 @@ export default function AddProviderDialog({
         providerKey: existingProvider.key,
         serviceId: svcDeclared,
         providerType: existingProvider.resolvedProviderType || existingProvider.raw.providerType || 'openai-completions',
-        baseUrl: svcDeclared ? '' : (existingProvider.resolvedBaseUrl || existingProvider.raw.baseUrl || ''),
+        baseUrl: svcDeclared ? '' : (existingProvider.raw.baseUrl || existingProvider.resolvedBaseUrl || ''),
         apiKey: existingProvider.raw.apiKey ?? '',
         extraHeaders: existingProvider.raw.extraHeaders,
       })
@@ -765,11 +764,7 @@ export default function AddProviderDialog({
       const secretRes = stored?.provider === pKey
         ? await replaceSecretValue(API_BASE_PATH, stored.name, finalApiKey)
         : await createSecret(secretNameForProvider(pKey), finalApiKey)
-      if (save.signal.aborted) {
-        // The dialog closed while the key was being stored, so nothing refers to it.
-        if (secretRes.ok) void deleteSecret(API_BASE_PATH, secretRes.name)
-        return
-      }
+      if (save.signal.aborted) return
       if (secretRes.ok) {
         storedSecretRef.current = { provider: pKey, name: secretRes.name }
         finalApiKey = secretRes.reference

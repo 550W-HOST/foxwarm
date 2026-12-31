@@ -42,6 +42,8 @@ interface ProviderSettingsDialogProps {
   onRemove: () => void
   onOpenYaml: () => void
   onReplaceKey: () => void
+  /** The draft has unsaved changes, and only a saved key can be replaced. */
+  replaceBlocked: boolean
   /** The key dialog is open on top and takes Escape. */
   covered?: boolean
   onClose: () => void
@@ -61,6 +63,7 @@ export default function ProviderSettingsDialog({
   onRemove,
   onOpenYaml,
   onReplaceKey,
+  replaceBlocked,
   covered = false,
   onClose,
 }: ProviderSettingsDialogProps) {
@@ -455,9 +458,10 @@ export default function ProviderSettingsDialog({
                     <KeyRound className="h-3.5 w-3.5 shrink-0 text-fw-text-muted" />
                     {t('setup.models.key.saved')}
                   </span>
-                  <button type="button" data-provider-replace-key onClick={onReplaceKey} className="fw-button">
+                  <button type="button" data-provider-replace-key disabled={replaceBlocked} onClick={onReplaceKey} className="fw-button">
                     {t('setup.models.key.replace')}
                   </button>
+                  {replaceBlocked && <span data-replace-key-unsaved className="basis-full text-fw-small text-fw-text-muted">{t('setup.models.key.unsaved')}</span>}
                 </div>
               </div>
             )}

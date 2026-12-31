@@ -38,6 +38,7 @@ import { ChatGptButton, ChatGptSignInPanel, ManageUsageLink } from './ChatGptCon
 import { useConfirm } from './ConfirmDialog'
 import { FoxPaneLoader } from './FoxLoaders'
 import { checkProvider, type ProviderCheck, type ProviderFailure } from '../providerFailure'
+import { connectionRequest } from '../providerKeys'
 import MovedKeyNotice from './MovedKeyNotice'
 import ProviderFailureText from './ProviderFailureText'
 import { ApiKeyChip, ModelDialog, useModelFormatters, WebSearchBadge } from './modelUiHelpers'
@@ -271,20 +272,9 @@ export default function ModelsOverview({
       setConnChecks((prev) => (prev[pKey]?.request === request ? { ...prev, [pKey]: { ...prev[pKey], result } } : prev))
     setConnChecks((prev) => ({ ...prev, [pKey]: { connection: target.key, request, result: { kind: 'checking' } } }))
     try {
-      const resolvedType = eff.providerType
+      const body = connectionRequest({ providerKey: pKey }, raw, eff)
+      if (!body) throw new Error(t('setup.models.sheet.connectionUrlInvalid'))
       if (canList) {
-        const body: Record<string, unknown> = { providerKey: pKey }
-        if (svcId) {
-          body.service = svcId
-          if (resolvedType) body.providerType = resolvedType
-        } else {
-          body.providerType = resolvedType || 'openai-responses'
-          if (eff.baseUrl) body.baseUrl = eff.baseUrl
-        }
-        if (raw.apiKey) body.apiKey = raw.apiKey
-        if (raw.extraHeaders && Object.keys(raw.extraHeaders).length > 0) {
-          body.extraHeaders = raw.extraHeaders
-        }
         const checked = await checkProvider('list', body, services)
         if (!checked.ok) {
           const failure = checked.failure
@@ -295,22 +285,7 @@ export default function ModelsOverview({
       } else {
         const firstModel = raw.modelIds[0]
         if (!firstModel) throw new Error(t('setup.models.noModelsInProvider'))
-        const body: Record<string, unknown> = {
-          providerKey: pKey,
-          model: firstModel,
-        }
-        if (svcId) {
-          body.service = svcId
-          if (resolvedType) body.providerType = resolvedType
-        } else {
-          body.providerType = resolvedType || 'openai-responses'
-          if (eff.baseUrl) body.baseUrl = eff.baseUrl
-        }
-        if (raw.apiKey) body.apiKey = raw.apiKey
-        if (raw.extraHeaders && Object.keys(raw.extraHeaders).length > 0) {
-          body.extraHeaders = raw.extraHeaders
-        }
-        const checked = await checkProvider('test', body, services)
+        const checked = await checkProvider('test', { ...body, model: firstModel }, services)
         settle(checked.ok ? { kind: 'tested' } : { kind: 'error', failure: checked.failure })
       }
     } catch (err) {

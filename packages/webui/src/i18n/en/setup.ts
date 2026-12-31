@@ -322,7 +322,7 @@ export default {
   'setup.models.key.sharedAll': 'Use the new key everywhere',
   'setup.models.key.sharedOnlyThis': 'Replace it only here and keep the old key elsewhere',
   'setup.models.key.replaced': 'Key replaced.',
-  'setup.models.key.replacedDraft': 'Key entered. It takes effect once you save models.',
+  'setup.models.key.unsaved': 'Save or discard your changes before replacing a key.',
   'setup.models.key.moved': "The address changed, so the saved key isn't used there automatically.",
   'setup.models.key.moveNew': "Enter a new key",
   'setup.models.key.moveKeep': "Keep using the saved key",

@@ -44,6 +44,8 @@ interface ModelConnectionRowProps {
   /** `keyConfirmed`: the user entered the key for this address or agreed to send it there. */
   onApply: (patch: ModelConnectionPatch, secretFallbackNotice: string | undefined, keyConfirmed: boolean) => void
   onReplaceKey: () => void
+  /** The draft has unsaved changes, and only a saved key can be replaced. */
+  replaceBlocked: boolean
   /** The draft has a new address and still an old key, so Test waits for the user's word. */
   keyMoved: boolean
   onKeepKey: () => void
@@ -66,6 +68,7 @@ export default function ModelConnectionRow({
   createSecret,
   onApply,
   onReplaceKey,
+  replaceBlocked,
   keyMoved,
   onKeepKey,
   onOpenYaml,
@@ -261,9 +264,10 @@ export default function ModelConnectionRow({
         ) : keepSavedKey ? (
           <div className="mt-0.5 flex flex-wrap items-center gap-2 text-fw-control text-fw-text">
             <span data-sheet-connection-key-saved className="inline-flex items-center gap-1.5"><KeyRound className="h-3.5 w-3.5 text-fw-text-muted" />{t('setup.models.key.saved')}</span>
-            <button id="model-sheet-connection-key" type="button" data-sheet-connection-key-replace onClick={onReplaceKey} className="fw-button fw-button-compact">
+            <button id="model-sheet-connection-key" type="button" data-sheet-connection-key-replace disabled={replaceBlocked} onClick={onReplaceKey} className="fw-button fw-button-compact">
               {t('setup.models.key.replace')}
             </button>
+            {replaceBlocked && <span data-replace-key-unsaved className="basis-full text-fw-small text-fw-text-muted">{t('setup.models.key.unsaved')}</span>}
           </div>
         ) : <div className="mt-0.5 flex gap-1.5">
           <input

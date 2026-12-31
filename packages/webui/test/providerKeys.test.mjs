@@ -11,7 +11,7 @@ const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
 const temp = await mkdtemp(path.join(tmpdir(), 'foxwarm-provider-keys-'))
 const bundle = path.join(temp, 'providerKeys.cjs')
 await esbuild.build({
-  stdin: { contents: "export * from './src/providerKeys'; export { inspectModelsYaml } from './src/setupModels'", resolveDir: root, loader: 'ts' },
+  stdin: { contents: "export * from './src/providerKeys'; export { readConnections } from './src/modelsYamlConnections'; export { inspectModelsYaml } from './src/setupModels'", resolveDir: root, loader: 'ts' },
   outfile: bundle,
   bundle: true,
   format: 'cjs',
@@ -29,13 +29,14 @@ const outline = (yaml) => {
   return result
 }
 const provider = (body) => `providers:\n  relay:\n    providerType: openai-completions\n${body.split('\n').map((line) => `    ${line}`).join('\n')}\n`
-const connection = (body, target = { providerKey: 'relay' }) => keys.targetConnection(outline(provider(body)), target)
+const connection = (body, target = { providerKey: 'relay' }) => keys.targetConnection(keys.readConnections(provider(body)), target)
+const known = (yaml, confirmed) => keys.keyAddresses(keys.readConnections(yaml), confirmed)
 
 const ONE = 'baseUrl: http://one.test/v1\napiKey: ${secret:a}\nmodels: [m]'
 
 test('a key goes only where the saved file uses it or the user agreed', () => {
-  const addresses = keys.keyAddresses(provider(ONE))
-  const stays = (body, known = addresses) => keys.keysStay(connection(body), known)
+  const addresses = known(provider(ONE))
+  const stays = (body, at = addresses) => keys.keysStay(connection(body), at)
   assert.equal(stays('baseUrl: http://one.test/v1/\napiKey: ${secret:a}\nmodels: [m, n]'), true)
   assert.equal(stays('baseUrl: http://two.test/v1\napiKey: ${secret:a}\nmodels: [m]'), false)
   assert.equal(stays('service: kimi\napiKey: ${secret:a}\nmodels: [m]'), false)
@@ -43,41 +44,43 @@ test('a key goes only where the saved file uses it or the user agreed', () => {
   assert.equal(stays('baseUrl: http://two.test/v1\nmodels: [m]'), true)
   assert.equal(stays('baseUrl: http://two.test/v1\napiKey: ${secret:b}\nmodels: [m]'), true, 'a key just written beside its address')
   const moved = connection('baseUrl: http://two.test/v1\napiKey: ${secret:a}\nmodels: [m]')
-  const agreed = keys.keyAddresses(provider(ONE), [moved])
+  const agreed = known(provider(ONE), [moved])
   assert.equal(keys.keysStay(moved, agreed), true)
   assert.equal(stays('baseUrl: http://three.test/v1\napiKey: ${secret:a}\nmodels: [m]', agreed), false)
 })
 
 test('copies and models that inherit again are judged by the key, not by their name', () => {
   const saved = provider('baseUrl: http://one.test/v1\napiKey: ${secret:a}\nmodels: [{id: m, baseUrl: "http://first.test/v1", apiKey: "${secret:b}"}]')
-  const addresses = keys.keyAddresses(saved)
-  const copy = outline(saved.replace('relay:', 'copy:').replace('one.test', 'two.test'))
+  const addresses = known(saved)
+  const copy = keys.readConnections(saved.replace('relay:', 'copy:').replace('one.test', 'two.test'))
   assert.equal(keys.keysStay(keys.targetConnection(copy, { providerKey: 'copy' }), addresses), false)
-  const inherits = outline(provider('baseUrl: http://one.test/v1\napiKey: ${secret:a}\nmodels: [{id: m, baseUrl: "http://second.test/v1"}]'))
+  const inherits = keys.readConnections(provider('baseUrl: http://one.test/v1\napiKey: ${secret:a}\nmodels: [{id: m, baseUrl: "http://second.test/v1"}]'))
   assert.equal(keys.keysStay(keys.targetConnection(inherits, { providerKey: 'relay', modelId: 'm' }), addresses), false)
-  assert.equal(keys.keysStay(keys.targetConnection(outline(saved), { providerKey: 'relay', modelId: 'm' }), addresses), true)
-  const legacy = keys.keyAddresses('models:\n  relay: {baseUrl: "http://one.test/v1", model: [{id: m, apiKey: "${secret:c}"}]}\n')
+  assert.equal(keys.keysStay(keys.targetConnection(keys.readConnections(saved), { providerKey: 'relay', modelId: 'm' }), addresses), true)
+  const legacy = known('models:\n  relay: {baseUrl: "http://one.test/v1", model: [{id: m, apiKey: "${secret:c}"}]}\n')
   assert.equal(keys.keysStay({ baseUrl: 'http://two.test/v1', apiKey: '${secret:c}' }, legacy), false, 'the older field names')
-  const merged = keys.keyAddresses('base: &base {baseUrl: "http://one.test/v1", apiKey: "${secret:m}"}\nproviders:\n  relay: {<<: *base, models: [m]}\n')
-  assert.equal(keys.keysStay({ baseUrl: 'http://two.test/v1', apiKey: '${secret:m}' }, merged), false, 'a key the saved file merges in')
+})
+
+test('merge keys count as the address they bring in, and paths stay as written', () => {
+  const yaml = (path) => `base: &base {baseUrl: "http://one.test/${path}", apiKey: "\${secret:m}", extraHeaders: {X-Team: core}}\nproviders:\n  relay: {<<: *base, models: [m, {id: own, <<: {apiKey: "\${secret:n}"}}]}\n`
+  const connections = keys.readConnections(yaml('tenant%2Fproject/v1'))
+  assert.equal(connections.get('relay').baseUrl, 'http://one.test/tenant%2Fproject/v1')
+  assert.equal(connections.get('relay/own').apiKey, '${secret:n}')
+  const { baseUrl, apiKey, extraHeaders } = outline(yaml('tenant%2Fproject/v1')).providers.relay
+  assert.deepEqual({ baseUrl, apiKey, extraHeaders }, { baseUrl: 'http://one.test/tenant%2Fproject/v1', apiKey: '${secret:m}', extraHeaders: { 'X-Team': 'core' } })
+  const relay = (path) => keys.targetConnection(keys.readConnections(yaml(path)), { providerKey: 'relay' })
+  assert.equal(keys.keysStay(relay('actual'), known(yaml('actual'))), true, 'an unchanged file')
+  assert.equal(keys.keysStay(relay('changed'), known(yaml('actual'), [relay('actual')])), false, 'the anchor has another address')
+  assert.equal(keys.connectionRequest({ providerKey: 'relay' }, relay('tenant%2Fproject/v1'), { baseUrl: 'http://one.test/tenant/project/v1' }).baseUrl, 'http://one.test/tenant%2Fproject/v1')
 })
 
 test('a header with any name counts as a key unless it is known to be harmless', () => {
   const headers = (list, host = 'one') => `baseUrl: http://${host}.test/v1\nextraHeaders: ${JSON.stringify(list)}\nmodels: [m]`
-  const stays = (list) => keys.keysStay(connection(headers(list, 'two')), keys.keyAddresses(provider(headers(list))))
+  const stays = (list) => keys.keysStay(connection(headers(list, 'two')), known(provider(headers(list))))
   assert.equal(stays({ 'X-Credential': 'plain-value' }), false)
   assert.equal(stays({ 'User-Agent': 'client', 'content-type': 'application/json', 'X-Title': 'Fox' }), true)
   assert.equal(stays({ 'User-Agent': '${secret:a}' }), false)
-  assert.equal(keys.keysStay({ baseUrl: 'http://two.test/v1', apiKey: 'sk-1' }, keys.keyAddresses(provider(headers({ Authorization: 'Bearer sk-1' })))), false)
-})
-
-test('a secret the saved address still needs is never overwritten from a changed draft', () => {
-  const plan = (body, saved = connection(ONE)) => keys.keyReplacementPlan(connection(body), saved, keys.keyAddresses(provider(ONE)))
-  assert.deepEqual(plan(ONE), { draftOnly: false, inPlace: true })
-  assert.deepEqual(plan('baseUrl: http://two.test/v1\napiKey: ${secret:a}\nmodels: [m]'), { draftOnly: true, inPlace: false })
-  assert.deepEqual(plan('baseUrl: http://two.test/v1\napiKey: ${secret:a}\nmodels: [m]', null), { draftOnly: false, inPlace: false }, 'a copy that is not saved yet')
-  assert.deepEqual(plan('baseUrl: http://two.test/v1\napiKey: ${secret:b}\nmodels: [m]'), { draftOnly: true, inPlace: true })
-  assert.deepEqual(plan('baseUrl: http://one.test/v1\napiKey: sk-plain\nmodels: [m]'), { draftOnly: false, inPlace: false })
+  assert.equal(keys.keysStay({ baseUrl: 'http://two.test/v1', apiKey: 'sk-1' }, known(provider(headers({ Authorization: 'Bearer sk-1' })))), false)
 })
 
 test('the check carries the new key wherever the replaced secret is used', () => {
@@ -101,7 +104,7 @@ test('a new key avoids every name the configuration or a draft refers to', async
 
 test('the check names the declared service, and is skipped when the address is unknown', () => {
   const target = { providerKey: 'relay' }
-  const request = (body, resolved = null) => keys.keyCheckRequest({ target, connection: connection(body), resolved, apiKey: 'sk-new' })
+  const request = (body, resolved = null) => keys.connectionRequest(target, { ...connection(body), apiKey: 'sk-new' }, resolved)
   assert.deepEqual(request('service: kimi\napiKey: ${secret:a}\nmodels: [m]'), { providerKey: 'relay', service: 'kimi', providerType: 'openai-completions', apiKey: 'sk-new' })
   assert.equal(request('apiKey: ${secret:a}\nmodels: [m]'), null)
   assert.equal(request('apiKey: ${secret:a}\nmodels: [m]', { baseUrl: 'http://resolved.test/v1' }).baseUrl, 'http://resolved.test/v1')
@@ -124,16 +127,8 @@ test('only the exact field being replaced is left out of the other uses', async 
   answer({ error: 'no' }, false)
   assert.equal(await keys.fetchSecretPlaces('a'), null)
 
-  const draft = provider('baseUrl: http://one.test/v1\napiKey: ${secret:a}\ntextRedaction: {enabled: true, apiKey: "${secret:a}"}\nmodels: [{id: fast, apiKey: "${secret:a}"}]')
-    + 'defaults: {textRedaction: {enabled: true, apiKey: "${secret:a}"}}\nlive: {apiKey: "${secret:a}"}\n'
-  assert.deepEqual(keys.draftSecretPlaces(draft, 'a'), [
-    { kind: 'provider', id: 'relay', field: 'apiKey' },
-    { kind: 'provider', id: 'relay', field: 'textRedaction' },
-    { kind: 'model', id: 'relay/fast', field: 'apiKey' },
-    { kind: 'setting', id: 'models.defaults.textRedaction.apiKey' },
-    { kind: 'setting', id: 'models.live' },
-  ])
-  assert.deepEqual(keys.otherKeys(outline(draft), 'relay'), [{ apiKey: '${secret:a}', extraHeaders: undefined }])
+  const shared = provider('baseUrl: http://one.test/v1\napiKey: ${secret:a}\nmodels: [{id: fast, apiKey: "${secret:a}"}]')
+  assert.deepEqual(keys.otherKeys(outline(shared), 'relay'), [{ apiKey: '${secret:a}', extraHeaders: undefined }])
 })
 
 test('a key that shared YAML locks cannot be stored apart', () => {

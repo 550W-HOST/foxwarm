@@ -685,6 +685,14 @@ providers:
     apiKey: 'k1',
   })
 
+  // A merged address is the one the request names, not the default the entry would have without it.
+  const mergedYaml = 'base: &base {baseUrl: "https://relay.example/a%2Fb/v1", apiKey: k1}\nproviders:\n  relay:\n    <<: *base\n    providerType: openai-completions\n    models: [relay-m]\n'
+  assert.deepEqual(compMod.getProviderModelCompletionContext(mergedYaml, mergedYaml.indexOf('relay-m') + 3)?.connection, {
+    providerType: 'openai-completions',
+    baseUrl: 'https://relay.example/a%2Fb/v1',
+    apiKey: 'k1',
+  })
+
   // Legacy provider omitting apiKey includes providerKey so backend can match saved fallback
   const legacyYaml = `providers:
   legacy:

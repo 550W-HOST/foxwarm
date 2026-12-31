@@ -43,6 +43,7 @@ interface ModelSheetProps {
   createSecret: (baseName: string, value: string) => Promise<CreateSecretResult>
   onApplyConnection: (patch: ModelConnectionPatch, secretFallbackNotice: string | undefined, keyConfirmed: boolean) => void
   onReplaceKey: () => void
+  replaceBlocked: boolean
   keyMoved: boolean
   onKeepKey: () => void
   /** The key dialog is open on top and takes Escape. */
@@ -83,6 +84,7 @@ export default function ModelSheet({
   createSecret,
   onApplyConnection,
   onReplaceKey,
+  replaceBlocked,
   keyMoved,
   onKeepKey,
   covered = false,
@@ -903,6 +905,7 @@ export default function ModelSheet({
             createSecret={createSecret}
             onApply={onApplyConnection}
             onReplaceKey={onReplaceKey}
+            replaceBlocked={replaceBlocked}
             keyMoved={keyMoved}
             onKeepKey={onKeepKey}
             onOpenYaml={() => {
