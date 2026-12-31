@@ -17,6 +17,7 @@ This is a render-only boundary. Provider data and persisted request timing remai
 - [Thread cards](../units/webui-timeline-thread-cards.md) and [tool timeline](../units/webui-tool-timeline.md) — native disclosure, headers and tool output.
 - [Shared rendering](../units/webui-chat-shared.md) and [pasted text](../units/webui-pasted-text.md) — sanitized readable content and Search projections.
 - [Message quotes](../units/webui-message-quote.md) — the selection bar, quote wire form and sent quotes.
+- [Message deletion](../units/webui-message-deletion.md) — choosing messages to delete, and the record that keeps them out of the conversation.
 - [Composer mentions](../units/webui-composer-mentions.md) — the @ menu, reference wire form and sent references.
 - [Document notes](../units/webui-document-notes.md) — comments on files, images and briefs, sent as quotes.
 - [Message links](../units/webui-message-links.md) — references in replies and briefs, and where they open.

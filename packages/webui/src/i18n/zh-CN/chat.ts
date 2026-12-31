@@ -108,6 +108,18 @@ const zh: Translation<typeof en> = {
   'chat.codeLaunch.chooseNode': '选择要在 Code 中打开的节点。',
   'chat.codeLaunch.noNodes': '没有可用的节点。',
   'chat.archived': '此会话已归档。',
+  'chat.deleteMessages.title': '删除消息',
+  'chat.deleteMessages.choose': '选择要删除的消息',
+  'chat.deleteMessages.select': '选择 {reference}',
+  'chat.deleteMessages.selected': '已选 {count} 条',
+  'chat.deleteMessages.tokens': '约 {count} token',
+  'chat.deleteMessages.rest': '选中之后的全部',
+  'chat.deleteMessages.delete': '删除…',
+  'chat.deleteMessages.running': '会话正在运行，停下后才能删除。',
+  'chat.deleteMessages.changed': '对话内容有变化，请重新选择。',
+  'chat.deleteMessages.failed': '无法删除消息',
+  'chat.deleteMessages.confirm': '删除 {count} 条消息？',
+  'chat.deleteMessages.consequence': '模型之后看不到这些内容。归档里还有原文，但不能在这里恢复。',
 }
 
 export default zh

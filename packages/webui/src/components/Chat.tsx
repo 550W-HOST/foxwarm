@@ -16,6 +16,8 @@ import { useConnectionNotice } from '../useConnectionNotice'
 import { holdReadingPlace, readingPlaceChange, type MeasuredRow, type ReadingPlace } from '../chatReadingPlace'
 import { findReadingLine, readingLineInPlace, restoreReadingLine, type ReadingLine } from '../chatReadingLine'
 import { historyModeForTimelineView, useMobileChatViewport, type TimelineView } from '../chatPreferences'
+import { useMessageDeletion } from '../useMessageDeletion'
+import { MessageDeletionBar, MessageSelectionContext, SelectingMessagesContext } from './MessageSelection'
 import { flushSync } from 'react-dom'
 import { Component, memo, type ReactNode, useCallback, useContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { SquarePen, ChevronDown, ChevronUp, MessageSquareText, NotebookText, PanelRight, SquareTerminal, X } from 'lucide-react'
@@ -364,7 +366,7 @@ type StreamingAsrSession = {
   cancel: () => void
 }
 
-const Chat = memo(function Chat({ sessionId, searchShortcutActive = true, canonicalSessionId, sessionDisplayName, sessionAliases = '', webUiIdentityMode = false, surface = 'workbench', aboveInput, onLatestUserInput, onBack, onNewSession, onOpenTerminal, onOpenCode, onOpenCodeFile, onOpenCodeCommit, onOpenModelSettings, onOpenConnections, onOpenSession, onOpenCommandSession, onOpenHistoryReference, resolveSessionName, nodeLaunch, briefActions, runningChildren = 0, sessionPanel, sendKeyMode = 'modEnter', timelineView = 'conversation', historyMode: sourceMode = historyModeForTimelineView(timelineView), showUsageBadge = true, showUserMessageMetadata = false, showInterAgentMessages = true, onShowInterAgentMessagesChange = () => {}, showCommentary = true, onShowCommentaryChange = () => {}, fullWidth = true, onFullWidthChange = () => {}, onSendKeyModeChange = () => {}, onTimelineViewChange = () => {}, onShowUsageBadgeChange = () => {}, onShowUserMessageMetadataChange = () => {} }: ChatProps) {
+const Chat = memo(function Chat({ sessionId, searchShortcutActive = true, canonicalSessionId, sessionDisplayName, sessionAliases = '', webUiIdentityMode = false, surface = 'workbench', aboveInput, onLatestUserInput, onBack, onNewSession, onOpenTerminal, onOpenCode, onOpenCodeFile, onOpenCodeCommit, onOpenModelSettings, onOpenConnections, onOpenSession, onOpenCommandSession, onOpenHistoryReference, resolveSessionName, nodeLaunch, briefActions, runningChildren = 0, sessionPanel, sendKeyMode = 'modEnter', timelineView: chosenView = 'conversation', historyMode: chosenSource, showUsageBadge = true, showUserMessageMetadata = false, showInterAgentMessages = true, onShowInterAgentMessagesChange = () => {}, showCommentary = true, onShowCommentaryChange = () => {}, fullWidth = true, onFullWidthChange = () => {}, onSendKeyModeChange = () => {}, onTimelineViewChange = () => {}, onShowUsageBadgeChange = () => {}, onShowUserMessageMetadataChange = () => {} }: ChatProps) {
   const { t } = useI18n()
   useAgentNameChanges()
   const viewportSessionId = canonicalSessionId || sessionId
@@ -376,6 +378,13 @@ const Chat = memo(function Chat({ sessionId, searchShortcutActive = true, canoni
   // Administrator only: a compaction card's review action goes to this Session's review bar.
   const reviewBlock = useMemo(() => webUiIdentityMode || isMember() || !workbench ? null : (blockId: number) => requestSessionReview(viewportSessionId, `B#${blockId}`), [viewportSessionId, webUiIdentityMode, workbench])
   const shouldAutoScrollRef = useRef(true)
+  // Choosing messages to delete shows the current history row by row, whatever view the reader keeps.
+  const [selectingSession, setSelectingSession] = useState<string | null>(null)
+  const selecting = selectingSession === sessionId
+  const timelineView = selecting ? 'detailed' : chosenView
+  const sourceMode = !selecting && chosenSource || historyModeForTimelineView(timelineView)
+  // Where the reader was before choosing, for the way back.
+  const selectionReturn = useRef<ChatViewportState | null>(null)
   const conversation = timelineView === 'conversation'
   const childView = useChildView()
   const historyWindowSize = conversation ? CONVERSATION_WINDOW : CONTINUOUS_HISTORY_WINDOW_SIZE
@@ -679,6 +688,8 @@ const Chat = memo(function Chat({ sessionId, searchShortcutActive = true, canoni
 
   useEffect(() => {
     setShowDebugInfo(false)
+    setSelectingSession(null)
+    selectionReturn.current = null
   }, [sessionId])
 
   useEffect(() => {
@@ -846,7 +857,9 @@ const Chat = memo(function Chat({ sessionId, searchShortcutActive = true, canoni
     cardHeightChangesRef.current.clear()
   }, [sessionId])
 
-  const handleComposerHeightChange = useCallback((height: number) => {
+  const selectingRef = useRef(selecting)
+  selectingRef.current = selecting
+  const handleBottomBarHeight = useCallback((height: number) => {
     const nextHeight = Math.max(0, Math.round(height))
     if (composerHeightRef.current === nextHeight) {
       return
@@ -854,6 +867,8 @@ const Chat = memo(function Chat({ sessionId, searchShortcutActive = true, canoni
     composerHeightRef.current = nextHeight
     chatRootRef.current?.style.setProperty('--chat-composer-offset', `${nextHeight}px`)
   }, [])
+  // The composer keeps its draft, hidden, while messages are being chosen.
+  const handleComposerHeightChange = useCallback((height: number) => { if (!selectingRef.current) handleBottomBarHeight(height) }, [handleBottomBarHeight])
 
   // Resolve row movement in the virtual range before painting, without moving the scroller.
   const keepReaderInPlace = useCallback(() => {
@@ -1338,6 +1353,8 @@ const Chat = memo(function Chat({ sessionId, searchShortcutActive = true, canoni
     if (nextView) {
       const toConversation = nextView === 'conversation'
       if (windowedHistory && toConversation) return // ACP shares its continuous anchor.
+      const kept = selectionReturn.current
+      if (kept && !selectingRef.current) { selectionReturn.current = null; storeChatViewportState(viewportSessionId, kept, historyModeForTimelineView(nextView)); return }
       const timeline = committedTimelineRef.current, view = conversationView()
       const state = shouldAutoScrollRef.current ? { kind: 'bottom' as const }
         : (toConversation && beforeCompaction.current) || pendingViewportRestoreRef.current?.state
@@ -2131,7 +2148,7 @@ const Chat = memo(function Chat({ sessionId, searchShortcutActive = true, canoni
     touchMotionRef.current.until = 0
     pendingViewportRestoreRef.current = { state, interactionVersion: userInteractionVersionRef.current }
     setBottomFollow(state.kind === 'bottom')
-  }, [dropJump, historyMode, viewportSessionId, setBottomFollow, timelineView])
+  }, [dropJump, historyMode, viewportSessionId, setBottomFollow, timelineView, selecting])
 
   useLayoutEffect(() => {
     const held = openingViewportHeldRef.current
@@ -2229,7 +2246,7 @@ const Chat = memo(function Chat({ sessionId, searchShortcutActive = true, canoni
     const fallbackState: ChatViewportState = { kind: 'bottom' }
     pendingViewportRestoreRef.current = null
     applyViewportState(fallbackState)
-  }, [applyViewportState, extendTimelineForAnchor, conversation, isFullHistoryLoaded, earlierHistoryError, isContentLayoutReady, messages, showFullTimeline, showTimelineAround, timelineMessages, timelineWindow, viewportSessionId, historyMode, archivePage.loaded, continuousHistoryReady, continuousWindowStart, visibleMessages])
+  }, [applyViewportState, extendTimelineForAnchor, conversation, isFullHistoryLoaded, earlierHistoryError, isContentLayoutReady, messages, showFullTimeline, showTimelineAround, timelineMessages, timelineWindow, viewportSessionId, historyMode, archivePage.loaded, continuousHistoryReady, continuousWindowStart, visibleMessages, selecting])
 
   // A partial local tail may already be mounted outside the viewport while
   // the saved line waits for the prefix. Keep feedback outside virtual space.
@@ -2877,7 +2894,26 @@ const Chat = memo(function Chat({ sessionId, searchShortcutActive = true, canoni
   const renderQueuedCard = useCallback((message: Message) => <ChatTimeline sessionId={sessionId} messages={[message]} isMobile={isMobile} {...queuedCardView(message)} showUsageBadge={false} showTimeDividers={false} showUserMessageMetadata={showUserMessageMetadata} onOpenCodeFile={onOpenCodeFile} onOpenCodeCommit={onOpenCodeCommit} />,
     [sessionId, isMobile, showUserMessageMetadata, onOpenCodeFile, onOpenCodeCommit])
   const queueState = sessionRecord?.runtimeState?.state
+  const deletion = useMessageDeletion(sessionId, selecting, activeMessages, sessionRecord?.historyVersion ?? 0)
+  const startSelecting = () => {
+    selectionReturn.current = captureCurrentViewportState() ?? currentViewportStateRef.current
+    setSelectingSession(sessionId)
+  }
+  const stopSelecting = useCallback(() => {
+    // Without a change of view nothing else puts the reader back.
+    if (chosenView === 'detailed' && selectionReturn.current) {
+      storeChatViewportState(viewportSessionId, selectionReturn.current, 'active')
+      selectionReturn.current = null
+    }
+    setSelectingSession(null)
+  }, [chosenView, viewportSessionId])
+  const changeTimelineView = (view: TimelineView) => {
+    selectionReturn.current = null
+    setSelectingSession(null)
+    onTimelineViewChange(view)
+  }
   const turnRunning = queueState ? !isRuntimeStateInactiveName(queueState) && queueState !== 'waiting' : sessionBusy
+  const composerBusy = isSessionTurnActive({runtimeState: sessionRecord?.runtimeState, busy: sessionBusy}) || !!sessionRecord?.runtimeState?.processing
   const runQueued = noControls || isMember() ? undefined : handleRunQueued
 
   // Simple mode and members, who don't get these numbers, keep the one-line row.
@@ -2993,7 +3029,7 @@ const Chat = memo(function Chat({ sessionId, searchShortcutActive = true, canoni
               className="inline-flex h-10 w-10 items-center justify-center rounded-full text-fw-text-strong hover:bg-fw-hover disabled:opacity-50"><SquarePen size={20} /></button>}
             {/* Code opens from the working directory's menu in the subtitle; the header switches the timeline view,
                 and below the sm band the Session options panel does instead. */}
-            {!mobileUi && <div className="foxwarm-chat-sm-up"><TimelineViewSwitch view={timelineView} onChange={onTimelineViewChange} size={belowTabStrip ? 'compact' : 'default'} /></div>}
+            {!mobileUi && <div className="foxwarm-chat-sm-up"><TimelineViewSwitch view={timelineView} onChange={changeTimelineView} size={belowTabStrip ? 'compact' : 'default'} /></div>}
             {!mobileUi && onOpenTerminal && (
               <button
                 onClick={onOpenTerminal}
@@ -3022,7 +3058,7 @@ const Chat = memo(function Chat({ sessionId, searchShortcutActive = true, canoni
               sendKeyMode={sendKeyMode}
               onSendKeyModeChange={onSendKeyModeChange}
               timelineView={timelineView}
-              onTimelineViewChange={onTimelineViewChange}
+              onTimelineViewChange={changeTimelineView}
               showUsageBadge={showUsageBadge}
               onShowUsageBadgeChange={onShowUsageBadgeChange}
               showInterAgentMessages={showInterAgentMessages}
@@ -3034,6 +3070,7 @@ const Chat = memo(function Chat({ sessionId, searchShortcutActive = true, canoni
               showUserMessageMetadata={showUserMessageMetadata}
               onShowUserMessageMetadataChange={onShowUserMessageMetadataChange}
               onOpenDebugInfo={isMember() ? undefined : handleOpenDebugInfo}
+              onDeleteMessages={isMember() || noControls || !workbench || sessionMissing || !sessionRecord || isExternalRuntime(sessionRecord.runtime) || selecting ? undefined : startSelecting}
               sessionPanelOpen={!!panelMode}
               onToggleSessionPanel={panelEnabled ? togglePanel : undefined}
               onOpenBrief={showBrief} briefUnread={briefUnread}
@@ -3198,6 +3235,7 @@ const Chat = memo(function Chat({ sessionId, searchShortcutActive = true, canoni
                 })
               }}>{archivePage.error ? t('common.retry') : t('chat.history.loadEarlier')}</button>}
             </div>}
+            <SelectingMessagesContext.Provider value={selecting}><MessageSelectionContext.Provider value={deletion}>
             <HistoryCommit revision={historyRevision} session={viewportSessionId} view={timelineView} beforeCommit={captureHistoryCommit}>
             <div ref={committedTimelineRef} data-chat-timeline="committed" className="min-w-0 max-w-full">
               <ThreadCardHeightContext.Provider value={cardHeightContext}>
@@ -3215,6 +3253,7 @@ const Chat = memo(function Chat({ sessionId, searchShortcutActive = true, canoni
               </ThreadCardHeightContext.Provider>
             </div>
             </HistoryCommit>
+            </MessageSelectionContext.Provider></SelectingMessagesContext.Provider>
             {historyMode === 'continuous' && (archivePage.hasLater || windowedHistory && continuousWindowEnd < messages.length) && (
               <button data-load-newer type="button" disabled={archivePage.loading} className="my-3 text-xs text-fw-accent hover:underline" onClick={event => {
                 // A focused button can be activated again after the previous page pushed it
@@ -3269,7 +3308,8 @@ const Chat = memo(function Chat({ sessionId, searchShortcutActive = true, canoni
         )}
       </div>
 
-      {!readOnly && <RuntimeSwitchProvider sessionId={sessionId} session={sessionMissing ? null : sessionRecord}><ChatComposer
+      {selecting && <MessageDeletionBar deletion={deletion} running={composerBusy} shortcuts={searchShortcutActive} onClose={stopSelecting} onHeightChange={handleBottomBarHeight} />}
+      {!readOnly && <RuntimeSwitchProvider sessionId={sessionId} session={sessionMissing ? null : sessionRecord}><div className={selecting ? 'hidden' : 'contents'}><ChatComposer
         ownerAgent={ownerAgent}
         simple={surface === 'simple'}
         compactModelSelector={compactModelSelector}
@@ -3285,7 +3325,7 @@ const Chat = memo(function Chat({ sessionId, searchShortcutActive = true, canoni
         sessionMissing={sessionMissing}
         hasMessage={id => contextMessages.some(row => getClientMessageId(row) === id) || !!tail?.confirmedIds.includes(id)}
         stopPending={pendingControl === 'stop' || !!sessionRecord?.runtimeState?.stopping}
-        sessionRunning={isSessionTurnActive({runtimeState: sessionRecord?.runtimeState, busy: sessionBusy}) || !!sessionRecord?.runtimeState?.processing}
+        sessionRunning={composerBusy}
         onStop={webUiIdentityMode ? undefined : handleStop}
         asrAvailable={asrAvailable}
         modelOptions={modelOptions}
@@ -3325,7 +3365,7 @@ const Chat = memo(function Chat({ sessionId, searchShortcutActive = true, canoni
         onCreateStreamingTranscriber={handleCreateStreamingTranscriber}
         aboveInput={aboveInput ?? <QuestionDock isMobile={isMobile} sendKeyMode={sendKeyMode} />}
         answersQuestion={waitingOnQuestion}
-      /></RuntimeSwitchProvider>}
+      /></div></RuntimeSwitchProvider>}
       </SessionPanelLayout>
 
       {!webUiIdentityMode && showDebugInfo && (

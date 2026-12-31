@@ -60,6 +60,8 @@ interface SessionUiSettingsMenuProps {
   showUserMessageMetadata: boolean
   onShowUserMessageMetadataChange: (enabled: boolean) => void
   onOpenDebugInfo?: () => void
+  /** Starts choosing messages to delete. */
+  onDeleteMessages?: () => void
   sessionPanelOpen?: boolean
   onToggleSessionPanel?: () => void
   onOpenBrief?: () => void
@@ -140,6 +142,7 @@ export default function SessionUiSettingsMenu({
   showUserMessageMetadata,
   onShowUserMessageMetadataChange,
   onOpenDebugInfo,
+  onDeleteMessages,
   sessionPanelOpen = false,
   onToggleSessionPanel,
   onOpenBrief,
@@ -393,6 +396,17 @@ export default function SessionUiSettingsMenu({
                 className="fw-panel-row w-full px-2 py-1.5 text-left text-xs text-fw-text"
               >
                 {t('sessionMenu.debugInfo')}
+              </button>}
+              {onDeleteMessages && <button
+                type="button"
+                data-session-ui-delete-messages
+                onClick={() => {
+                  setOpen(false)
+                  onDeleteMessages()
+                }}
+                className="fw-panel-row w-full px-2 py-1.5 text-left text-xs text-fw-text"
+              >
+                {t('sessionMenu.deleteMessages')}
               </button>}
             </div>
           </details>

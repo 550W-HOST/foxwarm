@@ -577,6 +577,13 @@ html.dark {
   pointer-events: none;
 }
 
+/* While messages are chosen each row's own padding spaces it, and the bar's buttons share a phone's width. */
+.foxwarm-select-row [data-search-row] { margin-top: 0; margin-bottom: 0; }
+@container foxwarm-chat (max-width: 639px) {
+  .foxwarm-deletion-actions { width: 100%; }
+  .foxwarm-deletion-actions > button { height: 2.75rem; flex: 1 1 auto; }
+}
+
 /* Keep scrolled text out of the gap between pending messages and the editor. */
 .foxwarm-chat-composer-inner:has(> [data-pending-messages]) {
   background: var(--foxwarm-color-canvas);

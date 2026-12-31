@@ -31,6 +31,7 @@ const zh: Translation<typeof en> = {
   'sessionMenu.prewarm.warning': '此模型已关闭后台压缩，回合中无法预热。',
   'sessionMenu.showMetadata': '显示用户消息元数据',
   'sessionMenu.debugInfo': '调试信息',
+  'sessionMenu.deleteMessages': '删除消息…',
 }
 
 export default zh

@@ -63,6 +63,8 @@ import { AutomationLinkContext } from '../automationLink'
 import WebSearchCard from './WebSearchCard'
 import { uniqueWebSearchCitations } from './webSearchCitations'
 import { getPartWebSearchAction, type WebSearchAction } from '../webSearchAction'
+import { InertRow, SelectableRow, SelectingMessagesContext } from './MessageSelection'
+import { selectionKey } from '../messageSelection'
 import ContextBlockCard, { getContextBlockMetaFromMessage } from './ContextBlockCard'
 import FileViewerDialog from './FileViewerDialog'
 import { useThreadCardOverflowFade } from './useThreadCardOverflowFade'
@@ -1891,11 +1893,15 @@ const SessionTimeline = memo(function SessionTimeline({ sessionId, messages, onE
   const activityLive = !!runtimeState && !isRuntimeStateInactiveName(runtimeState.state)
   const rowProps = { hideMetrics, showUsageBadge, showWebUiAuthor, conversationDetails: activityDetails, neutralToolSuccess: timelineView === 'grouped', expandedTools, onToolToggle: handleToolToggle, isMobile, showUserMessageMetadata, sessionId, nestedDepth, onOpenCodeFile, onOpenCodeCommit, renderNestedMessages, searchTarget, activityLive }
 
+  const selecting = useContext(SelectingMessagesContext) && nestedDepth === 0 && !activityDetails
+  const renderFollowing = (slot: number) => {
+    const following = [...renderReplyFiles(slot), ...renderArtifacts(slot)]
+    return selecting && following.length ? [<InertRow key={`following:${slot}`}>{following}</InertRow>] : following
+  }
   const queueStart = beforeQueue ? groupedRows.findIndex(item => item.rows[0].msg.__meta?.queuedPreview) : -1
   const timeline = (
     <div className="foxwarm-chat-timeline min-w-0 max-w-full">
-      {windowStart === 0 && renderReplyFiles(-1)}
-      {windowStart === 0 && renderArtifacts(-1)}
+      {windowStart === 0 && renderFollowing(-1)}
       {groupedRows.flatMap((item, index) => index < windowStart || index > windowEnd ? [] : [
         ...(index === queueStart ? [beforeQueue] : []),
         ...(item.rows[0].timeMarker ? [<TimelineTimeSeparator key={`${item.key}-time`} marker={item.rows[0].timeMarker} />] : []),
@@ -1903,9 +1909,10 @@ const SessionTimeline = memo(function SessionTimeline({ sessionId, messages, onE
           ? <TimelineActivity key={item.key} identityKey={item.key} row={item.rows[0]} rowProps={rowProps} expanded={childMode ? activitiesOpen !== flippedActivities.has(item.key) : expandedToolGroups.has(item.key)} onToggle={childMode ? toggleActivity : handleGroupToggle} />
           : item.group
           ? <TimelineGroup key={item.key} group={item.group} rows={item.rows} rowProps={rowProps} onToggle={handleGroupToggle} />
+          : selecting
+          ? <SelectableRow key={item.key} entry={selectionKey(item.rows[0].msg)}><MessageRow row={item.rows[0]} {...rowProps} /></SelectableRow>
           : <MessageRow key={item.key} row={item.rows[0]} {...rowProps} />,
-        ...renderReplyFiles(index),
-        ...renderArtifacts(index),
+        ...renderFollowing(index),
         ...(connectionNeed && connectionSlot === index ? [<Suspense key={connectionNeed.key} fallback={null}><ConnectionCard provider={connectionNeed.provider} repositoryId={connectionNeed.repositoryId} answered={connectionNeed.answered || connectionHost!.queued} /></Suspense>] : []),
       ])}
       {queueStart < 0 && beforeQueue}
