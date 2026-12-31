@@ -1,7 +1,7 @@
 // The browser's own image menu and the full-screen viewer over Chat thumbnails, on a real Main:
 // the menu acts on the original without moving the picture, the viewer stays while its activity
 // gets more images, its thumbnail is folded away or its card opens, and a photo that is stored
-// lying down keeps its place from the thumbnail to the original.
+// lying down keeps its place from the thumbnail to the original, in every frame.
 //
 // Runs in Chromium. FOXWARM_E2E_ENGINE=webkit runs the same checks in the WebKit of a
 // development Node (/opt/webkit).
@@ -91,6 +91,8 @@ try {
   // Requests for originals, and a gate that holds them back.
   const originals = []
   let hold = null
+  // FOXWARM_E2E_CPU=4 slows Chromium's page down by that factor.
+  if (process.env.FOXWARM_E2E_CPU) await page.emulateCPUThrottling(Number(process.env.FOXWARM_E2E_CPU))
   await ui.intercept(async url => {
     if (url.searchParams.has('thumb')) return
     originals.push(url.pathname.split('/').at(-1))
@@ -130,6 +132,27 @@ try {
   const pixels = async clip => sharp(await page.screenshot({ clip, captureBeyondViewport: false })).removeAlpha().raw().toBuffer()
   const difference = (one, other) => one.reduce((sum, value, index) => sum + Math.abs(value - other[index]), 0) / one.length
 
+  // What the viewer shows in each frame, from now until `frames` reads it: before the browser
+  // measures and paints the frame, when a size may still be missing but not wrong, and after.
+  const watch = () => page.evaluate(() => {
+    const frames = window.viewerFrames = [], { port1, port2 } = new MessageChannel()
+    const note = painted => {
+      const thumbnail = document.querySelector('[data-preview-thumbnail]'), original = document.querySelector('[data-preview-original]')
+      if (original) {
+        const { x, y, width, height } = (thumbnail ?? original).getBoundingClientRect()
+        if (painted || width) frames.push({ src: original.src, painted, thumbnail: !!thumbnail, box: [x, y, width, height].map(Math.round) })
+      }
+    }
+    const frame = () => { if (window.viewerFrames === frames) { note(false); port2.postMessage(null) } }
+    port1.onmessage = () => { if (window.viewerFrames === frames) { note(true); requestAnimationFrame(frame) } }
+    requestAnimationFrame(frame)
+  })
+  const frames = () => page.evaluate(() => {
+    const frames = window.viewerFrames, { src } = document.querySelector('[data-preview-original]')
+    window.viewerFrames = null
+    return frames.filter(frame => frame.src === src)
+  })
+
   await ready('done')
 
   // The browser's menu: a right press puts the original under the pointer, in the same place.
@@ -168,18 +191,27 @@ try {
     await reopen('done', 'conversation', old)
     const tiles = await page.$$eval('[data-image-strip] .foxwarm-image-item', items => items.slice(0, 3).map(item => { const box = item.getBoundingClientRect(); return [Math.round(box.width), box.height, !!item.querySelector('.object-cover')] }))
     assert.deepEqual(tiles, [[64, 96, true], [48, 96, false], [64, 96, true]], old ? 'old history' : 'new history')
-    // The viewer reaches both by switching, so nothing about them is known but the reference.
-    hold = Promise.withResolvers()
-    await page.click(tile(1)); await waitFor(() => document.querySelector('[data-image-preview-position]'))
-    for (const [width, height] of [[640, 1280], [600, 3200]]) {
-      await page.keyboard.press('ArrowRight')
-      await waitFor(() => document.querySelector('[data-preview-thumbnail]')?.getBoundingClientRect().width > 0)
-      const placeholder = await rounded('[data-preview-thumbnail]')
-      assert(placeholder[3] > placeholder[2], 'the thumbnail stands: ' + placeholder)
+    // From the first frame on, the thumbnail has the place and size of the original. An original
+    // that the browser still has replaces it at once, so each frame is checked, not one moment.
+    const settled = async (index, [width, height]) => {
+      await waitFor(index => {
+        const original = document.querySelector('[data-preview-original]')
+        return document.querySelector('[data-image-preview-position]')?.textContent.startsWith(index + ' /') && window.viewerFrames.some(frame => frame.painted && frame.src === original.src && frame.box[2] > 0)
+      }, index)
       hold.resolve(); hold = Promise.withResolvers()
-      await waitFor(size => { const image = document.querySelector('[data-preview-original]'); return !document.querySelector('[data-preview-thumbnail]') && image.naturalWidth === size[0] && image.naturalHeight === size[1] }, [width, height])
-      assert.deepEqual(await rounded('[data-preview-original]'), placeholder)
+      await waitFor(size => { const image = document.querySelector('[data-preview-original]'); return !document.querySelector('[data-preview-thumbnail]') && image?.naturalWidth === size[0] && image.naturalHeight === size[1] }, [width, height])
+      await sleep(100)
+      const box = await rounded('[data-preview-original]'), seen = await frames()
+      assert(box[3] > box[2], 'the original stands: ' + box)
+      for (const frame of seen) assert.deepEqual(frame.box, box, JSON.stringify(seen))
+      return seen.some(frame => frame.thumbnail)
     }
+    hold = Promise.withResolvers()
+    await watch(); await page.click(tile(1)); await settled(1, [400, 5000])
+    let shownFirst
+    for (const [index, size] of [[2, [640, 1280]], [3, [600, 3200]]]) { await watch(); await page.keyboard.press('ArrowRight'); shownFirst = await settled(index, size) }
+    // Nothing before asked for the original of the last one, so it was held back.
+    if (!old) assert(shownFirst, 'the thumbnail is there first')
     hold.resolve(); hold = null
     await close()
   }

@@ -171,7 +171,8 @@ function Preview({ image, own, index, count, titleId, onNavigate, onClose, notes
   const placeholder = image.width && image.height && !loaded && !thumbnailFailed ? thumbnail : undefined
   const [bounds, setBounds] = useState({ width: 0, height: 0, left: 0, top: 0 })
   const [dragging, setDragging] = useState(false)
-  const fit = natural.width && bounds.width ? Math.min(1, bounds.width / natural.width, bounds.height / natural.height) : 1
+  // 0 until the stage is measured: at its own size, the image would flash far beyond the screen.
+  const fit = natural.width ? Math.min(1, bounds.width / natural.width, bounds.height / natural.height) : 1
   const maxScale = Math.max(8 * fit, 1)
   const imageWidth = natural.width * (actualSize ? scale : fit)
   const imageHeight = natural.height * (actualSize ? scale : fit)
@@ -188,7 +189,9 @@ function Preview({ image, own, index, count, titleId, onNavigate, onClose, notes
       setBounds({ width: stage.clientWidth - left - parseFloat(style.paddingRight), height: stage.clientHeight - top - parseFloat(style.paddingBottom), left, top })
     }
     measure()
-    const observer = new ResizeObserver(measure)
+    // The dialog opens after the first measurement. Observers run before the browser paints; an
+    // ordinary update would come after it, so the first picture would have the wrong size.
+    const observer = new ResizeObserver(() => flushSync(measure))
     observer.observe(stage)
     return () => observer.disconnect()
   }, [])
