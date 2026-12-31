@@ -254,6 +254,47 @@ for (const [engine, phone, skip] of [['Chromium', phoneInChromium, false], ['Web
     }))
   }
 
+  // Sends `letters` while they are composed, with a "z" that still joins that composition, and keeps
+  // the editor it went to for longer than drivers need for the next step.
+  const sendWithLateLetter = async (page, letters) => {
+    await page.evaluate(() => {
+      if (window.held) return
+      window.held = true
+      const timeout = window.setTimeout.bind(window)
+      window.setTimeout = (run, ms, ...rest) => timeout(run, ms === 500 ? 5000 : ms, ...rest)
+    })
+    await compose(page, letters, { ends: false, late: '\u2006z' })
+    await page.tap(SEND)
+    await page.waitForFunction(() => [...document.querySelectorAll('.foxwarm-chat-composer-form .cm-content')].some(editor => editor.textContent.endsWith('\u2006z')))
+  }
+
+  test(`${engine}: the next send takes a letter that joined the sent composition`, { skip }, () => phone(async (page, { visible }) => {
+    await openLedger(page, visible)
+    await sendWithLateLetter(page, `first ${engine} ni\u2006hao`)
+    // A hardware keyboard's Tab doesn't stop at the editor that is on its way out.
+    await page.keyboard.press('Tab')
+    assert.equal(await page.evaluate(() => !!document.activeElement.closest('.cm-editor[aria-hidden]')), false)
+    await page.tap(EDITOR); await page.keyboard.type(`ai ${engine} second`)
+    await page.tap(SEND)
+    await received(`zai ${engine} second`); await received(`first ${engine} ni\u2006hao`)
+    await settle(page); assert.equal(await text(page), '')
+    assert.equal(await page.evaluate(() => document.querySelectorAll('.foxwarm-chat-composer-form .cm-content').length), 1)
+  }))
+
+  test(`${engine}: a recording starts after a letter that joined the sent composition`, { skip }, () => phone(async (page, { visible }) => {
+    await openLedger(page, visible)
+    await sendWithLateLetter(page, `spoken ${engine} ni\u2006hao`)
+    await page.tap('[data-composer-voice]')
+    await page.waitForFunction(() => window.speech)
+    await page.evaluate(() => window.speech.emit('message', { type: 'ready' }))
+    // The recording locks the editor, so the letter must be in it before.
+    await until(() => page.evaluate(() => document.querySelectorAll('.foxwarm-chat-composer-form .cm-content').length === 1), 'the old editor to go')
+    await page.evaluate(() => window.speech.emit('message', { type: 'final', text: 'recorded speech' }))
+    await until(async () => await text(page) === 'zrecorded speech', 'the letter and the recorded words')
+    await settle(page); assert.equal(await editable(page), false)
+    await send(page)
+  }))
+
   test(`${engine}: leaving right after a send during a composition sends all of it`, { skip }, () => phone(async (page, { visible }) => {
     await openLedger(page, visible)
     await page.tap(EDITOR); await page.keyboard.type(`prefix ${engine}:`)

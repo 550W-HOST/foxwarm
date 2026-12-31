@@ -685,6 +685,8 @@ const InlineComposerEditor = forwardRef<InlineComposerEditorHandle, InlineCompos
     const draftId = draftIdRef.current
     const view = new EditorView({ state })
     old.dom.setAttribute('aria-hidden', 'true')
+    // Out of a hardware keyboard's Tab order; the IME can still focus it.
+    old.contentDOM.tabIndex = -1
     // CodeMirror's own position is !important too.
     old.dom.style.cssText += ';position:absolute!important;inset:0;opacity:0;pointer-events:none'
     old.dom.before(view.dom)
@@ -822,6 +824,8 @@ const InlineComposerEditor = forwardRef<InlineComposerEditorHandle, InlineCompos
   }, [placeholder, placeholderCompartment])
 
   const flushForSubmit = useCallback((): ComposerDraft => {
+    // Letters that joined the last sent composition belong to this draft.
+    retiredViewRef.current?.finish()
     const view = viewRef.current
     if (!view) return makePlainComposerDraft()
     setCompositionPresence(false)
