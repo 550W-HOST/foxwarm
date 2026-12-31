@@ -3,6 +3,7 @@ import DOMPurify from 'dompurify'
 import katex from 'katex'
 import { Marked, Tokenizer } from 'marked'
 import type { Token, Tokens, TokenizerAndRendererExtension } from 'marked'
+import markedCjkFriendly from 'marked-cjk-friendly'
 import { prepareWebSearchCitations, type CitationLexeme, type CitationRenderOptions } from './webSearchCitations'
 import { inlineCodeFileHref } from '../inlineCodePaths'
 import { parseLocalPage } from '../localPages'
@@ -287,7 +288,8 @@ const autolinkTokenizer = {
   },
 }
 
-const markdown = new Marked({
+// CommonMark doesn't let ** close between CJK punctuation and a letter, as in **设置（可选）**页.
+const markdown = new Marked(markedCjkFriendly(), {
   breaks: true,
   gfm: true,
   tokenizer: autolinkTokenizer,

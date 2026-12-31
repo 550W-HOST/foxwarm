@@ -44,6 +44,7 @@
     "katex": "^0.17.0",
     "lucide-react": "^0.575.0",
     "marked": "^17.0.3",
+    "marked-cjk-friendly": "0.1.4",
     "mermaid": "^11.16.1",
     "path-browserify": "1.0.1",
     "qrcode": "^1.5.4",
