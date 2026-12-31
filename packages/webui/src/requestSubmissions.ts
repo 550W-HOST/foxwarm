@@ -43,7 +43,7 @@ export async function answerQuestion(sessionId: string, questionId: string, body
     accepted = true
   } finally {
     // Only once an accepted question has left the docks: an open form without its draft starts over.
-    releaseQuestionAnswerDraft(sessionId, questionId, !accepted)
+    releaseQuestionAnswerDraft(sessionId, questionId, accepted)
   }
 }
 

@@ -3,13 +3,14 @@
 // after it, and records everything the dock shows: only the form as it was sent, then the next
 // request or nothing, never the form's initial state. Covers sets, Skip, a failed send, a failed
 // list, a list that arrives before the reply, a queue, secrets, tool approvals and their notes, a
-// form shown again while sending, the timeline's card, the Tasks page and Simple mode's background
+// form shown again while sending, drafts edited in another browser tab meanwhile, the timeline's card, the Tasks page and Simple mode's background
 // work.
 import assert from 'node:assert/strict'
 import { once } from 'node:events'
 import { writeFile } from 'node:fs/promises'
 import { createServer } from 'node:http'
 import { join } from 'node:path'
+import { waitForWebUiReady } from './webuiReadiness.mjs'
 import { chooseManagementSection, createHostFixture, sleep, until } from './mainHostFixture.mjs'
 
 const choice = (question, ...labels) => ({ question, options: labels.map(label => ({ label })) })
@@ -19,6 +20,7 @@ const call = (id, name, args) => ({ type: 'function_call', call_id: id, name, ar
 const ask = (id, questions, afterAsk = 'wait') => call(id, 'ask_user', { afterAsk, questions })
 const TURNS = {
   set: [ask('set', SET)], listFirst: [ask('list-first', SET)], skip: [ask('skip', SET)], failed: [ask('failed', SET)], task: [ask('task', SET)], child: [ask('child', SET)],
+  tabs: [ask('tabs', SET)], other: [ask('other', SET)],
   queue: [ask('queue-1', SET, 'continue'), ask('queue-2', [choice('Which shape?', 'Round', 'Square')], 'continue')],
   secret: [ask('secret', [SET[0], { question: 'Which token?', secret: { name: 'test.sending' } }])],
   approval: [call('approval', 'exec', { summary: 'List files', command: 'true' })],
@@ -206,6 +208,67 @@ try {
   assert.equal(card.status, 'accepted')
   assert.doesNotMatch(card.text, /Answer below|Waiting for your answer|Answered|Skipped/)
   await fail([])
+
+  // Another tab of the browser edits drafts while an answer that will fail is under way: neither the
+  // same question's newer draft nor another Session's is lost, also when this tab shows no form.
+  const both = await open('tabs')
+  await fill()
+  const tab = await page.browser().newPage()
+  tab.setDefaultTimeout(15_000)
+  await tab.setViewport({ width: 1200, height: 900 })
+  await tab.goto(fixture.origin, { waitUntil: 'networkidle0' })
+  await waitForWebUiReady(tab)
+  await tab.evaluate(id => window.foxwarmTest.switchToSession(id), both)
+  const noteField2 = FORM + ' textarea[placeholder="Add context for your answer"]'
+  const note = target => target.$eval(noteField2, field => field.value)
+  await tab.waitForSelector(noteField2)
+  assert.equal(await note(tab), 'As agreed')
+  await page.bringToFront()
+  const failing = async meanwhile => {
+    await fail(['request'])
+    await hold('request')
+    await press('Submit')
+    await reached('request')
+    await meanwhile()
+    await release('request')
+  }
+  await failing(async () => {
+    await tab.bringToFront()
+    await tab.focus(noteField2)
+    await tab.keyboard.press('End')
+    await tab.keyboard.type(' and Friday')
+    await page.bringToFront()
+    await sleep(200)
+    assert.equal(await note(page), 'As agreed', 'this tab shows what it sent')
+  })
+  await page.waitForSelector(FORM + ' [role="alert"]')
+  await sleep(300)
+  assert.deepEqual([await note(page), await note(tab)], ['As agreed and Friday', 'As agreed and Friday'])
+
+  const elsewhere = await session('sending-other')
+  await say(elsewhere, 'TURN[other]')
+  await tab.bringToFront()
+  await tab.evaluate(id => window.foxwarmTest.switchToSession(id), elsewhere)
+  await tab.waitForFunction(form => document.querySelector(form + ' legend')?.textContent === 'Which colour?', {}, FORM)
+  const red = `${FORM} [data-question-option="Red"][aria-checked="true"]`
+  await page.bringToFront()
+  await failing(async () => {
+    await page.click('[data-question-dock] > button')
+    await page.waitForFunction(form => !document.querySelector(form), {}, FORM)
+    await tab.bringToFront()
+    await tab.click(`${FORM} [data-question-option="Red"]`)
+    await tab.waitForSelector(red)
+    await page.bringToFront()
+  })
+  await sleep(500)
+  assert.ok(await tab.$(red), 'the other tab keeps its choice')
+  assert.deepEqual(await page.evaluate(() => JSON.parse(localStorage.getItem('foxwarm_question_drafts_v1')).drafts.map(draft => draft.sessionId).sort()), [elsewhere, both].sort())
+  await page.click('[data-question-dock] > button')
+  await page.waitForSelector(FORM + ' [role="alert"]')
+  assert.equal(await note(page), 'As agreed and Friday')
+  await tab.close()
+  await fail([])
+  await sends('tabs', () => press('Submit'), { ...last, text: ['', 'As agreed and Friday'] })
 
   // Two requests: the dock moves on to the other one.
   await open('queue')
