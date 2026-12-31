@@ -427,7 +427,7 @@ public sealed class HostedCapabilityProfileTests
             var error = Error(await f.Call(name, args));
             // Only a Node argument names the Agent folder; a Main-local file argument does not.
             var expected = name.StartsWith("node_", StringComparison.Ordinal)
-                ? "Node is not available: master"
+                ? RuntimeCapabilities.NodeTokenFileUnavailable().Message
                 : "Node is not available: master. This Agent's folder is `@agent`.";
             Assert.True(error == expected, $"{name} {args.ToJsonString()}: {error}");
         }

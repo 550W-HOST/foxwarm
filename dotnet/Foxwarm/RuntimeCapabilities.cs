@@ -115,6 +115,14 @@ internal sealed record RuntimeCapabilities(
         new("Node is not available: master" + (agentFolder ? ". This Agent's folder is `@agent`." : ""));
 
     /// <summary>
+    /// The same error for a command that would write a new Node's token to a file on the server.
+    /// </summary>
+    internal static InvalidDataException NodeTokenFileUnavailable() =>
+        new(
+            "Node is not available: master. To add a Node, write its token to a connected Node with `ctl node token <new-node-id> --destination-node <node-id> --file-path <absolute-path>`, or ask the user to add it in the WebUI under System > Nodes > New nodes."
+        );
+
+    /// <summary>
     /// Added to a missing-file error of a <c>read</c> of <c>$fw_agentdir/...</c> on a Node, where
     /// the variable names that Node's own directory.
     /// </summary>

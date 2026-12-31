@@ -640,6 +640,8 @@ internal sealed class ToolRegistry(
         if (TargetsMaster(resolved))
             throw currentNode == "master" && !NamesMaster(invocation, args, expanded, expandedArgs, resolved)
                 ? RuntimeCapabilities.NoCurrentNode()
+                : resolved is { Source: "builtin", Name: "node_bootstrap_info" or "node_create_auth_token" }
+                    ? RuntimeCapabilities.NodeTokenFileUnavailable()
                 : RuntimeCapabilities.MasterUnavailable(agentFolder: TargetsMasterNode(resolved));
         // A move from configuration needs what reading the value directly would: a master read
         // of the file holding it. Without master no tool reads the tenant documents.
@@ -718,9 +720,12 @@ internal sealed class ToolRegistry(
         return resolved.Name switch
         {
             // Main-local files: the candidate of set_config and explain, and the new owner-only
-            // token files of node_bootstrap_info and node_create_auth_token.
+            // token files of node_bootstrap_info and, without another Node to write to,
+            // node_create_auth_token.
             "set_config" => !resolved.AgentFolder && args.ContainsKey("filePath"),
-            "node_bootstrap_info" or "node_create_auth_token" => args.ContainsKey("filePath"),
+            "node_bootstrap_info" => args.ContainsKey("filePath"),
+            "node_create_auth_token" => args.ContainsKey("filePath")
+                && (!args.ContainsKey("destinationNode") || Text(args, "destinationNode") == "master"),
             "explain_tool_authorization" => !resolved.AgentFolder && args.ContainsKey("policyFilePath"),
             _ => false,
         };

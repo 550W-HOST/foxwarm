@@ -195,7 +195,7 @@ public sealed class HostedAgentFolderGuidanceTests(ITestOutputHelper output)
         Assert.Contains(MasterHint, search.ToJsonString().Replace("\\u0060", "`").Replace("\\u0027", "'"));
         // A Main-local file argument is no Node argument.
         var bootstrap = await hosted.Call("node_bootstrap_info", new() { ["filePath"] = "/tmp/token" });
-        Assert.Equal("Node is not available: master", bootstrap.FailureMessage());
+        Assert.DoesNotContain("@agent", bootstrap.FailureMessage());
 
         await using var file = await Mode.CreateAsync(master: true);
         Assert.Null((await file.Call("ctl", new() { ["command"] = "node select master" })).FailureMessage());
@@ -332,6 +332,62 @@ public sealed class HostedAgentFolderGuidanceTests(ITestOutputHelper output)
         Assert.Null(received.FailureMessage());
         Assert.Contains("in\\n", received.ToJsonString());
         Assert.NotNull((await Read("$fw_agentdir/docs/a.md")).FailureMessage());
+    }
+
+    // Without master, a new Node's token goes to a connected Node; only a file on the server is refused.
+    [Fact]
+    public async Task A_new_Nodes_token_is_written_to_a_connected_Node()
+    {
+        await using var mode = await Mode.CreateAsync(master: false);
+        await mode.ConnectAsync();
+        var registry = mode.Inner.Manager.Nodes.Registry;
+        async Task<JsonObject> Token(string id, string options, SessionToolExecutor? tools = null) =>
+            await mode.Inner.Call("ctl", new() { ["command"] = $"node token {id} {options}" }, tools ?? mode.Inner.Executor(mode.Inner.Owner));
+        var path = Path.Combine(mode.NodeRoot, "new.token");
+
+        var created = await Token("fresh", $"--destination-node remote --file-path {path}");
+        Assert.Null(created.FailureMessage());
+        var credential = (await File.ReadAllTextAsync(path)).Trim();
+        Assert.NotEmpty(credential);
+        Assert.DoesNotContain(credential, created.ToJsonString());
+        Assert.True(registry.Forest().Contains("fresh"));
+        if (!OperatingSystem.IsWindows())
+            Assert.Equal(UnixFileMode.UserRead | UnixFileMode.UserWrite, File.GetUnixFileMode(path));
+
+        // An existing file stays, and its Node ID is not reserved.
+        Assert.Contains("already exists", (await Token("second", $"--destination-node remote --file-path {path}")).FailureMessage());
+        Assert.Equal(credential, (await File.ReadAllTextAsync(path)).Trim());
+        // Both permissions are still needed: creating the credential and writing on that Node.
+        foreach (var (name, rule) in new[]
+        {
+            ("nowrite", """[{"id":"no-write","match":{"tool":{"source":"node","name":"write"}},"action":"deny"}]"""),
+            ("nocreate", """[{"id":"no-create","match":{"tool":{"source":"builtin","name":"node_create_auth_token"}},"action":"deny"}]"""),
+        })
+        {
+            await mode.Inner.Manager.CreateAgentAsync(name, createMainSession: false, rules: JsonNode.Parse(rule)!.AsArray());
+            var owner = await mode.Inner.Manager.CreateNamedAsync(name, "s", null, null);
+            owner.Registry.TriggerOverride = _ => Task.CompletedTask;
+            var denied = await Token("denied", $"--destination-node remote --file-path {path}.{name}", mode.Inner.Executor(owner));
+            Assert.NotNull(denied.FailureMessage());
+            output.WriteLine(denied.ToJsonString());
+            Assert.False(File.Exists($"{path}.{name}"));
+        }
+        // A Provider Node can't keep the file private.
+        Assert.Contains("connected resident Node", (await Token("third", $"--destination-node fixture/target --file-path {path}.b")).FailureMessage());
+
+        var server = Path.Combine(mode.Inner.Temp.Path, "server.token");
+        foreach (var command in new[]
+        {
+            $"node token third --file-path {server}", $"node token third --destination-node master --file-path {server}", $"node bootstrap-info --file-path {server}",
+        })
+        {
+            var refused = (await mode.Call("ctl", new() { ["command"] = command })).FailureMessage();
+            Assert.StartsWith("Node is not available: master. ", refused);
+            Assert.Contains("ctl node token <new-node-id> --destination-node", refused);
+        }
+        Assert.False(File.Exists(server));
+        foreach (var id in new[] { "second", "third", "denied" })
+            Assert.False(registry.Forest().Contains(id));
     }
 
     // What the prompt says about a received image, with a Node selected.
