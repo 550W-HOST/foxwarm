@@ -2646,7 +2646,10 @@
       "path": "node bootstrap-info",
       "withoutMaster": {
         "summary": "Not available on this server: it writes the pairing token to a file on `master`.",
-        "help": "To add a Node, use `ctl node token <new-node-id> --destination-node <node-id> --file-path <absolute-path>`, or ask the user to add it with Nodes > New nodes in the WebUI."
+        "help": "To add a Node, use `ctl node token <new-node-id> --destination-node <node-id> --file-path <absolute-path>`, or ask the user to add it with Nodes > New nodes in the WebUI.",
+        "params": {
+          "filePath": "Absolute path of the pairing token file on `master`, which this server doesn't have."
+        }
       },
       "summary": "Get Node setup instructions and bootstrap endpoints.",
       "help": "The pairing token is written to --file-path, a new owner-only file on master; the returned commands show PAIRING_TOKEN in its place, so supply the file's contents when running them on the new Node. Commands use config.url when set; otherwise replace the example address with one reachable from the new Node.",

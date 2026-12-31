@@ -83,7 +83,7 @@ The pairing and agent-management helpers are `ctl node` commands; `ctl node --he
 lists them.
 </foxwarm-if>
 <foxwarm-if master-node="false">
-Use that tool when you want LLM-friendly bootstrap info instead of re-parsing prose help text. In this deployment it can't write the pairing token to a file, so ask the user to pair a new Node in the WebUI, under Management › Nodes › New nodes (管理 › 节点 › 添加节点); see [Guide a user through New nodes](#guide-a-user-through-new-nodes).
+That tool isn't available in this deployment, because it writes the pairing token to a file on `master`. To add a Node yourself, write its own token to a connected resident Node with `ctl node token`, as described under [Pairing / approval flow](#pairing--approval-flow). Otherwise ask the user to add it in the WebUI, under Management › Nodes › New nodes (管理 › 节点 › 添加节点); see [Guide a user through New nodes](#guide-a-user-through-new-nodes).
 </foxwarm-if>
 
 <foxwarm-if master-node="true">
