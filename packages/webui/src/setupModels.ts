@@ -67,6 +67,31 @@ export type KnownServiceRow = {
   supports: string[]
   recommendedModels: string[]
   extraHosts?: string[]
+  /** Which site this row is, for a service with separate sites. */
+  region?: ServiceRegion
+  /** The row that owns this site's models, recommendations and key prefixes. */
+  regionOf?: string
+}
+
+export type ServiceRegion = 'china' | 'global'
+
+/** The service whose built-in models a row offers: itself, or the row it is another site of. */
+export function serviceHomeId(service: KnownServiceRow): string {
+  return service.regionOf ?? service.id
+}
+
+/** Every site of a service, China first; one entry for a service without separate sites. */
+export function serviceSites(service: KnownServiceRow, services: readonly KnownServiceRow[]): KnownServiceRow[] {
+  const home = serviceHomeId(service)
+  return services
+    .filter((row) => serviceHomeId(row) === home)
+    .sort((a, b) => Number(b.region === 'china') - Number(a.region === 'china'))
+}
+
+/** The site to start with; the form shows the choice, so this only saves a click. */
+export function defaultServiceSite(service: KnownServiceRow, services: readonly KnownServiceRow[], locale: string): KnownServiceRow {
+  const region: ServiceRegion = /^zh\b/i.test(locale) ? 'china' : 'global'
+  return serviceSites(service, services).find((row) => row.region === region) ?? service
 }
 
 export type EffectivePricingTier = {
@@ -417,6 +442,11 @@ export function secretNameFromReference(value: string | undefined | null): strin
   return match ? match[1] : null
 }
 
+/** A saved key gets its new value in the secret store; otherwise the provider's `apiKey` must be editable here. */
+export function canReplaceProviderKey(raw: RawProviderInfo): boolean {
+  return isSecretReference(raw.apiKey) || (raw.providerEditability.editable && raw.fieldEditability.apiKey?.editable !== false)
+}
+
 export function secretReference(name: string): string {
   return `\${secret:${name}}`
 }
@@ -432,7 +462,7 @@ export function secretNameForProvider(providerKey: string): string {
 
 export type CreateSecretResult =
   | { ok: true; name: string; reference: string }
-  | { ok: false; locked: boolean; error: string }
+  | { ok: false; locked: boolean; error: string; detail?: string }
 
 /**
  * Stores a new secret without overwriting any existing secret. Uses `createOnly: true` on
@@ -466,23 +496,61 @@ export async function createUniqueSecret(
         return {
           ok: false,
           locked: true,
-          error: typeof data?.error === 'string' ? data.error : t('setup.secret.locked'),
+          error: t('setup.secret.locked'),
+          detail: serverText(data),
         }
       }
-      return {
-        ok: false,
-        locked: false,
-        error: typeof data?.error === 'string' ? data.error : t('setup.secret.saveFailed', { status: res.status }),
-      }
+      return { ok: false, locked: false, error: t('setup.secret.saveFailed', { status: res.status }), detail: serverText(data) }
     } catch (err) {
-      return {
-        ok: false,
-        locked: false,
-        error: err instanceof Error ? err.message : String(err),
-      }
+      return { ok: false, locked: false, error: t('setup.failure.offline'), detail: err instanceof Error ? err.message : String(err) }
     }
   }
   return { ok: false, locked: false, error: t('setup.secret.noFreeName') }
+}
+
+const serverText = (data: { error?: unknown } | null) => (typeof data?.error === 'string' ? data.error : undefined)
+
+/** Gives an existing secret a new value. Everything that references it uses the new value. */
+export async function replaceSecretValue(apiBasePath: string, name: string, value: string): Promise<CreateSecretResult> {
+  try {
+    const res = await fetch(`${apiBasePath}/setup/secrets/${encodeURIComponent(name)}`, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ value }),
+    })
+    if (res.ok) return { ok: true, name, reference: secretReference(name) }
+    const data = await res.json().catch(() => ({}))
+    const locked = data?.code === 'secret_store_locked'
+    return {
+      ok: false,
+      locked,
+      error: locked ? t('setup.secret.locked') : t('setup.secret.saveFailed', { status: res.status }),
+      detail: serverText(data),
+    }
+  } catch (err) {
+    return { ok: false, locked: false, error: t('setup.failure.offline'), detail: err instanceof Error ? err.message : String(err) }
+  }
+}
+
+export type SecretUsage = { kind: string; id: string }
+
+/** What else references a secret besides one provider; null when the list can't be read. */
+export async function otherSecretUsages(apiBasePath: string, name: string, providerKey: string): Promise<SecretUsage[] | null> {
+  try {
+    const res = await fetch(`${apiBasePath}/setup/secrets`)
+    const data = await res.json()
+    if (!res.ok || !Array.isArray(data.secrets)) return null
+    const secret = (data.secrets as Array<{ name: string; usages?: SecretUsage[] }>).find((item) => item.name === name)
+    const seen = new Set<string>()
+    return (secret?.usages ?? []).filter((usage) => {
+      const id = `${usage.kind}:${usage.id}`
+      if (id === `provider:${providerKey}` || seen.has(id)) return false
+      seen.add(id)
+      return true
+    })
+  } catch {
+    return null
+  }
 }
 
 export function maskApiKey(value: string | undefined | null): { kind: 'secret' | 'key' | 'placeholder' | 'none'; text: string } {
@@ -605,7 +673,6 @@ export type PastedSingleDetection =
       kind: 'service-key'
       service: KnownServiceRow
       apiKey: string
-      ambiguous?: KnownServiceRow[]
     }
   | {
       kind: 'url'
@@ -616,8 +683,12 @@ export type PastedSingleDetection =
       modelHint?: string
     }
 
+/** A key whose prefix several services share, so only the user knows whose it is. */
+export type PastedKeyChoice = { kind: 'key-choice'; services: KnownServiceRow[]; apiKey: string }
+
 export type PastedDetection =
   | PastedSingleDetection
+  | PastedKeyChoice
   | {
       kind: 'env-ambiguous'
       choices: PastedSingleDetection[]
@@ -659,8 +730,8 @@ function normalizedUrlParts(raw: string): { scheme: string; host: string; port: 
 
 /**
  * Matches a pasted URL to a built-in service ONLY when scheme, host, port and path agree
- * with the service's `baseUrl` or one of its `protocolBaseUrls`. Any difference (for example
- * `api.moonshot.cn` vs `api.moonshot.ai`, or `localhost:8080` vs Ollama `:11434`) stays as
+ * with the service's `baseUrl` or one of its `protocolBaseUrls`, so each site of a service matches
+ * its own row. Any other difference (for example `localhost:8080` vs Ollama `:11434`) stays as
  * Other service with the exact URL the user pasted.
  */
 export function matchServiceExactByUrl(
@@ -722,13 +793,14 @@ function envPrefixToService(prefix: string): string | undefined {
   if (prefix === 'DEEPSEEK') return 'deepseek'
   if (prefix === 'OPENROUTER') return 'openrouter'
   if (prefix === 'XAI') return 'xai'
-  if (prefix === 'MOONSHOT' || prefix === 'KIMI') return 'moonshot'
-  if (prefix === 'ZHIPU' || prefix === 'GLM' || prefix === 'ZAI') return 'zhipu'
+  if (prefix === 'MOONSHOT' || prefix === 'KIMI') return 'kimi'
+  if (prefix === 'ZHIPU' || prefix === 'GLM') return 'zhipu'
+  if (prefix === 'ZAI') return 'zai'
   if (prefix === 'DASHSCOPE' || prefix === 'QWEN') return 'qwen'
   if (prefix === 'MINIMAX') return 'minimax'
   if (prefix === 'MISTRAL') return 'mistral'
   if (prefix === 'GROQ') return 'groq'
-  if (prefix === 'GEMINI' || prefix === 'GOOGLE') return 'gemini'
+  if (prefix === 'GEMINI' || prefix === 'GOOGLE') return 'google'
   if (prefix === 'SILICONFLOW') return 'siliconflow'
   if (prefix === 'OLLAMA') return 'ollama'
   if (prefix === 'TOGETHER') return 'together'
@@ -786,7 +858,7 @@ function parseEnvGroups(text: string): { foundAny: boolean; groups: EnvGroupEntr
   return { foundAny, groups }
 }
 
-function resolveEnvGroup(entry: EnvGroupEntry, services: readonly KnownServiceRow[]): PastedSingleDetection | null {
+function resolveEnvGroup(entry: EnvGroupEntry, services: readonly KnownServiceRow[]): PastedSingleDetection | PastedKeyChoice | null {
   if (entry.baseUrl) {
     const { baseUrl, inferredProtocol } = stripEndpointSuffix(entry.baseUrl)
     const exact = matchServiceExactByUrl(baseUrl, services)
@@ -818,7 +890,8 @@ function resolveEnvGroup(entry: EnvGroupEntry, services: readonly KnownServiceRo
  *   from different services are never combined, and variable names beat generic key prefixes)
  * - curl commands (URL, Bearer / x-api-key header, JSON model hint)
  * - pasted URLs (exact scheme+host+port+path matching against known services)
- * - pasted API keys matching known service prefixes
+ * - pasted API keys matching known service prefixes; a prefix several services share is a
+ *   `key-choice` for the user to answer, and the key is never tried against them
  */
 export function parsePastedInput(rawInput: string, services: readonly KnownServiceRow[]): PastedDetection {
   const text = rawInput.trim()
@@ -832,9 +905,18 @@ export function parsePastedInput(rawInput: string, services: readonly KnownServi
     if (foundAny) {
       const choices = groups
         .map((g) => resolveEnvGroup(g, services))
-        .filter((item): item is PastedSingleDetection => item !== null)
+        .filter((item): item is PastedSingleDetection | PastedKeyChoice => item !== null)
       if (choices.length === 1) return choices[0]
-      if (choices.length > 1) return { kind: 'env-ambiguous', choices }
+      if (choices.length > 1) {
+        return {
+          kind: 'env-ambiguous',
+          choices: choices.flatMap((choice): PastedSingleDetection[] =>
+            choice.kind === 'key-choice'
+              ? choice.services.map((service) => ({ kind: 'service-key', service, apiKey: choice.apiKey }))
+              : [choice]
+          ),
+        }
+      }
       return null
     }
   }
@@ -874,7 +956,7 @@ export function parsePastedInput(rawInput: string, services: readonly KnownServi
   return null
 }
 
-function detectApiKeyPrefix(token: string, services: readonly KnownServiceRow[]): PastedSingleDetection | null {
+function detectApiKeyPrefix(token: string, services: readonly KnownServiceRow[]): PastedSingleDetection | PastedKeyChoice | null {
   const candidates: Array<{ service: KnownServiceRow; prefixLength: number }> = []
   for (const service of services) {
     let best = 0
@@ -889,13 +971,9 @@ function detectApiKeyPrefix(token: string, services: readonly KnownServiceRow[])
   candidates.sort((a, b) => b.prefixLength - a.prefixLength)
   const topLen = candidates[0].prefixLength
   const tied = candidates.filter((c) => c.prefixLength === topLen).map((c) => c.service)
-  const preferred = tied.find((s) => s.id === 'openai') ?? tied[0]
-  return {
-    kind: 'service-key',
-    service: preferred,
-    apiKey: token,
-    ambiguous: tied.length > 1 ? tied : undefined,
-  }
+  return tied.length > 1
+    ? { kind: 'key-choice', services: tied, apiKey: token }
+    : { kind: 'service-key', service: tied[0], apiKey: token }
 }
 
 // ---------------------------------------------------------------------------

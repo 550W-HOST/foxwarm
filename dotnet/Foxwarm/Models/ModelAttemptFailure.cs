@@ -81,9 +81,22 @@ internal sealed class ModelAttemptFailure(
     /// </summary>
     internal static string? ConfigurationCause(int status, string body) =>
         ModelNotFound(body) ? "model-not-found"
-        : status == 401 ? "authentication"
+        : KeyRejected(status, body) ? "authentication"
         : status == 403 ? "permission"
         : null;
+
+    /// <summary>
+    /// The provider refused the key itself. Some answer 400 instead of 401 (xAI "Incorrect API key
+    /// provided", Google "Please pass a valid API key"), which only the text tells apart.
+    /// </summary>
+    internal static bool KeyRejected(int status, string body) =>
+        status == 401
+        || status == 400
+            && Regex.IsMatch(
+                body,
+                "(incorrect|invalid|valid) api[ _-]?key|api[ _-]?key not valid|api_key_invalid",
+                RegexOptions.IgnoreCase | RegexOptions.CultureInvariant
+            );
 
     // Presentation only. These causes must not exhaust a target, change the retry budget,
     // or suppress a planner's recovery with a smaller input.

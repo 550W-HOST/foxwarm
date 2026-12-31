@@ -1,4 +1,4 @@
-import { useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { RefreshCw } from 'lucide-react'
 import ChannelsPanel from './ChannelsPanel'
 import type { ChannelSave } from './ChannelDialog'
@@ -13,6 +13,8 @@ import {
   addModelsToProviderInYaml,
   addProviderToYaml,
   applyRedundantCleanupInYaml,
+  canReplaceProviderKey,
+  createUniqueSecret,
   defaultModelsYaml,
   effectiveValuesIdentical,
   inspectModelsYaml,
@@ -20,6 +22,9 @@ import {
   removeModelFromProviderInYaml,
   removeProviderFieldInYaml,
   removeProviderFromYaml,
+  replaceSecretValue,
+  secretNameForProvider,
+  secretNameFromReference,
   setAliasInYaml,
   setSessionDefaultInYaml,
   setModelConnectionInYaml,
@@ -37,6 +42,7 @@ import ModelsOverview from './ModelsOverview'
 import ModelSheet from './ModelSheet'
 import ProviderSettingsDialog from './ProviderSettingsDialog'
 import AddProviderDialog from './AddProviderDialog'
+import ReplaceKeyDialog, { type KeyReplacement, type KeyReplacementResult } from './ReplaceKeyDialog'
 import { CHATGPT_SERVICE } from '../chatGptAccount'
 import { FoxwarmMark } from './FoxwarmMark'
 import { refreshModelOptions } from '../modelOptionsLoader'
@@ -214,6 +220,9 @@ export default function SetupView({ targets = [], navigate, onAvailability, onMc
   const [addProviderOpen, setAddProviderOpen] = useState(false)
   const [addModelsProviderKey, setAddModelsProviderKey] = useState<string | null>(null)
   const [providerSettingsKey, setProviderSettingsKey] = useState<string | null>(null)
+  const [replaceKeyProvider, setReplaceKeyProvider] = useState<string | null>(null)
+  const [attention, setAttention] = useState<{ providerKey: string; check: boolean } | null>(null)
+  const handleAttentionHandled = useCallback(() => setAttention(null), [])
   const [secretNotice, setSecretNotice] = useState<string | null>(null)
   const effectiveGenerationRef = useRef(0)
   const firstRunYamlEditedRef = useRef(false)
@@ -477,7 +486,7 @@ export default function SetupView({ targets = [], navigate, onAvailability, onMc
   const [approvalRule, setApprovalRule] = useState<{ id: string } | null>(null)
   useEffect(() => {
     if (!authorizationActive) { setAuthorizationNode(undefined); setApprovalRule(null) }
-    else if (focus && typeof focus === 'object') {
+    else if (focus && typeof focus === 'object' && !('modelKey' in focus)) {
       if ('approvalRule' in focus) {
         setAuthorizationView('rules')
         setApprovalRule({ id: focus.approvalRule })
@@ -513,6 +522,23 @@ export default function SetupView({ targets = [], navigate, onAvailability, onMc
     field.focus({ preventScroll: true })
     setFocusTarget(null)
   }, [focusTarget, focusSection, focusSectionActive, setFocusTarget, webUiSettings, modelsShown, modelsOutline, modelsYamlShown])
+
+  // A conversation's refused key: show the provider it came from and open its key, ready to replace.
+  const refusedModel = focus && typeof focus === 'object' && 'modelKey' in focus ? focus.modelKey : null
+  useEffect(() => {
+    if (!refusedModel || !modelsActive || !modelsShown) return
+    setFocusTarget(null)
+    if (!modelsOutline.ok) return
+    const providerKey = refusedModel.slice(0, refusedModel.indexOf('/'))
+    const raw = modelsOutline.providers[providerKey]
+    if (!raw || raw.service === CHATGPT_SERVICE) return
+    if (platform) writeModelsSource('own')
+    setModelsView('overview')
+    setAttention({ providerKey, check: false })
+    // A model with a key of its own doesn't use the provider's.
+    if (modelsOutline.modelConnections[refusedModel]?.apiKey) setSelectedModelKey(refusedModel)
+    else if (canReplaceProviderKey(raw)) setReplaceKeyProvider(providerKey)
+  }, [refusedModel, modelsActive, modelsShown, modelsOutline, platform, setFocusTarget])
 
   // Debounced effective-value preview for Overview and the platform view's default model and
   // aliases, bound to the exact YAML text it was computed from.
@@ -644,6 +670,80 @@ export default function SetupView({ targets = [], navigate, onAvailability, onMc
     } finally {
       savingModelsRef.current = false
       if (saveGeneration === modelsSaveGenerationRef.current) setSavingModels(false)
+    }
+  }
+
+  /**
+   * Saves a new key at once, apart from the rest of the draft. A saved key keeps its secret and gets
+   * a new value; a key written in the file, or one replaced only here, becomes a new secret, and
+   * only that change is written to the saved file and carried into the draft.
+   */
+  const replaceProviderKey = async (providerKey: string, { value, onlyHere, service }: KeyReplacement): Promise<KeyReplacementResult> => {
+    if (savingModelsRef.current || savedModelsYaml === null || !modelsOutline.ok) return { ok: false, error: t('setup.models.saving') }
+    savingModelsRef.current = true
+    setSavingModels(true)
+    setModelsSaveResult(null)
+    let created: string | null = null
+    try {
+      const existing = secretNameFromReference(modelsOutline.providers[providerKey]?.apiKey)
+      const inPlace = value !== '' && existing !== null && !onlyHere
+      const patch: ProviderSettingsPatch = {}
+      if (service) {
+        patch.service = service.id
+        patch.serviceDefaultProtocol = service.providerType
+      }
+      if (value && !inPlace) {
+        const stored = await createUniqueSecret(API_BASE_PATH, secretNameForProvider(providerKey), value)
+        if (stored.ok) {
+          created = stored.name
+          patch.apiKey = stored.reference
+        } else if (stored.locked) {
+          patch.apiKey = value
+          setSecretNotice(t('setup.models.add.secretFallbackNotice'))
+        } else {
+          return { ok: false, error: stored.error, detail: stored.detail }
+        }
+      }
+      const nextSaved = updateProviderSettingsInYaml(savedModelsYaml, providerKey, patch)
+      const nextDraft = updateProviderSettingsInYaml(rawModelsYamlRef.current, providerKey, patch)
+      let receipt: Record<string, unknown> | null = null
+      if (nextSaved !== savedModelsYaml) {
+        const res = await fetch(`${API_BASE_PATH}/setup/models`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ yaml: nextSaved, locale: navigator.language }),
+        })
+        const data = await res.json().catch(() => ({}))
+        if (!res.ok) {
+          const failure = yamlSaveError(data, t('setup.error.saveModels', { status: res.status }))
+          // Nothing refers to the secret stored a moment ago.
+          if (created) void fetch(`${API_BASE_PATH}/setup/secrets/${encodeURIComponent(created)}`, { method: 'DELETE' }).catch(() => {})
+          return { ok: false, error: t('setup.error.saveModels', { status: res.status }), detail: failure.message }
+        }
+        receipt = data
+        setSavedModelsYaml(nextSaved)
+      }
+      if (nextDraft !== rawModelsYamlRef.current) updateModelsYaml(nextDraft)
+      if (inPlace) {
+        const stored = await replaceSecretValue(API_BASE_PATH, existing, value)
+        if (!stored.ok) return { ok: false, error: stored.error, detail: stored.detail }
+      }
+      if (receipt) {
+        refreshModelOptions()
+        onModelsSaved?.(receipt)
+      }
+      await loadStatus({ clearSaveResults: false, hydrateModels: false, hydrateConfig: false })
+      const draftOnly = !receipt && Object.keys(patch).length > 0
+      setModelsSaveResult({ kind: 'success', message: t(draftOnly ? 'setup.models.key.replacedDraft' : 'setup.models.key.replaced') })
+      setReplaceKeyProvider(null)
+      setAttention({ providerKey, check: true })
+      onSetupChanged?.()
+      return { ok: true }
+    } catch (error) {
+      return { ok: false, error: t('setup.failure.offline'), detail: error instanceof Error ? error.message : String(error) }
+    } finally {
+      savingModelsRef.current = false
+      setSavingModels(false)
     }
   }
 
@@ -981,6 +1081,9 @@ export default function SetupView({ targets = [], navigate, onAvailability, onMc
               onOpenAddProvider={() => setAddProviderOpen(true)}
               onOpenAddModels={(pKey) => setAddModelsProviderKey(pKey)}
               onOpenProviderSettings={(pKey) => setProviderSettingsKey(pKey)}
+              onReplaceKey={setReplaceKeyProvider}
+              attention={attention}
+              onAttentionHandled={handleAttentionHandled}
               onSelectModel={(leafKey) => setSelectedModelKey(leafKey)}
               onRemoveModel={(pKey, modelId) =>
                 updateModelsYaml(removeModelFromProviderInYaml(rawModelsYamlRef.current, pKey, modelId))
@@ -1121,7 +1224,25 @@ export default function SetupView({ targets = [], navigate, onAvailability, onMc
             setProviderSettingsKey(null)
             setModelsView('yaml')
           }}
+          onReplaceKey={() => setReplaceKeyProvider(providerSettingsKey)}
+          covered={replaceKeyProvider !== null}
           onClose={() => setProviderSettingsKey(null)}
+        />
+      )}
+
+      {replaceKeyProvider && modelsOutline.ok && modelsOutline.providers[replaceKeyProvider] && (
+        <ReplaceKeyDialog
+          key={replaceKeyProvider}
+          providerKey={replaceKeyProvider}
+          raw={modelsOutline.providers[replaceKeyProvider]}
+          effective={
+            currentPreview?.providers[replaceKeyProvider]?.kind === 'concrete'
+              ? (currentPreview.providers[replaceKeyProvider] as Extract<EffectivePreview['providers'][string], { kind: 'concrete' }>)
+              : null
+          }
+          services={catalogServices}
+          onSave={(replacement) => replaceProviderKey(replaceKeyProvider, replacement)}
+          onClose={() => setReplaceKeyProvider(null)}
         />
       )}
     </div>

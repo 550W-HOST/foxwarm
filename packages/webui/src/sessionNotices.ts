@@ -63,6 +63,7 @@ export function getSessionNotice(message: Message): SessionNotice | null {
   const details = message.parts.map(part => part.text).join('\n').slice(0, 32768)
   const connecting = retry?.cause === 'connection-failed'
   const usageLimit = final && retry?.cause === 'chatgpt-usage-limit'
+  const keyFailed = final && (retry?.cause === 'authentication' || retry?.cause === 'missing-api-key') && typeof retry.modelId === 'string' && retry.modelId.includes('/')
   return withPlatformFailure({
     version: 1, id: `retry:${message.__meta.seq || message.__meta.timestamp || 'legacy'}`,
     source: 'model-request', severity: final ? 'error' : 'warning',
@@ -72,6 +73,7 @@ export function getSessionNotice(message: Message): SessionNotice | null {
       : t('timeline.notice.attemptFailed'),
     ...(details ? { details } : {}),
     ...(final && typeof retry?.cause === 'string' ? { action: usageLimit ? 'manage-chatgpt-usage' as const : 'open-model-settings' as const } : {}),
+    ...(keyFailed ? { modelKey: retry.modelId as string } : {}),
   }, retry)
 }
 

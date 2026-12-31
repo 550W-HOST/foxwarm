@@ -2,6 +2,8 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { Code2, Eye, EyeOff, KeyRound, Loader2 } from 'lucide-react'
 import { API_BASE_PATH } from '../config'
 import { useI18n } from '../i18n/react'
+import { checkProvider } from '../providerFailure'
+import ProviderFailureText from './ProviderFailureText'
 import {
   buildModelTestRequest,
   createLatestGuard,
@@ -10,7 +12,10 @@ import {
   hasConnectionOverride,
   isConfigHttpUrl,
   isSecretReference,
+  otherSecretUsages,
+  replaceSecretValue,
   secretNameForModel,
+  secretNameFromReference,
   type EffectiveModelLeaf,
   type EffectiveProvider,
   type ModelConnectionFields,
@@ -19,7 +24,7 @@ import {
 } from '../setupModels'
 import { ApiKeyChip, modelInlineFieldClass, SourcePill } from './modelUiHelpers'
 
-type TestState = { kind: 'idle' } | { key: string; kind: 'testing' | 'ok' } | { key: string; kind: 'error'; message: string }
+type TestState = { kind: 'idle' } | { key: string; kind: 'testing' | 'ok' } | { key: string; kind: 'error'; message: string; detail: string }
 
 interface ModelConnectionRowProps {
   leaf: EffectiveModelLeaf
@@ -78,7 +83,9 @@ export default function ModelConnectionRow({
   const [showKey, setShowKey] = useState(false)
   const [saveAsSecret, setSaveAsSecret] = useState(true)
   const [busy, setBusy] = useState(false)
-  const [error, setError] = useState<string | null>(null)
+  const [error, setError] = useState<{ message: string; detail?: string } | null>(null)
+  // A saved key is shown as such until the user asks to replace it.
+  const [keepSavedKey, setKeepSavedKey] = useState(false)
   const [test, setTest] = useState<TestState>({ kind: 'idle' })
   // A submit or test that finishes after Cancel, close or a newer one must not touch the draft or the status.
   const [submitGuard] = useState(createLatestGuard)
@@ -129,7 +136,9 @@ export default function ModelConnectionRow({
     submitGuard.invalidate()
     setBusy(false)
     setUrlDraft(connection?.baseUrl ?? '')
-    setKeyDraft(connection?.apiKey ?? '')
+    const saved = isSecretReference(connection?.apiKey)
+    setKeepSavedKey(saved)
+    setKeyDraft(saved ? '' : connection?.apiKey ?? '')
     setKeyTouched(false)
     setShowKey(false)
     setSaveAsSecret(true)
@@ -141,7 +150,7 @@ export default function ModelConnectionRow({
     if (!canMutate || busy) return
     const url = urlDraft.trim()
     if (url && !isConfigHttpUrl(url)) {
-      setError(t('setup.models.sheet.connectionUrlInvalid'))
+      setError({ message: t('setup.models.sheet.connectionUrlInvalid') })
       return
     }
     const token = submitGuard.begin()
@@ -149,15 +158,23 @@ export default function ModelConnectionRow({
     let notice: string | undefined
     if (keyTouched && saveAsSecret && key && !isSecretReference(key)) {
       setBusy(true)
-      const stored = await createUniqueSecret(API_BASE_PATH, secretNameForModel(leaf.providerKey, leaf.modelId), key)
+      // This model's own secret keeps its name; one that anything else uses is left alone.
+      const ownName = secretNameForModel(leaf.providerKey, leaf.modelId)
+      const saved = secretNameFromReference(connection?.apiKey)
+      const own = saved !== null && saved.startsWith(ownName) && (await otherSecretUsages(API_BASE_PATH, saved, leaf.providerKey))?.length === 0
+      if (!submitGuard.isCurrent(token)) return
+      const stored = own
+        ? await replaceSecretValue(API_BASE_PATH, saved, key)
+        : await createUniqueSecret(API_BASE_PATH, ownName, key)
       if (!submitGuard.isCurrent(token)) return
       setBusy(false)
       if (stored.ok) {
         key = stored.reference
+        setTest({ kind: 'idle' })
       } else if (stored.locked) {
         notice = t('setup.models.add.secretFallbackNotice')
       } else {
-        setError(stored.error)
+        setError({ message: stored.error, detail: stored.detail })
         return
       }
     }
@@ -174,21 +191,8 @@ export default function ModelConnectionRow({
     const key = testKey
     const token = testGuard.begin()
     setTest({ key, kind: 'testing' })
-    let next: TestState
-    try {
-      const res = await fetch(`${API_BASE_PATH}/setup/models/test`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: key,
-      })
-      const data = await res.json().catch(() => ({}))
-      if (!res.ok || data.success === false) {
-        throw new Error(typeof data.error === 'string' && data.error ? data.error : t('setup.models.sheet.testFailed', { status: res.status }))
-      }
-      next = { key, kind: 'ok' }
-    } catch (err) {
-      next = { key, kind: 'error', message: err instanceof Error ? err.message : String(err) }
-    }
+    const checked = await checkProvider('test', key)
+    const next: TestState = checked.ok ? { key, kind: 'ok' } : { key, kind: 'error', message: checked.failure.message, detail: checked.failure.detail }
     if (testGuard.isCurrent(token)) setTest(next)
   }
 
@@ -215,7 +219,14 @@ export default function ModelConnectionRow({
       </label>
       <div className="text-xs text-fw-text-muted">
         <label htmlFor="model-sheet-connection-key">{t('setup.models.providerDialog.apiKey')}</label>
-        <div className="mt-0.5 flex gap-1.5">
+        {keepSavedKey ? (
+          <div className="mt-0.5 flex flex-wrap items-center gap-2 text-fw-control text-fw-text">
+            <span data-sheet-connection-key-saved className="inline-flex items-center gap-1.5"><KeyRound className="h-3.5 w-3.5 text-fw-text-muted" />{t('setup.models.key.saved')}</span>
+            <button id="model-sheet-connection-key" type="button" data-sheet-connection-key-replace onClick={() => { setKeepSavedKey(false); setKeyTouched(true) }} className="fw-button fw-button-compact">
+              {t('setup.models.key.replace')}
+            </button>
+          </div>
+        ) : <div className="mt-0.5 flex gap-1.5">
           <input
             id="model-sheet-connection-key"
             data-sheet-connection-key
@@ -238,7 +249,7 @@ export default function ModelConnectionRow({
             {showKey ? <EyeOff className="h-3.5 w-3.5" /> : <Eye className="h-3.5 w-3.5" />}
             {showKey ? t('setup.models.add.hide') : t('setup.models.add.show')}
           </button>
-        </div>
+        </div>}
         {keyTouched && keyDraft.trim() && !isSecretReference(keyDraft) && (
           <label className="mt-1.5 inline-flex items-center gap-2 text-xs text-fw-text">
             <input type="checkbox" checked={saveAsSecret} onChange={(e) => setSaveAsSecret(e.target.checked)} />
@@ -247,15 +258,15 @@ export default function ModelConnectionRow({
           </label>
         )}
       </div>
-      {urlDraft.trim() && !keyDraft.trim() && providerHasKey && (
+      {urlDraft.trim() && !keepSavedKey && !keyDraft.trim() && providerHasKey && (
         <p data-sheet-connection-forwards className="text-xs text-fw-warning">
           {t('setup.models.sheet.connectionKeyForwarded', { provider: leaf.providerKey })}
         </p>
       )}
       {error && (
-        <p role="alert" className="text-xs text-fw-danger">
-          {error}
-        </p>
+        <div role="alert" className="text-xs text-fw-danger">
+          <ProviderFailureText {...error} />
+        </div>
       )}
     </div>
   ) : !testable ? (
@@ -308,7 +319,7 @@ export default function ModelConnectionRow({
           {shownTest.kind === 'error' && (
             <>
               <span className="h-2 w-2 shrink-0 rounded-full bg-fw-danger" />
-              <span className="min-w-0 break-words text-fw-danger">{shownTest.message}</span>
+              <span className="min-w-0 text-fw-danger"><ProviderFailureText message={shownTest.message} detail={shownTest.detail} /></span>
             </>
           )}
         </span>

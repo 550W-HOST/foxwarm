@@ -523,6 +523,52 @@ public sealed class KnownModelsTests
             Assert.NotEqual(true, row.Settings.PerMessageEffort);
     }
 
+    [Theory]
+    [InlineData("kimi", "kimi-cn", "https://api.moonshot.cn/v1")]
+    [InlineData("qwen", "qwen-cn", "https://dashscope.aliyuncs.com/compatible-mode/v1")]
+    [InlineData("minimax", "minimax-cn", "https://api.minimax.cn/anthropic")]
+    [InlineData("minimax", "minimax-cn", "https://api.minimaxi.com/anthropic")]
+    [InlineData("zhipu", "zai", "https://api.z.ai/api/paas/v4")]
+    public void A_service_with_two_sites_has_a_row_per_site_that_shares_its_models(
+        string home,
+        string site,
+        string address
+    )
+    {
+        var table = KnownModels.Default;
+        var owner = table.FindService(home)!;
+        var other = table.FindService(site)!;
+        Assert.Equal(home, other.RegionOf);
+        Assert.Null(owner.RegionOf);
+        Assert.NotEqual(owner.Region, other.Region);
+        Assert.Equal(owner.RecommendedModels, other.RecommendedModels);
+        Assert.NotEmpty(other.RecommendedModels);
+        // Only the owner takes part in recognizing a key.
+        Assert.Empty(other.KeyPrefix);
+        Assert.Equal(site, table.MatchServiceByBaseUrl(address)?.Id);
+        Assert.True(table.RequiresKeyForBaseUrl(address));
+
+        var model = other.RecommendedModels[0];
+        var catalog = HostModels.Parse(
+            new JsonObject
+            {
+                ["providers"] = new JsonObject
+                {
+                    ["p"] = new JsonObject
+                    {
+                        ["service"] = site,
+                        ["apiKey"] = "synthetic-validation-key",
+                        ["models"] = new JsonArray(model),
+                    },
+                },
+            },
+            new JsonObject()
+        );
+        var leaf = catalog.Resolve("p/" + model);
+        Assert.Equal(other.BaseUrl, leaf.BaseUrl);
+        Assert.Equal("exact", leaf.Resolution?.Match.Step);
+    }
+
     [Fact]
     public void MatchServiceByBaseUrl_distinguishes_ports_on_shared_hosts()
     {

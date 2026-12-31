@@ -83,7 +83,13 @@ internal sealed record KnownServiceRow(
     string? KeyUrl,
     bool ListModels,
     string[] Supports,
-    string[] RecommendedModels
+    string[] RecommendedModels,
+    // The same service at another site, with its own accounts and keys: `regionOf` names the
+    // row that owns the shared models, recommendations and key prefixes.
+    string? Region = null,
+    string? RegionOf = null,
+    // An endpoint that answers 401 to a wrong key, for services whose model list is public.
+    string? KeyCheckPath = null
 )
 {
     internal string? PrimaryHost => KnownModels.ExtractHost(BaseUrl);
@@ -212,6 +218,10 @@ internal sealed record KnownServiceRow(
         }
         if (KeyUrl is not null)
             result["keyUrl"] = KeyUrl;
+        if (Region is not null)
+            result["region"] = Region;
+        if (RegionOf is not null)
+            result["regionOf"] = RegionOf;
         if (ExtraHosts.Length > 0)
             result["extraHosts"] = new JsonArray(
                 ExtraHosts.Select(h => (JsonNode?)JsonValue.Create(h)).ToArray()
@@ -438,6 +448,11 @@ internal sealed partial class KnownModels
                             );
                         protocolBaseUrls[proto] = protoUrl;
                     }
+                var regionOf = HostModels.Text(svc, "regionOf");
+                if (regionOf is not null && !servicesObj.ContainsKey(regionOf))
+                    throw new InvalidDataException(
+                        $"Known service {id}.regionOf references unknown service: {regionOf}."
+                    );
                 var row = new KnownServiceRow(
                     Id: id,
                     Name: RequiredText(svc, "name", $"service.{id}.name"),
@@ -452,7 +467,12 @@ internal sealed partial class KnownModels
                     KeyUrl: HostModels.Text(svc, "keyUrl"),
                     ListModels: BoolValue(svc["listModels"]) ?? true,
                     Supports: StringArray(svc["supports"]),
-                    RecommendedModels: recommendedByService.TryGetValue(id, out var rec) ? rec : []
+                    RecommendedModels: recommendedByService.TryGetValue(regionOf ?? id, out var rec)
+                        ? rec
+                        : [],
+                    Region: HostModels.Text(svc, "region"),
+                    RegionOf: regionOf,
+                    KeyCheckPath: HostModels.Text(svc, "keyCheckPath")
                 );
                 services.Add(row);
                 servicesById[id] = row;

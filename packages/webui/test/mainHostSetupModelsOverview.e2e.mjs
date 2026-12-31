@@ -556,7 +556,7 @@ test('Typing a key keeps the built-in picks; Add models ticks only the user’s 
     assert.deepEqual(await ticked(), picks, 'a key keystroke keeps the built-in picks')
     assert.equal(await page.$eval('[data-add-confirm]', (b) => b.disabled), false)
     // Advanced names only what it holds, and points a compatible service at its own address to Other service.
-    assert((await page.$eval('[data-add-advanced]', (b) => b.textContent)).endsWith(setup.text('setup.models.add.advancedSub')))
+    assert((await page.$eval('[data-add-advanced]', (b) => b.textContent)).endsWith(setup.text('setup.models.add.providerName')))
     await page.click('[data-add-advanced]')
     assert.equal(await page.$eval('[data-add-custom-url-hint]', (p) => p.textContent), setup.text('setup.models.add.customUrlHint', {
       back: setup.text('setup.models.add.back'), other: setup.text('setup.models.otherService'), group: setup.text('setup.models.add.groupLocal'),
@@ -711,6 +711,8 @@ test('First run saves a typed model when the service has no matching row', async
     await page.click('[data-service-tile="custom"]')
     await page.type('[data-add-base-url]', 'http://127.0.0.1:8080/v1')
     await page.type('[data-add-model-filter]', ' my-chat ')
+    assert.equal(await page.$('[data-add-yaml-preview]'), null, 'the YAML starts folded away')
+    await page.click('[data-add-yaml-toggle]')
     const preview = await page.$eval('[data-add-yaml-preview]', node => node.innerText)
     assert.match(preview, /default: custom\/my-chat/)
     await page.click('[data-add-confirm]')
@@ -812,6 +814,7 @@ test('First run preserves a pasted key across YAML, ignores Ctrl+S and saves a t
     await page.click('[data-paste-continue]')
     await page.waitForSelector('[data-add-confirm]:enabled')
     const readPreview = () => page.$eval('[data-add-yaml-preview]', node => node.innerText).then(text => YAML.parse(text))
+    await page.click('[data-add-yaml-toggle]')
     const before = await readPreview()
     const ids = doc => Object.values(doc.providers)[0].models.map(model => model.id || model)
     assert.ok(ids(before).length > 0)

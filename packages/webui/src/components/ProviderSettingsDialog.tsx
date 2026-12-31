@@ -19,6 +19,7 @@ import { CHATGPT_SERVICE } from '../chatGptAccount'
 import { ServiceMark } from './BrandMarks'
 import { ModelDialog, useModelFormatters } from './modelUiHelpers'
 import Select from './Select'
+import ProviderFailureText from './ProviderFailureText'
 import Switch from './Switch'
 
 interface ProviderSettingsDialogProps {
@@ -32,6 +33,9 @@ interface ProviderSettingsDialogProps {
   onApply: (patch: ProviderSettingsPatch, secretFallbackNotice?: string) => void
   onRemove: () => void
   onOpenYaml: () => void
+  onReplaceKey: () => void
+  /** The key dialog is open on top and takes Escape. */
+  covered?: boolean
   onClose: () => void
 }
 
@@ -45,6 +49,8 @@ export default function ProviderSettingsDialog({
   onApply,
   onRemove,
   onOpenYaml,
+  onReplaceKey,
+  covered = false,
   onClose,
 }: ProviderSettingsDialogProps) {
   const { t } = useI18n()
@@ -112,7 +118,10 @@ export default function ProviderSettingsDialog({
   const [webSearch, setWebSearch] = useState(initialWebSearch)
   const [advancedOpen, setAdvancedOpen] = useState(false)
   const [busy, setBusy] = useState(false)
-  const [submitError, setSubmitError] = useState<string | null>(null)
+  const [submitError, setSubmitError] = useState<{ message: string; detail?: string } | null>(null)
+  // A saved key is replaced in one step of its own, for the connection the file has now.
+  const keySaved = isSecretReference(initialApiKey)
+  const connectionEdited = serviceId !== initialServiceId || (!serviceId && baseUrl.trim() !== initialBaseUrl.trim())
 
   // Display only: while the form still names no service and the original endpoint, show the service that
   // endpoint resolves to, as Overview does. A chosen service or another URL replaces it.
@@ -190,7 +199,7 @@ export default function ProviderSettingsDialog({
         secretFallback = t('setup.models.add.secretFallbackNotice')
       } else {
         setBusy(false)
-        setSubmitError(secretRes.error)
+        setSubmitError({ message: secretRes.error, detail: secretRes.detail })
         return
       }
     }
@@ -277,7 +286,7 @@ export default function ProviderSettingsDialog({
   )
 
   return (
-    <ModelDialog aria-labelledby="provider-dialog-title" data-provider-settings-dialog={providerKey} onClose={onClose}>
+    <ModelDialog aria-labelledby="provider-dialog-title" data-provider-settings-dialog={providerKey} onClose={covered ? undefined : onClose}>
       <form
         onSubmit={(e) => void handleSubmit(e)}
         className="flex max-h-[88vh] w-full max-w-xl flex-col overflow-hidden rounded-fw-lg border border-fw-border bg-fw-surface shadow-fw-float"
@@ -339,7 +348,10 @@ export default function ProviderSettingsDialog({
                     options={[
                       { value: '', label: t('setup.models.otherService') },
                       ...(serviceId && !selectedService ? [{ value: serviceId, label: serviceId }] : []),
-                      ...services.filter((svc) => svc.id !== CHATGPT_SERVICE).map((svc) => ({ value: svc.id, label: svc.name })),
+                      ...services.filter((svc) => svc.id !== CHATGPT_SERVICE).map((svc) => ({
+                        value: svc.id,
+                        label: svc.region ? `${svc.name} · ${t(svc.region === 'china' ? 'setup.models.region.china' : 'setup.models.region.global')}` : svc.name,
+                      })),
                     ]}
                   />
                 </label>
@@ -387,7 +399,22 @@ export default function ProviderSettingsDialog({
               </label>
             )}
 
-            {!plan && (
+            {!plan && keySaved && (
+              <div>
+                <div className={labelClass}>{t('setup.models.providerDialog.apiKey')}</div>
+                <div className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-2">
+                  <span data-provider-key-saved className="inline-flex min-w-0 items-center gap-2 text-fw-control text-fw-text">
+                    <KeyRound className="h-3.5 w-3.5 shrink-0 text-fw-text-muted" />
+                    {t('setup.models.key.saved')}
+                  </span>
+                  <button type="button" data-provider-replace-key disabled={connectionEdited} onClick={onReplaceKey} className="fw-button">
+                    {t('setup.models.key.replace')}
+                  </button>
+                </div>
+                {connectionEdited && <p className="mt-1 text-fw-small text-fw-text-muted">{t('setup.models.key.serviceChanged')}</p>}
+              </div>
+            )}
+            {!plan && !keySaved && (
               <div>
                 <label className={labelClass} htmlFor="provider-dialog-apikey">
                   {t('setup.models.providerDialog.apiKey')}
@@ -573,7 +600,7 @@ export default function ProviderSettingsDialog({
 
           {submitError && (
             <div role="alert" className="mb-4 rounded-fw-md border border-fw-danger-border bg-fw-danger-surface px-3 py-2 text-fw-small text-fw-danger">
-              {submitError}
+              <ProviderFailureText {...submitError} />
             </div>
           )}
         </div>
