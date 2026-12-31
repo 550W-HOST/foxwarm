@@ -210,9 +210,11 @@ test('Reconnect warns about a loopback address, as New nodes does', async () => 
   await page.click('[role="menu"] [data-context-menu-key="reconnect"]')
   const address = 'input[aria-label="Main server address"]'
   await page.waitForSelector(`[data-node-reconnect] ${address}`)
-  // Without a configured address it is the browser's, here a loopback one: another computer
-  // couldn't use it, even if this Node once connected with it.
-  assert.equal(await page.$eval(address, input => input.value), host.origin)
+  // The browser's own address is a loopback one, which another computer couldn't use, even if
+  // this Node once connected with it: Main fills in its network address where it has one.
+  const lan = (await host.api('GET', '/api/nodes/onboarding/listener')).body.networkAddresses[0]
+  assert.equal(await page.$eval(address, input => input.value), lan ? `http://${lan}:${host.port}` : host.origin)
+  await page.$eval(address, (input, value) => { Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(input, value); input.dispatchEvent(new Event('input', { bubbles: true })) }, host.origin)
   await page.waitForSelector('[data-node-reconnect] [data-node-address-notice="loopback"]')
   await page.evaluate(() => document.querySelector('[data-node-address-notice]').scrollIntoView({ block: 'center' }))
   await shot('reconnect-desktop-en')

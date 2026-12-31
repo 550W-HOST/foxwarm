@@ -1,21 +1,20 @@
 import { TriangleAlert } from 'lucide-react'
 import { useI18n } from '../i18n/react'
-import { addressWithHost, loopbackHost, type NodeSetupListener } from '../nodeSetupAddress'
+import { addressWithHost, loopbackHost, networkAccessView, type NodeSetupListener } from '../nodeSetupAddress'
 
 /**
  * Warns in New nodes when another computer can't reach Main with the entered address: the
- * address is this computer's own (127.0.0.1, localhost), or Main accepts only local connections.
- * Says how to open Main to other devices and offers this computer's network addresses.
+ * address is this computer's own (127.0.0.1, localhost), or the Desktop app accepts only local
+ * connections. Offers this computer's network addresses. While Main accepts only local
+ * connections, `NodeNetworkAccess` above says so and this stays silent.
  */
-export default function NodeAddressNotice({ address, listener, editable, onUseAddress, onOpenConfig }: {
+export default function NodeAddressNotice({ address, listener, editable, onUseAddress }: {
   address: string
   /** Absent for a hosted runtime, whose listener isn't the operator's concern. */
   listener?: NodeSetupListener
   /** The address field can still change; otherwise the network addresses aren't offered. */
   editable: boolean
   onUseAddress: (address: string) => void
-  /** Opens Management › Config file; without it the file is named as text. */
-  onOpenConfig?: () => void
 }) {
   const { t, rich } = useI18n()
   const host = loopbackHost(address)
@@ -23,21 +22,17 @@ export default function NodeAddressNotice({ address, listener, editable, onUseAd
   const publicAddress = listener?.publicAddress && !loopbackHost(listener.publicAddress) ? listener.publicAddress : null
   // Behind a configured public address (a proxy or tunnel), a local-only listener is intended.
   const localOnly = !!listener?.localOnly && !publicAddress
-  if (!host && !localOnly) return null
-  const configurable = !!listener?.configurable
-  const code = (text: string) => <code className="rounded bg-fw-surface px-1 font-mono text-xs text-fw-text-strong">{text}</code>
-  const config = onOpenConfig
-    ? <button type="button" data-node-address-config onClick={onOpenConfig} className="font-medium text-fw-accent underline">{t('nodeSetup.address.configFile')}</button>
-    : <span className="font-medium">{t('nodeSetup.address.configFile')}</span>
-  const open = { config, setting: code('bot.httpHost'), value: code('0.0.0.0') }
-  const title = host ? t('nodeSetup.address.loopbackTitle') : configurable ? t('nodeSetup.address.localOnlyTitle') : t('nodeSetup.address.appLocalOnlyTitle')
-  const body = host
-    ? publicAddress ? rich('nodeSetup.address.loopbackPublic', { host: code(host) })
+  // The app's listener can't be opened; elsewhere a local-only Main at another address is
+  // reached through something that forwards to it.
+  const app = localOnly && !listener?.configurable
+  if (!host && !app || localOnly && networkAccessView(listener)) return null
+  const code = (text: string) => <code className="rounded-fw-sm bg-fw-surface px-1 font-mono text-fw-small text-fw-text-strong">{text}</code>
+  const title = host ? t('nodeSetup.address.loopbackTitle') : t('nodeSetup.address.appLocalOnlyTitle')
+  const body = !host ? null
+    : publicAddress ? rich('nodeSetup.address.loopbackPublic', { host: code(host) })
       : listener?.container ? rich('nodeSetup.address.loopbackContainer', { host: code(host) })
-        : localOnly && configurable ? rich('nodeSetup.address.loopbackLocalOnly', { host: code(host), ...open })
-          : localOnly ? rich('nodeSetup.address.loopbackApp', { host: code(host) })
-            : rich('nodeSetup.address.loopback', { host: code(host) })
-    : configurable ? rich('nodeSetup.address.localOnly', open) : null
+        : app ? rich('nodeSetup.address.loopbackApp', { host: code(host) })
+          : rich('nodeSetup.address.loopback', { host: code(host) })
   // The public address replaces the whole address; network addresses replace only its host.
   const addresses = !host || !editable ? []
     : publicAddress ? [publicAddress]

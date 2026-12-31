@@ -11,7 +11,7 @@ async function load(entry) {
   return import(`data:text/javascript;base64,${Buffer.from(result.outputFiles[0].text).toString('base64')}`)
 }
 
-const { loopbackHost, addressWithHost } = await load('../src/nodeSetupAddress.ts')
+const { loopbackHost, addressWithHost, networkAccessView } = await load('../src/nodeSetupAddress.ts')
 
 test('loopback addresses are recognized by host', () => {
   for (const [address, host] of [
@@ -26,4 +26,21 @@ test('a network address keeps the scheme, port and path of the entered address',
   assert.equal(addressWithHost('http://127.0.0.1:3001', '192.168.1.20'), 'http://192.168.1.20:3001')
   assert.equal(addressWithHost('https://localhost:8443/foxwarm', '10.0.0.5'), 'https://10.0.0.5:8443/foxwarm')
   assert.equal(addressWithHost('not a url', '10.0.0.5'), 'not a url')
+})
+
+test('the network switch shows only where it applies', () => {
+  const listener = { localOnly: true, configurable: true, networkAddresses: ['192.168.1.20'], networkAccess: { open: false, saved: false } }
+  const origin = value => { window.location.origin = value }
+  origin('http://127.0.0.1:3001')
+  assert.equal(networkAccessView(listener), 'switch')
+  assert.equal(networkAccessView(undefined), null, 'Cloud sends no listener')
+  assert.equal(networkAccessView({ ...listener, networkAccess: null }), null)
+  const exposed = { ...listener, networkAccess: null, publicNetwork: true }
+  assert.equal(networkAccessView(exposed), 'public')
+  assert.equal(networkAccessView({ ...exposed, publicAddress: 'https://foxwarm.example.com' }), null)
+  assert.equal(networkAccessView({ ...exposed, localOnly: false }), null)
+  // From another device Main is reachable already.
+  origin('http://192.168.1.20:3001')
+  assert.equal(networkAccessView(listener), null)
+  origin('http://localhost')
 })

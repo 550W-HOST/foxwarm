@@ -68,7 +68,7 @@ function PreviousSetup({ previous, nodeId }: { previous: NodeLaunchCommand; node
   </div>
 }
 
-export default function NodeReconnectPanel({ nodeId, method, options, onOptionsChange, previous, defaultInstallDirs, install, onLockChange, onNodesChanged, listener, onOpenConfig }: {
+export default function NodeReconnectPanel({ nodeId, method, options, onOptionsChange, previous, defaultInstallDirs, install, onLockChange, onNodesChanged, listener }: {
   nodeId: string
   /** The selected setup method; the panel is keyed by it. */
   method: NodeSetupMethod
@@ -84,7 +84,6 @@ export default function NodeReconnectPanel({ nodeId, method, options, onOptionsC
   onNodesChanged: () => Promise<void>
   /** Main's listener, for the address notice New nodes shows too. */
   listener?: NodeSetupListener
-  onOpenConfig?: () => void
 }) {
   useI18n()
   const launchMethod = nodeLaunchMethod(method, options)!
@@ -185,13 +184,13 @@ export default function NodeReconnectPanel({ nodeId, method, options, onOptionsC
 
   return <div className="mt-4 space-y-4" data-node-reconnect={launchMethod}>
     {install}
-    {app ? <h3 className="text-sm font-semibold text-fw-text-strong">{t('nodeSetup.app.connect')}</h3> : null}
+    {app ? <h3 className="text-sm font-semibold text-fw-text-strong">{t('nodeSetup.reconnect.connectApp')}</h3> : null}
     <fieldset disabled={busy || !!issued} className="space-y-3 disabled:opacity-70">
       <div className="grid gap-3 sm:grid-cols-2">
         <label className="text-xs font-medium">{t('nodeSetup.mainAddress')}<input aria-label={t('nodeSetup.mainAddress')} value={address} onChange={event => { setAddress(event.target.value); setSaved(''); setConfirm(false) }} className={fieldClass} /></label>
         {cli ? <label className="text-xs font-medium">{optionalDirectory ? t('nodeSetup.reconnect.workingDir') : t('nodeSetup.installDir')}<input aria-label={optionalDirectory ? t('nodeSetup.reconnect.workingDir') : t('nodeSetup.installDir')} value={fields.installDir || ''} placeholder={optionalDirectory ? t('nodeSetup.reconnect.currentDir') : undefined} onChange={event => edit('installDir', event.target.value)} className={fieldClass} /></label> : null}
       </div>
-      <NodeAddressNotice address={address} listener={listener} editable={!busy && !issued} onUseAddress={next => { setAddress(next); setSaved(''); setConfirm(false) }} onOpenConfig={onOpenConfig} />
+      <NodeAddressNotice address={address} listener={listener} editable={!busy && !issued} onUseAddress={next => { setAddress(next); setSaved(''); setConfirm(false) }} />
       {systemd ? <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={options.systemd} onChange={event => setOption('systemd', event.target.checked)} />{t('nodeSetup.systemd')}</label> : null}
       {background ? <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={options.background} onChange={event => setOption('background', event.target.checked)} />{t('nodeSetup.background')}</label> : null}
       {launchMethod === 'bareMetalInstall' ? <label className="block text-xs font-medium">{t('nodeSetup.actions.serviceScope')}<Select aria-label={t('nodeSetup.actions.serviceScope')} className={fieldClass} value={fields.serviceScope || 'user'} onChange={value => edit('serviceScope', value)} options={SERVICE_SCOPES.map(([value, label]) => ({ value, label: t(label) }))} /></label> : null}

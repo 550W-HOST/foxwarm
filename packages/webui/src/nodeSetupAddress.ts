@@ -1,5 +1,7 @@
 // The New nodes dialog's checks on the Main server address a new Node will use.
 
+import type { RestartGuide } from './components/RestartSteps'
+
 /** Main's own listener, as New nodes' commands response describes it. */
 export type NodeSetupListener = {
   /** Main listens on a loopback address: only this computer can connect. */
@@ -12,6 +14,28 @@ export type NodeSetupListener = {
   publicAddress?: string | null
   /** Hosts of this computer that another computer could use, without scheme or port. */
   networkAddresses: string[]
+  /** This computer has a public IPv4 address of its own. */
+  publicNetwork?: boolean
+  /**
+   * "Allow other devices to connect": whether they can now, and whether the saved setting lets
+   * them after the next start. Null where Main is reached another way (a proxy, a container).
+   */
+  networkAccess?: { open: boolean; saved: boolean } | null
+  restart?: RestartGuide | null
+}
+
+/**
+ * The page is open on the computer that runs Foxwarm, as far as its address tells. Anywhere else
+ * Main is already reachable from another device, so opening it isn't a question.
+ */
+export const onMainComputer = () => !!loopbackHost(window.location.origin)
+
+/** What New nodes says about letting other devices connect: the switch, the public-network advice or nothing. */
+export function networkAccessView(listener: NodeSetupListener | undefined): 'switch' | 'public' | null {
+  if (!listener || !onMainComputer()) return null
+  if (listener.networkAccess) return 'switch'
+  const proxied = listener.publicAddress && !loopbackHost(listener.publicAddress)
+  return listener.localOnly && listener.publicNetwork && !proxied ? 'public' : null
 }
 
 /** The host of an address, or null when it isn't an HTTP(S) URL. */

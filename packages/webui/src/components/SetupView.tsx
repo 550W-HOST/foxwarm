@@ -63,6 +63,7 @@ import ApprovalRulesList from './ApprovalRulesList'
 import { useModelsSource, writeModelsSource } from '../platformUsage'
 import SetupLoadState from './SetupLoadState'
 import SaveBar from './SaveBar'
+import RestartSteps, { type RestartGuide } from './RestartSteps'
 import MembersPanel from './MembersPanel'
 import ConnectionsPanel from './ConnectionsPanel'
 import AgentTransfersPanel from './AgentTransfersPanel'
@@ -95,6 +96,8 @@ type SetupStatus = {
   }
   channels: ChannelStatus[]
   sharedChannelAccess: string[]
+  /** How to restart this installation; absent where its operator does. */
+  restart?: RestartGuide | null
   capabilities?: {
     /** False in hosted mode, whose configuration has no local runtimes. */
     localRuntimes?: boolean
@@ -163,7 +166,7 @@ function configEditorText(config: { rawYaml?: string; channelsYaml?: string } | 
   return yaml?.trim() ? yaml : DEFAULT_CONFIG_YAML
 }
 
-type SaveResult = { kind: 'success' | 'error'; message: string; conflict?: boolean }
+type SaveResult = { kind: 'success' | 'error'; message: string; conflict?: boolean; restart?: boolean }
 type ModelsView = 'overview' | 'yaml'
 
 function SaveFeedback({ section, result }: { section: 'models' | 'config'; result: SaveResult | null }) {
@@ -682,7 +685,7 @@ export default function SetupView({ targets = [], navigate, onAvailability, onMc
           : startedChannels ? t('management.config.refreshed', { channels: startedChannels })
           : data.reload?.available === false ? t('management.config.later')
           : t('management.config.saved')
-        setConfigSaveResult({ kind: 'success', message })
+        setConfigSaveResult({ kind: 'success', message, restart: !!data.restartRequired?.length })
       }
       await loadStatus({ clearSaveResults: false, hydrateModels: false, expectedConfigRevision: submittedRevision })
       onSetupChanged?.()
@@ -1165,6 +1168,7 @@ export default function SetupView({ targets = [], navigate, onAvailability, onMc
     <div className="mt-4 min-h-72 flex-1" onKeyDownCapture={(event) => handleEditorSaveShortcut(event, 'config')}>
       <SimpleCodeEditor value={configYaml} onChange={updateConfigYaml} revealRequest={configErrorAt} language="yaml" height="100%" modelUri={status.capabilities?.localRuntimes === false ? HOSTED_APP_CONFIG_YAML_MODEL_URI : APP_CONFIG_YAML_MODEL_URI} ariaLabel={t('management.config.editor')} />
     </div>
+    {configSaveResult?.restart && status.restart ? <div data-config-restart className="mt-4 shrink-0 rounded-fw-md border border-fw-border bg-fw-surface p-3"><RestartSteps guide={status.restart} /></div> : null}
     <SaveBar className="mt-4 shrink-0" dirty={configDirty} saving={savingConfig} saveLabel={t('management.config.save')} onSave={() => void saveConfig()}
       onCancel={() => resetConfig(status.config)}
       status={configSaveResult ? <div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1">

@@ -1,7 +1,8 @@
 // Original App with an owned loopback-only Main and an official CLI Node asking to pair: the
 // steps of connecting a second computer.
-// - New nodes warns about a loopback address and the local-only listener, offers this
-//   computer's network addresses, links the config file and defaults to a home directory.
+// - New nodes lets other devices connect with one switch, without dropping connections, fills in
+//   an address they can use and says how to restart when a choice needs it.
+// - The app method hands another computer a pairing code, or connects this one with a click.
 // - The Nodes menu lists the pending request and approves it in place.
 // - The composer's Node button names the current Node, master included, except master in a
 //   narrow chat.
@@ -10,18 +11,20 @@
 import test, { after, before } from 'node:test'
 import assert from 'node:assert/strict'
 import { createServer } from 'node:http'
+import { connect } from 'node:net'
 import { once } from 'node:events'
 import { spawn } from 'node:child_process'
 import { mkdir, readFile, writeFile } from 'node:fs/promises'
 import { join, resolve } from 'node:path'
-import { createHostFixture, until, sleep } from './mainHostFixture.mjs'
+import { createHostFixture, chooseManagementSection, until, sleep } from './mainHostFixture.mjs'
 import { functionCall } from './ctlModelCalls.mjs'
 
 const host = await createHostFixture('second-device')
 await writeFile(join(host.data, 'state/config.yaml'), (await readFile(join(host.data, 'state/config.yaml'), 'utf8')).replace('bot:\n', 'bot:\n  httpHost: 127.0.0.1\n'))
 const shots = process.env.FOXWARM_SECOND_DEVICE_SHOTS
 const scripts = new Map(), rounds = new Map(), errors = [], pageErrors = [], requestBodies = []
-let page, client, second, sessionId
+let page, client, second, other, sessionId
+const pairedId = () => 'windows-pc'
 
 const model = createServer(async (request, response) => {
   try {
@@ -50,13 +53,14 @@ const openNodesMenu = async () => { await page.click('[data-sidebar-nav="nodes"]
 // The dialog's platform and action buttons are disabled while it loads or creates, and a click on
 // a disabled button does nothing. They are still enabled on its very first render, before loading
 // starts, so a new dialog is ready only once the loaded address shows its notice.
-const commandsLoaded = () => page.waitForSelector('[data-node-address-notice]')
+const commandsLoaded = () => page.waitForSelector('[data-node-network],[data-node-address-notice]')
 const clickEnabled = async selector => { await page.waitForSelector(selector + ':not(:disabled)'); await page.click(selector) }
 const openNewNodes = async () => {
   await openNodesMenu(); await page.click('[data-nodes-footer-action="new"]')
   await commandsLoaded(); await clickEnabled('[data-node-platform="linux"]')
-  await page.waitForSelector('[data-node-address-notice]')
+  await commandsLoaded()
 }
+const address = () => page.$eval('input[aria-label="Reachable address"]', input => input.value)
 
 before(async () => {
   if (shots) await mkdir(shots, { recursive: true })
@@ -72,7 +76,7 @@ before(async () => {
 })
 after(async () => {
   try {
-    for (const child of [client, second]) if (child && child.exitCode === null) { const exited = once(child, 'exit'); child.kill('SIGTERM'); await exited }
+    for (const child of [client, second, other]) if (child && child.exitCode === null) { const exited = once(child, 'exit'); child.kill('SIGTERM'); await exited }
     model.close()
     if (page) await host.stop()
   } finally { await host.cleanup() }
@@ -89,26 +93,16 @@ test('the setup commands describe a loopback-only listener and default to a home
   assert.ok(body.commands.bareMetalInstall.includes("--dir='~/foxwarm-node'"))
 })
 
-test('New nodes warns about a loopback address and links the config file', async () => {
+test('on a local-only Main, New nodes offers the switch in place of an address warning', async () => {
   await openNewNodes()
-  assert.equal(await page.$eval('[data-node-address-notice]', node => node.getAttribute('data-node-address-notice')), 'loopback')
-  const notice = await page.$eval('[data-node-address-notice]', node => node.textContent)
-  assert.ok(notice.includes("Other computers can't connect with this address") && notice.includes('127.0.0.1') && notice.includes('bot.httpHost') && notice.includes('0.0.0.0'), notice)
+  const network = await page.$eval('[data-node-network]', node => node.textContent)
+  assert.ok(network.includes('Allow other devices to connect') && network.includes("isn’t encrypted"), network)
+  assert.equal(await page.$eval('[data-node-network] [role="switch"]', node => node.getAttribute('aria-checked')), 'false')
+  assert.equal(await page.$('[data-node-address-notice]'), null)
   assert.equal(await page.$eval('input[aria-label="Installation directory"]', input => input.value), '~/foxwarm-node')
   assert.ok((await page.$eval('[data-node-command]', node => node.textContent)).includes("--dir='~/foxwarm-node'"))
   await shot('add-node-desktop-en')
-  const addresses = await page.$$eval('[data-node-network-address]', items => items.map(item => item.getAttribute('data-node-network-address')))
-  if (addresses.length) {
-    // A network address replaces the loopback one; the listener stays local until Main restarts.
-    await page.click('[data-node-network-address]')
-    assert.equal(await page.$eval('input[aria-label="Reachable address"]', input => input.value), addresses[0])
-    await until(async () => await page.$eval('[data-node-address-notice]', node => node.getAttribute('data-node-address-notice')) === 'local-only', 'the local-only notice')
-    assert.equal(await page.$('[data-node-command]'), null, 'a changed address needs Update command')
-  }
-  await page.click('[data-node-address-config]')
-  await page.waitForSelector('[data-management-section-content="config"]', { visible: true })
-  assert.equal(await page.$('[data-node-address-notice]'), null, 'New nodes closed')
-  await openSession()
+  await page.keyboard.press('Escape')
 })
 
 test('the Nodes menu approves a pending request in place', async () => {
@@ -125,26 +119,96 @@ test('the Nodes menu approves a pending request in place', async () => {
   await page.keyboard.press('Escape')
 })
 
-test("the app method warns too, and the config link waits for the unused Node's check", async () => {
+test('the app method connects this computer with one click, and offers an unused Node for removal', async () => {
   await openNodesMenu(); await page.click('[data-nodes-footer-action="new"]')
   await commandsLoaded(); await clickEnabled('[data-node-platform="windows"]')
-  await page.waitForSelector('[data-node-app-connect]')
-  assert.equal(await page.$eval('[data-node-address-notice]', node => node.getAttribute('data-node-address-notice')), 'loopback')
+  // Another computer is the default where Foxwarm runs, and needs the switch first.
+  assert.equal(await page.$eval('[data-node-app-where="other"]', node => node.getAttribute('aria-checked') ?? node.getAttribute('aria-pressed')), 'true')
+  assert.equal(await page.$eval('[data-node-app-connect]', node => node.disabled), true)
+  await page.waitForSelector('[data-node-network-first]')
+  await page.click('[data-node-app-where="this"]')
+  assert.equal(await page.$('[data-node-network]'), null, 'this computer needs no network access')
   // Headless Chromium would hold the app link's external-protocol request open and swallow the
   // page's later input; the link is recorded instead of opened.
   await page.evaluate(() => { const click = HTMLAnchorElement.prototype.click; HTMLAnchorElement.prototype.click = function () { if (this.href.startsWith('foxwarm-node:')) window.appLink = this.href; else click.call(this) } })
   await clickEnabled('[data-node-app-connect]')
   await page.waitForFunction(() => window.appLink?.startsWith('foxwarm-node://pair?p='))
   await page.waitForSelector('[data-node-app-status="waiting"]')
-  // The created Node never comes online; leaving for the config file offers to remove it first.
-  await clickEnabled('[data-node-platform="linux"]'); await page.waitForSelector('[data-node-address-config]')
-  await page.click('[data-node-address-config]')
+  await page.keyboard.press('Escape')
   await page.waitForSelector('[data-node-app-unused]')
-  assert.equal(await page.$('[data-management-section-content="config"]'), null)
   const [, remove] = await page.$$('[data-node-app-unused] button'); await remove.click()
-  await page.waitForSelector('[data-management-section-content="config"]', { visible: true })
+  await page.waitForFunction(() => !document.querySelector('[data-node-app-unused]'))
   assert.ok(!(await host.api('GET', '/api/nodes')).body.nodes.some(node => node.id.startsWith('windows-pc')))
   await openSession()
+})
+
+test('the switch opens Main at once, and another computer connects with a pairing code', async t => {
+  const lan = (await host.api('GET', '/api/nodes/onboarding/listener')).body.networkAddresses[0]
+  if (!lan) return t.skip('this machine has no network address')
+  const config = join(host.data, 'state/config.yaml')
+  await openNodesMenu(); await page.click('[data-nodes-footer-action="new"]')
+  await commandsLoaded(); await clickEnabled('[data-node-platform="windows"]'); await page.waitForSelector('[data-node-network="closed"]')
+
+  // A port in use: told, and nothing changes.
+  const before = await readFile(config, 'utf8')
+  const blocker = createServer().listen(host.port, lan); await once(blocker, 'listening')
+  await page.click('[data-node-network] [role="switch"]')
+  await page.waitForSelector('[data-node-network="closed"] [role="alert"]')
+  assert.ok((await page.$eval('[data-node-network] [role="alert"]', node => node.textContent)).includes(`${lan}:${host.port}`))
+  assert.equal(await readFile(config, 'utf8'), before)
+  blocker.close(); await once(blocker, 'close')
+
+  // A connection opened before the switch survives it.
+  const socket = connect(host.port, '127.0.0.1'); await once(socket, 'connect')
+  const ask = async () => { socket.write(`GET /health HTTP/1.1\r\nHost: 127.0.0.1:${host.port}\r\nAuthorization: Bearer ${host.token}\r\n\r\n`); return String((await once(socket, 'data'))[0]) }
+  assert.match(await ask(), /^HTTP\/1\.1 200/)
+  await page.click('[data-node-network] [role="switch"]')
+  await page.waitForSelector('[data-node-network="open"]:not([data-node-network-waiting])')
+  assert.match(await ask(), /^HTTP\/1\.1 200/)
+  socket.destroy()
+  assert.equal((await fetch(`http://${lan}:${host.port}/health`, { headers: { authorization: 'Bearer ' + host.token } })).status, 200)
+  assert.match(await readFile(config, 'utf8'), /httpHost: "?0\.0\.0\.0"?/)
+
+  await until(async () => await address() === `http://${lan}:${host.port}`, 'the network address')
+  await clickEnabled('[data-node-app-connect]'); await page.waitForSelector('[data-node-app-copy]')
+  assert.equal(await page.$('[data-node-app-open]'), null, 'nothing to open on this computer')
+  const link = await page.$eval('[data-node-app-pairing] input, [data-node-app-pairing] textarea, input[aria-label="Foxwarm Node pairing code"]', node => node.value)
+  const pairing = JSON.parse(Buffer.from(new URL(link).searchParams.get('p'), 'base64url'))
+  assert.equal(pairing.baseUrl, `http://${lan}:${host.port}`)
+  const remote = join(host.root, 'other-pc'); await mkdir(join(remote, 'agents/main'), { recursive: true })
+  other = spawn(process.execPath, [resolve('packages/cli-node/dist/client.js'), '--host', pairing.baseUrl, '--no-local-trigger', '--id', pairing.nodeId, '--auth-token', pairing.authToken, '--credentials-file', join(remote, 'state/credentials.json')], { cwd: remote, stdio: 'ignore', env: { ...process.env, FOXWARM_AGENTS_DIR: join(remote, 'agents') } })
+  await page.waitForSelector('[data-node-app-status="connected"]', { timeout: 30000 })
+  await page.keyboard.press('Escape')
+})
+
+test('turning it off waits for a restart, which the open dialog notices', async t => {
+  if (!(await host.api('GET', '/api/nodes/onboarding/listener')).body.networkAddresses.length) return t.skip('this machine has no network address')
+  await openNewNodes()
+  await page.click('[data-node-network] [role="switch"]')
+  await page.waitForSelector('[data-node-network="open"][data-node-network-waiting] [data-restart-steps]')
+  assert.ok((await host.api('GET', '/api/nodes')).body.nodes.some(node => node.id === pairedId() && node.online), 'connections stay')
+  await host.stop(); await host.start()
+  await page.waitForSelector('[data-node-network="closed"]:not([data-node-network-waiting])', { timeout: 30000 })
+  assert.equal(await page.$('[data-restart-steps]'), null)
+  await page.keyboard.press('Escape')
+  await page.reload({ waitUntil: 'networkidle0' }); await openSession()
+})
+
+test('the config file page says how to restart when a saved setting needs it', async () => {
+  const { body } = await host.api('GET', '/api/setup/status')
+  assert.equal(typeof body.restart.kind, 'string')
+  const original = await readFile(join(host.data, 'state/config.yaml'), 'utf8')
+  await page.evaluate(() => { location.hash = 'setup' })
+  await chooseManagementSection(page, 'config')
+  const textbox = '[aria-label="Application config YAML editor"] [role="textbox"]'
+  await page.waitForSelector(textbox, { visible: true }); await page.focus(textbox)
+  await page.keyboard.down('Control'); await page.keyboard.press('A'); await page.keyboard.up('Control')
+  await page.keyboard.sendCharacter(original.replace(/httpPort: \d+/, 'httpPort: 65001'))
+  await page.evaluate(() => [...document.querySelectorAll('button')].find(button => button.textContent === 'Save config')?.click())
+  await page.waitForSelector('[data-config-restart] [data-restart-steps]', { visible: true })
+  await shot('config-restart-desktop-en')
+  assert.equal((await host.api('POST', '/api/setup/config', { yaml: original })).status, 200)
+  await page.reload({ waitUntil: 'networkidle0' }); await openSession()
 })
 
 test('behind a public address or in a container, the notice points there', async () => {
@@ -158,26 +222,28 @@ test('behind a public address or in a container, the notice points there', async
   }
   await page.setRequestInterception(true); page.on('request', patch)
   try {
-    listener = { publicAddress: 'https://foxwarm.example.com/app' }
+    listener = { publicAddress: 'https://foxwarm.example.com/app', networkAccess: null }
     await openNewNodes()
     let notice = await page.$eval('[data-node-address-notice]', node => node.textContent)
-    assert.ok(notice.includes("Use this server's public address") && !notice.includes('bot.httpHost'), notice)
+    assert.ok(notice.includes("Use this server's public address"), notice)
+    assert.equal(await page.$('[data-node-network]'), null)
     assert.deepEqual(await page.$$eval('[data-node-network-address]', items => items.map(item => item.getAttribute('data-node-network-address'))), ['https://foxwarm.example.com/app'])
     await page.click('[data-node-network-address]')
     // The public address reaches Main through its proxy, so the local-only listener is fine.
     await until(async () => !(await page.$('[data-node-address-notice]')), 'no notice for the public address')
     await page.keyboard.press('Escape')
-    // A url on loopback is no public address: the usual advice stays.
-    listener = { publicAddress: 'http://127.0.0.1:3001' }
+    // A computer directly on the internet gets advice, not the switch.
+    listener = { networkAccess: null, publicNetwork: true }
+    await openNewNodes()
+    assert.ok((await page.$eval('[data-node-network="public"]', node => node.textContent)).includes('set up a reverse proxy'))
+    assert.equal(await page.$('[data-node-network] [role="switch"]'), null)
+    await page.click('[data-node-address-config]')
+    await page.waitForSelector('[data-management-section-content="config"]', { visible: true })
+    await openSession()
+    listener = { localOnly: false, container: true, networkAddresses: [], networkAccess: null }
     await openNewNodes()
     notice = await page.$eval('[data-node-address-notice]', node => node.textContent)
-    assert.ok(notice.includes('bot.httpHost') && !notice.includes("public address"), notice)
-    assert.ok(!(await page.$$eval('[data-node-network-address]', items => items.map(item => item.getAttribute('data-node-network-address')))).includes('http://127.0.0.1:3001'))
-    await page.keyboard.press('Escape')
-    listener = { localOnly: false, container: true, networkAddresses: [] }
-    await openNewNodes()
-    notice = await page.$eval('[data-node-address-notice]', node => node.textContent)
-    assert.ok(notice.includes("the computer that runs Foxwarm's container") && !notice.includes('bot.httpHost'), notice)
+    assert.ok(notice.includes("the computer that runs Foxwarm's container") , notice)
     assert.equal(await page.$('[data-node-network-address]'), null)
     await page.keyboard.press('Escape')
   } finally { page.off('request', patch); await page.setRequestInterception(false) }
@@ -247,9 +313,8 @@ test('screenshots in both languages and on a phone', { skip: !shots }, async () 
     if (suffix === 'desktop') { await openNodesMenu(); await shot(`nodes-menu-${suffix}-${locale}`); await page.keyboard.press('Escape'); await openNewNodes() }
     else {
       await page.evaluate(() => { location.hash = '#nodes' }); await page.waitForSelector('[data-node-onboarding-open]', { visible: true })
-      await page.click('[data-node-onboarding-open]'); await commandsLoaded(); await clickEnabled('[data-node-platform="linux"]'); await page.waitForSelector('[data-node-address-notice]')
-    }
-    await page.evaluate(() => document.querySelector('[data-node-address-notice]').scrollIntoView({ block: 'center' })); await shot(`add-node-${suffix}-${locale}`); await page.keyboard.press('Escape')
+      await page.click('[data-node-onboarding-open]'); await commandsLoaded(); await clickEnabled('[data-node-platform="linux"]'); await commandsLoaded()
+    } await shot(`add-node-${suffix}-${locale}`); await page.keyboard.press('Escape')
   }
   // A second request, so the menus show one waiting.
   const pairing = (await readFile(join(host.data, 'state/node_token'), 'utf8')).trim()
