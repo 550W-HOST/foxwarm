@@ -22,6 +22,7 @@ import {
   type ApprovalDecisionBody,
   type ToolApprovalRecord,
 } from '../sessionApprovals'
+import { toolActionLabel } from '../toolActionLabel'
 import { useI18n } from '../i18n/react'
 
 function useNow(active: boolean, intervalMs = 15_000): number {
@@ -224,6 +225,8 @@ export function ApprovalDecisionForm({ record, sessionId, onDecide, adding, setA
   const targets = approvalTargets(record)
   const checks = approvalCheckLines(record)
   const origin = approvalOriginLabel(record.origin)
+  const action = toolActionLabel(record.tool)
+  const toolLabel = approvalToolLabel(record.tool)
   const timeLeft = approvalTimeLeft(record.expiresAt, now)
   const workingDirectory = approvalWorkingDirectoryLabel(record)
   const [detailsOpen, setDetailsOpen] = useState(false)
@@ -237,8 +240,9 @@ export function ApprovalDecisionForm({ record, sessionId, onDecide, adding, setA
   const details = (
     <>
       <div className="flex min-w-0 flex-wrap items-baseline gap-x-2 gap-y-0.5">
-        <span className="font-mono text-sm font-medium text-fw-text-strong">{approvalToolLabel(record.tool)}</span>
+        <span data-approval-action className={`${action ? '' : 'font-mono '}text-sm font-medium text-fw-text-strong`}>{action ?? toolLabel}</span>
         {record.tool.executionNode && <span className="text-xs text-fw-text-muted">{t('approvals.onNode', { node: record.tool.executionNode })}</span>}
+        {action && <code data-approval-tool className="font-mono text-xs text-fw-text-muted">{toolLabel}</code>}
         {origin && <span className="text-xs text-fw-text-muted">· {origin}</span>}
         {timeLeft && !simple && <span data-approval-deadline className="ml-auto text-xs text-fw-text-muted">{timeLeft}</span>}
       </div>

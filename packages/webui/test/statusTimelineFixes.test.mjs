@@ -39,7 +39,9 @@ test('a question wait says it waits for the answer, and every pending approval c
   assert.equal(getSessionRuntimeSummary(askedToo), 'Waiting for your answer')
   assert.equal(getSessionRuntimeSummary(question), 'Waiting for your answer')
   assert.equal(getSessionRuntimeSummary(command), 'Waiting for command')
-  assert.equal(getSessionRuntimeSummary(held), 'Waiting for approval · exec')
+  assert.equal(getSessionRuntimeSummary(held), 'Waiting for approval · Run a command')
+  // Another tool, or an MCP tool of the same name, keeps its name.
+  for (const tool of [{ name: 'set_agent_rules' }, { name: 'exec', source: 'mcp', server: 'ops' }]) assert.equal(getSessionRuntimeSummary({ ...held, runtimeState: { ...held.runtimeState, tool } }), `Waiting for approval · ${tool.name}`)
   assert.equal(getSessionRuntimeSummary(batch), 'Waiting for approval')
 })
 

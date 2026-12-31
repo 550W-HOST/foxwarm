@@ -1,6 +1,7 @@
 import { platformFailureText } from './sessionNotices'
 import type { CompactionStep, CompactionTrigger, SessionRuntimeState, SessionRuntimeRetryDetails } from './sessionRuntimeState'
 import type { RuntimeFoxKind } from './components/RuntimeFox'
+import { toolActionLabel } from './toolActionLabel'
 import { t } from './i18n'
 import { formatDateTime } from './i18n/format'
 
@@ -47,7 +48,7 @@ export function describeRuntimeTool(runtime: SessionRuntimeState): { label: stri
   if (tool.executionNode) details.push([t('runtimeStatus.detail.node'), tool.executionNode])
   if (typeof tool.index === 'number' && typeof tool.total === 'number') details.push([t('runtimeStatus.detail.batch'), `${tool.index + 1}/${tool.total}`])
   if (tool.argsPreview) details.push([t('runtimeStatus.detail.arguments'), tool.argsPreview])
-  if (runtime.awaitingApproval) return { label: t('runtimeStatus.tool.approval', { name }), details }
+  if (runtime.awaitingApproval) return { label: t('runtimeStatus.tool.approval', { name: toolActionLabel({ source: tool.source, name }) ?? name }), details }
   return { label: tool.executionNode && tool.executionNode !== 'master' ? `${label} · ${tool.executionNode}` : label, details }
 }
 

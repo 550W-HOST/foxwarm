@@ -30,6 +30,7 @@ import { MarkdownContent, MessageMarkdownSurface } from './AssistantMarkdown'
 import type { FunctionCall, FunctionResponse } from './chatShared'
 import { ApprovalDecisionForm } from './ApprovalCard'
 import { useApprovalDock } from './ApprovalRuleForm'
+import { toolActionLabel } from '../toolActionLabel'
 import { approvalFileLabel, approvalPlainSummary, approvalTabLabel, approvalToolLabel, type ApprovalDecisionBody, type ToolApprovalRecord } from '../sessionApprovals'
 import type { SendKeyMode } from '../chatPreferences'
 import { isImeComposing, isSendKey, sendShortcutLabel } from '../sendKey'
@@ -535,7 +536,7 @@ const dockItemKey = (item: Pick<DockItem, 'sessionId' | 'id'>) => `${item.sessio
 
 // Simple mode names an approval by what it does, never by the tool.
 const dockItemTitle = (item: DockItem, simple = false): string => item.kind === 'approval'
-  ? simple ? approvalPlainSummary(item.record) : [approvalToolLabel(item.record.tool), item.record.summary].filter(Boolean).join(' · ')
+  ? simple ? approvalPlainSummary(item.record) : [toolActionLabel(item.record.tool) ?? approvalToolLabel(item.record.tool), item.record.summary].filter(Boolean).join(' · ')
   : item.record.questions[0]?.question || ''
 
 function dockHeading(approvals: number, questions: number): string {
