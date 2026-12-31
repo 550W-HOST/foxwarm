@@ -33,6 +33,10 @@ export const proposalStatusLabel = (status: ProposalStatus | string) =>
       : status === 'rejected' ? t('proposals.status.rejected')
         : t('proposals.status.stale')
 
+/** Where accepting a note leads: to this Session, or to one still to be chosen. */
+export const noteHint = (session?: string | null) =>
+  session ? t('proposals.notes.hint', { session }) : t('proposals.notes.hintChoose')
+
 /** What a title needs of a proposal; a model's unchecked answer has the same fields. */
 export type ProposalSubject = {
   kind: string

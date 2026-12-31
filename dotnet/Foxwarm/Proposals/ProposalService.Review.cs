@@ -144,9 +144,13 @@ internal sealed partial class ProposalService
                 TargetAgents = targets,
                 DefaultAgent = owner.Agent,
                 CheckEvidence = locator => CheckLocator(locator, last, nextBlock),
-                Session = new(owner.Archive, history.Select(message => message.ToJson()), range),
-                Root = SessionWait.Text(snapshot.AuthorityEnvelope["cwd"]),
-                Node = node,
+                Session = new(
+                    owner.Archive,
+                    history.Select(message => message.ToJson()),
+                    range,
+                    SessionManager.PresentedNode(node, manager.Capabilities.MasterNode),
+                    SessionWait.Text(snapshot.AuthorityEnvelope["cwd"])
+                ),
             };
             var outcome = await RunValidatedAsync(owner, instruction, "review", validator, token);
             var filed = FileAll(outcome.Answer, "review", owner.Agent, owner.Id, run.Id);

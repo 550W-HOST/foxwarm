@@ -123,17 +123,28 @@ public sealed class ReviewBasisTests : IAsyncLifetime
             TargetAgents = new HashSet<string> { "main" },
             DefaultAgent = "main",
             CheckEvidence = _ => null,
-            Root = "/srv/site",
-            Node = "build",
             Session = new(
                 owner.Archive,
                 owner.Entry.Snapshot().History.Select(message => message.ToJson()),
-                new ReviewRange(1, 9, null)
+                new ReviewRange(1, 9, null),
+                "build",
+                "/srv/site"
             ),
             Read = (path, _) =>
                 Task.FromResult<JsonNode?>(
                     path.EndsWith("gone.md", StringComparison.Ordinal)
                         ? ToolFailure.Result("Regular file or directory not found.")
+                    // As a Node reports it when the directory is gone too.
+                    : path.EndsWith("lost.md", StringComparison.Ordinal)
+                        ? ToolFailure.Result(
+                            "Node tool failed: ENOENT: Could not find a part of the path '/srv/site/old/lost.md'."
+                        )
+                    : path.EndsWith("images", StringComparison.Ordinal)
+                        ? new JsonObject
+                        {
+                            ["output"] =
+                                "Directory listing for `docs/images`\n\n1. `a.png` (file, 3 B) - 2026-01-01T00:00:00.000Z",
+                        }
                     : path.EndsWith("offline.md", StringComparison.Ordinal)
                         ? ToolFailure.Result("Node `build` is offline.")
                     : new JsonObject { ["output"] = "# Start" }
@@ -222,6 +233,8 @@ public sealed class ReviewBasisTests : IAsyncLifetime
     [InlineData("docs/guide/start.md", null)]
     [InlineData("docs/guide/offline.md", null)]
     [InlineData("docs/guide/gone.md", "was not found")]
+    [InlineData("old/lost.md", "was not found")]
+    [InlineData("docs/images", "is a directory")]
     // Inside a directory the range deletes, and a file it edits, relative or absolute.
     [InlineData("docs/developers/building.md", "in the reviewed range")]
     [InlineData("/srv/site/docs/developers/building.md", "in the reviewed range")]
@@ -257,6 +270,254 @@ public sealed class ReviewBasisTests : IAsyncLifetime
             $"Project file: {path}{(root is null ? "" : $" (relative to {root})")} on Node build",
             ProposalService.HandoffDescription(f.Manager.Proposals.Store.Get(proposal.Id)!, null)
         );
+    }
+
+    [Theory]
+    [InlineData("file", "docs/guide/start.md")]
+    [InlineData("component", "exec")]
+    public async Task A_note_cannot_claim_that_existing_text_is_wrong(string field, string value)
+    {
+        var answer = await Validate(
+            new()
+            {
+                ["kind"] = "note",
+                ["target"] = new JsonObject { ["agent"] = "main", [field] = value },
+                ["basis"] = "wrong",
+                ["quote"] = "This sentence doesn't exist.",
+                ["evidence"] = new JsonArray("msg#8"),
+            }
+        );
+        Assert.Contains("repeated or stated", Assert.Single(answer.Errors));
+    }
+
+    [Fact]
+    public async Task A_failed_edit_of_a_nested_memory_file_does_not_show_its_text()
+    {
+        var proposal = Memory("repeated", null, "msg#3", "msg#8");
+        proposal["edits"]![0]!["oldText"] = "no such line";
+        Assert.Contains("listens on port 8000", Assert.Single((await Validate(proposal)).Errors));
+        proposal = Memory("repeated", null, "msg#3", "msg#8");
+        proposal["target"]!["file"] = "projects/site.md";
+        proposal["edits"]![0]!["oldText"] = "no such line";
+        var error = Assert.Single((await Validate(proposal)).Errors);
+        Assert.Contains("again with memory read", error);
+        Assert.DoesNotContain("# site", error);
+    }
+
+    [Fact]
+    public async Task Fact_promotion_files_no_note_about_a_project_file()
+    {
+        var facts = new ProposalValidator
+        {
+            Targets = validator.Targets,
+            MaxProposals = 3,
+            TargetAgents = validator.TargetAgents,
+            DefaultAgent = "main",
+            CheckEvidence = _ => null,
+            Facts = new Dictionary<string, IReadOnlyList<FactOccurrence>>(),
+        };
+        validator = facts;
+        async Task<string> Errors(string field) =>
+            string.Join(
+                '\n',
+                (
+                    await Validate(
+                        new()
+                        {
+                            ["kind"] = "note",
+                            ["target"] = new JsonObject { ["agent"] = "main", [field] = "docs/a.md" },
+                            ["evidence"] = new JsonArray("fact:1"),
+                        }
+                    )
+                ).Errors
+            );
+        Assert.Contains("can't check a project file", await Errors("file"));
+        Assert.DoesNotContain("project file", await Errors("component"));
+        var prompt = ReviewPrompts.Facts("main", ["main"], "", "", "", "", "", "", 7, 3);
+        Assert.DoesNotContain("<path of the project file>", prompt);
+        Assert.DoesNotContain("can be a note about that project", prompt);
+    }
+
+    private ReviewEvidence Evidence(params JsonObject[] messages)
+    {
+        for (var index = 0; index < messages.Length; index++)
+        {
+            messages[index]["__meta"] ??= new JsonObject();
+            messages[index]["__meta"]!["seq"] = 1001 + index;
+        }
+        return new(owner.Archive, messages, new ReviewRange(1001, 1000 + messages.Length, null));
+    }
+
+    [Fact]
+    public void Only_what_the_person_wrote_counts_as_their_words()
+    {
+        const string rule = "From now on, write in English.";
+        bool Wrote(JsonObject message, string words) =>
+            Evidence(message).UserWrote(["msg#1001"], words);
+        // Quoted to deny it, and quoted without a comment.
+        var denied = User($"<quote msg=\"7\">{rule}</quote>\nI never said that.");
+        Assert.False(Wrote(denied, rule));
+        Assert.True(Wrote(denied, "I never said that."));
+        Assert.False(Wrote(User($"<quote msg=\"7\">{rule}</quote>"), rule));
+        // Text around a quote is not one passage.
+        var split = User("From now on, <quote msg=\"7\">x</quote> write in English.");
+        Assert.False(Wrote(split, rule));
+        Assert.True(Wrote(split, "write in English"));
+        // The framing of a channel message.
+        Assert.False(Wrote(User("Hello."), "direct user message via channel"));
+
+        var answered = User($"Answer to question q-1:\n\nQ: {rule} Agreed?\nA: No; only this file");
+        answered["__meta"] = new JsonObject
+        {
+            ["questionAnswer"] = new JsonObject
+            {
+                ["questionId"] = "q-1",
+                ["status"] = "answered",
+                ["answers"] = new JsonArray(
+                    new JsonObject
+                    {
+                        ["selected"] = new JsonArray("No, in every project"),
+                        ["text"] = "only this file",
+                    }
+                ),
+                ["note"] = "Ask me again next year.",
+            },
+        };
+        Assert.False(Wrote(answered, rule));
+        Assert.True(Wrote(answered, "No, in every project"));
+        Assert.True(Wrote(answered, "only this file"));
+        Assert.True(Wrote(answered, "Ask me again next year."));
+        // A chat reply that answers a question is the person's own message.
+        var replied = User(rule);
+        replied["__meta"] = new JsonObject
+        {
+            ["questionAnswer"] = new JsonObject { ["status"] = "answered", ["viaMessage"] = true },
+        };
+        Assert.True(Wrote(replied, rule));
+    }
+
+    [Theory]
+    [InlineData("rm -r docs", "docs/a.md", true)]
+    // Another directory of the same name.
+    [InlineData("rm -r /tmp/cache/docs", "docs/a.md", false)]
+    [InlineData("rm -r /srv/site/docs", "docs/a.md", true)]
+    [InlineData("rm -r docs/generated", "docs/a.md", false)]
+    [InlineData("rm -rf docs/*", "docs/a.md", true)]
+    [InlineData("rm docs/a.md.bak", "docs/a.md", false)]
+    [InlineData("rg 'git rm docs/a.md' notes.txt", "docs/a.md", false)]
+    [InlineData("cat docs/start.md > 'docs/new.md'", "docs/new.md", true)]
+    [InlineData("cat docs/start.md > 'docs/new.md'", "docs/start.md", false)]
+    [InlineData("make 2>&1 >>docs/a.md", "docs/a.md", true)]
+    [InlineData("make < docs/a.md 2> build.log", "docs/a.md", false)]
+    [InlineData("mv 'docs/old guide' \"docs/new guide\"", "docs/new guide/a.md", true)]
+    [InlineData("mv docs/old\\ guide x", "docs/old guide/a.md", true)]
+    [InlineData("mv /tmp/a.md .", "docs/a.md", false)]
+    [InlineData("cd docs && rm a.md", "docs/a.md", true)]
+    [InlineData("cd docs && rm a.md", "a.md", false)]
+    [InlineData("(cd docs && ls); rm a.md", "a.md", true)]
+    [InlineData("git -C docs rm a.md", "docs/a.md", true)]
+    [InlineData("git add docs/a.md", "docs/a.md", false)]
+    [InlineData("LANG=C sudo rm docs/a.md", "docs/a.md", true)]
+    [InlineData("sed -n 1p docs/a.md", "docs/a.md", false)]
+    [InlineData("sed -i 's/a/b/' docs/a.md", "docs/a.md", true)]
+    [InlineData("cat > out.txt <<'EOF'\nrm docs/a.md\nEOF\nrm b.md", "docs/a.md", false)]
+    [InlineData("cat > out.txt <<'EOF'\nrm docs/a.md\nEOF\nrm b.md", "b.md", true)]
+    public void A_shell_command_changes_the_paths_it_names_from_where_it_runs(
+        string command,
+        string file,
+        bool changed
+    )
+    {
+        var changes = new ReviewChanges(
+            [Call("a", "exec", new() { ["command"] = command })],
+            "build",
+            "/srv/site"
+        );
+        Assert.Equal(changed, changes.Contains(file, "build", "/srv/site"));
+        Assert.False(changes.Contains(file, "laptop", "/srv/site"));
+    }
+
+    [Fact]
+    public void A_Windows_command_names_paths_with_backslashes()
+    {
+        var changes = new ReviewChanges(
+            [Call("a", "exec", new() { ["command"] = "Remove-Item docs\\a.md; mv C:\\site\\old b.md" })],
+            "laptop",
+            "C:\\site"
+        );
+        Assert.True(changes.Contains("docs/a.md", "laptop", "C:\\site"));
+        Assert.True(changes.Contains("old\\c.md", "laptop", "C:\\site"));
+        Assert.False(changes.Contains("docs/b.md", "laptop", "C:\\site"));
+    }
+
+    [Fact]
+    public void Recorded_paths_and_places_come_before_what_a_call_says()
+    {
+        JsonObject Done(string id, string name, JsonObject meta, JsonNode? response = null)
+        {
+            var result = Result(id, name);
+            var part = result["parts"]![0]!["functionResponse"]!;
+            part["__meta"] = meta;
+            if (response is not null)
+                part["response"] = response;
+            return result;
+        }
+        JsonArray At(string raw, string resolved) =>
+            new(new JsonObject { ["raw"] = raw, ["resolved"] = resolved, ["nodeId"] = "build" });
+        ReviewChanges Changes(params JsonObject[] messages) => new(messages, "build", "/srv/site");
+        bool Has(ReviewChanges changes, string file) => changes.Contains(file, "build", "/srv/site");
+
+        // A command ran in another directory than the Session is in now.
+        var moved = Changes(
+            Call("a", "exec", new() { ["command"] = "rm docs/a.md" }),
+            Done("a", "exec", new() { ["exec"] = new JsonObject { ["cwd"] = "/srv/other", ["nodeId"] = "build" } })
+        );
+        Assert.False(Has(moved, "docs/a.md"));
+        Assert.True(Has(moved, "/srv/other/docs/a.md"));
+
+        // A failed edit changed nothing; a successful one has its path.
+        var edits = Changes(
+            Call("a", "edit", new() { ["filePath"] = "a.md" }),
+            Done("a", "edit", [], ToolFailure.Result("oldText was not found.")),
+            Call("b", "edit", new() { ["filePath"] = "b.md" }),
+            Done("b", "edit", new() { ["resolvedPaths"] = At("b.md", "/srv/site/docs/b.md") })
+        );
+        Assert.False(Has(edits, "a.md"));
+        Assert.False(Has(edits, "b.md"));
+        Assert.True(Has(edits, "docs/b.md"));
+
+        // A script that reads one file and writes another.
+        const string code =
+            "text = call_tool('read', {'filePath': 'docs/a.md'})\ncall_tool('write', {'filePath': 'out.md', 'content': text})\ncall_tool('exec', {'command': \"rm 'docs/old guide.md' && make\"})";
+        JsonObject Script() => Call("a", "run_script", new() { ["code"] = code });
+        JsonObject Sub(string name, string summary, JsonArray? paths = null) =>
+            new()
+            {
+                ["name"] = name,
+                ["argsSummary"] = summary,
+                ["status"] = "completed",
+                ["resolvedPaths"] = paths,
+            };
+        JsonArray Subs(string command) =>
+            new(
+                Sub("read", "docs/a.md", At("docs/a.md", "/srv/site/docs/a.md")),
+                Sub("write", "out.md", At("out.md", "/srv/site/out.md")),
+                Sub("exec", command)
+            );
+        foreach (var command in new[] { "rm 'docs/old guide.md' && make", "rm 'docs/old gu…" })
+        {
+            var recorded = Changes(
+                Script(),
+                Done("a", "run_script", new() { ["toolScriptSubCalls"] = Subs(command) })
+            );
+            Assert.False(Has(recorded, "docs/a.md"));
+            Assert.True(Has(recorded, "out.md"));
+            Assert.True(Has(recorded, "docs/old guide.md"));
+        }
+        // Without a record every path the script names may be changed.
+        var unrecorded = Changes(Script());
+        Assert.True(Has(unrecorded, "out.md"));
+        Assert.True(Has(unrecorded, "docs/a.md"));
     }
 
     [Fact]

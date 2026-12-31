@@ -9,10 +9,10 @@ import ProposalDetailPanel from './ProposalDetailPanel'
 import AgentReviewPanel from './AgentReviewPanel'
 import ReviewRunView from './ReviewRunView'
 import { MANAGEMENT_DETAIL_BACK_EVENT, MANAGEMENT_HEADER_BACK_ATTRIBUTE } from '../management/sectionActions'
-import { ProposalChip, ProposalText, ProposalTitle, PROPOSAL_STATUSES, proposalBasisLabel, proposalStatusLabel } from './proposalLabels'
+import { ProposalChip, ProposalText, ProposalTitle, PROPOSAL_STATUSES, noteHint, proposalBasisLabel, proposalStatusLabel } from './proposalLabels'
 import { formatDateTime } from '../i18n'
 import { useI18n } from '../i18n/react'
-import { defaultHandoffSession, proposalsApi, useProposalRead, type OpenProposalsDetail, type Proposal, type ProposalAgent, type ProposalList } from '../proposals'
+import { proposalsApi, useProposalRead, type OpenProposalsDetail, type Proposal, type ProposalAgent, type ProposalList } from '../proposals'
 import './TasksView.css'
 import './ProposalsView.css'
 
@@ -223,7 +223,7 @@ export default function ProposalsView({ phone, onOpenSession: navigateToSession,
               {proposals.some(proposal => proposal.kind !== 'note') && <div className="proposals-list" data-proposal-changes>{proposals.filter(proposal => proposal.kind !== 'note').map(row)}</div>}
               {proposals.some(proposal => proposal.kind === 'note') && <div className="proposals-notes" data-proposal-notes>
                 <h4>{t('proposals.notes.title')}</h4>
-                {proposals.some(proposal => proposal.kind === 'note' && (proposal.status === 'open' || proposal.status === 'stale')) && <p>{t('proposals.notes.hint', { session: defaultHandoffSession({ target: { agent } }) })}</p>}
+                {proposals.some(proposal => proposal.kind === 'note' && (proposal.status === 'open' || proposal.status === 'stale')) && <p>{noteHint(proposals.find(proposal => proposal.kind === 'note')?.handoffSession)}</p>}
                 <div className="proposals-list">{proposals.filter(proposal => proposal.kind === 'note').map(row)}</div>
               </div>}
             </section>)}

@@ -122,13 +122,15 @@ internal sealed partial class WebUIChannel
                 $"Agent `{agent}` does not exist."
             );
 
-    private static JsonObject ProposalRow(Proposal proposal)
+    private JsonObject ProposalRow(Proposal proposal)
     {
         var row = ProposalStore.Serialize(proposal);
         row["targetAgent"] = proposal.TargetAgent;
         row["targetLabel"] = ProposalValidator.Describe(proposal.Draft.Kind, proposal.Draft.Target);
         row["edited"] = proposal.Edited;
         row["creates"] = proposal.Draft.Creates;
+        if (proposal.Draft.Kind == "note")
+            row["handoffSession"] = sessions.Proposals.DefaultHandoff(proposal);
         return row;
     }
 

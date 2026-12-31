@@ -59,6 +59,9 @@ const targets = [
   { kind: 'note', target: { agent: 'harbor-docs', component: 'ctl skill copy' }, rule: 'Copied scripts lose their executable bit.', reason: 'Every copied script had to be made executable by hand.',
     details: 'Keep the source file mode when a skill is copied to a Node.', basis: 'repeated', evidence: ['msg#1', 'msg#2'] },
 ]
+// Notes for the Agent `main`, whose main Session has no prefix, and for one without a main Session.
+const owners = ['main', 'archive'].map(agent => ({ kind: 'note', target: { agent, file: 'docs/release-checklist.md' }, rule: `Check the release list of ${agent}.`, reason: 'It was skipped twice.',
+  details: 'Add a check.', basis: 'repeated', evidence: ['msg#1', 'msg#2'] }))
 
 const provider = createServer(async (request, response) => {
   try {
@@ -80,6 +83,7 @@ const provider = createServer(async (request, response) => {
       else await new Promise(done => setTimeout(done, shots ? 1500 : 300))
       const answer = reviewMode === 'match' ? { proposals: [{ ...proposals[2], evidence: ['msg#3', 'msg#4'] }] }
         : reviewMode === 'targets' ? { proposals: targets }
+        : reviewMode === 'owners' ? { proposals: owners }
         : reviewMode === 'none' ? { proposals: [], none: 'No lasting lessons.' } : { proposals }
       complete(final(reviewMode === 'invalid' ? 'Invalid review' : '```json\n' + JSON.stringify(answer) + '\n```'))
       return
@@ -491,6 +495,45 @@ try {
   for (const id of [fix, guide]) assert.equal((await fixture.api('POST', `/api/proposals/${id}/accept`, {})).body.outcome, 'applied')
   assert.equal(await readFile(join(fixture.data, 'agents', 'harbor-docs', 'memory', 'projects', 'guide.md'), 'utf8'), targets[1].edits[0].newText)
   assert.equal((await fixture.api('POST', `/api/proposals/${defect}/reject`, {})).status, 200)
+  {
+    // A note starts with its Agent's main Session. An Agent without one has the person choose, and
+    // the empty selector stays quiet.
+    assert.equal((await fixture.api('POST', '/api/agents', { agentId: 'archive' })).status, 201)
+    assert.equal((await fixture.api('DELETE', '/api/sessions/' + encodeURIComponent('archive/main'))).status, 200)
+    if ((await fixture.api('GET', '/api/sessions/main/history')).status !== 200) assert.equal((await fixture.api('POST', '/api/sessions', { agentId: 'main', sessionId: 'main' })).status, 200)
+    reviewMode = 'owners'
+    assert.equal((await fixture.api('POST', route(SESSION) + '/review', { range: 'msg#1-2' })).status, 200)
+    const rows = await until(async () => { const found = (await fixture.api('GET', '/api/proposals?status=open')).body.proposals; return found.length === 2 ? found : null }, 'notes for two owners')
+    const [own, none] = owners.map(({ target }) => rows.find(row => row.targetAgent === target.agent))
+    assert.equal(own.handoffSession, 'main'); assert.equal(none.handoffSession, null)
+    await page.waitForSelector(`[data-proposal-row="${none.id}"]`, { visible: true })
+    const hint = (agent, text) => textIn(`[data-proposal-group="${agent}"] [data-proposal-notes]`).then(found => assert(found.includes(text), found))
+    await hint('main', t.text('proposals.notes.hint', { session: 'main' }))
+    await hint('archive', t.text('proposals.notes.hintChoose'))
+    let lookups = 0
+    const count = request => { if (request.url().endsWith('/session-list/by-id')) lookups += 1 }
+    page.on('request', count)
+    const detail = `[data-proposal-detail="${none.id}"]`
+    await openDetail(none.id)
+    await new Promise(done => setTimeout(done, 800))
+    assert(lookups <= 1, 'Session lookups: ' + lookups)
+    assert.equal(await textIn(`${detail} [data-proposal-note-hint]`), t.text('proposals.notes.hintChoose'))
+    assert.equal(await page.$eval(`${detail} [data-proposal-accept]`, node => node.disabled), true)
+    await shot('12-choose-session')
+    await page.type(`${detail} [data-session-selector-input]`, 'harbor/main')
+    await click(`${detail} [data-session-option="harbor/main"]`)
+    await page.waitForFunction(selector => !document.querySelector(selector).disabled, {}, `${detail} [data-proposal-accept]`)
+    assert.equal(await textIn(`${detail} [data-proposal-note-hint]`), t.text('proposals.notes.hint', { session: 'harbor/main' }))
+    await click(`${detail} [data-proposal-accept]`)
+    await notice(none.id)
+    assert.equal((await stored(none.id)).handoff.sessionId, 'harbor/main')
+    await openDetail(own.id)
+    await page.waitForFunction(selector => !document.querySelector(selector).disabled, {}, `[data-proposal-detail="${own.id}"] [data-proposal-accept]`)
+    await click(`[data-proposal-detail="${own.id}"] [data-proposal-accept]`)
+    await notice(own.id)
+    assert.equal((await stored(own.id)).handoff.sessionId, 'main')
+    page.off('request', count)
+  }
   await send('shared')
   const group = '[data-proposal-group="@skills"]'
   await page.waitForSelector(`${group} [data-proposal-row]`, { visible: true })

@@ -368,6 +368,11 @@ internal sealed partial class ProposalService : IAsyncDisposable
     internal static string HandoffOwner(Proposal proposal, string? sessionId) =>
         sessionId ?? SessionIdentity.Build(proposal.Draft.Target.Agent, "main");
 
+    // The Session a note goes to unless the person names another; null when the Agent has no
+    // main Session.
+    internal string? DefaultHandoff(Proposal proposal) =>
+        manager.ResolveTaskSessionId(HandoffOwner(proposal, null));
+
     // The Task that hands a note over, as the deciding identity creates it.
     internal static JsonObject HandoffTask(Proposal proposal, string owner, string? note) =>
         new()

@@ -254,8 +254,6 @@ internal sealed class ProposalValidator
 
     // Manual review: what its Session's messages show, and where its relative paths start.
     internal ReviewEvidence? Session { get; init; }
-    internal string? Root { get; init; }
-    internal string? Node { get; init; }
 
     // Reads as the reviewing Session, while its job runs.
     internal ReviewRead? Read { get; set; }
@@ -461,6 +459,10 @@ internal sealed class ProposalValidator
         {
             if (edits.Count > 0)
                 problems.Add("a note has no edits; put the proposed text in details.");
+            if (basis == ProposalBasis.Wrong)
+                problems.Add(
+                    "basis wrong is for memory and skills. A note needs basis repeated or stated, or drop the proposal."
+                );
             var path = target.File?.Trim();
             var component = target.Component?.Trim();
             if (string.IsNullOrEmpty(path) == string.IsNullOrEmpty(component))
@@ -469,11 +471,12 @@ internal sealed class ProposalValidator
                 );
             else if (!string.IsNullOrEmpty(path))
             {
-                if (basis == ProposalBasis.Wrong)
+                // Facts come from other Sessions, so there is no directory to find the file from.
+                if (Facts is not null)
                     problems.Add(
-                        "basis wrong is for memory and skills. A mistake in a project file needs basis repeated, or drop the proposal."
+                        "fact promotion can't check a project file, so it files no note about one. Name a Foxwarm component if that is the cause; otherwise drop the facts."
                     );
-                else
+                else if (problems.Count == 0)
                     await CheckProjectFile(path, problems, token);
             }
             var details = SessionWait.Text(item["details"])?.Trim();
@@ -492,8 +495,8 @@ internal sealed class ProposalValidator
                         : new ProposalTarget(
                             owner,
                             File: path,
-                            Root: IsAbsolute(path) ? null : Root,
-                            Node: Node
+                            Root: IsAbsolute(path) ? null : Session?.Cwd,
+                            Node: Session?.Node
                         ),
                     rule,
                     reason,
@@ -583,8 +586,13 @@ internal sealed class ProposalValidator
         }
         catch (InvalidDataException error)
         {
+            // Only text the Session has in its prompt, or one of its skills. Files in memory
+            // subdirectories are read through memory read and its permission.
+            var nested = kind == "memory" && target.File!.Contains('/');
             var shown =
-                target.Agent != Skills.SharedDirectory && shownFiles.Add(Describe(kind, target))
+                nested
+                    ? $" Read {Describe(kind, target)} again with memory read and copy oldText from it."
+                : target.Agent != Skills.SharedDirectory && shownFiles.Add(Describe(kind, target))
                     ? $" Current text of {Describe(kind, target)}:\n{Bounded(current)}"
                     : "";
             problems.Add(error.Message + shown);
@@ -695,19 +703,29 @@ internal sealed class ProposalValidator
             );
             return;
         }
+        if (Read is null)
+            return;
+        var read = await Read(path, token);
         // Anything but a clear "not found" (an offline Node, a refusal) says nothing about it.
-        if (
-            Read is not null
-            && ToolFailure.Message(await Read(path, token)) is { } failure
-            && MissingFile.IsMatch(failure)
+        if (ToolFailure.Message(read) is { } failure)
+        {
+            if (MissingFile.IsMatch(failure))
+                problems.Add(
+                    $"{path} was not found from this Session's working directory. Give the path of a file that exists, or drop the proposal."
+                );
+        }
+        else if (
+            SessionWait
+                .Text(read?["output"])
+                ?.StartsWith("Directory listing for `", StringComparison.Ordinal) == true
         )
             problems.Add(
-                $"{path} was not found from this Session's working directory. Give the path of a file that exists, or drop the proposal."
+                $"{path} is a directory. Give the path of one file that exists, or drop the proposal."
             );
     }
 
     private static readonly Regex MissingFile = new(
-        @"\bfile\b.*\bnot found\b|no such file|could not find file",
+        @"\bfile\b.*\bnot found\b|\bENOENT\b",
         RegexOptions.IgnoreCase | RegexOptions.Compiled
     );
 

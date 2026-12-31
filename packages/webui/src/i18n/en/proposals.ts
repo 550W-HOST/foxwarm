@@ -24,6 +24,7 @@ export default {
   'proposals.basis.wrong': 'Existing text is wrong',
   'proposals.quote': '“{text}”',
   'proposals.notes.title': 'Suggested tasks',
+  'proposals.notes.hintChoose': 'Accepting hands it to a session you choose as a task. No file changes until that session does the work.',
   'proposals.notes.hint': 'Accepting hands it to {session} as a task. No file changes until that session does the work.',
   'proposals.report.hint': 'This is a problem in Foxwarm itself. You can copy the report and send it to the maintainers.',
   'proposals.report.copy': 'Copy report',

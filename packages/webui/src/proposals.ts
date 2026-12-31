@@ -39,6 +39,8 @@ export type Proposal = {
   decidedAt?: number | null
   decidedBy?: string | null
   decisionNote?: string | null
+  /** Where a note goes by default; null when its Agent has no main Session. */
+  handoffSession?: string | null
   handoff?: { sessionId?: string; taskId?: string } | null
   occurrences?: { at?: number; sessionId?: string | null; evidence?: string[] }[]
   appliedEdits?: ProposalEdit[]
@@ -333,9 +335,6 @@ export function useProposalSummary(enabled = true): SummarySnapshot {
 export function useOpenProposalCount(enabled = true) {
   return useProposalSummary(enabled).openCount
 }
-
-/** The Session a note goes to by default: its Agent's main Session. */
-export const defaultHandoffSession = (proposal: Pick<Proposal, 'target'>) => `${proposal.target.agent}/main`
 
 /** Text of the current file around an edit, before and after the change. */
 export function editSides(edit: PreviewEdit) {

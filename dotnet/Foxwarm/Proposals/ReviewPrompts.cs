@@ -13,28 +13,35 @@ internal static class ReviewPrompts
     internal const string FactsStart = "Facts:\n";
     internal const string AnswerStart = "Answer with one fenced json block";
 
-    // `basis` is asked of manual reviews; fact promotion's basis follows from the facts it cites.
-    private static string Answer(bool basis) =>
+    // `review` is a manual review. It names a basis, which fact promotion derives from the facts,
+    // and can write notes about project files, which fact promotion can't look at.
+    private static string Answer(bool review) =>
         $$$"""
             {{{AnswerStart}}} and nothing after it:
             {"proposals":[{"kind":"memory|skill|note","target":{...},{{{(
-                basis ? "\"basis\":\"repeated|stated|wrong\",\"quote\":\"...\",\"lasting\":\"from now on\"," : ""
+                review ? "\"basis\":\"repeated|stated|wrong\",\"quote\":\"...\",\"lasting\":\"from now on\"," : ""
             )}}}"rule":"...","reason":"one line","edits":[{"oldText":"...","newText":"..."}],"evidence":["..."]}],"none":"one line, when proposals is empty"}
-            Targets: memory {"agent":"<Agent>","file":"MEMORY.md"}; skill {"agent":"<Agent>","skill":"<name>","path":"SKILL.md"}; note {"agent":"<Agent whose Sessions should do it>","file":"<path of the project file>"} or {"agent":"...","component":"<Foxwarm tool, command or bundled skill>"}, with the proposed text in "details" and no edits. For a new skill file use "create": true and "content" instead of edits.
+            Targets: memory {"agent":"<Agent>","file":"MEMORY.md"}; skill {"agent":"<Agent>","skill":"<name>","path":"SKILL.md"}; note {"agent":"<Agent whose Sessions should do it>",{{{(
+                review ? "\"file\":\"<path of the project file>\"} or {\"agent\":\"...\"," : ""
+            )}}}"component":"<Foxwarm tool, command or bundled skill>"}, with the proposed text in "details" and no edits. For a new skill file use "create": true and "content" instead of edits.
             Write proposals in the language of the target file.
             """;
 
     // Most Agents keep all memory in top-level files; subdirectories are mentioned only to one
     // that sorts its memory into them.
-    private static string Placement(bool nested) =>
+    private static string Placement(bool nested, bool review) =>
         $"""
             Where it goes (one place)
             - Agent memory: its files load into every Session. When the Agent works on one project, that project's lasting rules belong there. When it works on several things, a rule for one of them doesn't; only what Sessions doing unrelated work need too. A rule for all Agents that inherit a shared file goes in that file.{(
                 nested ? Nested : ""
             )}
             - A skill: how to do a class of task. Prefer the skill loaded for the work, then one that covers the task; a new skill only for a whole class of task, not for one rule or incident. Quirks of a build or test environment belong in the skill for working there.
-            - A note: a change you can't make here. Accepting it creates a Task for a Session of target.agent; it changes no file by itself. It is either about one project file that exists and that nobody is editing, moving or deleting, or about a defect in Foxwarm: a tool, command or bundled skill that should be fixed instead of worked around in memory.
-            - A rule for one project that has no place in memory can be a note about that project's own document or check, if a fitting file exists. Never put it in a memory file that every Session loads. If nothing fits, leave it out.
+            - A note: a change you can't make here. Accepting it creates a Task for a Session of target.agent; it changes no file by itself. It is {(
+                review ? "either about one project file that exists and that nobody is editing, moving or deleting, or " : ""
+            )}about a defect in Foxwarm: a tool, command or bundled skill that should be fixed instead of worked around in memory.
+            - A rule for one project that has no place in memory {(
+                review ? "can be a note about that project's own document or check, if a fitting file exists. Never put it in a memory file that every Session loads. If nothing fits, leave it out." : "is left out. Never put it in a memory file that every Session loads."
+            )}
             Write a rule as who acts, when it applies and what to do, readable without the original conversation. Replace a wrong sentence where it stands instead of adding a correction.
 
             Leave out
@@ -52,10 +59,13 @@ internal static class ReviewPrompts
             text.Append("Memory files in subdirectories:\n").Append(files).Append("\n\n");
     }
 
-    private const string Tools = """
+    private static string Tools(bool review) =>
+        $"""
         How to work
         - You can only read: read, memory read, skill list/load, history recall and task get/list. Other tools are refused.
-        - Read the current text of a memory or skill file before you change it (memory read, skill load), and a project file before you write a note about it. Every oldText must match the current file exactly once.
+        - Read the current text of a memory or skill file before you change it (memory read, skill load){(
+            review ? ", and a project file before you write a note about it" : ""
+        )}. Every oldText must match the current file exactly once.
         - One rule per proposal, a few lines at most.
         """;
 
@@ -89,7 +99,10 @@ internal static class ReviewPrompts
 
             """
         );
-        text.Append(Placement(nestedMemory.Length > 0)).Append("\n\n").Append(Tools).Append("\n\n");
+        text.Append(Placement(nestedMemory.Length > 0, review: false))
+            .Append("\n\n")
+            .Append(Tools(review: false))
+            .Append("\n\n");
         text.Append($"{AgentsStart}{agent} and the Agents it inherits from.\n");
         text.Append("Agents in the family:\n").Append(relations).Append("\n\n");
         if (memory.Length > 0)
@@ -103,7 +116,7 @@ internal static class ReviewPrompts
             .Append(proposals.Length == 0 ? "(none)" : proposals)
             .Append("\n\n");
         text.Append(FactsStart).Append(facts).Append("\n\n");
-        text.Append(Answer(basis: false))
+        text.Append(Answer(review: false))
             .Append(
                 $$"""
 
@@ -156,7 +169,10 @@ internal static class ReviewPrompts
 
             """
         );
-        text.Append(Placement(nestedMemory.Length > 0)).Append("\n\n").Append(Tools).Append('\n');
+        text.Append(Placement(nestedMemory.Length > 0, review: true))
+            .Append("\n\n")
+            .Append(Tools(review: true))
+            .Append('\n');
         text.Append(
             $"- You can edit memory and skills of these Agents: {string.Join(", ", agents)}. For a skill shared by every Agent, set target.agent to \"@skills\" (check with skill load that its source is shared).\n"
         );
@@ -167,7 +183,7 @@ internal static class ReviewPrompts
         text.Append(ProposalsStart)
             .Append(proposals.Length == 0 ? "(none)" : proposals)
             .Append("\n\n");
-        text.Append(Answer(basis: true)).Append("\nAt most 3 proposals.");
+        text.Append(Answer(review: true)).Append("\nAt most 3 proposals.");
         return text.ToString();
     }
 

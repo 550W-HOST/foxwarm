@@ -170,6 +170,12 @@ internal static partial class WebUiTurnIndex
             : own;
     }
 
+    // The text between quoted messages: what the sender wrote.
+    internal static IEnumerable<string> OwnPassages(string text) =>
+        Quote()
+            .Replace(text, match => Reference(match) is null ? match.Value : "\0")
+            .Split('\0', StringSplitOptions.RemoveEmptyEntries);
+
     // The quote's reference; null for a pasted block or a range that doesn't ascend, which stay.
     private static string? Reference(Match match)
     {

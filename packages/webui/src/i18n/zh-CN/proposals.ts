@@ -25,6 +25,7 @@ const zh: Translation<typeof en> = {
   'proposals.basis.wrong': '现有内容有误',
   'proposals.quote': '“{text}”',
   'proposals.notes.title': '建议的任务',
+  'proposals.notes.hintChoose': '接受后会作为任务交给你选择的会话，由它判断和执行，不会直接修改文件。',
   'proposals.notes.hint': '接受后会作为任务交给 {session}，由它判断和执行，不会直接修改文件。',
   'proposals.report.hint': '这是 Foxwarm 自身的问题，可以复制下来反馈给维护者。',
   'proposals.report.copy': '复制反馈内容',

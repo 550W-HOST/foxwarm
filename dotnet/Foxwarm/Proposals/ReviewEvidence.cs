@@ -1,5 +1,5 @@
 using System.Text.Json.Nodes;
-using System.Text.RegularExpressions;
+using Foxwarm.Channels.WebUi;
 using Foxwarm.Sessions;
 
 namespace Foxwarm.Proposals;
@@ -20,26 +20,35 @@ internal static class ProposalBasis
 
 // What a manual review can check about its own Session: which messages a locator covers, what
 // the user wrote there, and which files the reviewed range changed.
-internal sealed partial class ReviewEvidence
+internal sealed class ReviewEvidence
 {
+    private const int PageSize = 100;
     private readonly IArchiveSession archive;
     private readonly ReviewRange range;
     private readonly Dictionary<long, JsonObject> active;
-    private HashSet<string>? changed;
+    private ReviewChanges? changes;
 
     internal ReviewEvidence(
         IArchiveSession archive,
         IEnumerable<JsonObject> history,
-        ReviewRange range
+        ReviewRange range,
+        string? node = null,
+        string? cwd = null
     )
     {
         this.archive = archive;
         this.range = range;
+        Node = node;
+        Cwd = cwd;
         active = [];
         foreach (var message in history)
             if (SessionWait.Number(message["__meta"]?["seq"]) is { } seq)
                 active[(long)seq] = message;
     }
+
+    // Where the Session works now; null when it has none.
+    internal string? Node { get; }
+    internal string? Cwd { get; }
 
     // The raw messages a locator covers, or null for a block that was not found.
     internal (long First, long Last)? Span(string locator)
@@ -71,25 +80,34 @@ internal sealed partial class ReviewEvidence
                 .OfType<(long First, long Last)>()
                 .SelectMany(span => Messages(span.First, span.Last))
                 .Where(row => FromUser(row.Seq, row.Message))
-                .Any(row =>
-                    ProposalText
-                        .Normalize(Text(row.Message))
-                        .Contains(words, StringComparison.Ordinal)
+                .SelectMany(row => OwnPassages(row.Message))
+                .Any(text =>
+                    ProposalText.Normalize(text).Contains(words, StringComparison.Ordinal)
                 );
     }
 
     // Summarized rows are only in the Archive; the newest active rows may not be there yet.
+    // Read in pages: a range can hold many thousand messages with their tool output.
     private IEnumerable<(long Seq, JsonObject Message)> Messages(long first, long last)
     {
-        var archived = archive.ReadEffectiveMessagesRange(first, last);
-        var seen = archived.Select(record => record.Seq).ToHashSet();
-        return archived
-            .Select(record => (record.Seq, record.Message))
-            .Concat(
-                active
-                    .Where(row => row.Key >= first && row.Key <= last && !seen.Contains(row.Key))
-                    .Select(row => (row.Key, row.Value))
-            );
+        var left = new SortedDictionary<long, JsonObject>();
+        foreach (var (seq, message) in active)
+            if (seq >= first && seq <= last)
+                left[seq] = message;
+        for (var next = first; ; )
+        {
+            var page = archive.ReadEffectiveMessagesPage(next, last, PageSize);
+            foreach (var record in page)
+            {
+                left.Remove(record.Seq);
+                yield return (record.Seq, record.Message);
+            }
+            if (page.Count < PageSize)
+                break;
+            next = page[^1].Seq + 1;
+        }
+        foreach (var (seq, message) in left)
+            yield return (seq, message);
     }
 
     // A person's own input. A message or Task from another Session is not, whatever it quotes.
@@ -101,123 +119,38 @@ internal sealed partial class ReviewEvidence
             || initiator is { Kind: "task", From: null }
         );
 
-    private static string Text(JsonObject message) =>
-        string.Join(
-            '\n',
-            (message["parts"] as JsonArray ?? [])
-                .OfType<JsonObject>()
-                .Select(part => SessionWait.Text(part["text"]) ?? SessionWait.Text(part["system"]))
-                .OfType<string>()
-        );
+    // What the person wrote in a message, each passage on its own: no framing, no quoted messages
+    // and, in an answer to ask_user, the chosen options and typed text without the questions.
+    private static IEnumerable<string> OwnPassages(JsonObject message)
+    {
+        if (
+            message["__meta"]?["questionAnswer"] is JsonObject answer
+            && !SessionCatalog.Flag(answer["viaMessage"])
+        )
+            return (answer["answers"] as JsonArray ?? [])
+                .SelectMany(item =>
+                    SessionWait.Strings(item?["selected"]).Append(SessionWait.Text(item?["text"]))
+                )
+                .Append(SessionWait.Text(answer["note"]))
+                .OfType<string>();
+        return (message["parts"] as JsonArray ?? [])
+            .OfType<JsonObject>()
+            .Select(part =>
+                SessionWait.Text(part["system"]) is { } system
+                    ? SessionSequenceProjection.ParseWrapper(system)
+                        is { Tag: "foxwarm-message" } wrapper
+                        ? wrapper.Body
+                        : null
+                    : SessionWait.Text(part["text"])
+            )
+            .OfType<string>()
+            .SelectMany(WebUiTurnIndex.OwnPassages);
+    }
 
     // Whether the reviewed range edited, moved or deleted this file or a directory above it.
-    // Shell commands are read for the paths they name, so this errs towards "changed".
     internal bool Changed(string file)
     {
-        changed ??= ChangedPaths();
-        var path = Clean(file);
-        for (var end = path.Length; end > 0; end = path.LastIndexOf('/', end - 1))
-        {
-            var name = path[..end];
-            if (
-                changed.Contains(name)
-                || changed.Any(item =>
-                    item.EndsWith("/" + name, StringComparison.Ordinal)
-                    || name.EndsWith("/" + item, StringComparison.Ordinal)
-                )
-            )
-                return true;
-        }
-        return false;
+        changes ??= new(Messages(range.First, range.Last).Select(row => row.Message), Node, Cwd);
+        return changes.Contains(file, Node, Cwd);
     }
-
-    private HashSet<string> ChangedPaths()
-    {
-        var paths = new HashSet<string>(StringComparer.Ordinal);
-        foreach (
-            var call in Messages(range.First, range.Last)
-                .SelectMany(row => row.Message["parts"] as JsonArray ?? [])
-                .OfType<JsonObject>()
-                .Select(part => part["functionCall"] as JsonObject)
-                .OfType<JsonObject>()
-        )
-        {
-            var args = call["args"] as JsonObject ?? [];
-            switch (SessionWait.Text(call["name"]))
-            {
-                case "edit" or "write":
-                    if (SessionWait.Text(args["filePath"]) is { } path)
-                        paths.Add(Clean(path));
-                    foreach (
-                        Match header in PatchHeader()
-                            .Matches(SessionWait.Text(args["apply_patch"]) ?? "")
-                    )
-                        paths.Add(Clean(header.Groups[1].Value));
-                    break;
-                case "exec":
-                    // One simple command at a time: listing a directory after deleting another
-                    // is no change.
-                    foreach (
-                        var command in Separator().Split(SessionWait.Text(args["command"]) ?? "")
-                    )
-                    {
-                        Named(command, ChangingCommand());
-                        foreach (Match target in Redirect().Matches(command))
-                            paths.Add(Clean(target.Groups[1].Value));
-                    }
-                    break;
-                case "run_script":
-                    // Its calls and their arguments can be anywhere in the script.
-                    var script = args.ToJsonText().Replace("\\n", "\n");
-                    if (ChangingScript().IsMatch(script))
-                        foreach (Match word in Word().Matches(script))
-                            if (word.Value.Contains('/') || word.Value.Contains('.'))
-                                paths.Add(Clean(word.Value.TrimEnd('\\')));
-                    break;
-            }
-        }
-        paths.Remove("");
-        return paths;
-
-        void Named(string text, Regex changes)
-        {
-            // The command's own words are not paths: a checkout may be in a directory named git.
-            if (changes.Match(text) is { Success: true } change)
-                foreach (Match word in Word().Matches(text[(change.Index + change.Length)..]))
-                    if (!word.Value.StartsWith('-'))
-                        paths.Add(Clean(word.Value));
-        }
-    }
-
-    private static string Clean(string path)
-    {
-        path = path.Trim().Replace('\\', '/').TrimEnd('/');
-        while (path.StartsWith("./", StringComparison.Ordinal))
-            path = path[2..];
-        return path is "." or ".." ? "" : path;
-    }
-
-    [GeneratedRegex(@"^\*\*\* (?:Add|Update|Delete) File: (.+)$", RegexOptions.Multiline)]
-    private static partial Regex PatchHeader();
-
-    [GeneratedRegex(
-        @"(?:^|[\s;&|(])(?:rm|mv|rmdir|unlink|tee|sed\s+-i\S*|git\s+(?:rm|mv)|Remove-Item|Move-Item)\s",
-        RegexOptions.Multiline
-    )]
-    private static partial Regex ChangingCommand();
-
-    [GeneratedRegex(
-        @"[""'\\](?:edit|write)[""'\\]|(?:^|[\s;&|(""'])(?:rm|mv|rmdir|tee|sed\s+-i\S*|git\s+(?:rm|mv))\s",
-        RegexOptions.Multiline
-    )]
-    private static partial Regex ChangingScript();
-
-    [GeneratedRegex(@">\s*(?!/dev/)([^\s""'`;&|<>()]+)")]
-    private static partial Regex Redirect();
-
-    [GeneratedRegex(@"&&|[;|\n]")]
-    private static partial Regex Separator();
-
-    [GeneratedRegex(@"[^\s""'`;&|<>(),=]+")]
-    private static partial Regex Word();
 }

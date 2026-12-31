@@ -7,7 +7,6 @@ import { formatDateTime } from '../i18n'
 import { useI18n } from '../i18n/react'
 import { openSessionAtSeq } from '../chatViewportState'
 import {
-  defaultHandoffSession,
   editSides,
   proposalsApi,
   useProposalRead,
@@ -17,7 +16,7 @@ import {
   type ProposalDetail,
 } from '../proposals'
 import { copyTextToClipboard } from './chatShared'
-import { ProposalChip, ProposalText, ProposalTitle, proposalBasisLabel, proposalStatusLabel, useDecidedBy } from './proposalLabels'
+import { ProposalChip, ProposalText, ProposalTitle, noteHint, proposalBasisLabel, proposalStatusLabel, useDecidedBy } from './proposalLabels'
 
 type Mode = 'view' | 'edit' | 'reject' | 'rebase'
 
@@ -73,11 +72,11 @@ export default function ProposalDetailPanel({ id, onClose, onOpenSession, onOpen
   const [copied, setCopied] = useState(false)
 
   useEffect(() => {
-    setMode('view'); setError(''); setNotice(null); setReason(''); setHandoffNote(''); setHandoff(null); setCopied(false)
+    setMode('view'); setError(''); setNotice(null); setReason(''); setHandoffNote(''); setCopied(false)
   }, [id])
   useEffect(() => {
-    if (detail && handoff === null) setHandoff(defaultHandoffSession(detail.proposal))
-  }, [detail, handoff])
+    setHandoff(detail?.proposal.handoffSession || null)
+  }, [detail?.proposal.id, detail?.proposal.handoffSession])
 
   const proposal = detail?.proposal
   const preview = detail?.preview
@@ -206,7 +205,7 @@ export default function ProposalDetailPanel({ id, onClose, onOpenSession, onOpen
         <h4 className="tasks-detail-title" data-proposal-title><ProposalTitle proposal={proposal} /></h4>
         {undecided && proposal.kind === 'note' && <div className="proposals-banner space-y-1" data-proposal-note-hint>
           {proposal.target.component && <p>{t('proposals.report.hint')}</p>}
-          <p>{t('proposals.notes.hint', { session: handoff || defaultHandoffSession(proposal) })}</p></div>}
+          <p>{noteHint(handoff)}</p></div>}
         <p className="proposals-detail-rule" data-proposal-rule><ProposalText text={proposal.rule} /></p>
         {proposal.reason !== proposal.rule && <p className="text-sm text-fw-text-muted"><ProposalText text={proposal.reason} /></p>}
         {proposalBasisLabel(proposal.basis) && <div className="proposals-basis" data-proposal-basis={proposal.basis}>
@@ -221,7 +220,7 @@ export default function ProposalDetailPanel({ id, onClose, onOpenSession, onOpen
           <div><dt className="mb-1 text-xs text-fw-text-muted">{proposal.kind !== 'note' || proposal.target.file ? t('proposals.field.target') : proposal.target.component ? t('proposals.field.component') : t('proposals.field.about')}</dt>
             <dd className="break-words [overflow-wrap:anywhere]">{proposal.kind === 'note' ? proposal.target.file || proposal.target.component || proposal.target.about : proposal.targetLabel}
               {proposal.targetAgent === '@skills' ? <> · {t('proposals.sharedSkills')}</> : onOpenAgent && <> · <button type="button" className="proposals-link" onClick={() => onOpenAgent(proposal.targetAgent)}>{proposal.targetAgent}</button></>}
-              {proposal.kind === 'note' && proposal.target.root && <span className="block text-xs text-fw-text-muted" data-proposal-root>{proposal.target.node ? `${proposal.target.node} · ` : ''}{proposal.target.root}</span>}</dd></div>
+              {proposal.kind === 'note' && (proposal.target.node || proposal.target.root) && <span className="block text-xs text-fw-text-muted" data-proposal-root>{[proposal.target.node, proposal.target.root].filter(Boolean).join(' · ')}</span>}</dd></div>
           {proposal.kind !== 'note' && <div><dt className="mb-1 text-xs text-fw-text-muted">{t('proposals.field.reaches')}</dt>
             <dd data-proposal-reaches>{detail.reaches ? detail.reaches.join(', ') : t('proposals.reaches.everyAgent')}</dd></div>}
           <div><dt className="mb-1 text-xs text-fw-text-muted">{t('proposals.field.from')}</dt>

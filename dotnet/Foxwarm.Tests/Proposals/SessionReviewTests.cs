@@ -214,8 +214,8 @@ public sealed class SessionReviewTests
                                             ["rule"] = "Run the build before the tests.",
                                             ["reason"] = "The tests read the build output.",
                                             ["basis"] = "stated",
-                                            ["quote"] = "Build it.",
-                                            ["lasting"] = "Build",
+                                            ["quote"] = "From now on, build before you test.",
+                                            ["lasting"] = "From now on",
                                             ["edits"] = new JsonArray(
                                                 new JsonObject
                                                 {
@@ -265,7 +265,7 @@ public sealed class SessionReviewTests
             "# Main\n\n- Existing rule.\n"
         );
         var owner = f.Owner;
-        await owner.Registry.Ingress.EnqueueAsync(owner.Id, QueueItem.UserText("Build it."));
+        await owner.Registry.Ingress.EnqueueAsync(owner.Id, QueueItem.UserText("From now on, build before you test."));
         await owner.StartProcessing().WaitAsync(TimeSpan.FromSeconds(20));
 
         var replies = new List<string>();
