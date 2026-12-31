@@ -5,6 +5,7 @@ import { Check, ChevronDown, GitBranch, Globe, Link2, RefreshCw, Settings, Slide
 import { t } from '../i18n/core'
 import { useI18n } from '../i18n/react'
 import { useMobileChatViewport } from '../chatPreferences'
+import { isPrimaryPointerCoarse } from '../pointerQueries'
 import { useAnchorBox, useMenuDismissal } from './menuPositioning'
 import { filterModelOptions, formatVirtualModelDetail, groupModelOptionsByProvider, resolveModelDisplayName, resolveModelTriggerDisplayName } from './modelFilter'
 import { buildChildModelComposerState, type ChildPolicyChainEntry } from './childModelState'
@@ -370,7 +371,8 @@ export function ModelPicker({ options, current, child, childConfigured, compact,
     setOpen(false)
   }
   useLayoutEffect(() => {
-    if (!open) return
+    // On a touch device focusing the filter would raise the on-screen keyboard.
+    if (!open || isPrimaryPointerCoarse()) return
     const focusFrame = requestAnimationFrame(() => {
       const input = activeScope === 'child' && childColumnVisible ? childFilterInputRef : filterInputRef
       input.current?.focus({ preventScroll: true })

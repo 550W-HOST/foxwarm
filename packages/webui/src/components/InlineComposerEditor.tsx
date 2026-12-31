@@ -32,6 +32,7 @@ import { countPastedTextCharacters, getPastedTextPreview } from '../pastedText'
 import { formatQuoteReference, type QuoteReference } from '../messageQuote'
 import { mayHoldReference, referenceIcon, referenceIconShapes, referenceName, splitReferenceName, withoutNotify, type MessageReference } from '../messageReference'
 import { caretKeepsMention, findMentionTrigger, type MentionTrigger } from '../composerMentions'
+import { isPrimaryPointerCoarse } from '../pointerQueries'
 import { PastedTextModal } from './PastedTextBlock'
 import ImagePreviewDialog, { isSafeImagePreviewMime } from './ImagePreviewDialog'
 import { ImageGalleryContext, useImageGalleryStore, type ImageGalleryEntry } from './imageGallery'
@@ -46,6 +47,8 @@ export type DraftEdit = (current: ComposerDraft) => { draft: ComposerDraft; care
 
 export interface InlineComposerEditorHandle {
   focus: () => void
+  /** Whether an action may leave focus in the editor: always with a mouse, on touch only while the user is typing. */
+  keepsFocus: () => boolean
   flushForSubmit: () => ComposerDraft
   insertAttachments: (files: File[], point?: { x: number; y: number }) => void
   /** Puts a quote at the retained caret and the focus after it; while input is locked (recording) it waits. */
@@ -401,6 +404,7 @@ const InlineComposerEditor = forwardRef<InlineComposerEditorHandle, InlineCompos
   const transcriptionRef = useRef<Transcription | null>(null)
   const caretWasPlacedRef = useRef(false)
   const focusAfterTranscriptionRef = useRef(false)
+  const focusedAtPressRef = useRef(false)
   const openChipKeyRef = useRef<string | null>(null)
   const [activeBlockId, setActiveBlockId] = useState<string | null>(null)
   const activeBlockIdRef = useRef(activeBlockId)
@@ -414,6 +418,15 @@ const InlineComposerEditor = forwardRef<InlineComposerEditorHandle, InlineCompos
     compositionPresenceRef.current = present
     callbacksRef.current.onCompositionPresenceChange?.(present)
   }, [])
+
+  // On a touch device focus raises the on-screen keyboard, so an action elsewhere in the composer
+  // gives focus back only if its press found the editor focused (the press itself takes it away).
+  useEffect(() => {
+    const notePress = () => { focusedAtPressRef.current = !!viewRef.current?.hasFocus }
+    document.addEventListener('pointerdown', notePress, true)
+    return () => document.removeEventListener('pointerdown', notePress, true)
+  }, [])
+  const keepsFocus = useCallback(() => !isPrimaryPointerCoarse() || !!viewRef.current?.hasFocus || focusedAtPressRef.current, [])
 
   const emit = useCallback((view: EditorView) => {
     if (suppressEmitRef.current) return
@@ -469,8 +482,8 @@ const InlineComposerEditor = forwardRef<InlineComposerEditorHandle, InlineCompos
       userEvent: 'delete.chip',
       annotations: isolateHistory.of('full'),
     })
-    view.focus()
-  }, [])
+    if (keepsFocus()) view.focus()
+  }, [keepsFocus])
 
   const toggleNotify = useCallback((view: EditorView, chip: ComposerChip) => {
     if (chip.segment.type !== 'reference' || chip.segment.reference.kind !== 'session') return
@@ -519,9 +532,9 @@ const InlineComposerEditor = forwardRef<InlineComposerEditorHandle, InlineCompos
       range = EditorSelection.cursor(snapOutsideChips(view.state, pos))
     }
     const segments = callbacksRef.current.onAttachFiles(files)
-    view.focus()
+    if (keepsFocus()) view.focus()
     insertChips(view, segments, range)
-  }, [insertChips])
+  }, [insertChips, keepsFocus])
 
   const createState = useCallback((draft: ComposerDraft) => createComposerState(draft, [
     composerChipExtensions,
@@ -811,7 +824,8 @@ const InlineComposerEditor = forwardRef<InlineComposerEditorHandle, InlineCompos
         annotations: [composerEdit.of(true), isolateHistory.of('full')],
       })
     }
-    if (shouldFocus) {
+    // Recording has already closed a touch keyboard; its end doesn't bring it back.
+    if (shouldFocus && !isPrimaryPointerCoarse()) {
       if (disabledRef.current) focusAfterTranscriptionRef.current = true
       else view.focus()
     }
@@ -820,6 +834,7 @@ const InlineComposerEditor = forwardRef<InlineComposerEditorHandle, InlineCompos
 
   useImperativeHandle(forwardedRef, () => ({
     focus: () => viewRef.current?.focus(),
+    keepsFocus,
     flushForSubmit,
     insertAttachments: (files, point) => {
       const view = viewRef.current
@@ -868,7 +883,7 @@ const InlineComposerEditor = forwardRef<InlineComposerEditorHandle, InlineCompos
     beginTranscription,
     updateTranscription,
     endTranscription,
-  }), [applyRemovals, beginTranscription, endTranscription, findChip, flushForSubmit, focusEnd, insertAttachmentsAt, insertChips, insertPendingQuotes, openChip, removeChip, resetState, updateTranscription])
+  }), [applyRemovals, beginTranscription, endTranscription, findChip, flushForSubmit, focusEnd, insertAttachmentsAt, insertChips, insertPendingQuotes, keepsFocus, openChip, removeChip, resetState, updateTranscription])
 
   const handleClick = useCallback((event: React.MouseEvent) => {
     const view = viewRef.current
