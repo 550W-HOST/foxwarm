@@ -25,10 +25,10 @@ public sealed partial class RequestPrefixTests
 
         internal string Files => Path.Combine(Temp.Path, "node");
 
-        internal static async Task<NodeSession> CreateAsync(Uri provider, bool connected)
+        internal static async Task<NodeSession> CreateAsync(Uri provider, bool connected, int providerTimeout = 3)
         {
             var f = new NodeSession();
-            f.Manager = await CreateManager(f.Temp.Path, provider, providerNode: !connected);
+            f.Manager = await CreateManager(f.Temp.Path, provider, providerNode: !connected, providerTimeout: providerTimeout);
             f.Owner = await f.Manager.CreateNamedAsync("main", "repair", null, null);
             f.Owner.Registry.TriggerOverride = _ => Task.CompletedTask;
             await AddExchange(f.Owner, "previous", 2);
@@ -79,6 +79,17 @@ public sealed partial class RequestPrefixTests
                 await Task.Delay(25);
             Assert.False(Manager.Nodes.Connected("remote"));
         }
+
+        // Every later request to the Provider takes this long; its cached list of Nodes is dropped.
+        internal async Task DelayProviderAsync(int seconds)
+        {
+            await File.WriteAllTextAsync(Path.Combine(Temp.Path, "provider", "request-delay"), seconds.ToString());
+            Manager.NodeProviders.ForgetInventories();
+        }
+
+        internal string[] ProviderCalls() =>
+            File.ReadAllLines(Path.Combine(Temp.Path, "provider", "calls.jsonl"))
+                .Select(line => SessionWait.Text(JsonNode.Parse(line)!["operation"])!).ToArray();
 
         internal async Task CompactAsync()
         {
@@ -183,5 +194,111 @@ public sealed partial class RequestPrefixTests
         Assert.Contains(connected ? "Node is offline: remote" : "Node authorization metadata is not admitted: fixture/box", told);
         Assert.Contains(at == "save" ? "submit corrected direct plan fields" : DirectFields, told);
         Assert.DoesNotContain("Repair the JSON arguments in", told);
+    }
+
+    // The Node goes away, and the model's next call doesn't touch the pending file, or names a file
+    // before there is a pending one.
+    [Theory]
+    [InlineData(true, "other tool")]
+    [InlineData(true, "canceled")]
+    [InlineData(true, "first file")]
+    [InlineData(false, "other tool")]
+    [InlineData(false, "canceled")]
+    [InlineData(false, "first file")]
+    public async Task No_instruction_names_a_file_on_a_Node_that_is_gone(bool connected, string call)
+    {
+        NodeSession? f = null;
+        var last = call == "first file" ? 1 : 2;
+        await using var peer = new ScriptedResponsesSequenceServer(last + 1, async (i, stream, request) =>
+        {
+            if (i == last - 1)
+                await f!.LoseNodeAsync();
+            if (i == last)
+                await Call(stream, "submit_compact_plan", SummarizeCandidates(request.Body));
+            else if (call == "first file")
+                await Call(stream, "submit_compact_plan", new() { ["argsFilePath"] = "plan.json" });
+            else if (i == 0)
+                await Call(stream, "submit_compact_plan", WrongLevel(request.Body));
+            else if (call == "other tool")
+                await Call(stream, "read", new() { ["filePath"] = RepairPath(request.Body) });
+            else
+                await Call(stream, "submit_compact_plan", new() { ["argsFilePath"] = RepairPath(request.Body), ["__cancelTool"] = true });
+        });
+        await using var session = f = await NodeSession.CreateAsync(peer.BaseUri, connected);
+        await f.CompactAsync();
+        f.AssertCompacted();
+        var told = LastInput(await peer.RequestAt(last));
+        Assert.Contains(DirectFields, told);
+        Assert.DoesNotContain("Repair the JSON arguments in", told);
+        Assert.DoesNotContain("exact-file edit repair", told);
+    }
+
+    [Fact]
+    public async Task A_Provider_that_stopped_answering_is_not_asked_again_to_delete_the_repair_file()
+    {
+        NodeSession? f = null;
+        var before = 0;
+        string[] calls = [];
+        await using var peer = new ScriptedResponsesSequenceServer(3, async (i, stream, request) =>
+        {
+            if (i == 1)
+            {
+                await f!.DelayProviderAsync(5);
+                before = f.ProviderCalls().Length;
+            }
+            if (i == 2)
+                calls = f!.ProviderCalls()[before..];
+            await (i switch
+            {
+                0 => Call(stream, "submit_compact_plan", WrongLevel(request.Body)),
+                1 => Call(stream, "edit", Correct(request.Body)),
+                _ => Call(stream, "submit_compact_plan", SummarizeCandidates(request.Body)),
+            });
+        });
+        await using var session = f = await NodeSession.CreateAsync(peer.BaseUri, connected: false);
+        await f.CompactAsync();
+        f.AssertCompacted();
+        Assert.Contains(DirectFields, LastInput(await peer.RequestAt(2)));
+        Assert.Equal(["list"], calls);
+        Assert.Equal(["list"], f.ProviderCalls()[before..]);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Deleting_the_repair_file_on_a_slow_Node_is_brief(bool stop)
+    {
+        NodeSession? f = null;
+        var waiting = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        await using var peer = new ScriptedResponsesSequenceServer(2, async (i, stream, request) =>
+        {
+            if (i == 1)
+            {
+                await f!.DelayProviderAsync(60);
+                waiting.SetResult();
+                if (stop)
+                    await release.Task;
+            }
+            await Call(stream, "submit_compact_plan", i == 0 ? WrongLevel(request.Body) : SummarizeCandidates(request.Body));
+        });
+        await using var session = f = await NodeSession.CreateAsync(peer.BaseUri, connected: false, providerTimeout: 90);
+        // Both the compaction and a Stop wait for the deletion; CompactAsync allows 30 seconds.
+        var compacting = f.CompactAsync();
+        await waiting.Task.WaitAsync(TimeSpan.FromSeconds(20));
+        try
+        {
+            if (stop)
+                await f.Owner.Compactor.StopAsync().WaitAsync(TimeSpan.FromSeconds(30));
+        }
+        finally
+        {
+            release.TrySetResult();
+        }
+        await compacting;
+        if (stop)
+            Assert.DoesNotContain(f.Owner.History(), row => row["__meta"]?["contextBlock"] is not null);
+        else
+            f.AssertCompacted();
     }
 }

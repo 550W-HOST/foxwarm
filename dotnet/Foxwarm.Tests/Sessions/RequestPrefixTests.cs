@@ -261,6 +261,7 @@ public sealed partial class RequestPrefixTests
         string root,
         Uri uri,
         bool providerNode = false,
+        int providerTimeout = 3,
         bool websocket = false,
         bool background = false,
         bool hostedTools = false,
@@ -289,7 +290,8 @@ public sealed partial class RequestPrefixTests
             {
                 ["fixture"] = ExecutableNodeProviderTests.Configuration(
                     Path.Combine(root, "provider"),
-                    "lifecycle"
+                    "lifecycle",
+                    providerTimeout
                 ),
             };
         await File.WriteAllTextAsync(

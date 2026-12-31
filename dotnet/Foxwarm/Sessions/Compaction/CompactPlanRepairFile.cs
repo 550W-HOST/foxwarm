@@ -1,4 +1,5 @@
 using System.Text.Json.Nodes;
+using Foxwarm.Nodes;
 using Foxwarm.Tools;
 
 namespace Foxwarm.Sessions;
@@ -28,7 +29,7 @@ internal sealed class CompactPlanRepairFile : IAsyncDisposable
     internal string FilePath { get; }
     internal string Node => files.Node;
     internal string? Cwd => files.Cwd;
-    internal bool NodeConnected => files.NodeConnected;
+    internal CompactPlanFiles Files => files;
     internal bool StructuredFallback { get; }
 
     internal string Preview()
@@ -99,10 +100,16 @@ internal sealed class CompactPlanRepairFile : IAsyncDisposable
             );
     }
 
+    // Best-effort, and brief: a Stop waits for it, and a Node or its Provider may not answer.
+    private static readonly TimeSpan CleanupLimit = TimeSpan.FromSeconds(5);
+
     public async ValueTask DisposeAsync()
     {
+        using var limit = new CancellationTokenSource(CleanupLimit);
         try
         {
+            if (!files.NodeConnected)
+                throw new NodeOperationException("The plan repair file was left on a Node that is not connected: " + Node);
             await files.ExecuteAsync(
                 "edit",
                 new JsonObject
@@ -110,7 +117,7 @@ internal sealed class CompactPlanRepairFile : IAsyncDisposable
                     ["apply_patch"] =
                         "*** Begin Patch\n*** Delete File: " + FilePath + "\n*** End Patch",
                 },
-                CancellationToken.None
+                limit.Token
             );
         }
         catch (Exception error)
@@ -121,6 +128,7 @@ internal sealed class CompactPlanRepairFile : IAsyncDisposable
                         or ArgumentException
                         or NotSupportedException
                         or InvalidOperationException
+                        or OperationCanceledException
                         or ToolAuthorizationUnavailableException
             )
         {
