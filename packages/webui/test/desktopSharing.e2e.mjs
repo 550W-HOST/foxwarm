@@ -417,8 +417,11 @@ test('Done asks the computer again before it answers', async () => {
   await click('[data-desktop-done]')
   await until(() => answer.reached, 'the answer is under way')
   assert.equal(await page.evaluate(() => [...document.querySelectorAll('[data-desktop-request] button')].every(button => button.disabled)), true, 'nothing can be changed meanwhile')
+  const list = hold('GET /api/sessions/editor%2Fmain/questions')
   answer.release()
-  await gone('[data-question-dock]')
+  await until(() => list.reached, 'the questions are read again')
+  assert.equal(await page.$('[data-question-dock]'), null, 'the request leaves before that read ends')
+  list.release()
   assert.deepEqual(posts(), [{ answers: [{ shared: true }] }], 'shared elsewhere since the list was read')
 
   for (const [change, back, selector] of [[{ fail: 'offline' }, { fail: null }, '[data-desktop-failure="offline"]'], [{ mode: 'off' }, { mode: 'selected' }, '[data-desktop-mode="off"]']]) {

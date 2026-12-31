@@ -183,10 +183,12 @@ function useApprovalGuard(lastView: MutableRefObject<string | null>, view: strin
  * a plain line and the request's own summary (or the kind of action) and keeps every technical
  * detail behind one collapsed disclosure; the decision and its rules are the same.
  */
-export function ApprovalDecisionForm({ record, sessionId, onDecide, adding, setAdding, lastView, focusToken = 0, simple = false, lead, remaining }: {
+export function ApprovalDecisionForm({ record, sessionId, onDecide, sending = false, adding, setAdding, lastView, focusToken = 0, simple = false, lead, remaining }: {
   record: ToolApprovalRecord
   sessionId: string
   onDecide: (body: ApprovalDecisionBody) => Promise<void>
+  /** A decision is on its way, also one sent before this form was mounted. */
+  sending?: boolean
   adding: boolean
   setAdding: (open: boolean) => void
   lastView: MutableRefObject<string | null>
@@ -202,7 +204,8 @@ export function ApprovalDecisionForm({ record, sessionId, onDecide, adding, setA
   const view = `${sessionId}\n${record.id}\n${adding}`
   const { blocked: approvalBlocked, onClickCapture } = useApprovalGuard(lastView, view)
   const [note, setNote] = useState('')
-  const [pending, setPending] = useState(false)
+  const [deciding, setPending] = useState(false)
+  const pending = sending || deciding
   const [error, setError] = useState<string | null>(null)
   const rootRef = useRef<HTMLDivElement>(null)
   const now = useNow(!!record.expiresAt)

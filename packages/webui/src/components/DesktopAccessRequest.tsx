@@ -33,7 +33,13 @@ function RequestReason({ node, reason }: { node: string; reason: string }) {
  * the agent that something is shared, or skips when nothing is, as the computer says at that
  * moment. The agent never learns titles.
  */
-export default function DesktopAccessRequest({ record, onSubmit, focusToken = 0 }: { record: QuestionRecord; onSubmit: (body: QuestionAnswerBody) => Promise<void>; focusToken?: number }) {
+export default function DesktopAccessRequest({ record, onSubmit, sending = false, focusToken = 0 }: {
+  record: QuestionRecord
+  onSubmit: (body: QuestionAnswerBody) => Promise<void>
+  /** An answer is on its way, also one sent before this form was mounted. */
+  sending?: boolean
+  focusToken?: number
+}) {
   const { question: reason, desktopAccess } = record.questions[0]
   const node = desktopAccess!.node
   const rootRef = useRef<HTMLDivElement>(null)
@@ -48,15 +54,16 @@ export default function DesktopAccessRequest({ record, onSubmit, focusToken = 0 
       <RequestReason node={node} reason={reason} />
       {record.canDecide === false
         ? <p data-desktop-waiting className="mt-3 text-fw-small text-fw-text-muted">{t('desktopSharing.request.waitingAdmin')}</p>
-        : <RequestChoice node={node} onSubmit={onSubmit} />}
+        : <RequestChoice node={node} answering={sending} onSubmit={onSubmit} />}
     </div>
   )
 }
 
-function RequestChoice({ node, onSubmit }: { node: string; onSubmit: (body: QuestionAnswerBody) => Promise<void> }) {
+function RequestChoice({ node, answering, onSubmit }: { node: string; answering: boolean; onSubmit: (body: QuestionAnswerBody) => Promise<void> }) {
   const { t } = useI18n()
   const sharing = useDesktopSharing(node, { listWindows: true })
-  const [sending, setSending] = useState(false)
+  const [checking, setSending] = useState(false)
+  const sending = checking || answering
   const [error, setError] = useState<string | null>(null)
   const { status } = sharing
   const mode = sharing.failure ? undefined : status?.mode

@@ -20,7 +20,8 @@ import {
   type QuestionRecord,
 } from '../sessionQuestions'
 import { useSessionQuestionsContext, type SessionQuestionsState } from '../sessionQuestionsState'
-import { useQuestionAnswerDraft } from '../questionAnswerDrafts'
+import { useQuestionAnswerDraft, type QuestionAnswerDraft } from '../questionAnswerDrafts'
+import { requestKey as dockKey, useRequestSubmissions } from '../requestSubmissions'
 import { clearPushTarget, useDisplayedRequest, usePushTarget } from '../pushNavigation'
 import QuestionContent from './QuestionContent'
 import SecretInput from './SecretInput'
@@ -45,11 +46,14 @@ const isTextEntry = (target: EventTarget | null) => target instanceof HTMLElemen
  * The unsent answer is the Session's shared draft for this question, so it survives remounts.
  * In text fields the Chat send key advances or submits and other Enter presses insert a newline;
  * elsewhere in the form plain Enter advances too. Ctrl/Cmd+Enter advances from anywhere.
+ * Once sent, the form stays as it was sent until the question leaves the dock or the send fails.
  */
-export function QuestionAnswerForm({ sessionId, record, onSubmit, focusToken = 0, compact = false, sendKeyMode = 'modEnter', context }: {
+export function QuestionAnswerForm({ sessionId, record, onSubmit, sending = false, focusToken = 0, compact = false, sendKeyMode = 'modEnter', context }: {
   sessionId: string
   record: QuestionRecord
   onSubmit: (body: QuestionAnswerBody) => Promise<void>
+  /** An answer to this question is on its way, also one sent before this form was mounted. */
+  sending?: boolean
   /** Changing a nonzero value moves keyboard focus into the form. */
   focusToken?: number
   compact?: boolean
@@ -58,9 +62,12 @@ export function QuestionAnswerForm({ sessionId, record, onSubmit, focusToken = 0
   context?: ReactNode
 }) {
   const { t } = useI18n()
-  const [{ entries: draft, step, note, noteOpen }, updateDraft] = useQuestionAnswerDraft(sessionId, record)
+  const [stored, updateDraft] = useQuestionAnswerDraft(sessionId, record)
+  // What was sent. The stored draft can go first, when a list read finds the question answered.
+  const [sent, setSent] = useState<QuestionAnswerDraft | null>(null)
+  const { entries: draft, step, note, noteOpen } = sent ?? stored
+  const pending = sending || !!sent
   const setStep = (change: (value: number) => number) => updateDraft(current => ({ ...current, step: change(current.step) }))
-  const [pending, setPending] = useState(false)
   const [error, setError] = useState<string | null>(null)
   // Typed secret values stay in this form's memory only, unlike the shared draft.
   const [secretValues, setSecretValues] = useState<Record<number, string>>({})
@@ -79,15 +86,16 @@ export function QuestionAnswerForm({ sessionId, record, onSubmit, focusToken = 0
   }, [focusToken])
 
   const update = (next: QuestionDraftEntry) => updateDraft(current => ({ ...current, entries: current.entries.map((item, index) => index === current.step ? next : item) }))
-  const send = async (body: QuestionAnswerBody) => {
-    setPending(true)
+  const send = async (body: QuestionAnswerBody, entries = draft) => {
+    setSent({ entries, step, note, noteOpen })
     setError(null)
     try {
       await onSubmit(body)
       setSecretValues({})
     } catch (cause) {
       setError(cause instanceof QuestionAnswerError && cause.notOpen ? t('questions.alreadyResolved') : cause instanceof Error ? cause.message : t('questions.sendFailed'))
-    } finally { setPending(false) }
+      setSent(null)
+    }
   }
   const canSubmit = canSubmitQuestionDraft(draft, record.questions, secretValues)
   const submit = () => { if (canSubmit && !pending) void send(buildQuestionAnswerBody(draft, note, record.questions, secretValues)) }
@@ -101,7 +109,7 @@ export function QuestionAnswerForm({ sessionId, record, onSubmit, focusToken = 0
     delete secrets[step]
     updateDraft(current => ({ ...current, entries, step: last ? step : step + 1 }))
     setSecretValues(secrets)
-    if (last) void send(canSubmitQuestionDraft(entries, record.questions, secrets) ? buildQuestionAnswerBody(entries, note, record.questions, secrets) : buildQuestionSkipBody(note))
+    if (last) void send(canSubmitQuestionDraft(entries, record.questions, secrets) ? buildQuestionAnswerBody(entries, note, record.questions, secrets) : buildQuestionSkipBody(note), entries)
   }
   const shortcut = sendShortcutLabel(sendKeyMode)
   const ariaShortcut = sendKeyMode === 'enter' ? 'Enter Control+Enter Meta+Enter' : 'Control+Enter Meta+Enter'
@@ -153,7 +161,7 @@ export function QuestionAnswerForm({ sessionId, record, onSubmit, focusToken = 0
             className="mt-1 block w-full resize-y rounded-md border border-fw-border bg-fw-surface px-2 py-1.5 text-sm text-fw-text-strong outline-none placeholder:text-fw-text-muted focus:border-fw-accent-border focus:ring-1 focus:ring-fw-focus-ring" />
         </label>
       ) : (
-        <button type="button" onClick={() => updateDraft(current => ({ ...current, noteOpen: true }))} className="foxwarm-touch-link mt-2 text-xs text-fw-text-muted hover:text-fw-text hover:underline">{t('questions.addNote')}</button>
+        <button type="button" disabled={pending} onClick={() => updateDraft(current => ({ ...current, noteOpen: true }))} className="foxwarm-touch-link mt-2 text-xs text-fw-text-muted hover:text-fw-text hover:underline disabled:opacity-50">{t('questions.addNote')}</button>
       )}
       <DockActions className="mt-3">
         {error && <div role="alert" className="w-full text-xs text-fw-danger">{error}</div>}
@@ -532,7 +540,7 @@ export type DockItem = ({ kind: 'approval'; record: ToolApprovalRecord } | { kin
   decide?: (body: ApprovalDecisionBody) => Promise<boolean>
 }
 
-const dockItemKey = (item: Pick<DockItem, 'sessionId' | 'id'>) => `${item.sessionId}\n${item.id}`
+const dockItemKey = (item: Pick<DockItem, 'sessionId' | 'id'>) => dockKey(item.sessionId, item.id)
 
 // Simple mode names an approval by what it does, never by the tool.
 const dockItemTitle = (item: DockItem, simple = false): string => item.kind === 'approval'
@@ -617,7 +625,10 @@ export function QuestionDockView({ items, approvalDock, onRuleOpenChange, resetK
   }, [request, requestKey])
   const current = items.find(item => dockItemKey(item) === selectedKey) || items[0]
   const currentKey = current ? dockItemKey(current) : null
-  const settled = editingKey !== null && editingKey !== currentKey
+  const submissions = useRequestSubmissions()
+  const sending = !!currentKey && submissions.get(currentKey) === 'sending'
+  // Settled elsewhere, not by the decision just made here.
+  const settled = editingKey !== null && editingKey !== currentKey && submissions.get(editingKey) !== 'accepted'
   const isExpanded = expanded ?? waitingAny
   const pushed = usePushTarget()
   const matching = pushed && items.find(item => item.sessionId === pushed.session && item.id === pushed.request)
@@ -709,7 +720,7 @@ export function QuestionDockView({ items, approvalDock, onRuleOpenChange, resetK
             </div>
           )}
           {current.kind === 'approval' ? (
-            <ApprovalDecisionForm key={currentKey} record={current.record} sessionId={current.sessionId} focusToken={itemFocus}
+            <ApprovalDecisionForm key={currentKey} record={current.record} sessionId={current.sessionId} sending={sending} focusToken={itemFocus}
               adding={editingKey === currentKey} lastView={approvalDock.lastView}
               setAdding={open => { setSelectedKey(currentKey); setEditingKey(open ? currentKey : null) }}
               onDecide={async body => {
@@ -721,8 +732,8 @@ export function QuestionDockView({ items, approvalDock, onRuleOpenChange, resetK
             <>
               {!current.waiting && <div className="mb-1 text-xs text-fw-text-muted">{simple ? t('simple.dock.keepsWorking') : t('questions.agentKeepsWorking')}</div>}
               {desktopRequestNode(current.record) !== undefined
-                ? <DesktopAccessRequest key={currentKey} record={current.record} focusToken={itemFocus} onSubmit={answer} />
-                : <QuestionAnswerForm key={currentKey} sessionId={current.sessionId} record={current.record} compact={isMobile} sendKeyMode={sendKeyMode} focusToken={itemFocus} onSubmit={answer}
+                ? <DesktopAccessRequest key={currentKey} record={current.record} sending={sending} focusToken={itemFocus} onSubmit={answer} />
+                : <QuestionAnswerForm key={currentKey} sessionId={current.sessionId} record={current.record} sending={sending} compact={isMobile} sendKeyMode={sendKeyMode} focusToken={itemFocus} onSubmit={answer}
                   context={hasTimelineCard(current, ownSessionId, cards) ? undefined : <QuestionContextView text={current.record.context} />} />}
             </>
           )}

@@ -1,6 +1,7 @@
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { coalescedRead, type CoalescedRead } from './coalescedRead'
 import { webUiRealtime } from './realtime'
+import { unsettled, useRequestSubmissions } from './requestSubmissions'
 import { fetchTopicSubtree, subtreeWatchKey, type TopicSubtree } from './simpleTopic'
 
 // Coalesces list notices into one read; a background poll covers anything without a notice.
@@ -13,7 +14,7 @@ const POLL_MS = 15_000
  * stream reports a change to the Session or any listed descendant, and every so often while the
  * page is visible, which also finds new children. Only one read is in flight at a time; another
  * Session aborts it at once. With `memory` it starts from the subtree there,
- * and keeps the latest one in it.
+ * and keeps the latest one in it. Requests this page has already answered or decided are left out.
  */
 export function useSessionSubtree(sessionId: string | null, memory?: { subtree?: TopicSubtree }): { subtree: TopicSubtree | null; reload: () => void } {
   const [subtree, setSubtree] = useState<TopicSubtree | null>(memory?.subtree ?? null)
@@ -48,5 +49,10 @@ export function useSessionSubtree(sessionId: string | null, memory?: { subtree?:
     return () => window.clearInterval(timer)
   }, [sessionId, reload])
 
-  return { subtree: subtree?.sessionId === sessionId ? subtree : null, reload }
+  const submissions = useRequestSubmissions()
+  const shown = useMemo(() => subtree && {
+    ...subtree,
+    requests: subtree.requests.map(group => ({ ...group, questions: unsettled(group.sessionId, group.questions, submissions), approvals: unsettled(group.sessionId, group.approvals, submissions) })),
+  }, [subtree, submissions])
+  return { subtree: shown?.sessionId === sessionId ? shown : null, reload }
 }
