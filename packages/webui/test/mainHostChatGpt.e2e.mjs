@@ -136,6 +136,7 @@ test('first run signs in to ChatGPT, replies on the plan and manages the account
     assert.match(await page.$eval('[data-chatgpt-new-models]', node => node.textContent), /GPT-6\.4 Astra/)
     const row = '[data-provider-row="chatgpt"]'
     assert.match(await page.$eval(row, node => node.textContent), /you@example\.com/)
+    assert.match(await page.$eval('[data-model-row="chatgpt/gpt-6.3-astra"]', node => node.textContent), /\$10 \/ \$40/)
     await shoot('manage-connected')
     peer.state.modelsStatus = 401
     await press('[data-provider-test="chatgpt"]')

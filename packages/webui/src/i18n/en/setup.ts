@@ -379,7 +379,6 @@ export default {
   'setup.chatgpt.signedOutBody': "You're signed out of ChatGPT. Sessions that use these models stop until you sign in again. Your models and settings are kept.",
   'setup.chatgpt.unreachable': "ChatGPT can't be reached. Try again.",
   'setup.chatgpt.modelsFailed': "ChatGPT's model list couldn't be loaded. Try again.",
-  'setup.chatgpt.included': 'Included in plan',
   'setup.chatgpt.addThem': 'Add…',
   'setup.chatgpt.signOut': 'Sign out…',
   'setup.chatgpt.signOutTitle': 'Sign out of ChatGPT?',

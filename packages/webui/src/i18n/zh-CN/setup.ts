@@ -361,7 +361,6 @@ const setup: Translation<typeof en> = {
   'setup.chatgpt.signedOutBody': '你已退出 ChatGPT。使用这些模型的会话会停下，重新登录后可以继续。模型和设置都保留着。',
   'setup.chatgpt.unreachable': '连不上 ChatGPT，请重试。',
   'setup.chatgpt.modelsFailed': '无法获取 ChatGPT 的模型列表，请重试。',
-  'setup.chatgpt.included': '套餐内',
   'setup.chatgpt.addThem': '添加…',
   'setup.chatgpt.signOut': '退出登录…',
   'setup.chatgpt.signOutTitle': '退出 ChatGPT？',

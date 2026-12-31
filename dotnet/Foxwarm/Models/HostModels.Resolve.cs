@@ -435,12 +435,11 @@ internal sealed partial class HostModels
         };
     }
 
-    // The plan includes its models, so built-in prices don't apply either.
+    // Built-in API prices stay, as the cost estimate.
     private static KnownModelSettings PlanSettings(KnownModelSettings? builtin, ChatGptModel? listed)
     {
         var settings = (builtin ?? new()) with
         {
-            Pricing = null,
             AudioInput = null,
             PerMessageEffort = null,
         };

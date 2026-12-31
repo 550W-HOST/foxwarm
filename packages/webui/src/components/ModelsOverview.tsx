@@ -465,9 +465,7 @@ export default function ModelsOverview({
       { key: 'output', label: t('setup.models.col.output'), value: renderCellValue(formatTokenCount(out?.value as number), out?.source) },
       { key: 'effort', label: t('setup.models.col.effort'), value: renderCellValue(formatEffortRange(effortAllowedList), effortSource) },
       { key: 'input', label: t('setup.models.col.input'), value: renderCellValue(formatInputModalities(Boolean(img?.value), Boolean(aud?.value)), inputSource) },
-      { key: 'price', label: t('setup.models.col.price'), value: leaf.service === CHATGPT_SERVICE && !priceVal
-        ? <span className="text-fw-text-muted">{t('setup.chatgpt.included')}</span>
-        : renderCellValue(formatPricingCompact(priceVal), price?.source) },
+      { key: 'price', label: t('setup.models.col.price'), value: renderCellValue(formatPricingCompact(priceVal), price?.source) },
     ]
     const remove = count > 1 && effectiveCurrent && outline.modelRemovable[leaf.key] && (
       <button
