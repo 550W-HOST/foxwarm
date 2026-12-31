@@ -2,7 +2,7 @@ import { createContext, useCallback, useContext, useEffect, useMemo, useRef, use
 import { fetchSessionQuestions, type QuestionAnswerBody, type QuestionRecord, type SessionQuestionsProjection, type SessionQuestionsView } from './sessionQuestions'
 import type { ApprovalDecisionBody, ToolApprovalRecord } from './sessionApprovals'
 import { pruneQuestionAnswerDrafts } from './questionAnswerDrafts'
-import { answerQuestion, decideApproval, unsettled, useRequestSubmissions } from './requestSubmissions'
+import { answerQuestion, decideApproval, isAccepted, unsettled, useRequestSubmissions } from './requestSubmissions'
 
 export interface SessionQuestionsState {
   sessionId: string
@@ -11,6 +11,8 @@ export interface SessionQuestionsState {
   /** Open questions, without those this page has already answered (`requestSubmissions`). */
   open: QuestionRecord[]
   waitingIds: ReadonlySet<string>
+  /** Requests the view still shows as open that this page has already answered or decided. */
+  acceptedIds: ReadonlySet<string>
   /** Pending tool approvals, oldest first, likewise without those already decided here. */
   approvals: ToolApprovalRecord[]
   approvalById: Map<string, ToolApprovalRecord>
@@ -80,6 +82,8 @@ export function useSessionQuestions(sessionId: string, projection: SessionQuesti
       byId: new Map(questions.map(record => [record.id, record])),
       open: unsettled(sessionId, questions.filter(record => record.status === 'open'), submissions),
       waitingIds: new Set(view?.waitingQuestionIds || []),
+      acceptedIds: new Set([...questions.filter(record => record.status === 'open'), ...approvals.filter(record => record.status === 'pending')]
+        .filter(record => isAccepted(sessionId, record.id, submissions)).map(record => record.id)),
       approvals: unsettled(sessionId, approvals.filter(record => record.status === 'pending'), submissions),
       approvalById: new Map(approvals.map(record => [record.id, record])),
       approvalByCallId: new Map(approvals.filter(record => record.toolCallId).map(record => [record.toolCallId!, record])),

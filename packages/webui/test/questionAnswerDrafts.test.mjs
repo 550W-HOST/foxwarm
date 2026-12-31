@@ -40,13 +40,26 @@ test('a draft is restored per Session and question after a reload', () => {
   assert.deepEqual(drafts.loadQuestionAnswerDraft('s-1', { ...record, id: 'q-other' }), drafts.emptyQuestionAnswerDraft(record))
 })
 
-test('clearing removes one draft and pruning keeps only open questions of that Session', () => {
+test('an accepted answer removes one draft and pruning keeps only open questions of that Session', () => {
   for (const [session, id] of [['s-1', 'q-a'], ['s-1', 'q-b'], ['s-1', 'q-c'], ['s-2', 'q-a']]) drafts.saveQuestionAnswerDraft(session, id, { ...filled, entries: filled.entries })
-  drafts.clearQuestionAnswerDraft('s-1', 'q-a')
+  drafts.releaseQuestionAnswerDraft('s-1', 'q-a', false)
   drafts.pruneQuestionAnswerDrafts('s-1', ['q-b'])
   assert.deepEqual(stored().drafts.map(item => [item.sessionId, item.questionId]).sort(), [['s-1', 'q-b'], ['s-2', 'q-a']])
   drafts.pruneQuestionAnswerDrafts('s-1', [])
   drafts.pruneQuestionAnswerDrafts('s-2', [])
+  assert.equal(values.has(KEY), false)
+})
+
+test('a failed answer gets its draft back although it was dropped while under way; an accepted one loses it', () => {
+  const key = () => (stored()?.drafts ?? []).map(item => item.questionId)
+  drafts.saveQuestionAnswerDraft('s-1', 'q-a', { ...filled })
+  drafts.holdQuestionAnswerDraft('s-1', 'q-a')
+  drafts.pruneQuestionAnswerDrafts('s-1', [])
+  assert.equal(values.has(KEY), false)
+  drafts.releaseQuestionAnswerDraft('s-1', 'q-a', true)
+  assert.deepEqual(key(), ['q-a'])
+  drafts.holdQuestionAnswerDraft('s-1', 'q-a')
+  drafts.releaseQuestionAnswerDraft('s-1', 'q-a', false)
   assert.equal(values.has(KEY), false)
 })
 

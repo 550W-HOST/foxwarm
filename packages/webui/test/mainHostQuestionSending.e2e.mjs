@@ -2,8 +2,9 @@
 // scripted Responses provider. The page holds the request on its way, its reply and the lists read
 // after it, and records everything the dock shows: only the form as it was sent, then the next
 // request or nothing, never the form's initial state. Covers sets, Skip, a failed send, a failed
-// list, a queue, secrets, tool approvals, a form shown again while sending, the Tasks page and
-// Simple mode's background work.
+// list, a list that arrives before the reply, a queue, secrets, tool approvals and their notes, a
+// form shown again while sending, the timeline's card, the Tasks page and Simple mode's background
+// work.
 import assert from 'node:assert/strict'
 import { once } from 'node:events'
 import { writeFile } from 'node:fs/promises'
@@ -17,7 +18,7 @@ const SECRET = 'synthetic-typed-value'
 const call = (id, name, args) => ({ type: 'function_call', call_id: id, name, arguments: JSON.stringify(args) })
 const ask = (id, questions, afterAsk = 'wait') => call(id, 'ask_user', { afterAsk, questions })
 const TURNS = {
-  set: [ask('set', SET)], skip: [ask('skip', SET)], failed: [ask('failed', SET)], task: [ask('task', SET)], child: [ask('child', SET)],
+  set: [ask('set', SET)], listFirst: [ask('list-first', SET)], skip: [ask('skip', SET)], failed: [ask('failed', SET)], task: [ask('task', SET)], child: [ask('child', SET)],
   queue: [ask('queue-1', SET, 'continue'), ask('queue-2', [choice('Which shape?', 'Round', 'Square')], 'continue')],
   secret: [ask('secret', [SET[0], { question: 'Which token?', secret: { name: 'test.sending' } }])],
   approval: [call('approval', 'exec', { summary: 'List files', command: 'true' })],
@@ -126,10 +127,11 @@ try {
   /**
    * Sends with `act` and lets the request, its reply and the lists through one after the other.
    * Until the reply the dock shows only `filled` as sent; after it, only `next` (null: nothing),
-   * with the lists still held.
+   * with the lists still held. `listFirst` lets the lists through before the reply instead, so the
+   * page learns from them that the question is answered.
    */
-  const sends = async (label, act, filled, next = null, meanwhile) => {
-    await hold('request', 'reply', 'lists')
+  const sends = async (label, act, filled, next = null, meanwhile, listFirst = false) => {
+    await hold('request', 'reply', ...(listFirst ? [] : ['lists']))
     const before = await page.evaluate(() => { window.__sent = 0; window.__shown = []; return null })
     assert.equal(before, null)
     await act()
@@ -139,6 +141,7 @@ try {
     await release('request')
     await reached('reply')
     // The server has settled it, and its event asks for the list again.
+    if (listFirst) await page.waitForFunction(() => !document.querySelector('[data-question-dock] :is([data-question-form], [data-approval-form])'))
     await sleep(400)
     const during = await states()
     assert.ok(during.length > 0, label)
@@ -148,10 +151,10 @@ try {
     for (const state of sent) assert.deepEqual(state, { ...filled, id: state.id, sending: true, enabled: 0 }, label)
     await page.evaluate(() => { window.__shown = [] })
     await release('reply')
-    await page.waitForFunction(id => { const last = window.__shown.at(-1); return last && JSON.parse(last)?.id !== id }, {}, sent[0].id)
+    if (!listFirst) await page.waitForFunction(id => { const last = window.__shown.at(-1); return last && JSON.parse(last)?.id !== id }, {}, sent[0].id)
     await sleep(400)
     const after = (await states()).filter(state => state?.id !== sent[0].id || !state.sending)
-    assert.ok(after.length > 0 && after.every(state => (state?.question ?? null) === next && state?.id !== sent[0].id), `${label}: ${JSON.stringify(after)}`)
+    assert.ok((listFirst || after.length > 0) && after.every(state => (state?.question ?? null) === next && state?.id !== sent[0].id), `${label}: ${JSON.stringify(after)}`)
     assert.equal(await page.evaluate(() => window.__sent), 1, label)
     await page.evaluate(() => { window.__shown = [] })
     await release('lists')
@@ -160,16 +163,22 @@ try {
   }
   const last = { question: 'Which size?', chosen: ['Large'], text: ['', 'As agreed'], secret: null }
 
-  // A set of questions. Folding the dock while it sends and opening it again shows the same.
+  const refold = async () => {
+    const toggle = '[data-question-dock] > button', form = '[data-question-dock] :is([data-question-form], [data-approval-form])'
+    await page.click(toggle)
+    await page.waitForFunction(form => !document.querySelector(form), {}, form)
+    await page.click(toggle)
+    await page.waitForSelector(form)
+  }
+
+  // A set of questions. Folding the dock while it sends and opening it again shows the same, also
+  // when the list with the answer arrives before the reply.
   const set = await open('set')
   await fill()
-  await sends('set', () => press('Submit'), last, null, async () => {
-    const toggle = '[data-question-dock] > button'
-    await page.click(toggle)
-    await page.waitForFunction(form => !document.querySelector(form), {}, FORM)
-    await page.click(toggle)
-    await page.waitForSelector(FORM)
-  })
+  await sends('set', () => press('Submit'), last, null, refold)
+  await open('listFirst')
+  await fill()
+  await sends('list first', () => press('Submit'), last, null, refold, true)
   const answered = (await api('GET', `/api/sessions/${encodeURIComponent(set)}/questions`)).questions[0]
   assert.deepEqual(answered.answer, { answers: [{ selected: ['Blue'] }, { selected: ['Large'] }], note: 'As agreed' })
 
@@ -184,10 +193,18 @@ try {
   await fail(['request'])
   await press('Submit')
   await page.waitForSelector(FORM + ' [role="alert"]')
+  await refold()
+  await page.waitForSelector(FORM + ' [role="alert"]')
   const kept = await now()
   assert.deepEqual(kept, { ...last, id: kept.id, sending: false, enabled: 3 })
   await fail(['lists'])
+  const answerBelow = `[data-chat-timeline="committed"] [data-question-answer-open="${kept.id}"]`
+  assert.ok(await page.$(answerBelow))
   await sends('failed list', () => press('Submit'), last)
+  // The timeline's card no longer asks for an answer, and names no outcome it doesn't know yet.
+  const card = await page.$eval(`[data-ask-user-card="${kept.id}"]`, card => ({ status: card.dataset.questionStatus, text: card.innerText }))
+  assert.equal(card.status, 'accepted')
+  assert.doesNotMatch(card.text, /Answer below|Waiting for your answer|Answered|Skipped/)
   await fail([])
 
   // Two requests: the dock moves on to the other one.
@@ -212,16 +229,27 @@ try {
   await sends('secret', () => press('Submit'), { question: 'Which token?', chosen: [], text: [], secret: SECRET.length })
   assert.ok(!(await page.evaluate(() => document.documentElement.outerHTML + JSON.stringify(localStorage))).includes(SECRET))
 
-  // A tool approval.
+  // A tool approval keeps its note and says why it couldn't be sent, also after folding.
   await open('approval')
-  await page.waitForSelector('[data-question-dock] [data-approval-decision="approve"]:not(:disabled)')
-  const approval = { question: null, chosen: [], text: [''], secret: null }
-  await sends('approval', () => page.click('[data-question-dock] [data-approval-decision="approve"]'), approval, null, async () => {
-    await page.click('[data-question-dock] > button')
-    await page.waitForFunction(() => !document.querySelector('[data-approval-form]'))
-    await page.click('[data-question-dock] > button')
-    await page.waitForSelector('[data-approval-form]')
-  })
+  const approve = '[data-question-dock] [data-approval-decision="approve"]:not(:disabled)', noteField = '[data-approval-form] textarea'
+  await page.waitForSelector(approve)
+  await page.type(noteField, 'Approved for Friday')
+  await refold()
+  assert.equal(await page.$eval(noteField, field => field.value), 'Approved for Friday')
+  await fail(['request'])
+  await hold('request')
+  await page.waitForSelector(approve)
+  await page.click(approve)
+  await reached('request')
+  await refold()
+  assert.equal(await page.$eval(noteField, field => field.value), 'Approved for Friday')
+  await release('request')
+  await page.waitForSelector('[data-approval-form] [role="alert"]')
+  await refold()
+  assert.match(await page.$eval('[data-approval-form] [role="alert"]', alert => alert.textContent), /Synthetic failure/)
+  await fail([])
+  await page.waitForSelector(approve)
+  await sends('approval', () => page.click(approve), { question: null, chosen: [], text: ['Approved for Friday'], secret: null }, null, refold)
 
   // The Tasks page.
   const owner = await session('sending-task')

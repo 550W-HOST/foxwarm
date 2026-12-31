@@ -142,9 +142,23 @@ export function saveQuestionAnswerDraft(sessionId: string, questionId: string, d
   commit(next)
 }
 
-export function clearQuestionAnswerDraft(sessionId: string, questionId: string): void {
+/** Drafts of answers under way, as they were sent: every form shows this copy, whatever happens to the stored one. */
+const held = new Map<string, StoredQuestionDraft | undefined>()
+
+export function holdQuestionAnswerDraft(sessionId: string, questionId: string): void {
+  const key = draftKey(sessionId, questionId)
+  held.set(key, current().get(key))
+}
+
+/** Ends the hold: a failed answer gets its draft back, also when it was dropped meanwhile; an accepted one loses it. */
+export function releaseQuestionAnswerDraft(sessionId: string, questionId: string, keep: boolean): void {
+  const key = draftKey(sessionId, questionId)
+  const draft = held.get(key)
+  held.delete(key)
   const next = new Map(current())
-  if (next.delete(draftKey(sessionId, questionId))) commit(next)
+  if (keep && draft) next.set(key, draft)
+  else if (!keep) next.delete(key)
+  commit(next)
 }
 
 /** Drops this Session's drafts for questions that are no longer open. */
@@ -166,7 +180,7 @@ export function resetQuestionAnswerDraftCache(): void {
 /** The shared draft for one question and an updater that stores each change. */
 export function useQuestionAnswerDraft(sessionId: string, record: Pick<QuestionRecord, 'id' | 'questions'>): [QuestionAnswerDraft, (change: (draft: QuestionAnswerDraft) => QuestionAnswerDraft) => void] {
   const key = draftKey(sessionId, record.id)
-  const stored = useSyncExternalStore(subscribe, () => current().get(key))
+  const stored = useSyncExternalStore(subscribe, () => held.has(key) ? held.get(key) : current().get(key))
   const draft = useMemo(() => fitDraft(record, stored), [record, stored])
   const update = useCallback((change: (draft: QuestionAnswerDraft) => QuestionAnswerDraft) => {
     saveQuestionAnswerDraft(sessionId, record.id, change(loadQuestionAnswerDraft(sessionId, record)))

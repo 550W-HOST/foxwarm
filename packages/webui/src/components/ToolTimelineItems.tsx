@@ -897,7 +897,7 @@ const ToolCallResponseItem = memo(function ToolCallResponseItem({
   // Approval of this call: the Session's live record while it waits, then the stored outcome.
   const sessionQuestions = useSessionQuestionsContext()
   const liveApproval = call?.id && !hasResponseContent ? sessionQuestions?.approvalByCallId.get(call.id) : undefined
-  const pendingApproval = liveApproval?.status === 'pending' ? liveApproval : undefined
+  const pendingApproval = liveApproval?.status === 'pending' && !sessionQuestions?.acceptedIds.has(liveApproval.id) ? liveApproval : undefined
   const approval = pendingApproval || primaryResponse?.__meta?.approval
   const approvalNotice = approval && (
     <ToolApprovalNotice approval={approval} onReview={pendingApproval && sessionQuestions && !sessionQuestions.readOnly ? () => sessionQuestions.requestDock(pendingApproval.id) : undefined} />
