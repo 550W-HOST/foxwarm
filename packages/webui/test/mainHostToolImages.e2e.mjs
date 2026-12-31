@@ -138,6 +138,11 @@ async function checkCards(page, mode) {
     await page.$eval('[data-activity-details] .foxwarm-image-item img', image => image.click())
     await page.waitForSelector('[data-image-preview-position]')
     assert.equal(await page.$eval('[data-image-preview-position]', el => el.textContent), '1 / 3')
+    // Holding the picture offers iOS's Save to Photos only while it fits; enlarged, a finger pans.
+    const held = saves => page.waitForFunction(saves => document.querySelector('[data-preview-original]')?.hasAttribute('data-hold-to-save') === saves, {}, saves)
+    await held(true)
+    await page.click('[data-preview-control="size"]'); await held(false)
+    await page.click('[data-preview-control="size"]'); await held(true)
     await page.keyboard.press('ArrowRight')
     await page.keyboard.press('ArrowRight')
     await page.waitForFunction(() => document.querySelector('[data-image-preview-position]')?.textContent === '3 / 3')

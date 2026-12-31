@@ -392,7 +392,7 @@ function Preview({ image, own, index, count, titleId, onNavigate, onClose, notes
             {placeholder && <img src={placeholder} alt="" aria-hidden="true" draggable={false} data-preview-thumbnail onError={() => setThumbnailFailed(true)}
               onLoad={event => { const size = thumbnailSize(image, event.currentTarget); setNatural(known => known.width ? known : size) }} style={{ width: imageWidth, height: imageHeight, objectPosition: 'left top' }} />}
             {/* Above its thumbnail even while loading, so that the browser's own Copy and Save take the original. */}
-            <img ref={imageRef} src={src} alt={title} draggable={false} data-preview-original style={{ width: imageWidth, height: imageHeight, opacity: placeholder ? 0 : undefined }} onLoad={event => {
+            <img ref={imageRef} src={src} alt={title} draggable={false} data-preview-original data-hold-to-save={loaded && !actualSize || undefined} style={{ width: imageWidth, height: imageHeight, opacity: placeholder ? 0 : undefined }} onLoad={event => {
               const element = event.currentTarget
               const show = () => { setNatural({ width: element.naturalWidth, height: element.naturalHeight }); setLoaded(true) }
               // Decoded first, so that nothing is blank between the thumbnail and the original.
