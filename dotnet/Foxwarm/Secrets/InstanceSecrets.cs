@@ -323,9 +323,8 @@ internal sealed partial class InstanceSecrets : IDisposable
     /// </summary>
     internal string RedactUnfinished(string text, string source, string? sessionId = null)
     {
-        var current = Redactor;
         var hits = new List<string>();
-        var result = current.WithoutPartialEnd(current.Redact(text, hits));
+        var result = Redactor.RedactUnfinished(text, hits);
         if (hits.Count > 0)
             Exposures.Record(hits, source, sessionId);
         return result;

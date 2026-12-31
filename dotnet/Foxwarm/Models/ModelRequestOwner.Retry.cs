@@ -145,7 +145,8 @@ internal sealed partial class ModelRequestOwner
         bool BodyLimit,
         bool HistoryOverridden,
         bool CanOmitImages,
-        bool ContextRejected
+        bool ContextRejected,
+        string Fault
     );
 
     private readonly record struct RetryDecision(bool Final, bool Cooldown, string? Cause);
@@ -266,7 +267,10 @@ internal sealed partial class ModelRequestOwner
                 ? platform with { HasOwnModels = catalog.All.Any(m => !m.IsVirtual && !m.IsPlatform) }
                 : null,
             Host: requestCause == "connection-failed" && !leaf.IsPlatform ? leaf.BaseUri.Authority : null
-        );
+        )
+        {
+            Fault = ModelFault.OfCause(cause ?? requestCause) ?? failed.Fault,
+        };
         if (failure.PolicyRefusal)
             run.LastRefusal = value;
         var delivered = false;

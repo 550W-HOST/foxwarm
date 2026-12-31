@@ -36,6 +36,7 @@ internal sealed partial class ModelRequestOwner
         cancellationToken.ThrowIfCancellationRequested();
 
         ModelAttemptFailure failure;
+        string fault;
         string? sizeDiagnostic = null;
         string? requestCause = null;
         var bodyLimit = false;
@@ -94,10 +95,12 @@ internal sealed partial class ModelRequestOwner
                 error.Retryable,
                 false
             );
+            fault = ModelFault.Of(failure, error);
         }
         catch (ModelAttemptFailure error) when (error.Platform is not null || error.BeforeSend)
         {
             failure = error;
+            fault = ModelFault.Of(failure, error);
         }
         catch (Exception) when (!responses.Prepared)
         {
@@ -133,6 +136,7 @@ internal sealed partial class ModelRequestOwner
         catch (Exception error)
         {
             failure = ClassifyFailure(error, leaf);
+            fault = ModelFault.Of(failure, error);
             FoxwarmTraces.End(responses.Span, "failed", failure.Kind);
             var limitCode = sizeAware ? RequestSizeDiagnostics.LimitCode(error) : null;
             bodyLimit = sizeAware && failure.Cause is null
@@ -189,7 +193,7 @@ internal sealed partial class ModelRequestOwner
         }
         return (null, new FailedSend(
             failure, sizeDiagnostic, requestCause, bodyLimit, historyOverridden,
-            imageBudget is { LabelsOnly: false, HasImages: true }, contextRejected
+            imageBudget is { LabelsOnly: false, HasImages: true }, contextRejected, fault
         ));
     }
 }

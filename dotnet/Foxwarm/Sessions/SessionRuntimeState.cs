@@ -321,6 +321,8 @@ internal sealed partial class SessionOwner
                 System.Text.RegularExpressions.Regex.Replace(value.Reason, @"\s+", " ").Trim(),
                 1024
             ),
+            // The kind of failure in fixed words, for statuses that don't show `reason`.
+            ["fault"] = value.Fault,
         };
         if (value.Cause == "connection-failed")
         {

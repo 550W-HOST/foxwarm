@@ -1,3 +1,4 @@
+using System.Text.Json.Nodes;
 using Foxwarm.Models;
 using Foxwarm.Secrets;
 using Foxwarm.Tools;
@@ -11,14 +12,20 @@ internal sealed record GenerationProgress(
     long Reasoning,
     long Text,
     long ToolArguments,
-    long? LastOutputAt
+    long? LastOutputAt,
+    long StartedAt,
+    bool External
 );
 
 /// <summary>
 /// The facts about a loaded Session's current work that its published runtime state leaves out,
 /// computed when a status is read. Its absence means the Session isn't loaded here.
 /// </summary>
-internal sealed record SessionLive(long Now, GenerationProgress? Generation, int RunningTools);
+internal sealed record SessionLive(long Now, GenerationProgress? Generation, int RunningTools)
+{
+    /// <summary>The stream whose output these facts describe.</summary>
+    internal string? StreamId { get; init; }
+}
 
 /// <summary>The unfinished model output of a request, without what history already holds.</summary>
 internal sealed record SessionDraft(ResponsesStreamProgress Progress, string? RequestId, string? StreamId)
@@ -44,7 +51,15 @@ internal sealed record SessionDraft(ResponsesStreamProgress Progress, string? Re
             Progress = new(
                 Mask(Progress.Reasoning),
                 Mask(Progress.Text),
-                Progress.ToolCalls.Select(call => call with { Arguments = Mask(call.Arguments ?? "") }).ToArray()
+                Progress
+                    .ToolCalls.Select(call =>
+                        call with
+                        {
+                            Name = call.Name is { } name ? secrets?.Redact(name, "tool-output", sessionId) ?? name : null,
+                            Arguments = Mask(call.Arguments ?? ""),
+                        }
+                    )
+                    .ToArray()
             ),
         };
     }
@@ -54,12 +69,13 @@ internal sealed partial class SessionOwner
 {
     // Counts of the current request's output, under draftGate. An external run is one request
     // for its whole turn: it keeps its counts and time while its text is committed piece by piece.
-    private sealed class GenerationMeter(bool external)
+    private sealed class GenerationMeter(bool external, long startedAt)
     {
         private (long Reasoning, long Text, long Arguments) committed;
         private (long Reasoning, long Text, long Arguments, int Items) current;
         private string phase = "waiting";
-        private ResponsesToolCallProgress? call;
+        private IReadOnlyList<ResponsesToolCallProgress> calls = [];
+        private int? writing;
 
         internal bool External { get; } = external;
         internal long? LastOutputAt { get; set; }
@@ -75,9 +91,18 @@ internal sealed partial class SessionOwner
             );
             if (next == current)
                 return;
-            var latest = progress.ToolCalls.MaxBy(call => call.Index);
-            if (latest is not null && (next.Arguments != current.Arguments || latest.Index != call?.Index))
+            // Parallel calls can grow in turn. When several grew at once, none is named.
+            var grown = progress
+                .ToolCalls.Where(call =>
+                    calls.FirstOrDefault(known => known.Index == call.Index) is not { } known
+                    || (known.Arguments?.Length ?? 0) != (call.Arguments?.Length ?? 0)
+                )
+                .ToArray();
+            if (grown.Length > 0)
+            {
                 phase = "tool-call";
+                writing = grown is [var only] ? only.Index : null;
+            }
             else if (next.Text != current.Text)
                 phase = "text";
             // A provider that hides its reasoning still announces the item.
@@ -86,7 +111,7 @@ internal sealed partial class SessionOwner
                 || next.Items != current.Items && progress.Parts is { Count: > 0 } parts && parts[^1].Kind == "reasoning"
             )
                 phase = "reasoning";
-            call = latest;
+            calls = progress.ToolCalls;
             current = next;
             LastOutputAt = now;
         }
@@ -101,7 +126,8 @@ internal sealed partial class SessionOwner
             );
             current = default;
             phase = "waiting";
-            call = null;
+            calls = [];
+            writing = null;
         }
 
         internal (GenerationProgress Progress, ResponsesToolCallProgress? Call) Read() =>
@@ -112,13 +138,18 @@ internal sealed partial class SessionOwner
                     committed.Reasoning + current.Reasoning,
                     committed.Text + current.Text,
                     committed.Arguments + current.Arguments,
-                    LastOutputAt
+                    LastOutputAt,
+                    startedAt,
+                    External
                 ),
-                phase == "tool-call" ? call : null
+                phase == "tool-call" ? calls.FirstOrDefault(call => call.Index == writing) : null
             );
     }
 
     private GenerationMeter? generation;
+
+    /// <summary>Masks what statuses and views show before history has masked it.</summary>
+    internal InstanceSecrets? Secrets { get; init; }
 
     private long GenerationNow() => draftClock.GetUtcNow().ToUnixTimeMilliseconds();
 
@@ -127,7 +158,7 @@ internal sealed partial class SessionOwner
         if (external && generation is { External: true } run)
             run.Settle();
         else
-            generation = new(external);
+            generation = new(external, GenerationNow());
     }
 
     private void SettleGenerationLocked()
@@ -141,7 +172,7 @@ internal sealed partial class SessionOwner
     internal void BeginExternalGeneration()
     {
         lock (draftGate)
-            generation = new(external: true);
+            generation = new(external: true, GenerationNow());
     }
 
     internal void EndExternalGeneration()
@@ -161,22 +192,29 @@ internal sealed partial class SessionOwner
     internal SessionLive Live()
     {
         (GenerationProgress Progress, ResponsesToolCallProgress? Call)? read;
+        string? stream;
         lock (draftGate)
+        {
             read = generation?.Read();
+            stream = SessionWait.Text(draft?["streamId"]);
+        }
         int running;
         lock (runtimeGate)
             running = RunningToolCountLocked();
         var progress = read?.Progress;
         if (progress is not null && read?.Call is { Name.Length: > 0 } call)
             progress = progress with { Tool = WrittenToolName(call.Name, call.Arguments ?? "") };
-        return new(GenerationNow(), progress, running);
+        return new(GenerationNow(), progress, running) { StreamId = stream };
     }
 
     // ctl and call_tool are named by the command or tool they carry, once that much is written.
-    private static string WrittenToolName(string name, string arguments)
+    // Arguments and name are masked first: a command can name any target, existing or not.
+    private string WrittenToolName(string name, string arguments)
     {
-        if (name is not ("ctl" or "call_tool") || SessionLiveActivity.PartialObject(arguments) is not { } args)
+        name = Secrets?.Redact(name, "activity", Id) ?? name;
+        if (name is not ("ctl" or "call_tool") || SessionLiveActivity.PartialObject(arguments) is not { } written)
             return name;
+        var args = Secrets?.Redact(written, "activity", Id) as JsonObject ?? written;
         var shown = ToolActivity.ProgressName(name, args);
         // A command whose @name values are still to come doesn't parse yet; its path is known.
         if (

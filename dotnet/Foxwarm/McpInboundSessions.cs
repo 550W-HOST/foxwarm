@@ -100,7 +100,7 @@ internal sealed class McpInboundSessions(
         try
         {
             renderer = new ContextPreviewRenderer(args, externalRead: true);
-            page = owner.ViewPage(args, renderer, runtime.Manager.Secrets);
+            page = owner.ViewPage(args, renderer);
         }
         catch (InvalidDataException error)
         {

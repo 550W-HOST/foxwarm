@@ -1031,7 +1031,8 @@ internal sealed partial class SessionToolExecutor(
         var result = new JsonObject
         {
             ["id"] = current?.CallId,
-            ["name"] = resolved.Name,
+            // Shown in statuses. The target may not exist, so its name is the model's text.
+            ["name"] = sessions.RedactActivity(resolved.Name, hosted.Id),
             ["source"] = resolved.Source,
             ["index"] = current?.Index,
             ["total"] = current?.Total,

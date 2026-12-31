@@ -20,24 +20,22 @@ internal sealed record SessionViewPage(
 
 internal sealed partial class SessionOwner
 {
-    internal SessionViewPage ViewPage(
-        JsonObject args,
-        ContextPreviewRenderer renderer,
-        Foxwarm.Secrets.InstanceSecrets? secrets
-    )
+    internal SessionViewPage ViewPage(JsonObject args, ContextPreviewRenderer renderer)
     {
         // Captured before history, so output committed meanwhile is found there and not repeated.
         var draft = args.ContainsKey("start") || args.ContainsKey("before") ? null : CaptureDraft();
         var page = HistoryPage(args, renderer, ref draft);
         var live = Live();
-        // A failed attempt's text is dropped, not continued, once its retry starts.
+        // A failed attempt's text is dropped, not continued, once its retry starts. Another stream
+        // can also have started while history was read: the status describes that one.
         if (
             page.Count == 0
+            || draft?.StreamId != live.StreamId
             || !SessionCatalog.Flag(page.Runtime["busy"])
             || SessionStatus.PendingRetry(page.Runtime) is not null
         )
             draft = null;
-        draft = draft?.Masked(secrets, Id);
+        draft = draft?.Masked(Secrets, Id);
         return page with { Live = live, Draft = draft is { Empty: false } ? draft : null };
     }
 
@@ -267,8 +265,10 @@ internal static class SessionStatus
             if (!compact)
                 retry["maxAttempts"] = waiting["maxAttempts"]?.DeepClone();
             retry["inSeconds"] = (long)Math.Max(0, Math.Ceiling((SessionWait.Number(waiting["retryAt"])!.Value - now) / 1000));
-            if (!compact && SessionWait.Text(waiting["reason"]) is { Length: > 0 } reason)
-                retry["reason"] = ToolActivity.SingleLine(reason);
+            // Never the provider's text (`reason`): it can quote the request, and history already
+            // has it, masked, for readers who may view the conversation.
+            if (!compact && SessionWait.Text(waiting["fault"]) is { } fault)
+                retry["reason"] = fault;
             target["retry"] = retry;
             return;
         }
@@ -294,8 +294,15 @@ internal static class SessionStatus
             if (characters.Count > 0)
                 generating["characters"] = characters;
         }
-        if (since is { } requested)
-            generating["seconds"] = Seconds(requested);
+        // Input steered into an active response starts another request without another attempt.
+        var requested = progress switch
+        {
+            { External: true } => progress.StartedAt,
+            not null => Math.Max(since ?? 0, progress.StartedAt),
+            null => since,
+        };
+        if (requested is { } begun)
+            generating["seconds"] = Seconds(begun);
         if (progress?.LastOutputAt is { } output)
             generating["lastOutputSeconds"] = Seconds(output);
         target["generating"] = generating;
@@ -546,7 +553,7 @@ internal sealed partial class SessionManager
                 target
             );
             var renderer = new ContextPreviewRenderer(args);
-            var page = target.ViewPage(args, renderer, secrets);
+            var page = target.ViewPage(args, renderer);
             if (page.Stale)
                 return new JsonObject
                 {

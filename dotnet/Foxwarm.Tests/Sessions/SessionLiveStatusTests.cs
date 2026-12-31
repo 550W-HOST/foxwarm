@@ -7,7 +7,7 @@ namespace Foxwarm.Tests;
 
 // What models read about a Session while it works: the request's phase and age, running tools and
 // retries in every status, and the unfinished message in `session view`.
-public sealed class SessionLiveStatusTests
+public sealed partial class SessionLiveStatusTests
 {
     private const string Secret = "synthetic-live-value-0123456789";
 
@@ -256,13 +256,13 @@ public sealed class SessionLiveStatusTests
         await using var f = await MainToolScriptTests.Fixture.Create();
         var owner = await Requesting(f);
         owner.PublishDraftProgress(Progress(text: "half an answer"));
-        owner.SetModelRetry(new(2, 6, "http", "synthetic\noverload", "wire", null, "503", 3, 30_000, WaitId: "w"));
+        owner.SetModelRetry(new(2, 6, "http", "synthetic\noverload", "wire", null, "503", 3, 30_000, WaitId: "w") { Fault = "HTTP 503" });
         var status = await Status(f, owner.Id);
         Assert.False(status.ContainsKey("generating"));
         Assert.Equal(["attempt", "maxAttempts", "inSeconds", "reason"], status["retry"]!.AsObject().Select(field => field.Key));
         Assert.Equal(3, SessionWait.Number(status["retry"]!["attempt"]));
         Assert.InRange(SessionWait.Number(status["retry"]!["inSeconds"])!.Value, 25, 30);
-        Assert.Equal("synthetic overload", SessionWait.Text(status["retry"]!["reason"]));
+        Assert.Equal("HTTP 503", SessionWait.Text(status["retry"]!["reason"]));
         var page = await View(f, owner.Id);
         Assert.Contains("; retry 3/6 in ", page);
         Assert.DoesNotContain("half an answer", page);

@@ -70,7 +70,7 @@ public sealed partial class AcpRuntimeTests
                 var (_, mcp) = await peer.OpenAsync("s");
                 await peer.NextAsync("session/prompt");
                 var renderer = new ContextPreviewRenderer(new(), 1000);
-                var cursor = f.Owner.ViewPage(new(), renderer, secrets: null);
+                var cursor = f.Owner.ViewPage(new(), renderer);
                 // A long tool-heavy span within the open prompt. The next live MCP call crosses
                 // the retention boundary; a mid-turn user row follows its complete result.
                 await AppendAsync(
@@ -120,8 +120,7 @@ public sealed partial class AcpRuntimeTests
                             ["before"] = cursor.End,
                             ["historyVersion"] = cursor.HistoryVersion,
                         },
-                        renderer,
-                        secrets: null
+                        renderer
                     ).Stale
                 );
                 Assert.Equal(

@@ -100,7 +100,7 @@ internal sealed class ModelAttemptFailure(
             : null;
     }
 
-    private static bool IsConnectionFailure(Exception? error)
+    internal static bool IsConnectionFailure(Exception? error)
     {
         for (; error is not null; error = error.InnerException)
         {
@@ -285,6 +285,9 @@ internal sealed record ModelRetryEvent(
     string? Host = null
 )
 {
+    /// <summary>The kind of failure in fixed words (<see cref="ModelFault"/>).</summary>
+    internal string? Fault { get; init; }
+
     internal JsonObject ToJson()
     {
         var value = new JsonObject
