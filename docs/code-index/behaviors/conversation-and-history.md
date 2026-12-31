@@ -54,6 +54,8 @@ Ongoing Agent inheritance selects reusable sources for later snapshots. One-time
 
 [2026-12-19, user decision] A model-conditioned block in the bundled template addresses Claude models (`model-id="*claude*"`): it asks them to batch independent tool calls in one response, because each extra response is a separate request that re-reads the whole context. The block serves fewer request steps and the same fixed-prefix rules as other template text.
 
+[2027-01-01, user decision] A second block addresses DeepSeek models (`model-id="*deepseek*"`) and names the tool-call mistakes they repeat: JavaScript in `run_script`, argument names that aren't in the schema, a UUID from a log path as an exec ID, and `write` without `overwrite` or `createDirs`. It is conditioned by model because the mistakes were counted in DeepSeek's calls and every line of the prompt costs each request; the prompt of every other model is byte-identical with and without it. Recorded tool calls, not general advice, decide what the block lists. An error that helps every model belongs in the tool's error text instead, as the JavaScript hint of [ToolScript](../units/toolscript.md#host-call-boundary) does.
+
 ### When do changed instructions reach the model?
 
 **Derived adoption policy; directly selected to preserve [stable prompt prefixes](../threads/conditional-memory-snapshots.md#d-memory-request-prefix-stability).** Editing a source must not force every Session to rebuild. Explicit refresh and meaningful lifecycle/model changes adopt instructions through the existing owner; the adopted inactivity cutoff and refresh scopes specify the policy, while refresh helpers implement it.

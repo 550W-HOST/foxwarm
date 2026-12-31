@@ -1,5 +1,6 @@
 using System.Diagnostics;
 using System.Text.Json.Nodes;
+using System.Text.RegularExpressions;
 using Foxwarm.Sessions;
 using Foxwarm.Tools;
 using Google.Protobuf;
@@ -10,6 +11,31 @@ namespace Foxwarm.ToolScript;
 
 internal sealed partial class MainToolScript
 {
+    private const string JavaScriptHint =
+        "This looks like JavaScript. run_script takes Python: result = call_tool(\"exec\", {\"command\": \"...\"}), then return result.";
+
+    /// <summary>
+    /// Whether code that Python refused has a JavaScript declaration or awaited tool call at the
+    /// start of a line. Python strings and comments don't count: scripts often write such files.
+    /// </summary>
+    internal static bool LooksLikeJavaScript(string code) =>
+        JavaScriptStatement().IsMatch(PythonStringOrComment().Replace(code, "''"));
+
+    // An unclosed triple quote runs to the end.
+    [GeneratedRegex(
+        """
+        \"{3}(?:\\.|[^\\])*?(?:\"{3}|\z)|'{3}(?:\\.|[^\\])*?(?:'{3}|\z)|"(?:\\.|[^"\\\n])*"|'(?:\\.|[^'\\\n])*'|\#[^\n]*
+        """,
+        RegexOptions.Singleline | RegexOptions.IgnorePatternWhitespace
+    )]
+    private static partial Regex PythonStringOrComment();
+
+    [GeneratedRegex(
+        @"^[ \t]*(?:const|let|var)[ \t]+[\w$\[{]|\bawait[ \t]+(?:call_tool\b|tools\.)",
+        RegexOptions.Multiline
+    )]
+    private static partial Regex JavaScriptStatement();
+
     private async Task<JsonObject> RunAsync(
         JsonObject record,
         ToolScriptContext context,
@@ -168,6 +194,15 @@ internal sealed partial class MainToolScript
                     print,
                     run.Cancel.Token
                 );
+                // The first turn parses the code, so its syntax errors arrive here.
+                if (
+                    progress.KindCase == WorkerEvent.KindOneofCase.Error
+                    && progress.Error.Exception.ExcType == "SyntaxError"
+                    && LooksLikeJavaScript(code!)
+                )
+                    throw new InvalidDataException(
+                        "SyntaxError: " + progress.Error.Exception.Message.TrimEnd('.') + ". " + JavaScriptHint
+                    );
                 code = null;
                 input = null;
             }

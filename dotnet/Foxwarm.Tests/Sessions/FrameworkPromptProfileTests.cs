@@ -77,6 +77,31 @@ public sealed class FrameworkPromptProfileTests
         );
     }
 
+    // The section is for models that make these mistakes; for every other model the prompt is the
+    // template without it, byte for byte.
+    [Fact]
+    public async Task Only_DeepSeek_models_get_their_tool_call_section()
+    {
+        var template = await TemplateAsync();
+        var section = Regex.Match(
+            template, "^\\n<foxwarm-if model-id=\"\\*deepseek\\*\">\\n((?:.*\\n)*?)</foxwarm-if>\\n", RegexOptions.Multiline
+        );
+        Assert.True(section.Success);
+        var without = template.Remove(section.Index, section.Length);
+        foreach (var masterNode in new[] { true, false })
+        {
+            string Render(string source, string model) =>
+                ConditionalMemory.FilterConditionalMemorySource(source, model, masterNode: masterNode);
+            foreach (var model in new[] { "command-code/deepseek-v4.1-flash", "cloud/deepseek-v4.1-flash" })
+            {
+                Assert.Contains(section.Groups[1].Value, Render(template, model));
+                Assert.DoesNotContain("foxwarm-if", Render(template, model));
+            }
+            foreach (var model in Models)
+                Assert.Equal(Render(without, model).TrimEnd('\n'), Render(template, model).TrimEnd('\n'));
+        }
+    }
+
     [Theory]
     [InlineData(false, false)]
     [InlineData(false, true)]
