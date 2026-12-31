@@ -2507,6 +2507,13 @@
     },
     {
       "path": "node token",
+      "withoutMaster": {
+        "summary": "Reserve a Node ID and write its auth token to a private file on a connected Node.",
+        "params": {
+          "destinationNode": "Connected Node to write the token file to. Always give it: this server has no `master` Node. You need write access there, and a Node of a Provider can't receive the file.",
+          "filePath": "Absolute path on destinationNode for the new token file. Its parent directory must already exist. The file is created with owner-only permissions and contains the token followed by a newline."
+        }
+      },
       "summary": "Reserve a Node ID and write its auth token to a private file on master or another Node.",
       "help": "Returns the Node ID and file path, never the token. Existing Node IDs and files are not replaced. Use run_script with file transfer or exec tools to configure the Node without putting the token in tool arguments or output.",
       "ingress": [
@@ -2637,6 +2644,10 @@
     },
     {
       "path": "node bootstrap-info",
+      "withoutMaster": {
+        "summary": "Not available on this server: it writes the pairing token to a file on `master`.",
+        "help": "To add a Node, use `ctl node token <new-node-id> --destination-node <node-id> --file-path <absolute-path>`, or ask the user to add it with Nodes > New nodes in the WebUI."
+      },
       "summary": "Get Node setup instructions and bootstrap endpoints.",
       "help": "The pairing token is written to --file-path, a new owner-only file on master; the returned commands show PAIRING_TOKEN in its place, so supply the file's contents when running them on the new Node. Commands use config.url when set; otherwise replace the example address with one reachable from the new Node.",
       "ingress": [

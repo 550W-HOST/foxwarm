@@ -200,6 +200,10 @@ while this tool reserves a new approved Node ID and writes its credential to a
 new owner-only file on master by default. It returns the Node ID, path and any explicit destination; it never
 returns the token. The Node ID and destination file must both be new, and this
 tool does not rotate an existing credential.
+</foxwarm-if>
+<foxwarm-if master-node="false">
+To create a credential yourself, write it to a connected resident Node: make a private directory there, for example with `mktemp -d /tmp/team-XXXXXXXX`, then run `ctl node token <new-node-id> --destination-node <node-id> --file-path <absolute-path>`. A Node of a Provider can't receive the file. If no resident Node is connected, ask the user to add the Node in the WebUI and use the setup command shown there, or to send `/node token <node-id>` in a Foxwarm chat.
+</foxwarm-if>
 
 ### Let a restricted Agent add a resident Node
 
@@ -224,6 +228,7 @@ For a coordinator whose root is `team-1`, insert these rules **before** the fina
 
 The credential grants access as that Node. The installation's `nodeTree.maxDepth` and `maxChildren` limit admission. A subtree grant follows the Nodes regardless of who created them. Removing an Agent leaves the Nodes for the lead or administrator to clean up.
 
+<foxwarm-if master-node="true">
 Keep the file path private and pass only file paths, host names, and Node IDs to
 the existing `exec`/SSH or file-transfer tools. A concise local ToolScript
 pattern is:
@@ -246,9 +251,6 @@ put the token in a command argument, environment interpolation visible to the
 tool call, script output, or a captured `cat`; avoid shell tracing such as
 `set -x`. The protected file may remain on master until the operator moves or
 deletes it.
-</foxwarm-if>
-<foxwarm-if master-node="false">
-Agents can't create per-Node credentials in this deployment, because the credential would have to be written to a file. Ask the user to create the Node in the WebUI and use the setup command shown there, or to send `/node token <node-id>` in a Foxwarm chat.
 </foxwarm-if>
 
 For the existing request/approve path, start the Node with the shared pairing token:

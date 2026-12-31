@@ -119,7 +119,7 @@ internal sealed record RuntimeCapabilities(
     /// </summary>
     internal static InvalidDataException NodeTokenFileUnavailable() =>
         new(
-            "Node is not available: master. To add a Node, write its token to a connected Node with `ctl node token <new-node-id> --destination-node <node-id> --file-path <absolute-path>`, or ask the user to add it in the WebUI under System > Nodes > New nodes."
+            "Node is not available: master. To add a Node, write its token to a connected Node with `ctl node token <new-node-id> --destination-node <node-id> --file-path <absolute-path>`, or ask the user to add it with Nodes > New nodes in the WebUI."
         );
 
     /// <summary>

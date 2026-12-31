@@ -372,6 +372,27 @@ public sealed class HostedAgentFolderGuidanceTests(ITestOutputHelper output)
             output.WriteLine(denied.ToJsonString());
             Assert.False(File.Exists($"{path}.{name}"));
         }
+        // The rules node-setup gives a team's coordinator: new Nodes under its root only.
+        await mode.Inner.Manager.CreateAgentAsync("lead", createMainSession: false, rules: JsonNode.Parse("""
+            [
+              {"tool":{"source":"builtin","name":"node_create_auth_token"},"node":"remote","args":{"destinationNode":"remote"},"action":"allow"},
+              {"tool":{"source":"node","name":"write"},"node":{"exact":"remote"},"action":"allow"},
+              {"tool":{"source":"builtin","name":"node_remove"},"node":{"exact":"remote"},"action":"deny"},
+              {"tool":{"source":"builtin","name":"node_remove"},"node":"remote","action":"allow"},
+              {"action":"deny"}
+            ]
+            """)!.AsArray());
+        var lead = await mode.Inner.Manager.CreateNamedAsync("lead", "s", null, null);
+        lead.Registry.TriggerOverride = _ => Task.CompletedTask;
+        var leading = mode.Inner.Executor(lead);
+        Assert.Null((await Token("job", $"--parent-node remote --destination-node remote --file-path {path}.job", leading)).FailureMessage());
+        Assert.True(File.Exists(path + ".job"));
+        Assert.NotNull((await Token("denied", $"--destination-node remote --file-path {path}.root", leading)).FailureMessage());
+        Assert.NotNull((await mode.Inner.Call("ctl", new() { ["command"] = "node remove remote --cascade" }, leading)).FailureMessage());
+        Assert.Null((await mode.Inner.Call("ctl", new() { ["command"] = "node remove job" }, leading)).FailureMessage());
+        Assert.False(registry.Forest().Contains("job"));
+        foreach (var command in new[] { "node token --help", "node bootstrap-info --help" })
+            output.WriteLine((await mode.Call("ctl", new() { ["command"] = command })).ToJsonString());
         // A Provider Node can't keep the file private.
         Assert.Contains("connected resident Node", (await Token("third", $"--destination-node fixture/target --file-path {path}.b")).FailureMessage());
 
