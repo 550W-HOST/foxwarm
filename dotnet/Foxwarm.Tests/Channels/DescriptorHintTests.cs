@@ -33,8 +33,14 @@ public sealed class DescriptorHintTests
             Assert.DoesNotContain("hint=", Descriptor(mime, "master"));
             Assert.DoesNotContain("hint=", Descriptor(mime, "my-server"));
         }
-        const string other = "<foxwarm-image name=\"a\" node=\"box\" path=\"/a\" hint=\"mine\" /> node=\"@agent\" hint=\"typed\"";
-        Assert.Equal(other, ChannelFileNames.WithoutHints(other));
+        // What a person writes keeps its own hint, also in a tag like ours.
+        const string own = "Explain hint: <foxwarm-file name=\"a.txt\" node=\"@agent\" path=\"$fw_agentdir/docs/a.txt\" mime=\"text/plain\" hint=\"example\" />";
+        foreach (var text in new[] { own, "<pasted-text>\n" + own + "\n</pasted-text>" })
+        {
+            Assert.Equal(text, ChannelFileNames.WithoutHints(text));
+            Assert.Equal(text, SessionQuestions.PlainText([new() { ["text"] = text }]));
+            Assert.True(WebUiSessionFind.Matches(1, new() { ["role"] = "user", ["parts"] = new JsonArray(new JsonObject { ["text"] = text }) }, "hint=\"example\"", true));
+        }
     }
 
     private static JsonObject Message(string channel, string descriptor, bool wrapped) =>

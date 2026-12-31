@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { createRequire } from 'node:module'
 import { join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -34,14 +34,22 @@ try {
   timeline = createRequire(import.meta.url)(file)
 } finally { await rm(dir, { recursive: true, force: true }) }
 
-const hint = ` hint="On the Foxwarm server, not on a Node. Read it with run_script: return call_tool('node:@agent/read', {'filePath': '...'}) with this path. Other Sessions of this Agent can do the same."`
+// The sentence that the server writes.
+const source = await readFile(join(root, '../../dotnet/Foxwarm/Channels/ChannelFileNames.cs'), 'utf8')
+const hint = JSON.parse(source.match(/FolderHint =\s*("(?:\\.|[^"\\])*");/)[1])
 const image = (name, own = hint) => `<foxwarm-image name="${name}" node="@agent" path="$fw_agentdir/.temp/channel-files/a.png"${own} />`
 const file = (name, own = hint) => `<foxwarm-file name="${name}" node="@agent" path="$fw_agentdir/.temp/channel-files/a.txt" mime="text/plain"${own} />`
 const picture = { inlineDataRef: { mimeType: 'image/png', blobId: 'b' } }
 
 test('the hint of a file in the Agent folder is removed, and nothing else', () => {
   assert.equal(timeline.withoutDescriptorHints(`caption\n\n${image('a.png')}\n${file('b.txt')}`), `caption\n\n${image('a.png', '')}\n${file('b.txt', '')}`)
-  for (const text of [image('a.png', ''), '<foxwarm-image name="a" node="box" path="/a" hint="mine" />', 'node="@agent" hint="typed"']) assert.equal(timeline.withoutDescriptorHints(text), text)
+  assert.equal(timeline.withoutDescriptorHints(image('a.png', '')), image('a.png', ''))
+})
+
+test('a tag that a person wrote keeps its own hint', () => {
+  const own = `Explain hint: ${file('a.txt', ' hint="example"')}`
+  for (const text of [own, `<pasted-text>\n${own}\n</pasted-text>`]) assert.equal(timeline.withoutDescriptorHints(text), text)
+  assert.match(timeline.getTurnPreview({ role: 'user', parts: [{ text: own }] }), /hint="example"/)
 })
 
 test('a user message shows, pairs and previews its files as it does without the hint', () => {

@@ -13,14 +13,12 @@ internal static partial class ChannelFileNames
     private static string Hint(string node) => node == AgentStorePaths.Endpoint ? FolderHint : "";
 
     /// <summary>
-    /// Text with its file descriptors as they are without the hint for the model, for places that
-    /// show, search or summarize what a person sent.
+    /// Text without the hint that file descriptors carry for the model, for places that show,
+    /// search or summarize what a person sent. Only this exact sentence goes: a person's own text
+    /// can hold a similar tag.
     /// </summary>
     internal static string WithoutHints(string text) =>
-        text.Contains(" node=\"@agent\"", StringComparison.Ordinal) ? DescriptorHint().Replace(text, "$1") : text;
-
-    [GeneratedRegex("(<foxwarm-(?:image|file|audio) [^<>]*? node=\"@agent\" [^<>]*?) hint=\"[^\"<>]*\"(?=[^<>]*/>)")]
-    private static partial Regex DescriptorHint();
+        text.Replace(FolderHint, "", StringComparison.Ordinal);
 
     // Source's POSIX basename/extname and ASCII-only unique storage segments.
     internal static string Extension(string filename)

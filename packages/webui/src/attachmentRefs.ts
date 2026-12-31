@@ -13,10 +13,11 @@ export interface AttachmentDisplay {
   node?: string
 }
 
-/** A file descriptor without the reading hint it carries for the model. */
-export const withoutDescriptorHints = (text: string): string => text.includes(' node="@agent"')
-  ? text.replace(/(<foxwarm-(?:image|file|audio) [^<>]*? node="@agent" [^<>]*?) hint="[^"<>]*"(?=[^<>]*\/>)/g, '$1')
-  : text
+// The same text as ChannelFileNames.FolderHint.
+const FOLDER_HINT = ` hint="On the Foxwarm server, not on a Node. Read it with run_script: return call_tool('node:@agent/read', {'filePath': '...'}) with this path. Other Sessions of this Agent can do the same."`
+
+/** Text without the reading hint that file descriptors carry for the model. */
+export const withoutDescriptorHints = (text: string): string => text.split(FOLDER_HINT).join('')
 
 export function collectAttachmentRefs(text: string): string[] {
   const refs: string[] = []
