@@ -186,7 +186,11 @@ for (const [engine, phone, skip] of [['Chromium', phoneInChromium, false], ['Web
       line.querySelector('br')?.remove(); line.append(text)
       document.getSelection().collapse(text, letters.length)
       const pause = ms => new Promise(done => setTimeout(done, ms))
-      window.endComposition = async () => {
+      let ending
+      window.endComposition = () => ending ??= end()
+      // As soon as iOS does: a driver may take longer than the editor waits.
+      if (late) document.addEventListener('submit', () => setTimeout(window.endComposition, 40), { capture: true, once: true })
+      const end = async () => {
         if (ends && document.activeElement === document.querySelector(selector)) {
           editor.focus()
           document.getSelection().collapse(text, text.length)
@@ -236,13 +240,15 @@ for (const [engine, phone, skip] of [['Chromium', phoneInChromium, false], ['Web
         assert.equal(await typing(page), true)
         await page.keyboard.type('shi'); assert.equal(await text(page), 'zaishi')
         assert.doesNotMatch(await received(letters), /zai/)
-        assert.equal(await page.evaluate(() => document.querySelectorAll('.foxwarm-chat-composer-form .cm-content').length), 1)
+        await until(() => page.evaluate(() => document.querySelectorAll('.foxwarm-chat-composer-form .cm-content').length === 1), 'the old editor to go')
         await send(page)
       }
       const letters = `late ${engine} ${ends} ni\u2006hao`
       await compose(page, letters, { ends, late: '\u2006z' })
       await page.tap(SEND); await ended(page)
-      await page.keyboard.type('ai'); assert.equal(await text(page), 'zai')
+      await page.keyboard.type('ai')
+      // The late letter comes over in the frame after the end, which a headless browser may take 200ms to draw.
+      await until(async () => await text(page) === 'zai', 'the late letter')
       assert.doesNotMatch(await received(letters), /z/)
       await send(page)
     }))
@@ -279,7 +285,7 @@ for (const [engine, phone, skip] of [['Chromium', phoneInChromium, false], ['Web
     await page.waitForSelector(remove)
     await compose(page, `picture ${engine} nihao`)
     await sendAndTouch(page, remove)
-    assert.equal(await page.$(remove), null, 'nothing of the sent message is left to remove')
+    assert.equal(await page.evaluate(selector => !!document.querySelector(selector), remove), false, 'nothing of the sent message is left to remove')
     const message = await received(`picture ${engine} nihao`)
     assert.match(message, /receipt\.png/)
     await ended(page); assert.equal(await text(page), '')
