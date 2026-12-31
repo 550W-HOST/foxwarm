@@ -17,6 +17,7 @@ import { spawn } from 'node:child_process'
 import { chmod, mkdir, readFile, writeFile } from 'node:fs/promises'
 import { join, resolve } from 'node:path'
 import { createHostFixture, chooseManagementSection, until, sleep } from './mainHostFixture.mjs'
+import { waitForWebUiReady } from './webuiReadiness.mjs'
 import { functionCall } from './ctlModelCalls.mjs'
 
 const host = await createHostFixture('second-device')
@@ -265,6 +266,74 @@ test('turning it off waits for a restart, which the open dialog notices', async 
   await page.reload({ waitUntil: 'networkidle0' }); await openSession()
 })
 
+test('a loopback url is replaced for another computer, and Main on a public address gives no code', async t => {
+  const lan = (await host.api('GET', '/api/nodes/onboarding/listener')).body.networkAddresses[0]
+  if (!lan) return t.skip('this machine has no network address')
+  const config = join(host.data, 'state/config.yaml'), original = await readFile(config, 'utf8')
+  const local = page, open = `http://${lan}:${host.port}`
+  const restart = async text => { await host.stop(); await writeFile(config, text); await host.start() }
+  const newNodes = async () => { await openNodesMenu(); await page.click('[data-nodes-footer-action="new"]'); await until(async () => !!await address().catch(() => ''), 'the address'); await clickEnabled('[data-node-platform="windows"]') }
+  await restart(`url: ${host.origin}\n${original}`)
+  try {
+    await page.reload({ waitUntil: 'networkidle0' }); await openSession()
+    await newNodes()
+    assert.equal(await address(), host.origin)
+    await clickEnabled('[data-node-network] [role="switch"]'); await page.waitForSelector('[data-node-network="open"]')
+    await until(async () => await address() === open, 'the network address in place of the loopback url')
+    await page.waitForSelector('[data-node-app-connect]:not(:disabled)')
+    // Entered by hand, the open listener doesn't make loopback useful there.
+    await enter('Reachable address', host.origin)
+    await page.waitForSelector('[data-node-app-connect]:disabled')
+    await page.waitForSelector(`[data-node-network-address="${lan}"], [data-node-network-address="${open}"]`)
+    await page.keyboard.press('Escape')
+
+    // Another device's page, open at an address Main reports as this computer's public one.
+    page = await local.browser().newPage(); page.on('pageerror', error => pageErrors.push(error.message))
+    await desktop(); await page.goto(open, { waitUntil: 'networkidle0' })
+    await page.type('input[type="password"]', host.token); await page.click('button[type="submit"]')
+    await waitForWebUiReady(page); await setLocale('en')
+    const patch = async request => {
+      if (request.method() !== 'POST' || !request.url().endsWith('/onboarding/commands')) return request.continue()
+      const body = await (await fetch(request.url(), { method: 'POST', headers: { authorization: 'Bearer ' + host.token, 'content-type': 'application/json' }, body: request.postData() })).json()
+      assert.equal(body.listener.port, host.port)
+      request.respond({ status: 200, contentType: 'application/json', body: JSON.stringify({ ...body, listener: { ...body.listener, networkAddresses: [], publicNetwork: true, publicAddresses: [lan], networkAccess: { open: true, saved: true, offOnly: true } } }) })
+    }
+    await page.setRequestInterception(true); page.on('request', patch)
+    await newNodes()
+    assert.equal(await address(), open)
+    assert.equal(await page.$('[data-node-network]'), null, 'no switch on another device')
+    await page.waitForSelector('[data-node-public-address]')
+    for (const where of ['other', 'this']) {
+      await page.click(`[data-node-app-where="${where}"]`)
+      await page.waitForSelector('[data-node-app-connect]:disabled')
+    }
+    await page.click('[data-node-app-where="other"]')
+    await shot('public-elsewhere-desktop-en')
+    await enter('Reachable address', `https://${lan}`)
+    await page.waitForSelector('[data-node-app-connect]:not(:disabled)')
+    assert.equal(await page.$('[data-node-public-address]'), null)
+    await page.keyboard.press('Escape')
+
+    // Reconnecting replaces the credential, so the same address is refused there.
+    await page.evaluate(() => { location.hash = '#nodes' })
+    await page.waitForSelector('[data-node-menu="worker-one"]', { visible: true }); await page.click('[data-node-menu="worker-one"]')
+    await page.waitForSelector('[role="menu"] [data-context-menu-key="reconnect"]'); await page.click('[role="menu"] [data-context-menu-key="reconnect"]')
+    await page.waitForSelector('[data-node-reconnect] [data-node-replace-start]')
+    await enter('Main server address', open)
+    await page.waitForSelector('[data-node-reconnect] [data-node-public-address]')
+    await page.waitForSelector('[data-node-replace-start]:disabled')
+    await shot('public-reconnect-desktop-en')
+    await enter('Main server address', 'https://fox.example.com')
+    await clickEnabled('[data-node-replace-start]'); await page.waitForSelector('[data-node-replace-confirm]:not(:disabled)')
+    await enter('Main server address', open)
+    await page.waitForSelector('[data-node-replace-start]:disabled')
+  } finally {
+    if (page !== local) { await page.close(); page = local }
+    await restart(original)
+    await page.reload({ waitUntil: 'networkidle0' }); await openSession()
+  }
+})
+
 test('the config file page says how to restart when a saved setting needs it', async () => {
   const { body } = await host.api('GET', '/api/setup/status')
   assert.equal(typeof body.restart.kind, 'string')
@@ -323,7 +392,7 @@ test('behind a public address or in a container, the notice points there', async
 test('on a computer that is now on the internet, the switch only turns off', async () => {
   // Main's interfaces can't change here, so its answers get the facts such a computer has.
   let access = { open: true, saved: true }, turnedOff = 0
-  const listener = () => ({ localOnly: !access?.open, publicNetwork: true, networkAddresses: [], networkAccess: access && { ...access, changed: false, publicAddresses: ['203.0.113.9'] } })
+  const listener = () => ({ localOnly: !access?.open, publicNetwork: true, publicAddresses: ['203.0.113.9'], networkAddresses: [], networkAccess: access && { ...access, changed: false, offOnly: true } })
   const patch = async request => {
     const path = new URL(request.url()).pathname
     if (!/\/onboarding\/(commands|listener|network-access)$/.test(path)) return request.continue()
@@ -365,6 +434,13 @@ test('on a computer that is now on the internet, the switch only turns off', asy
     await page.waitForSelector('[data-node-network="public"]', { timeout: 10000 })
     assert.equal(await page.$(toggle), null)
     assert.equal(turnedOff, 1)
+    // Which addresses a code may carry doesn't depend on the switch.
+    await page.waitForSelector('[data-node-app-connect]:not(:disabled)')
+    for (const [value, allowed] of [[`http://203.0.113.9:${host.port}`, false], ['https://203.0.113.9', true], [host.origin, false]]) {
+      await enter('Reachable address', value)
+      await page.waitForSelector(`[data-node-app-connect]${allowed ? ':not(:disabled)' : ':disabled'}`)
+    }
+    assert.equal(await page.$('[data-node-public-address]'), null, 'the advice above explains it')
     await page.keyboard.press('Escape')
   } finally { page.off('request', patch); await page.setRequestInterception(false) }
 })

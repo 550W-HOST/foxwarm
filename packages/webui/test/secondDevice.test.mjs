@@ -11,7 +11,7 @@ async function load(entry) {
   return import(`data:text/javascript;base64,${Buffer.from(result.outputFiles[0].text).toString('base64')}`)
 }
 
-const { loopbackHost, addressWithHost, networkAccessView, usesOwnListener, usesPublicListener, waitsForNetwork } = await load('../src/nodeSetupAddress.ts')
+const { loopbackHost, addressWithHost, networkAccessView, usesOwnListener, usesPublicListener, waitsForSwitch, blockedElsewhere } = await load('../src/nodeSetupAddress.ts')
 
 test('loopback addresses are recognized by host', () => {
   for (const [address, host] of [
@@ -46,31 +46,53 @@ test('the network switch shows only where it applies', () => {
 })
 
 test('only an address on this computer needs its listener opened', () => {
-  const listener = { localOnly: true, configurable: true, networkAddresses: ['192.168.1.20'] }
+  const listener = { localOnly: true, configurable: true, networkAddresses: ['192.168.1.20'], port: 3001 }
   window.location.origin = 'http://127.0.0.1:3001'
   for (const address of ['http://127.0.0.1:3001', 'http://localhost:3001', 'http://192.168.1.20:3001']) assert.equal(usesOwnListener(address, listener), true, address)
-  for (const address of ['https://fox.example.com', 'http://192.168.1.30:3001', 'https://192.168.1.20', '']) assert.equal(usesOwnListener(address, listener), false, address)
+  for (const address of ['https://fox.example.com', 'http://192.168.1.30:3001', 'http://192.168.1.20:8080', 'https://192.168.1.20:3001', '']) assert.equal(usesOwnListener(address, listener), false, address)
   window.location.origin = 'http://localhost'
 })
 
-test('a pairing code waits while its address reaches only this computer', () => {
-  window.location.origin = 'http://127.0.0.1:3001'
-  const base = { localOnly: true, configurable: true, networkAddresses: [] }
-  const off = { ...base, networkAccess: { open: false, saved: false } }
-  const onInternet = { ...base, networkAccess: null, publicNetwork: true }
-  for (const listener of [off, onInternet]) {
-    assert.equal(waitsForNetwork('http://127.0.0.1:3001', listener), true)
-    assert.equal(waitsForNetwork('https://fox.example.com', listener), false)
+const loopback = ['http://127.0.0.1:3001', 'http://localhost:3001', 'https://localhost', 'http://[::1]:3001']
+const base = { localOnly: true, configurable: true, networkAddresses: ['192.168.1.20'], publicAddresses: [], port: 3001 }
+
+test('a pairing code for another computer never carries a loopback address', () => {
+  const open = { ...base, localOnly: false, networkAccess: { open: true, saved: true } }
+  for (const origin of ['http://127.0.0.1:3001', 'http://192.168.1.20:3001', 'https://fox.example.com']) {
+    window.location.origin = origin
+    for (const listener of [undefined, open, { ...base, networkAccess: null }, { ...base, networkAccess: { open: false, saved: false } }])
+      for (const address of loopback) assert.equal(blockedElsewhere(address, listener), true, `${address} at ${origin}`)
+    for (const address of ['http://192.168.1.20:3001', 'https://fox.example.com']) assert.equal(blockedElsewhere(address, open), false, address)
   }
-  assert.equal(waitsForNetwork('http://127.0.0.1:3001', { ...off, localOnly: false }), false)
   window.location.origin = 'http://localhost'
 })
 
-test('an open Main on the internet hands out neither its public nor a loopback address', () => {
+test('a network address waits for the switch while Main accepts only this computer', () => {
   window.location.origin = 'http://127.0.0.1:3001'
-  const listener = { localOnly: false, configurable: true, networkAddresses: ['192.168.1.20'], publicNetwork: true, networkAccess: { open: true, saved: true, publicAddresses: ['203.0.113.9'] } }
-  for (const address of ['http://127.0.0.1:3001', 'http://203.0.113.9:3001']) assert.equal(waitsForNetwork(address, listener), true, address)
-  for (const address of ['http://192.168.1.20:3001', 'https://203.0.113.9', 'https://fox.example.com']) assert.equal(waitsForNetwork(address, listener), false, address)
-  assert.equal(usesPublicListener('http://127.0.0.1:3001', listener), false)
+  const off = { ...base, networkAccess: { open: false, saved: false } }
+  for (const address of ['http://192.168.1.20:3001', 'http://127.0.0.1:3001']) assert.equal(waitsForSwitch(address, off), true, address)
+  assert.equal(blockedElsewhere('http://192.168.1.20:3001', off), true)
+  assert.equal(blockedElsewhere('https://192.168.1.20:3001', off), false)
+  assert.equal(waitsForSwitch('http://127.0.0.1:3001', { ...off, localOnly: false }), false)
+  window.location.origin = 'http://localhost'
+})
+
+test('no credential is created for the public listener, wherever the page is open', () => {
+  const facts = { ...base, networkAddresses: [], publicNetwork: true, publicAddresses: ['203.0.113.9'] }
+  for (const [origin, listener] of [
+    // The switch is on, only the advice is left after a restart, or the page is open elsewhere.
+    ['http://127.0.0.1:3001', { ...facts, localOnly: false, networkAccess: { open: true, saved: true, offOnly: true } }],
+    ['http://127.0.0.1:3001', { ...facts, networkAccess: null }],
+    ['http://203.0.113.9:3001', { ...facts, localOnly: false, networkAccess: null }],
+    // Behind a proxy the page's port isn't Main's.
+    ['https://fox.example.com', { ...facts, localOnly: false, networkAccess: null }],
+  ]) {
+    window.location.origin = origin
+    assert.equal(usesPublicListener('http://203.0.113.9:3001', listener), true, origin)
+    assert.equal(blockedElsewhere('http://203.0.113.9:3001', listener), true, origin)
+    for (const address of ['https://203.0.113.9', 'https://203.0.113.9:3001', 'http://203.0.113.9:8080', 'https://fox.example.com']) assert.equal(blockedElsewhere(address, listener), false, address)
+  }
+  assert.equal(usesPublicListener('http://203.0.113.9', { ...facts, port: 80 }), true)
+  assert.equal(usesPublicListener('http://127.0.0.1:3001', facts), false)
   window.location.origin = 'http://localhost'
 })

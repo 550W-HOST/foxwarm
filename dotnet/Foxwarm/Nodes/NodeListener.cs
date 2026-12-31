@@ -101,7 +101,7 @@ internal sealed record NodeListener(string BindAddress, bool Configurable, bool 
         )
             return [HttpServerSettings.UrlHost(BindAddress)];
         return (network ?? [])
-            .Where(item => !item.Virtual && usable?.Invoke(item.Address) != false)
+            .Where(item => item.Active && !item.Virtual && usable?.Invoke(item.Address) != false)
             .Select(item => item.Address)
             .Take(MaxAddresses)
             .ToArray();
@@ -110,43 +110,49 @@ internal sealed record NodeListener(string BindAddress, bool Configurable, bool 
     /// <param name="Address">An IPv4 address <c>0.0.0.0</c> opens to others.</param>
     /// <param name="Public">Routable on the internet.</param>
     /// <param name="Virtual">On a bridge or tunnel another computer normally can't use.</param>
-    internal sealed record HostAddress(string Address, bool Public, bool Virtual);
+    /// <param name="Active">On an interface that is up and isn't the loopback one.</param>
+    internal sealed record HostAddress(string Address, bool Public, bool Virtual, bool Active);
 
     /// <summary>
-    /// This computer's own IPv4 addresses other than loopback and link-local ones, those on
-    /// bridges included: a server can hold its public address on one. The network with a gateway
-    /// comes first, since that is the one other computers are on. Null when the system couldn't
-    /// say, which is no evidence that opening Main is safe.
+    /// Every IPv4 address assigned to this computer except loopback and link-local ones. The kind
+    /// and state of the interface don't matter for whether it is on the internet: a server can
+    /// hold its public address on a bridge, on <c>lo</c> or on a tunnel of unknown state. Active
+    /// ones come first, and among them the network with a gateway, since that is the one other
+    /// computers are on. Null when the system couldn't say, which is no evidence that opening
+    /// Main is safe.
     /// </summary>
     internal static IReadOnlyList<HostAddress>? HostAddresses(Func<IEnumerable<Interface>>? interfaces = null)
     {
         try
         {
             return (interfaces ?? SystemInterfaces)()
-                .Where(item => item.Up && !item.Loopback)
-                .OrderByDescending(item => item.Gateway)
+                .OrderByDescending(Active)
+                .ThenByDescending(item => item.Gateway)
                 .SelectMany(item =>
                 {
                     var bridge = BridgePrefixes.Any(prefix =>
                         item.Name.StartsWith(prefix, StringComparison.OrdinalIgnoreCase)
                     );
-                    return item.Addresses.Select(address => (address, bridge));
+                    return item.Addresses.Select(address => (address, bridge, active: Active(item)));
                 })
                 .Where(item =>
                     item.address.AddressFamily == AddressFamily.InterNetwork
                     && !IPAddress.IsLoopback(item.address)
+                    && !item.address.Equals(IPAddress.Any)
                     && !item.address.ToString().StartsWith("169.254.", StringComparison.Ordinal)
                 )
                 .DistinctBy(item => item.address)
                 .Select(item =>
                 {
                     var bytes = item.address.GetAddressBytes();
-                    // 198.18.0.0/15 isn't routed; proxy tools give it to their tunnel interface.
-                    var tunnel = bytes is [198, 18 or 19, ..];
+                    // Not routed: 198.18.0.0/15, which proxy tools give to their tunnel interface,
+                    // and 192.0.0.0/24, which IPv6-only networks use to carry IPv4.
+                    var tunnel = bytes is [198, 18 or 19, ..] or [192, 0, 0, _];
                     return new HostAddress(
                         item.address.ToString(),
                         Public: !tunnel && !Private(bytes),
-                        Virtual: item.bridge || tunnel
+                        Virtual: item.bridge || tunnel,
+                        Active: item.active
                     );
                 })
                 .ToArray();
@@ -156,6 +162,8 @@ internal sealed record NodeListener(string BindAddress, bool Configurable, bool 
             return null;
         }
     }
+
+    private static bool Active(Interface item) => item.Up && !item.Loopback;
 
     // RFC 1918, and the shared range that carriers and VPNs such as Tailscale use.
     private static bool Private(byte[] address) =>

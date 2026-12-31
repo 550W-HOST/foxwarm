@@ -5,8 +5,8 @@ import { Check, Copy, RefreshCw } from 'lucide-react'
 import { API_BASE_PATH } from '../config'
 import Select from './Select'
 import NodeAppPairing from './NodeAppPairing'
-import NodeAddressNotice from './NodeAddressNotice'
-import type { NodeSetupListener } from '../nodeSetupAddress'
+import NodeAddressNotice, { NodePublicAddressNotice } from './NodeAddressNotice'
+import { networkAccessView, usesPublicListener, type NodeSetupListener } from '../nodeSetupAddress'
 import type { NodePairing } from '../nodeAppPairing'
 import { t, type PlainMessageKey } from '../i18n'
 import { useI18n } from '../i18n/react'
@@ -204,6 +204,7 @@ export default function NodeReconnectPanel({ nodeId, method, options, onOptionsC
         {cli ? <label className="text-xs font-medium">{optionalDirectory ? t('nodeSetup.reconnect.workingDir') : t('nodeSetup.installDir')}<input aria-label={optionalDirectory ? t('nodeSetup.reconnect.workingDir') : t('nodeSetup.installDir')} value={fields.installDir || ''} placeholder={optionalDirectory ? t('nodeSetup.reconnect.currentDir') : undefined} onChange={event => edit('installDir', event.target.value)} className={fieldClass} /></label> : null}
       </div>
       <NodeAddressNotice address={address} listener={listener} editable={!busy && !issued} onUseAddress={next => { addressEdited.current = true; setAddress(next); setSaved(''); setConfirm(false) }} />
+      {issued || networkAccessView(listener) !== null ? null : <NodePublicAddressNotice address={address} listener={listener} />}
       {systemd ? <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={options.systemd} onChange={event => setOption('systemd', event.target.checked)} />{t('nodeSetup.systemd')}</label> : null}
       {background ? <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={options.background} onChange={event => setOption('background', event.target.checked)} />{t('nodeSetup.background')}</label> : null}
       {launchMethod === 'bareMetalInstall' ? <label className="block text-xs font-medium">{t('nodeSetup.actions.serviceScope')}<Select aria-label={t('nodeSetup.actions.serviceScope')} className={fieldClass} value={fields.serviceScope || 'user'} onChange={value => edit('serviceScope', value)} options={SERVICE_SCOPES.map(([value, label]) => ({ value, label: t(label) }))} /></label> : null}
@@ -221,11 +222,11 @@ export default function NodeReconnectPanel({ nodeId, method, options, onOptionsC
         <p className="text-sm">{t('nodeSetup.reconnect.confirm', { node: nodeId })}</p>
         <div className="flex flex-wrap gap-2">
           <button type="button" className={buttonClass} disabled={busy} onClick={() => setConfirm(false)}>{t('nodeSetup.actions.cancel')}</button>
-          <button type="button" data-node-replace-confirm className={`${buttonClass} text-fw-danger`} disabled={busy} onClick={() => void run(true)}>{app ? t('nodeSetup.reconnect.replaceShowCode') : t('nodeSetup.reconnect.replaceShowCommand')}</button>
+          <button type="button" data-node-replace-confirm className={`${buttonClass} text-fw-danger`} disabled={busy || usesPublicListener(address, listener)} onClick={() => void run(true)}>{app ? t('nodeSetup.reconnect.replaceShowCode') : t('nodeSetup.reconnect.replaceShowCommand')}</button>
         </div>
       </> : <>
         <p className="text-sm text-fw-text-muted">{t('nodeSetup.reconnect.replaceIntro', { node: nodeId })}</p>
-        <button type="button" data-node-replace-start className={buttonClass} disabled={busy || !address} onClick={() => setConfirm(true)}>{t('nodeSetup.reconnect.replace')}</button>
+        <button type="button" data-node-replace-start className={buttonClass} disabled={busy || !address || usesPublicListener(address, listener)} onClick={() => setConfirm(true)}>{t('nodeSetup.reconnect.replace')}</button>
       </>}
     </div> : <div className="space-y-3" data-node-replaced>
       <p className="text-sm text-fw-warning">{app ? t('nodeSetup.reconnect.replacedApp', { node: nodeId }) : t('nodeSetup.reconnect.replacedCommand', { node: nodeId })}</p>

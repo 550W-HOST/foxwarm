@@ -1,7 +1,7 @@
 import { useEffect, useId, useRef, useState } from 'react'
 import { API_BASE_PATH } from '../config'
 import { useI18n } from '../i18n/react'
-import { networkAccessView, onlyTurnsOff, type NodeSetupListener } from '../nodeSetupAddress'
+import { networkAccessView, type NodeSetupListener } from '../nodeSetupAddress'
 import RestartSteps, { installingDocs } from './RestartSteps'
 import Switch from './Switch'
 
@@ -90,16 +90,15 @@ export default function NodeNetworkAccess({ listener, network, disabled, onOpenC
     })}</p>
   </div>
 
-  const { open, saved, changed } = listener!.networkAccess!
+  const { open, saved, changed, offOnly } = listener!.networkAccess!
   const { error, waiting } = network
-  const offOnly = onlyTurnsOff(listener)
   return <div data-node-network={open ? 'open' : 'closed'} data-node-network-waiting={waiting || undefined} className={box}>
     <div className="flex items-start justify-between gap-4">
       <div className="min-w-0">
         <p id={label} className="font-medium text-fw-text-strong">{t('nodeSetup.network.title')}</p>
         {offOnly ? null : <p className="mt-0.5 text-fw-small text-fw-text-muted">{open ? t('nodeSetup.network.on') : t('nodeSetup.network.off')}</p>}
       </div>
-      <Switch checked={saved} disabled={disabled || network.busy || offOnly && !saved} aria-labelledby={label} onChange={allow => void network.change(allow)} className="mt-0.5 shrink-0" />
+      <Switch checked={saved} disabled={disabled || network.busy || !!offOnly && !saved} aria-labelledby={label} onChange={allow => void network.change(allow)} className="mt-0.5 shrink-0" />
     </div>
     {offOnly && saved ? <p data-node-network-exposed className="mt-2">{t('nodeSetup.network.exposed')}</p> : null}
     {error ? <p role="alert" className="mt-2 text-fw-danger">{error}</p> : null}

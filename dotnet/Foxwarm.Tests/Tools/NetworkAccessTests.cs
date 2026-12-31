@@ -158,7 +158,8 @@ public sealed class NetworkAccessTests : IDisposable
         var before = File.ReadAllText(ConfigPath);
 
         Assert.Equal((true, true), State(access));
-        Assert.Equal("203.0.113.9", Assert.Single(Switch(access)!["publicAddresses"]!.AsArray())!.GetValue<string>());
+        Assert.Equal("203.0.113.9", Assert.Single(access.ToJson()["publicAddresses"]!.AsArray())!.GetValue<string>());
+        Assert.True(Switch(access)!["offOnly"]!.GetValue<bool>());
         Assert.False(Switch(access)!["changed"]!.GetValue<bool>());
         // The public address is neither suggested nor used for a new Node.
         Assert.Empty(access.ToJson()["networkAddresses"]!.AsArray());
@@ -175,6 +176,9 @@ public sealed class NetworkAccessTests : IDisposable
         interfaces = [Network("wwan0", "203.0.113.9")];
         Assert.Null(Switch(restarted));
         Assert.True(restarted.ToJson()["publicNetwork"]!.GetValue<bool>());
+        // The endpoint no code may carry is still named, without the switch.
+        Assert.Equal("203.0.113.9", Assert.Single(restarted.ToJson()["publicAddresses"]!.AsArray())!.GetValue<string>());
+        Assert.Equal(3001, restarted.ToJson()["port"]!.GetValue<int>());
     }
 
     [Fact]
@@ -187,10 +191,74 @@ public sealed class NetworkAccessTests : IDisposable
         Assert.Equal(["192.168.1.20"], access.ToJson()["networkAddresses"]!.AsArray().Select(item => item!.GetValue<string>()));
         await Assert.ThrowsAsync<InvalidDataException>(() => access.SetAsync(true));
         Assert.Equal(yaml, File.ReadAllText(ConfigPath));
-        // Shown a moment ago; closing works even when the interfaces can't be read now.
-        interfaces = null;
-        Assert.Null(await access.SetAsync(false));
-        Assert.Equal("127.0.0.1", configuration.SavedListenAddress());
+        // Shown a moment ago; closing works even when the interfaces can't be read now, and the
+        // wait for the restart shows whatever the network is.
+        foreach (var now in new[] { null, new[] { Network("eth0", "192.168.1.20") }, [Network("wwan0", "203.0.113.9")] })
+        {
+            interfaces = now;
+            Assert.Null(await access.SetAsync(false));
+            Assert.Equal("127.0.0.1", configuration.SavedListenAddress());
+            Assert.Equal((true, false), State(access));
+            Assert.True(Switch(access)!["offOnly"]!.GetValue<bool>());
+        }
+        // Until the restart.
+        interfaces = [Network("eth0", "192.168.1.20")];
+        var restarted = new NetworkAccess(configuration, new("127.0.0.1", Configurable: true), new(), 3001, () => [], () => interfaces);
+        Assert.Equal((false, false), State(restarted));
+    }
+
+    [Theory]
+    // A floating address routed to this computer.
+    [InlineData("lo", true, true)]
+    // A tunnel whose state the system doesn't know.
+    [InlineData("tun0", false, false)]
+    public async Task A_public_address_counts_on_any_kind_of_interface(string name, bool up, bool loopback)
+    {
+        var access = Access(Configuration(Local));
+        interfaces =
+        [
+            Network("eth0", "192.168.1.20"),
+            new(name, up, loopback, [IPAddress.Loopback, IPAddress.Parse("169.254.3.4"), IPAddress.Parse("203.0.113.9")]),
+        ];
+        Assert.Null(Switch(access));
+        Assert.True(access.ToJson()["publicNetwork"]!.GetValue<bool>());
+        Assert.Equal(["203.0.113.9"], access.ToJson()["publicAddresses"]!.AsArray().Select(item => item!.GetValue<string>()));
+        Assert.Equal(["192.168.1.20"], access.ToJson()["networkAddresses"]!.AsArray().Select(item => item!.GetValue<string>()));
+        await Assert.ThrowsAsync<InvalidDataException>(() => access.SetAsync(true));
+        Assert.Equal(Local, File.ReadAllText(ConfigPath));
+    }
+
+    [Fact]
+    public async Task Only_active_interfaces_are_listened_on_at_once()
+    {
+        var access = Access(Configuration(Local));
+        interfaces =
+        [
+            Network("eth0", "192.168.1.20"),
+            new("lo", Up: true, Loopback: true, [IPAddress.Loopback, IPAddress.Parse("10.0.0.5")]),
+            new("wlan0", Up: false, Loopback: false, [IPAddress.Parse("10.7.0.9")]),
+        ];
+        Assert.Null(await access.SetAsync(true));
+        Assert.True(Serves("192.168.1.20"));
+        Assert.False(Serves("10.0.0.5") || Serves("10.7.0.9"));
+        Assert.False(Switch(access)!["changed"]!.GetValue<bool>());
+    }
+
+    [Fact]
+    public async Task A_loopback_url_gives_way_to_an_address_another_computer_can_use()
+    {
+        const string local = "http://127.0.0.1:3001", lan = "http://192.168.1.20:3001";
+        var access = Access(Configuration("url: http://127.0.0.1:3001\n" + Local), addresses: ["192.168.1.20"]);
+        Assert.Equal(local, access.ConfiguredAddress(local, local));
+        Assert.Null(await access.SetAsync(true));
+        Assert.Equal(lan, access.ConfiguredAddress(local, local));
+        Assert.Equal(lan, access.ConfiguredAddress("http://localhost:3001", null));
+        Assert.Equal("https://fox.example.com", access.ConfiguredAddress("https://fox.example.com", local));
+        Assert.Null(access.ConfiguredAddress(null, local));
+        // Nothing served on this network: the browser's address from another device, else loopback.
+        interfaces = [];
+        Assert.Null(access.ConfiguredAddress(local, "http://192.168.1.30:3001"));
+        Assert.Equal(local, access.ConfiguredAddress(local, local));
     }
 
     [Fact]
@@ -282,6 +350,8 @@ public sealed class NetworkAccessTests : IDisposable
     [InlineData("100.128.0.7", true)]
     // A proxy tool's tunnel.
     [InlineData("198.18.0.1", false)]
+    // IPv4 on an IPv6-only network.
+    [InlineData("192.0.0.2", false)]
     [InlineData("8.8.8.8", true)]
     public void Public_addresses_are_told_from_private_ones(string address, bool expected) =>
         Assert.Equal(

@@ -67,7 +67,7 @@ internal sealed class NetworkAccess(
     /// </summary>
     /// <param name="closing">
     /// Whether it is about turning off. An installation that never set <c>bot.httpHost</c> listens
-    /// on every address by default; it gets the switch only to close that on the internet.
+    /// on every address by default; it gets the switch only to close that.
     /// </param>
     private bool Switchable(bool closing) =>
         listener.Configurable
@@ -86,40 +86,41 @@ internal sealed class NetworkAccess(
     internal JsonObject ToJson()
     {
         var network = NodeListener.HostAddresses(interfaces);
+        var publicAddresses = (network ?? []).Where(item => item.Public).Select(item => item.Address).ToArray();
         // A computer directly on the internet would put an unencrypted Main there: the switch can
         // then only be turned off, and there is none once Main accepts just this computer.
-        var publicAddresses =
-            listener.Configurable && !listener.Container
-                ? (network ?? []).Where(item => item.Public).Select(item => item.Address).ToArray()
-                : [];
-        var exposed = publicAddresses.Length > 0;
-        var saved = configuration.SavedListenAddress() is { } address
-            ? address == HttpServerSettings.WildcardAddress
-            : Open;
+        var exposed = listener.Configurable && !listener.Container && publicAddresses.Length > 0;
+        var address = configuration.SavedListenAddress();
+        var saved = address is null ? Open : address == HttpServerSettings.WildcardAddress;
+        // Closed in the file but not until the restart, whatever the network is by now.
+        var closing = Open && IPAddress.TryParse(address, out var next) && IPAddress.IsLoopback(next);
         var served = ServedAddresses(network);
         var json = listener.ToJson(ConfiguredUrl, served);
         json["localOnly"] = !Open;
         json["publicNetwork"] = exposed;
-        json["networkAccess"] = Switchable(closing: exposed) && (!exposed || Open || saved)
+        // Main's own unencrypted endpoints on the internet, where no credential should be sent.
+        // Independent of the switch: a page opened from another device has none.
+        json["publicAddresses"] = new JsonArray(publicAddresses.Select(item => (JsonNode)item).ToArray());
+        json["port"] = port;
+        json["networkAccess"] = Switchable(exposed || closing) && (!exposed || Open || saved)
             ? new JsonObject
             {
                 ["open"] = Open,
                 ["saved"] = saved,
+                ["offOnly"] = exposed || !Switchable(closing: false),
                 // The computer moved to another network since the switch was turned on.
                 ["changed"] = !exposed && saved && added.Length > 0
                     && listener.NetworkAddresses(network).Any(item => !served.Contains(item)),
-                ["publicAddresses"] = new JsonArray(publicAddresses.Select(item => (JsonNode)item).ToArray()),
             }
             : null;
         return json;
     }
 
     // Addresses to suggest. Once the switch added listeners, only those Main really serves: the
-    // computer can have moved to another network since. Never a public one the switch opens.
+    // computer can have moved to another network since. Never a public one.
     private IReadOnlyList<string> ServedAddresses(IReadOnlyList<NodeListener.HostAddress>? network)
     {
-        if (Switchable(closing: true))
-            network = network?.Where(item => !item.Public).ToArray();
+        network = network?.Where(item => !item.Public).ToArray();
         if (added.Length == 0)
             return listener.NetworkAddresses(network);
         var bound = urls().ToHashSet(StringComparer.Ordinal);
@@ -137,6 +138,23 @@ internal sealed class NetworkAccess(
         && ServedAddresses(NodeListener.HostAddresses(interfaces)).FirstOrDefault() is { } host
             ? Url(host)
             : browserAddress;
+
+    /// <summary>
+    /// The configured <c>url</c> as the address a new Node starts from. A loopback one only works
+    /// on this computer, so a network address Main serves goes before it, then the address the
+    /// browser uses from another device.
+    /// </summary>
+    internal string? ConfiguredAddress(string? configured, string? browserAddress)
+    {
+        static bool Loopback(string? address) =>
+            Uri.TryCreate(address, UriKind.Absolute, out var url) && url.IsLoopback;
+        if (!Loopback(configured))
+            return configured;
+        var reachable = ReachableAddress(configured);
+        return Loopback(reachable) && !string.IsNullOrWhiteSpace(browserAddress) && !Loopback(browserAddress)
+            ? null
+            : reachable;
+    }
 
     /// <summary>
     /// Saves the choice, or returns why it couldn't. A failure leaves the listeners as they
@@ -159,7 +177,7 @@ internal sealed class NetworkAccess(
                 return await SaveAsync(HttpServerSettings.WildcardAddress);
 
             var previous = added;
-            var wanted = network.Select(item => Url(item.Address)).ToArray();
+            var wanted = network.Where(item => item.Active).Select(item => Url(item.Address)).ToArray();
             var all = previous.Union(wanted, StringComparer.Ordinal).ToArray();
             // An address that can't be used would also stop the next start.
             if (await ListenAsync(all, wanted) is { } missing)

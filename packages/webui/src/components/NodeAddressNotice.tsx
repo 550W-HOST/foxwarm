@@ -1,6 +1,21 @@
 import { TriangleAlert } from 'lucide-react'
 import { useI18n } from '../i18n/react'
-import { addressWithHost, loopbackHost, networkAccessView, onlyTurnsOff, type NodeSetupListener } from '../nodeSetupAddress'
+import { installingDocs } from './RestartSteps'
+import { addressWithHost, loopbackHost, networkAccessView, usesPublicListener, type NodeSetupListener } from '../nodeSetupAddress'
+
+const boxClass = 'mt-3 rounded-lg border border-fw-warning-border bg-fw-warning-surface/50 px-3 py-2.5 text-sm text-fw-text dark:bg-fw-warning-surface-strong/20'
+
+/** Why no credential is created for Main's own public address, where the network box doesn't say so. */
+export function NodePublicAddressNotice({ address, listener }: { address: string; listener?: NodeSetupListener }) {
+  const { t, rich, locale } = useI18n()
+  if (!usesPublicListener(address, listener)) return null
+  return <div role="note" data-node-public-address className={boxClass}>
+    <p className="flex items-start gap-2 font-medium text-fw-text-strong"><TriangleAlert className="mt-0.5 h-4 w-4 shrink-0 text-fw-warning" aria-hidden="true" />{t('nodeSetup.address.ownPublicTitle')}</p>
+    <p className="mt-1 pl-6 leading-6">{rich('nodeSetup.address.ownPublic', {
+      guide: <a href={installingDocs(locale, 'reverse-proxy')} target="_blank" rel="noopener noreferrer" className="font-medium text-fw-accent underline">{t('nodeSetup.network.proxyGuide')}</a>,
+    })}</p>
+  </div>
+}
 
 /**
  * Warns in New nodes when another computer can't reach Main with the entered address: the
@@ -25,7 +40,7 @@ export default function NodeAddressNotice({ address, listener, editable, onUseAd
   // The app's listener can't be opened; elsewhere a local-only Main at another address is
   // reached through something that forwards to it.
   const app = localOnly && !listener?.configurable
-  if (!host && !app || (localOnly || onlyTurnsOff(listener)) && networkAccessView(listener)) return null
+  if (!host && !app || (localOnly || listener?.networkAccess?.offOnly) && networkAccessView(listener)) return null
   const code = (text: string) => <code className="rounded-fw-sm bg-fw-surface px-1 font-mono text-fw-small text-fw-text-strong">{text}</code>
   const title = host ? t('nodeSetup.address.loopbackTitle') : t('nodeSetup.address.appLocalOnlyTitle')
   const body = !host ? null
@@ -38,7 +53,7 @@ export default function NodeAddressNotice({ address, listener, editable, onUseAd
     : publicAddress ? [publicAddress]
       : (listener?.networkAddresses ?? []).map(item => addressWithHost(address, item))
   return (
-    <div role="note" data-node-address-notice={host ? 'loopback' : 'local-only'} className="mt-3 rounded-lg border border-fw-warning-border bg-fw-warning-surface/50 px-3 py-2.5 text-sm text-fw-text dark:bg-fw-warning-surface-strong/20">
+    <div role="note" data-node-address-notice={host ? 'loopback' : 'local-only'} className={boxClass}>
       <p className="flex items-start gap-2 font-medium text-fw-text-strong"><TriangleAlert className="mt-0.5 h-4 w-4 shrink-0 text-fw-warning" aria-hidden="true" />{title}</p>
       {body ? <p className="mt-1 pl-6 leading-6">{body}</p> : null}
       {addresses.length ? <div className="mt-2 flex flex-wrap items-center gap-2 pl-6">

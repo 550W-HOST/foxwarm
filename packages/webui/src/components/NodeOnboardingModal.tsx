@@ -5,12 +5,12 @@ import AndroidPairingDetails from './AndroidPairingDetails'
 import NodeAppPairing from './NodeAppPairing'
 import { nodeAppPairingLink, openNodeAppPairingLink, uniqueNodeName } from '../nodeAppPairing'
 import NodeSetupQr from './NodeSetupQr'
-import NodeAddressNotice from './NodeAddressNotice'
+import NodeAddressNotice, { NodePublicAddressNotice } from './NodeAddressNotice'
 import NodeNetworkAccess, { useNetworkAccess } from './NodeNetworkAccess'
 import CopyLine from './CopyLine'
 import SegmentedControl from './SegmentedControl'
 import NodePendingList, { type PendingRequest } from './NodePendingList'
-import { networkAccessView, onlyTurnsOff, onMainComputer, usesPublicListener, waitsForNetwork, type NodeSetupListener } from '../nodeSetupAddress'
+import { blockedElsewhere, networkAccessView, onMainComputer, usesPublicListener, waitsForSwitch, type NodeSetupListener } from '../nodeSetupAddress'
 import { API_BASE_PATH } from '../config'
 import Select from './Select'
 import { useBackdropDismiss } from './backdropDismiss'
@@ -429,8 +429,10 @@ export default function NodeOnboardingModal({ pending, onClose, onNodesChanged, 
     {existingNode && canReconnectNode(existingNode) ? <button type="button" data-node-replace-link onClick={() => setReplaceCandidate(existingNode)} className="ml-2 text-xs font-medium text-fw-accent underline">{t('nodeSetup.replaceLink')}</button> : null}
   </p> : null
   const elsewhere = where === 'other'
-  // A code for another computer would carry an address that only works on this one.
-  const networkFirst = elsewhere && waitsForNetwork(baseUrl, listener)
+  // The code would carry an address the other computer can't or shouldn't use.
+  const blocked = elsewhere ? blockedElsewhere(baseUrl, listener) : usesPublicListener(baseUrl, listener)
+  // The network box above explains it already.
+  const explained = networkAccessView(listener) !== null
   const appPanel = <>
     <div className="mt-4 flex flex-wrap items-center gap-x-3 gap-y-2">
       <span className="text-fw-control font-medium text-fw-text-strong">{t('nodeSetup.app.where')}</span>
@@ -450,11 +452,12 @@ export default function NodeOnboardingModal({ pending, onClose, onNodesChanged, 
     </div>
     {/* On this computer a loopback address works when Foxwarm runs here too. */}
     {elsewhere || !onMainComputer() ? <NodeAddressNotice address={created ? created.baseUrl : baseUrl} listener={listener} editable={!busy && !created} onUseAddress={editAddress} /> : null}
+    {created || elsewhere && explained ? null : <NodePublicAddressNotice address={baseUrl} listener={listener} />}
     {existsNotice}
     {!created ? <div className="mt-3 flex flex-wrap items-center gap-2">
-      <button type="button" data-node-app-connect disabled={busy || network.busy || !baseUrl || !appNodeName || !!existingId || networkFirst} onClick={() => void connectApp()} className="fw-button fw-button-primary">{elsewhere ? <Plus className="h-4 w-4" /> : <Link className="h-4 w-4" />}{elsewhere ? t('nodeSetup.app.createCodeButton') : t('nodeSetup.app.connectButton')}</button>
+      <button type="button" data-node-app-connect disabled={busy || network.busy || !baseUrl || !appNodeName || !!existingId || blocked} onClick={() => void connectApp()} className="fw-button fw-button-primary">{elsewhere ? <Plus className="h-4 w-4" /> : <Link className="h-4 w-4" />}{elsewhere ? t('nodeSetup.app.createCodeButton') : t('nodeSetup.app.connectButton')}</button>
       {busy ? <span role="status" className="text-fw-small text-fw-text-muted">{t('nodeSetup.loading')}</span>
-        : networkFirst && networkAccessView(listener) === 'switch' && !onlyTurnsOff(listener) ? <span data-node-network-first className="text-fw-small text-fw-text-muted">{t('nodeSetup.network.first')}</span> : null}
+        : elsewhere && waitsForSwitch(baseUrl, listener) ? <span data-node-network-first className="text-fw-small text-fw-text-muted">{t('nodeSetup.network.first')}</span> : null}
     </div> : <div className="mt-4"><NodeAppPairing pairing={created.androidPairing} elsewhere={elsewhere} /></div>}
     {error ? <p role="alert" className="mt-3 text-sm text-fw-danger">{error}</p> : null}
     {elsewhere ? <>
@@ -541,6 +544,7 @@ export default function NodeOnboardingModal({ pending, onClose, onNodesChanged, 
           {method === 'bareMetal' ? <label className="text-xs font-medium">{t('nodeSetup.installDir')}<input aria-label={t('nodeSetup.installDir')} disabled={busy} value={directory} onChange={event => { setInstallDir(event.target.value); setCommands({}); setCreated(current => current ? { ...current, commands: { ...current.commands, bareMetal: '', bareMetalBackground: '', bareMetalInstall: '', macos: '', macosBackground: '' } } : null); setCopied(false) }} className={fieldClass} /></label> : null}
         </div>
         <NodeAddressNotice address={address} listener={listener} editable={!busy && !(direct && created)} onUseAddress={editAddress} />
+        {direct && !created && !explained ? <NodePublicAddressNotice address={address} listener={listener} /> : null}
         {existsNotice}
         {selected.options.includes('systemd') ? <label className="mt-3 flex items-center gap-2 text-sm"><input type="checkbox" disabled={busy} checked={install} onChange={event => { setInstall(event.target.checked); setCopied(false) }} />{t('nodeSetup.systemd')}</label> : null}
         {selected.options.includes('background') ? <label className="mt-3 flex items-center gap-2 text-sm"><input type="checkbox" disabled={busy} checked={background} onChange={event => { setBackground(event.target.checked); setCopied(false) }} />{t('nodeSetup.background')}</label> : null}

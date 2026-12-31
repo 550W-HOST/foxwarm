@@ -121,6 +121,8 @@ export default {
   'nodeSetup.cli.updateFirst': 'Choose Update command above to get the command.',
   'nodeSetup.cli.approve': '3. Here: approve the request',
 
+  'nodeSetup.address.ownPublicTitle': 'This address can’t be used',
+  'nodeSetup.address.ownPublic': 'It’s Foxwarm’s own public address, and the connection isn’t encrypted. First {guide} with HTTPS, then enter the proxy’s address here.',
   'nodeSetup.network.title': 'Allow other devices to connect',
   'nodeSetup.network.off': 'Only this computer, where Foxwarm is installed, can connect now. When on, every device on the same network can open the sign-in page, and the connection isn’t encrypted. Use it only on a network you trust.',
   'nodeSetup.network.on': 'Every device on the same network can open the sign-in page. The connection isn’t encrypted.',

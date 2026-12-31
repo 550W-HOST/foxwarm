@@ -89,6 +89,9 @@ public sealed partial class NodeOnboardingHttpTests
         Assert.False(read.IsSuccessStatusCode);
         using var change = await reader.PostAsJsonAsync("api/nodes/onboarding/network-access", new { allow = true });
         Assert.False(change.IsSuccessStatusCode);
+        // The commands response carries the same facts, this computer's public addresses included.
+        using var commands = await reader.PostAsJsonAsync("api/nodes/onboarding/commands", new { fallbackUrl = "http://127.0.0.1" });
+        Assert.False(commands.IsSuccessStatusCode);
         // Desktop always listens on loopback.
         await fixture.Post("network-access", new { allow = true }, HttpStatusCode.BadRequest);
         await fixture.Post("network-access", new { }, HttpStatusCode.BadRequest);
