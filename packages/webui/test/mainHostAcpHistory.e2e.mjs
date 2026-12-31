@@ -100,16 +100,19 @@ test('ACP opens only nearby history, reveals older messages in every view and ho
       await page.waitForSelector('[data-global-search-row="reference"]')
       await page.keyboard.press('Enter')
       await revealed(page, sessionId, 'entry-0041')
-      const newer = '.foxwarm-chat-messages-content > button'
+      // Puppeteer's implicit scroll can mount more rows between aiming and clicking.
+      // Activate the button directly; its handler scrolls it into view at the page edge.
+      const newer = '[data-load-newer]'
+      const loadNewer = () => page.$eval(newer, button => button.click())
       const mounted = text => page.$eval('[data-chat-timeline=committed]', (element, text) => element.innerText.includes(text), text)
       if (view === 'detailed') {
-        await page.click(newer)
+        await loadNewer()
         await until(() => mounted('entry-0241'), 'first newer page')
         await page.click('[data-chat-scroll-button="top"]')
         await page.waitForSelector('[data-system-message-kind="snapshot"]')
         const loaded = pages.length
         // Reuse loaded rows beyond the first 200, then inspect the top of that slice.
-        await page.click(newer)
+        await loadNewer()
         await until(() => mounted('entry-0201'), 'past the first loaded window', 3000)
         assert.equal(pages.length, loaded)
         await page.$eval('.foxwarm-chat-messages', scroller => { scroller.scrollTop = 0 })
@@ -118,11 +121,10 @@ test('ACP opens only nearby history, reveals older messages in every view and ho
       }
       if (view === 'conversation') {
         assert.deepEqual(requests, [], 'Conversation never reads the active transcript')
-        // Activate the same button repeatedly, without the driver's implicit scroll on every click.
         await page.$eval('.foxwarm-chat-messages', scroller => { scroller.scrollTop = scroller.scrollHeight })
         for (let after = 60; after < 1260; after += 40) {
           const expected = 'entry-' + String(Math.min(after + 40, 1260)).padStart(4, '0')
-          await page.$eval(newer, button => button.click())
+          await loadNewer()
           await until(() => mounted(expected), `newer page through ${expected}`, 5000)
           assert.equal(new URLSearchParams(pages.at(-1)).get('after')?.split(':')[0], String(after))
         }
