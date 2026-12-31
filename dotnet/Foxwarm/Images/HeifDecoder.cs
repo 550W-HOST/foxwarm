@@ -8,6 +8,10 @@ internal class ImageInputException(string message, Exception? inner = null)
     // A decoder rejected the supplied raster before any blob-store operation. Storage
     // integrity and native-library failures must remain distinguishable to ingress.
     internal bool InvalidRaster { get; init; }
+
+    // The raster's header is fine, but its pixels are cut short or corrupt: decoding it again
+    // fails the same way. Running out of memory or a failed decoder never sets this.
+    internal bool Damaged { get; init; }
     internal bool MissingOriginal { get; init; }
 }
 

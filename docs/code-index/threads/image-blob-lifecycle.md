@@ -26,7 +26,7 @@ Cross-module lifecycle for image bytes from transient ingress through canonical 
 - Blob writes use temporary files plus atomic rename and content identity. A failed write never replaces a canonical message with a partial reference.
 - Provider hydration is clone-only; it never mutates or writes hydrated base64 back into canonical state. Cache failure or removal only causes recomputation, not a changed blob; no cleanup process scans the canonical blob store.
 - Inline image deduplication is also clone-only and request-local. Retry and virtual/failover attempts start with a fresh seen set after concrete-model history compatibility filtering; protocol-dropped images do not seed it.
-- Malformed or unsupported claimed HEIC/HEIF content retains its existing local preparation failure. Oversized ordinary vision instead follows the file policy; unsupported or malformed metadata alone is not proof that an image is oversized.
+- Malformed or unsupported claimed HEIC/HEIF content retains its existing local preparation failure. Oversized ordinary vision instead follows the file policy; unsupported or malformed metadata alone is not proof that an image is oversized. A stored PNG, JPEG, WebP or GIF whose pixels are damaged follows [D-image-damaged-vision](#d-image-damaged-vision).
 
 ## Retention and current non-goals
 
@@ -60,6 +60,17 @@ Compatibility is read-old/write-new and lazy per accessed live session, not a fu
 WebUI applies the same decision to its upload spool before avoidable whole-image base64 creation. The ordinary file descriptor preserves original name, Node and path, including file-only messages. Main retains source bytes through its existing path saver; other destinations keep their existing ordinary-file transfer route. The existing whole-buffer CLI transfer ceiling remains separate from the 1 GiB upload cap; this policy adds no new Node protocol, transport capability or destination fallback.
 
 For existing canonical images, provider preparation changes only its request clone: valid adjacent attachment descriptors become file descriptors with their original name/Node/path. Reference-only images receive an omission note with the actual existing image ID and `image_write_to_file` guidance, not an internal Main blob path or an automatically transferred copy. Original bytes, IDs, canonical/history/archive references and read-old handling remain intact. The existing save-by-ID lookup and authorization remain responsible for any later explicit file save, including remote destinations and their unchanged transfer limits. Compatible generated-image native replay bypasses ordinary-vision optimization as before. No eager history rewrite or second attachment store is created.
+
+### D-image-damaged-vision
+
+[2026-12-31, directly requested] A stored image with a valid header but damaged pixels, such as a screenshot read while it was being written, is left out of the provider request and named in a note. Before, it stayed in history and failed every later request of the Session: a large one while the request was prepared, on every provider, and a small one because the provider refused the request that carried it.
+
+- **Same fallback as oversized vision**, on the request clone only. The note gives the damage as the reason. An adjacent attachment descriptor becomes a file descriptor and gets the reason on its own line, since a descriptor alone doesn't tell the model why it sees no image.
+- **Damage is permanent, other failures aren't.** `RasterCodec.ReadPixels` reports `ImageInputException.Damaged` only when the codec finds the data incomplete or invalid; the hosted decoder's reply keeps the distinction. The note therefore stays the same in every request with that history. A busy decoder, cancellation and failed allocation still end the attempt, and a failed worker keeps its own fallback.
+- **Checked even when sent unchanged.** PNG and WebP within the optimization limits are decoded once before they pass through, and the cache remembers the ones that passed. A JPEG within the limits isn't checked: OpenAI models accept one that is cut short and see its readable part. One that needs conversion is left out like the others.
+- **Still local failures:** a missing original or one whose bytes don't match its identity, which is lost evidence rather than a bad picture ([behavior](../behaviors/files-images-and-attachments.md#generated-images-retain-replay-identity)), and HEIC/HEIF, which keeps its [preparation failure](#compatibility-and-failure-behavior). Legacy inline images that were never stored are sent as they are.
+
+`DamagedImageInputTests` covers the three protocols, the stable note and what still fails; `TenantImageRoutesTests` the isolated decoder; `mainHostChatImages.e2e.mjs` a turn that goes on.
 
 ### D-image-provider-request-optimization
 

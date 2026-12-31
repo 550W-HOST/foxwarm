@@ -174,7 +174,11 @@ internal sealed class ImageDecoderProcess(string executable, Action<string> diag
             if (status >= FirstError)
             {
                 int i = status - FirstError;
-                throw new ImageInputException(Errors[i]) { InvalidRaster = i < 3 };
+                throw new ImageInputException(Errors[i])
+                {
+                    InvalidRaster = i < 3,
+                    Damaged = Errors[i] == RasterCodec.DamagedMessage,
+                };
             }
             return new(Mimes[m], w, ht, (SKEncodedOrigin)origin, bytes);
         }

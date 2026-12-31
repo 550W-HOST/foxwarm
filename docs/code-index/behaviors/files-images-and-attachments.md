@@ -57,6 +57,8 @@ A source **strictly larger than 32 MiB** or **strictly above `64 * 1024 * 1024` 
 | Existing canonical image with an adjacent valid attachment descriptor | Only the provider clone changes the image descriptor to a file descriptor, preserving original name, Node, and path. The visible/history image remains an image. |
 | Existing reference-only image | The provider gets an omission note with the actual image ID and `image_write_to_file` guidance. No internal blob path, fabricated file locator, or automatic cross-Node copy is supplied. |
 
+A stored image whose [pixels are damaged](../threads/image-blob-lifecycle.md#d-image-damaged-vision) is handled the same way, with the damage as the reason, so the turn and later ones go on without it.
+
 The model can explicitly save a reference-only original by ID to an authorized file destination; target transfer limits still apply. The policy does not introduce a second attachment store or rewrite old history. Eligible generated-image native replay is the separate exception below. Canonical owner: [oversized vision as file](../threads/image-blob-lifecycle.md#d-image-oversized-vision-as-file).
 
 ## Generated images retain replay identity

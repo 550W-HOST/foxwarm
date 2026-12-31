@@ -29,6 +29,21 @@ internal static class RasterCodec
             _ => "application/octet-stream",
         };
 
+    internal const string DamagedMessage = "Image pixel decoding failed.";
+
+    // The complete first frame, or an error that tells a damaged image from a failed attempt.
+    internal static void ReadPixels(SKCodec codec, SKBitmap bitmap)
+    {
+        var result =
+            bitmap.GetPixels() == IntPtr.Zero
+                ? SKCodecResult.InternalError
+                : codec.GetPixels(bitmap.Info, bitmap.GetPixels(), new SKCodecOptions(0));
+        if (result is SKCodecResult.IncompleteInput or SKCodecResult.ErrorInInput or SKCodecResult.InvalidInput)
+            throw new ImageInputException(DamagedMessage) { Damaged = true };
+        if (result != SKCodecResult.Success)
+            throw new ImageInputException("Image pixel allocation failed.");
+    }
+
     internal static string? Identify(SKCodec? codec)
     {
         if (codec is null)
@@ -116,19 +131,19 @@ internal static class RasterCodec
                 Math.Min(2560d / Math.Max(width, height), Math.Sqrt(4d * 1024 * 1024 / pixels))
             );
             var threshold = Math.Min(256 * 1024, 32 * 1024 + 0.1 * pixels);
-            if (!gif && scale >= 1 && !compatibility && bytes.Length <= threshold)
+            var unchanged = !gif && scale >= 1 && !compatibility && bytes.Length <= threshold;
+            // Providers show the readable part of a JPEG that was cut short, but refuse the whole
+            // request for a damaged PNG or WebP, so those are decoded even when sent unchanged.
+            if (unchanged && mime == "image/jpeg")
                 return new(bytes, mime, probe.Width, probe.Height);
             using var data = SKData.CreateCopy(bytes);
             using var codec = SKCodec.Create(data)!;
             using var raw = new SKBitmap(
                 new SKImageInfo(probe.Width, probe.Height, SKColorType.Rgba8888, SKAlphaType.Premul)
             );
-            if (
-                raw.GetPixels() == IntPtr.Zero
-                || codec.GetPixels(raw.Info, raw.GetPixels(), new SKCodecOptions(0))
-                    != SKCodecResult.Success
-            )
-                throw new ImageInputException("Image pixel decoding failed.");
+            ReadPixels(codec, raw);
+            if (unchanged)
+                return new(bytes, mime, probe.Width, probe.Height);
             bitmap = Orient(raw, probe.Origin);
         }
         using (bitmap)

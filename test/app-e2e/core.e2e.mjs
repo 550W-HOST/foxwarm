@@ -382,7 +382,7 @@ test('Responses WebSocket reuses one completed prefix, reconnects with full repl
 }))
 
 test('browser attachment upload and long pasted text reach the provider, persist canonically, and clear accepted drafts', async () => scenario('attachment-longpaste', async () => {
-  const pngBase64 = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAusB9Wl2nEAAAAAASUVORK5CYII='
+  const pngBase64 = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII='
   const attachmentSession = await createSession('core-attachment')
   await openSession(attachmentSession)
   await page.type('[role="textbox"][aria-label="Message"]', 'APP_E2E_ATTACHMENT ')

@@ -8,8 +8,6 @@ namespace Foxwarm.Images;
 // alters the output.
 internal static class RasterThumbnail
 {
-    internal const string Undecodable = "Image pixel decoding failed.";
-
     // The Chat shows images at up to 300x200 CSS pixels: sharp at twice the density.
     internal const int MaxEdge = 640;
     private const int Quality = 80;
@@ -68,13 +66,15 @@ internal static class RasterThumbnail
         var bitmap = new SKBitmap(
             new SKImageInfo(size.Width, size.Height, SKColorType.Rgba8888, SKAlphaType.Premul)
         );
-        if (
-            bitmap.GetPixels() != IntPtr.Zero
-            && codec.GetPixels(bitmap.Info, bitmap.GetPixels(), new SKCodecOptions(0))
-                == SKCodecResult.Success
-        )
+        try
+        {
+            RasterCodec.ReadPixels(codec, bitmap);
             return bitmap;
-        bitmap.Dispose();
-        throw new ImageInputException(Undecodable);
+        }
+        catch
+        {
+            bitmap.Dispose();
+            throw;
+        }
     }
 }

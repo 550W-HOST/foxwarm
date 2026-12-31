@@ -24,10 +24,13 @@ const turns = {
   'Look again': steps => steps < 6 ? call('again-' + steps, 'read', { filePath: `shot-${steps}.png` }) : say('AGAIN-DONE'),
 }
 const failures = []
+// How often each request after the damaged image was read says that it is damaged.
+const damageNotes = []
 const model = createServer(async (request, response) => {
   try {
     let raw = ''; for await (const chunk of request) raw += chunk
     const { input } = JSON.parse(raw)
+    if (raw.includes('[Image loaded: broken.png]')) damageNotes.push(raw.split('its data is damaged or incomplete').length - 1)
     const asks = row => row.role === 'user' && Object.keys(turns).find(text => JSON.stringify(row).includes(text))
     const start = input.findLastIndex(asks)
     const output = [turns[asks(input[start])](input.slice(start).filter(row => row.type === 'function_call').length)].flat()
@@ -43,8 +46,8 @@ await Promise.all([
   save('long.png', picture(400, 5000).png()), save('wide.png', picture(5000, 400).png()), save('icon.png', picture(24, 24).png()),
   save('moving.gif', sharp([await picture(320, 240).png().toBuffer(), await picture(320, 240).png().toBuffer()], { join: { animated: true } }).gif({ delay: [200, 200] })),
 ])
-// Small enough to reach the model as it is.
-await writeFile(join(fixture.work, 'broken.png'), (await picture(800, 500).png().toBuffer()).subarray(0, 60_000))
+// Too large to be sent as it is, so its damage shows while the request is prepared.
+await writeFile(join(fixture.work, 'broken.png'), (await picture(800, 500).png().toBuffer()).subarray(0, 300_000))
 
 let failed = false
 try {
@@ -60,6 +63,8 @@ try {
   }
   await ask('Look at the shapes', 'SHAPES-DONE')
   await ask('Take the screenshots', 'SHOTS-DONE')
+  // The turn went on without the damaged image, and so did the next one.
+  assert(damageNotes.length > 2 && damageNotes.every(count => count === 1), 'notes ' + damageNotes)
 
   const page = await fixture.openApp()
   await page.setViewport({ width: 1280, height: 900 })

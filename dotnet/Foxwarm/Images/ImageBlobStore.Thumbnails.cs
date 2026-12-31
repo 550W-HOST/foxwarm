@@ -78,7 +78,7 @@ internal sealed partial class ImageBlobStore
             catch (ImageInputException error)
             {
                 // Oversized, or the decoder is busy or failed: the next request tries again.
-                return new(original, mime, false, error.InvalidRaster || error.Message == RasterThumbnail.Undecodable);
+                return new(original, mime, false, error.InvalidRaster || error.Damaged);
             }
             await SaveThumbnailAsync(path, variant.Bytes);
             return new(variant.Bytes, variant.MimeType, true);
