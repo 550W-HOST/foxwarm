@@ -91,6 +91,18 @@ try {
   & $Control status | Out-Host
   if ($LASTEXITCODE -eq 0) { throw 'Foxwarm is still running after stop' }
   if (Get-Process -Id $third -ErrorAction SilentlyContinue) { throw "PID $third survived stop" }
+  # A version directory may already exist without a current junction. The installer must
+  # refuse it before selecting it or nesting the extracted package inside it.
+  $version = (Get-Content -LiteralPath (Join-Path $Dir 'runtime\current\release.json') -Raw | ConvertFrom-Json).version
+  $occupied = Join-Path $Work 'occupied'
+  $target = Join-Path $occupied "runtime\$version"
+  New-Item -ItemType Directory -Path $target -Force | Out-Null
+  $refused = $false
+  try { Invoke-Installer -Package $Package -InstallDir $occupied -DataDir $Data -NoStart 2>$null }
+  catch { $refused = $true }
+  if (-not $refused -or (Get-ChildItem -LiteralPath $target -Force) -or (Test-Path (Join-Path $occupied 'runtime\current'))) {
+    throw 'The installer must leave an occupied release directory untouched and unselected.'
+  }
   Write-Host "Smoke test passed: $(Split-Path $Package -Leaf)"
 } catch {
   Write-Host "Smoke test failed: $_"

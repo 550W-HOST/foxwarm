@@ -179,6 +179,11 @@ try {
 } catch {
   Write-Host "Upgrade smoke failed: $_"
   Write-Host $_.ScriptStackTrace
+  # Include each release's top-level entries even if selection or copying the controls failed.
+  $runtime = Join-Path $Dir 'runtime'
+  Get-ChildItem -LiteralPath $runtime -Force -Depth 1 -ErrorAction SilentlyContinue | ForEach-Object {
+    Write-Host "runtime$($_.FullName.Substring($runtime.Length)) $($_.LinkType) $($_.Target)"
+  }
   foreach ($log in 'foxwarm.stdout.log', 'foxwarm.stderr.log', 'foxwarm.log') {
     $file = Join-Path $Data "state\logs\$log"
     if (Test-Path -LiteralPath $file) { Write-Host "--- $log"; Get-Content -LiteralPath $file -Tail 80 | Write-Host }

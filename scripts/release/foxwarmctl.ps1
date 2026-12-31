@@ -365,14 +365,14 @@ function Get-ReleaseFile($Url, $OutFile, $Missing) {
   }
 }
 
-# Another process can briefly hold a file of a release that was just extracted and run for
-# inspection (an indexer or scanner, for example), which makes the move fail with access
-# denied; retry for a few seconds before giving up.
+# Retry a transient file lock after inspection. Rename to the exact path: Move-Item
+# would nest the release inside an existing directory, including on a retry.
 function Move-ExtractedRelease($Source, $Destination) {
   for ($attempt = 1; ; $attempt++) {
-    try { Move-Item -LiteralPath $Source -Destination $Destination; return }
-    catch [System.IO.IOException] { if ($attempt -ge 20) { throw } }
-    catch [System.UnauthorizedAccessException] { if ($attempt -ge 20) { throw } }
+    try { [System.IO.Directory]::Move($Source, $Destination); return }
+    catch [System.IO.IOException], [System.UnauthorizedAccessException] {
+      if ($attempt -ge 20 -or (Test-Path -LiteralPath $Destination)) { throw }
+    }
     Start-Sleep -Milliseconds 250
   }
 }
