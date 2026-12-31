@@ -1,5 +1,5 @@
-// What raises the on-screen keyboard on a phone, and simple mode under a status bar, against a
-// real Main. No headless browser has an on-screen keyboard; focus in an editable element is what
+// What raises the on-screen keyboard on a phone, what stays in view above it, and simple mode under
+// a status bar, against a real Main. No headless browser has an on-screen keyboard; focus in an editable element is what
 // raises one. FOXWARM_WEBKIT names a module exporting Playwright's `webkit` and `devices`; with it
 // the same steps also run in WebKit. All data is fictional.
 import test, { before, after } from 'node:test'
@@ -389,4 +389,27 @@ for (const [engine, phone, skip] of [['Chromium', phoneInChromium, false], ['Web
     await clear('[data-child-view-close]', '[data-child-view] aside')
     assert(await page.$eval('[data-child-view-close]', close => close.getBoundingClientRect().right) <= 1024 - 14)
   }))
+}
+
+/** What main.tsx publishes for a keyboard in iOS Safari: 395 of the page's pixels are visible, from the 268th on. */
+const raiseKeyboard = page => page.evaluate(() => { const root = document.documentElement; root.style.setProperty('--foxwarm-app-height', '395px'); root.style.setProperty('--foxwarm-app-top-offset', '268px'); root.toggleAttribute('data-foxwarm-viewport-pinned', true) })
+
+for (const [engine, phone, skip] of [['Chromium', phoneInChromium, false], ['WebKit', phoneInWebKit, !process.env.FOXWARM_WEBKIT && 'FOXWARM_WEBKIT is not set']]) {
+  for (const mode of ['full', 'simple']) {
+    const header = mode === 'full' ? '.mobile-chat-floating-header' : '[data-simple-header]'
+    test(`${engine}: a notice stays in its strip above the page over a keyboard (${mode} mode)`, { skip }, () => phone(async page => {
+      assert.equal((await host.api('POST', '/api/webui/settings', { mode })).status, 200)
+      // A push target that no longer exists says so in a notice, in both modes, for 4.5 seconds.
+      await page.goto(`${host.origin}/?notice#push=${'0'.repeat(32)}`)
+      if (mode === 'full') { await page.waitForFunction(() => window.foxwarmTest?.switchToSession); await page.evaluate(() => window.foxwarmTest.switchToSession('ledger')) }
+      const strip = () => page.evaluate(header => {
+        const [notice, head] = ['[data-notice-stack] [role="status"]', header].map(selector => [...document.querySelectorAll(selector)].find(element => element.getClientRects().length)?.getBoundingClientRect())
+        return notice && head && { notice: Math.round(notice.top), ends: Math.round(notice.bottom), header: Math.round(head.top) }
+      }, header)
+      let rest
+      await until(async () => { rest = await strip(); return rest && rest.notice >= 0 && rest.header >= rest.ends }, 'the notice above the header')
+      await raiseKeyboard(page)
+      await until(async () => { const up = await strip(); return up && Object.keys(rest).every(key => up[key] === rest[key] + 268) }, 'both to follow what the keyboard leaves visible')
+    }))
+  }
 }

@@ -12,7 +12,7 @@ function noticeStack() {
   if (existing) return existing
   const stack = document.createElement('div')
   stack.dataset.noticeStack = ''
-  stack.className = 'pointer-events-none fixed inset-x-0 top-[calc(var(--foxwarm-safe-area-top,0px)+4px)] z-[60] flex flex-col items-center gap-2 md:top-[7.5rem]'
+  stack.className = 'pointer-events-none fixed inset-x-0 top-[calc(var(--foxwarm-app-top-offset,0px)+var(--foxwarm-safe-area-top,0px)+4px)] z-[60] flex flex-col items-center gap-2 md:top-[calc(var(--foxwarm-app-top-offset,0px)+7.5rem)]'
   new ResizeObserver(() => document.documentElement.style.setProperty('--foxwarm-notice-space', stack.offsetHeight ? `${stack.offsetHeight + 8}px` : '0px')).observe(stack)
   return document.body.appendChild(stack)
 }
