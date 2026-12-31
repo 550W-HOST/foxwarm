@@ -36,6 +36,32 @@ before(async () => {
 })
 after(async () => { model.close(); await host.cleanup(); assert.deepEqual(errors, []) })
 
+test('desktop: a click on Send during a composition sends what shows, and typing goes on', async () => {
+  const page = chromium
+  assert.equal((await host.api('POST', '/api/webui/settings', { mode: 'full' })).status, 200)
+  await page.bringToFront(); await page.setViewport({ width: 1280, height: 860 })
+  await page.goto(host.origin); await waitForWebUiReady(page)
+  await page.evaluate(() => window.foxwarmTest.switchToSession('ledger'))
+  await page.waitForSelector(EDITOR, { visible: true })
+  const cdp = await page.createCDPSession()
+  const text = () => page.$eval(EDITOR, element => element.textContent)
+  await page.click(EDITOR)
+  for (const words of ['zai shi', 'ming tian']) {
+    await cdp.send('Input.imeSetComposition', { text: words, selectionStart: words.length, selectionEnd: words.length })
+    assert.equal(await text(), words)
+    const posted = page.waitForRequest(request => request.method() === 'POST' && request.url().endsWith('/api/sessions/ledger/message'))
+    await page.waitForSelector(`${SEND}[data-composer-action="send"]:not(:disabled)`)
+    await page.click(SEND)
+    assert.equal(JSON.parse((await posted).postData()).parts[0].text, words)
+    await until(async () => await text() === '' && await page.evaluate(selector => document.activeElement === document.querySelector(selector), EDITOR), 'an empty, focused message box')
+  }
+  await cdp.send('Input.imeSetComposition', { text: 'ni', selectionStart: 2, selectionEnd: 2 })
+  await cdp.send('Input.insertText', { text: '你' })
+  await until(async () => await text() === '你', 'the next composition')
+  await cdp.detach()
+  await page.click(SEND); await until(async () => await text() === '', 'the last send')
+})
+
 /** Dictation without a microphone or a speech service: the recording's text is final once it stops. */
 function fakeDictation() {
   Object.defineProperty(navigator, 'mediaDevices', { value: { getUserMedia: async () => ({ getTracks: () => [{ stop() {} }] }) } })
@@ -136,6 +162,43 @@ for (const [engine, phone, skip] of [['Chromium', phoneInChromium, false], ['Web
     await settle(page)
     assert.equal(await editable(page), false, 'the end of a recording')
     await send(page)
+  }))
+
+  // iOS's order of events, seen on iOS 18.6: Send's press blurs the editor without ending the
+  // composition, which is committed only some time after another field has focus.
+  test(`${engine}: Send lets an unfinished composition end before it clears the message box`, { skip }, () => phone(async (page, { visible }) => {
+    assert.equal((await host.api('POST', '/api/webui/settings', { mode: 'full' })).status, 200)
+    const sent = async () => (await host.api('GET', '/api/sessions/ledger/history')).body.messages.filter(message => message.role === 'user').map(message => JSON.stringify(message))
+    await page.goto(host.origin); await waitForWebUiReady(page)
+    await page.evaluate(() => window.foxwarmTest.switchToSession('ledger'))
+    await visible(EDITOR)
+    for (const [letters, ends] of [[`nihao ${engine} one`, true], [`nihao ${engine} two`, false]]) {
+      await page.tap(EDITOR)
+      await page.evaluate(([selector, letters, ends]) => {
+        const editor = document.querySelector(selector)
+        window.atEnd = null
+        // Typed keys would tell the editor that nothing is being composed; an IME writes the text itself.
+        editor.dispatchEvent(new CompositionEvent('compositionstart', { bubbles: true }))
+        editor.querySelector('.cm-line').textContent = letters
+        document.getSelection().collapse(editor.querySelector('.cm-line').firstChild, letters.length)
+        const form = editor.closest('form')
+        form.addEventListener('focusin', function commit(event) {
+          if (!event.target.matches('textarea')) return
+          form.removeEventListener('focusin', commit)
+          setTimeout(() => {
+            window.atEnd = editor.textContent
+            if (ends) editor.dispatchEvent(new CompositionEvent('compositionend', { bubbles: true }))
+          }, 80)
+        })
+      }, [EDITOR, letters, ends])
+      await send(page)
+      assert.equal(await page.evaluate(() => window.atEnd), letters, 'the text stays until the composition ends')
+      assert.equal(await typing(page), true)
+      assert.equal(await page.$('.foxwarm-chat-composer-form textarea'), null)
+      await page.keyboard.type('next'); assert.equal(await text(page), 'next')
+      await until(async () => (await sent()).filter(message => message.includes(letters)).length === 1, `${letters} sent once`)
+      await send(page)
+    }
   }))
 
   test(`${engine}: simple mode's phone layers start below the status bar`, { skip }, () => phone(async (page, { visible }) => {

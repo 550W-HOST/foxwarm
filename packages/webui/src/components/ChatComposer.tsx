@@ -616,6 +616,14 @@ const ChatComposer = memo(function ChatComposer({
   const handleSubmit = useCallback(async (e?: React.FormEvent, delivery: SendDelivery = 'now') => {
     if (e) e.preventDefault()
     if (unavailable || loading || recordingLockRef.current || submitInFlightRef.current || getSessionSendState(sessionId).sending) return
+    const keepsFocus = !!editorRef.current?.keepsFocus()
+    const composition = editorRef.current?.endComposition()
+    if (composition) {
+      submitInFlightRef.current = true
+      await composition
+      if (activeSessionIdRef.current !== sessionId) return
+      submitInFlightRef.current = false
+    }
     const submittedDraft = editorRef.current?.flushForSubmit() || draftRef.current
     const submittedInput = serializeComposerDraft(submittedDraft)
     if (!submittedInput.trim() && attachmentSegments.length === 0 && !notes.length) return
@@ -640,7 +648,7 @@ const ChatComposer = memo(function ChatComposer({
     if (!submittedInput.trim() && !attachments.length && !noted.length) return
     const content = { draft: noted.length ? makeComposerDraft([{ type: 'text', text: serializeNotes(noted, true) + (submittedInput.trim() || attachments.length ? '\n\n' : '') }, ...submittedDraft.segments]) : submittedDraft, files: attachments }
     const origin = (e?.nativeEvent as SubmitEvent | undefined)?.submitter || document.activeElement
-    const focusRequest = origin && rootRef.current?.contains(origin) && editorRef.current?.keepsFocus() ? { origin, accepted: false } : null
+    const focusRequest = origin && rootRef.current?.contains(origin) && keepsFocus ? { origin, accepted: false } : null
     sendFocusRef.current = focusRequest
     const submission = command ? beginSubmission(targetSessionId, content) : null
     if (!command && !queue.append(content, delivery)) return

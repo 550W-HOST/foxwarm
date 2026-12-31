@@ -41,6 +41,8 @@ import { t } from '../i18n/core'
 import { formatCount } from '../i18n/format'
 
 const COMPOSES_WORDS = typeof navigator !== 'undefined' && /Android/i.test(navigator.userAgent)
+/** Longer than iOS takes to commit a composition once focus has left the editor, about 100ms. */
+const COMPOSITION_END_TIMEOUT_MS = 500
 const NO_DRAFT_IMAGES: readonly ImageGalleryEntry[] = []
 
 export type DraftEdit = (current: ComposerDraft) => { draft: ComposerDraft; caretShift: number } | null
@@ -50,6 +52,8 @@ export interface InlineComposerEditorHandle {
   /** Whether an action may leave focus in the editor: always with a mouse, on touch only while the user is typing. */
   keepsFocus: () => boolean
   flushForSubmit: () => ComposerDraft
+  /** Ends a composition still open after Send's press took focus; call it within that press. Null when there is none. */
+  endComposition: () => Promise<void> | null
   insertAttachments: (files: File[], point?: { x: number; y: number }) => void
   /** Puts a quote at the retained caret and the focus after it; while input is locked (recording) it waits. */
   insertQuote: (reference: QuoteReference, text: string) => void
@@ -776,6 +780,36 @@ const InlineComposerEditor = forwardRef<InlineComposerEditorHandle, InlineCompos
     view.dispatch({ selection: EditorSelection.cursor(view.state.doc.length), scrollIntoView: true })
   }, [])
 
+  // When Send takes focus, iOS ends the composition only some 100ms later. Replacing the draft and
+  // focusing the editor before that leaves its IME on the sent text, and the next words never reach
+  // the editor. Focus in another field lets it commit and, unlike no focus, keeps the keyboard up.
+  const endComposition = useCallback((): Promise<void> | null => {
+    const view = viewRef.current
+    const host = hostRef.current
+    if (!view?.composing || !host || view.hasFocus || !keepsFocus()) return null
+    return new Promise(resolve => {
+      const field = document.createElement('textarea')
+      field.tabIndex = -1
+      field.setAttribute('aria-hidden', 'true')
+      // Below 16px iOS would zoom in.
+      field.style.cssText = 'position:absolute;top:0;width:1px;height:1px;opacity:0;font-size:16px;pointer-events:none'
+      const done = () => {
+        clearTimeout(timeout)
+        view.contentDOM.removeEventListener('compositionend', done)
+        resolve()
+        // Once the send has focused the editor again: removing a focused field closes the keyboard.
+        setTimeout(() => {
+          if (document.activeElement === field) view.focus()
+          field.remove()
+        })
+      }
+      const timeout = setTimeout(done, COMPOSITION_END_TIMEOUT_MS)
+      view.contentDOM.addEventListener('compositionend', done)
+      host.append(field)
+      field.focus({ preventScroll: true })
+    })
+  }, [keepsFocus])
+
   const findChip = useCallback((key: string): ComposerChip | null => {
     const view = viewRef.current
     if (!view) return null
@@ -836,6 +870,7 @@ const InlineComposerEditor = forwardRef<InlineComposerEditorHandle, InlineCompos
     focus: () => viewRef.current?.focus(),
     keepsFocus,
     flushForSubmit,
+    endComposition,
     insertAttachments: (files, point) => {
       const view = viewRef.current
       if (view) insertAttachmentsAt(view, files, point)
@@ -883,7 +918,7 @@ const InlineComposerEditor = forwardRef<InlineComposerEditorHandle, InlineCompos
     beginTranscription,
     updateTranscription,
     endTranscription,
-  }), [applyRemovals, beginTranscription, endTranscription, findChip, flushForSubmit, focusEnd, insertAttachmentsAt, insertChips, insertPendingQuotes, keepsFocus, openChip, removeChip, resetState, updateTranscription])
+  }), [applyRemovals, beginTranscription, endComposition, endTranscription, findChip, flushForSubmit, focusEnd, insertAttachmentsAt, insertChips, insertPendingQuotes, keepsFocus, openChip, removeChip, resetState, updateTranscription])
 
   const handleClick = useCallback((event: React.MouseEvent) => {
     const view = viewRef.current
