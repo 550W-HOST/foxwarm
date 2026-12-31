@@ -254,12 +254,93 @@ public sealed class WebPushTests
     }
 
     [Fact]
-    public async Task Push_denies_private_addresses_even_on_a_file_installation()
+    public async Task A_file_installation_accepts_the_address_a_transparent_proxy_resolves()
     {
-        var policy = EgressPolicy.Unguarded.WithTransport(
-            (_, _) => Task.FromResult(new[] { IPAddress.Parse("8.8.8.8"), IPAddress.Loopback }),
-            (_, _) => throw new InvalidOperationException("No connection should be attempted"));
-        await Assert.ThrowsAsync<EgressDeniedException>(() => policy.For(EgressPurpose.WebPush)
-            .ResolveCheckedAsync("web.push.apple.com", default));
+        // Fake-IP DNS answers every name from 198.18.0.0/15 and the gateway routes it.
+        var address = IPAddress.Parse("198.18.0.203");
+        var policy = EgressPolicy.Unguarded.WithTransport((_, _) => Task.FromResult(new[] { address }),
+            (_, _) => throw new InvalidOperationException());
+        Assert.Equal([address], await policy.For(EgressPurpose.WebPush).ResolveCheckedAsync("web.push.apple.com", default));
+    }
+
+    [Fact]
+    public async Task A_site_that_resolves_to_a_private_address_is_not_the_contact()
+    {
+        var gateway = new Gateway();
+        var policy = EgressPolicy.Unguarded.WithTransport((_, _) => Task.FromResult(new[] { IPAddress.Parse("198.18.0.7") }),
+            (_, _) => throw new InvalidOperationException());
+        using var sender = new WebPushSender(new Uri("https://example.org"), policy, gateway);
+        var keys = WebPushSender.GenerateKeys();
+        Assert.Equal(HttpStatusCode.Created, await sender.SendAsync(keys, Subscription(keys), new() { ["tag"] = "test" }, default));
+        Assert.Null(JsonNode.Parse(WebEncoders.Base64UrlDecode(gateway.Authorization!.Split('.')[1]))!["sub"]);
+    }
+}
+
+[Collection("Process console")]
+public sealed class WebPushFailureLogTests
+{
+    private static async Task<(HttpStatusCode Status, string Log)> Send(WebPushSender sender, CancellationToken token = default)
+    {
+        var keys = WebPushSender.GenerateKeys();
+        var before = Console.Error;
+        using var output = new StringWriter();
+        try
+        {
+            Console.SetError(output);
+            var status = await sender.SendAsync(keys, WebPushTests.Subscription(keys), new() { ["tag"] = "test" }, token);
+            return (status, output.ToString().TrimEnd());
+        }
+        finally { Console.SetError(before); }
+    }
+
+    private sealed class Failing(Exception error) : HttpMessageHandler
+    {
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken) =>
+            Task.FromException<HttpResponseMessage>(error);
+    }
+
+    [Fact]
+    public async Task A_failed_send_logs_the_service_and_a_safe_reason_only()
+    {
+        var gateway = new WebPushTests.Gateway();
+        using (var sender = new WebPushSender(null, EgressPolicy.Unguarded, gateway))
+        {
+            Assert.Equal((HttpStatusCode.Created, ""), await Send(sender));
+            gateway.Status = HttpStatusCode.Forbidden;
+            Assert.Equal((HttpStatusCode.Forbidden, "Warning: Web Push to web.push.apple.com failed: HTTP 403"), await Send(sender));
+        }
+        var refused = new HttpRequestException("POST https://web.push.apple.com/example",
+            new System.Net.Sockets.SocketException((int)System.Net.Sockets.SocketError.ConnectionRefused));
+        using (var sender = new WebPushSender(null, EgressPolicy.Unguarded, new Failing(refused)))
+            Assert.Equal((HttpStatusCode.BadGateway,
+                "Warning: Web Push to web.push.apple.com failed: HttpRequestException / ConnectionRefused"), await Send(sender));
+        using (var sender = new WebPushSender(null, EgressPolicy.Unguarded, new Failing(new TaskCanceledException())))
+            Assert.Equal((HttpStatusCode.BadGateway, "Warning: Web Push to web.push.apple.com failed: timed out"), await Send(sender));
+    }
+
+    [Theory]
+    [InlineData("hosted")]
+    [InlineData("operator")]
+    public async Task A_deployment_never_sends_to_an_internal_address(string profile)
+    {
+        var resolved = new List<string>();
+        var connections = 0;
+        var rules = EgressRules.Parse(JsonNode.Parse("""{"allow":{"hosted":["198.18.0.0/15"],"operator":["198.18.0.0/15"]}}"""));
+        var policy = (profile == "hosted" ? EgressPolicy.Hosted(rules) : EgressPolicy.Operator(rules)).WithTransport(
+            (host, _) =>
+            {
+                resolved.Add(host);
+                return Task.FromResult(new[] { IPAddress.Parse("198.18.0.203") });
+            },
+            (_, _) =>
+            {
+                connections++;
+                throw new InvalidOperationException();
+            });
+        using var sender = new WebPushSender(null, policy);
+        Assert.Equal((HttpStatusCode.BadGateway, "Warning: Web Push to web.push.apple.com failed: "
+            + EgressDeniedException.Copy("web.push.apple.com")), await Send(sender));
+        Assert.Equal(["web.push.apple.com"], resolved);
+        Assert.Equal(0, connections);
     }
 }

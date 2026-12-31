@@ -19,7 +19,7 @@ internal enum EgressPurpose
     /// <summary>Managed channels (Telegram, Matrix, QQ Bot, WeWork, Weixin).</summary>
     Channel,
 
-    /// <summary>Browser-provided push service endpoints, always public only.</summary>
+    /// <summary>Browser-provided push service endpoints, public only under a guarded policy.</summary>
     WebPush,
 
     /// <summary>The OTLP receiver named in the application configuration.</summary>
@@ -469,11 +469,18 @@ internal sealed class EgressPolicy
     internal EgressPolicy For(EgressPurpose purpose)
     {
         if (purpose == EgressPurpose.WebPush)
-            return new(EgressProfile.Hosted, EgressRules.None with { Deny = rules.Deny }, Resolver, Connector);
+            return Guarded ? PublicOnly : this;
         if (purpose != EgressPurpose.Deployment || Profile != EgressProfile.Hosted)
             return this;
         return deployment ??= new(EgressProfile.Operator, rules, Resolver, Connector);
     }
+
+    /// <summary>
+    /// The hosted public-address check with this deployment's denials and no allow exceptions,
+    /// in file mode too.
+    /// </summary>
+    internal EgressPolicy PublicOnly =>
+        new(EgressProfile.Hosted, EgressRules.None with { Deny = rules.Deny }, Resolver, Connector);
 
     private EgressAllowList Allow =>
         Profile == EgressProfile.Operator ? rules.OperatorAllow : rules.HostedAllow;

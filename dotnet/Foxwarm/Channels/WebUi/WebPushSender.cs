@@ -42,7 +42,8 @@ internal sealed class WebPushSender : IDisposable
         try
         {
             using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(2));
-            await policy.For(EgressPurpose.WebPush).ResolveCheckedAsync(origin.IdnHost, timeout.Token);
+            // Apple rejects a token whose contact is a private name, but accepts one without a contact.
+            await policy.PublicOnly.ResolveCheckedAsync(origin.IdnHost, timeout.Token);
             return origin.GetLeftPart(UriPartial.Authority);
         }
         catch { return null; } // The optional contact must not prevent delivery on a private site.
@@ -135,10 +136,23 @@ internal sealed class WebPushSender : IDisposable
             await client.RequestPushMessageDeliveryAsync(subscription, message, authentication, timeout.Token);
             return HttpStatusCode.Created;
         }
-        catch (PushServiceClientException failure) { return failure.StatusCode; }
-        // Exceptions and response bodies can contain the endpoint capability.
-        catch (Exception) { return HttpStatusCode.BadGateway; }
+        catch (PushServiceClientException failure)
+        {
+            Warn(endpoint, $"HTTP {(int)failure.StatusCode}");
+            return failure.StatusCode;
+        }
+        catch (Exception error)
+        {
+            Warn(endpoint, error is OperationCanceledException
+                ? token.IsCancellationRequested ? "canceled" : "timed out"
+                : EgressFailure.Reason(error) ?? MainLog.SafeFailure(error));
+            return HttpStatusCode.BadGateway;
+        }
     }
+
+    // Exception messages and the endpoint's path can contain the endpoint capability.
+    private static void Warn(string endpoint, string reason) =>
+        Console.Error.WriteLine($"Warning: Web Push to {new Uri(endpoint).IdnHost} failed: {reason}");
 
     public void Dispose() => http.Dispose();
 }

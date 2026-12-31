@@ -21,7 +21,7 @@ In hosted mode nothing a tenant configures (model `baseUrl`, MCP servers, OAuth 
 
 ## D-egress-policy
 
-Browser-provided Web Push endpoints have a stricter policy in every profile, including file mode: `For(WebPush)` applies the hosted public-address check plus deployment denials, with no allow exceptions.
+Browser-provided Web Push endpoints have a stricter policy in both guarded profiles, the operator's included: `For(WebPush)` applies the hosted public-address check plus deployment denials, with no allow exceptions (`PublicOnly`). File mode connects as every other site does, without an address check and through the system proxy: [Push devices](./webui-session-idle-notifications.md#push-devices) already limits the destination to known push services.
 
 **Approved plan P2 §7.1; operator semantics as below (EG proposal, 2026-11-27).**
 
@@ -77,6 +77,7 @@ Preview limits: `previews` (32), `previewStreams` (32) and `previewIdleSeconds` 
 | [Cloudflare token, account and revocation endpoints](./hosted-connections.md) | Connection | Hosted only; no cookies or redirects, 15 s timeout |
 | Telegram, Matrix, WeWork, Weixin (`ChannelHttpClients`, one client per type per runtime instead of a process-wide static) | Channel | `HttpClientHandler` defaults, no client timeout |
 | QQ Bot API (`QQBotChannel.CreateHttp`), QQ Bot gateway and WeWork WebSockets | Channel | `SocketsHttpHandler { AllowAutoRedirect = false, UseCookies = false }`; WebSockets connect without an invoker |
+| Web Push (`WebPushSender`) | WebPush | `SocketsHttpHandler { AllowAutoRedirect = false, UseCookies = false, ConnectTimeout = 5 s }`, no client timeout |
 | ASR proxy and its stream | Deployment | `HttpClientHandler { AllowAutoRedirect = false, UseCookies = false }` |
 | OTLP trace receiver (`FoxwarmTraces.Open`, [file configuration only](./hosted-config.md)) | Telemetry | `SocketsHttpHandler { AllowAutoRedirect = false, UseCookies = false }`, 3 s |
 | Tenant or file Vector embeddings | Model | `HttpClientHandler` defaults, 60 s |
