@@ -17,6 +17,7 @@ import { useNewResults } from './sessionSeen'
 import { useSessionIdleNotifications } from './sessionIdleNotifications'
 import { useBoundedSessionList } from './boundedSessionList'
 import { useTheme } from './theme/useTheme'
+import { useRunningChildren } from './useRunningChildren'
 import { useChatPreferences } from './chatPreferences'
 import { getNodeTargetAvailability, parseWebUiNodeTargets, type WebUiNodeTarget } from './nodeTargets'
 import { requireNodeTarget, useMasterNodeRoot } from './masterNode'
@@ -241,6 +242,7 @@ export function EmbeddedSetupApp({ target }: { target: Extract<FoxwarmEmbeddedTa
 
 export function EmbeddedChatApp({ target }: { target: Extract<FoxwarmEmbeddedTarget, { kind: 'chat' }> }) {
   useTheme()
+  const runningChildren = useRunningChildren(target.sessionId)
   const preferences = useChatPreferences()
   useMasterNodeRoot()
   useFrozenAgentsSource(true)
@@ -262,6 +264,7 @@ export function EmbeddedChatApp({ target }: { target: Extract<FoxwarmEmbeddedTar
         sessionId={target.sessionId}
         canonicalSessionId={target.sessionId}
         sessionDisplayName={target.title}
+        runningChildren={runningChildren}
         sendKeyMode={preferences.sendKeyMode}
         timelineView={preferences.timelineView}
         showUsageBadge={preferences.showUsageBadge}

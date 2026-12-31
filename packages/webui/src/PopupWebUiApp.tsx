@@ -11,6 +11,7 @@ import { makeFoxwarmPopupUrl, type FoxwarmPopupTarget } from './popupWebUi'
 import { useChatPreferences } from './chatPreferences'
 import { useFrozenAgentsSource } from './agentTransfers'
 import { useTheme } from './theme/useTheme'
+import { useRunningChildren } from './useRunningChildren'
 import { makeVscodeWebUrl, type CodeCommitTarget } from './vscodeWeb'
 import { requestCloseWindow, subscribeWindowFrame, windowFrameActive } from './windowFrame'
 import { FoxwarmMark } from './components/FoxwarmMark'
@@ -93,6 +94,7 @@ export default function PopupWebUiApp({ target }: { target: FoxwarmPopupTarget }
   }
 
   const chatSessionId = target.kind === 'chat' ? target.sessionId : null
+  const runningChildren = useRunningChildren(chatSessionId)
   useEffect(() => { noteRevealPlace([chatSessionId]) }, [chatSessionId])
 
   let content
@@ -102,6 +104,7 @@ export default function PopupWebUiApp({ target }: { target: FoxwarmPopupTarget }
         sessionId={target.sessionId}
         canonicalSessionId={target.sessionId}
         sessionDisplayName={target.title}
+        runningChildren={runningChildren}
         sendKeyMode={preferences.sendKeyMode}
         timelineView={preferences.timelineView}
         showUsageBadge={preferences.showUsageBadge}

@@ -146,6 +146,20 @@ try {
   await page.setViewport({ width: 1000, height: 900 }); await sleep(500)
   await page.click('button[data-running-children]'); await page.waitForSelector('[data-session-panel="lead"] [data-session-panel-child="north"]')
 
+  // A chat window and an embedded Chat have no Session list or panel: the same line, as plain text.
+  const alone = await page.browser().newPage()
+  await page.cookies().then(cookies => alone.setCookie(...cookies))
+  for (const query of ['foxwarmPopup=chat&foxwarmPopupVersion=1', 'foxwarmEmbed=chat&foxwarmEmbedNonce=status-embed-chat-0001']) {
+    await alone.goto(new URL('/?' + query + '&sessionId=lead', page.url()).href, { waitUntil: 'domcontentloaded' })
+    const aloneReads = text => alone.waitForFunction(text => document.querySelector('[data-background-line]')?.textContent === text, { timeout: 15000 }, text)
+      .catch(async () => { throw new Error(`${query} reads ${await alone.$eval('[data-background-line]', element => element.textContent).catch(String)}, not ${text}`) })
+    await aloneReads('1 command · 1 child session running')
+    assert.equal(await alone.$('button[data-running-children]'), null)
+    gates.delete('alone'); await busy('towns', 'alone'); await aloneReads('1 command · 2 child sessions running')
+    release('alone'); await aloneReads('1 command · 1 child session running')
+  }
+  await alone.close(); await page.bringToFront()
+
   // A phone: no panel, one line, and touch areas past it.
   await page.setViewport({ width: 390, height: 844, isMobile: true, hasTouch: true, deviceScaleFactor: 2 }); await open()
   await reads('1 command · 1 child session running')
