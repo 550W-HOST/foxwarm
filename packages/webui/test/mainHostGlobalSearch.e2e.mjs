@@ -2,7 +2,8 @@
 // palette, Ctrl+K toggles it, recent Sessions fill the empty box, ranked Sessions match as you
 // type, an Enter typed before they arrive opens the top match, message references resolve to a
 // Go to row, and message hits open their Session at the message in Conversation and Detailed
-// views, with the Search tab as the Detailed view's fallback. Message search results come from a
+// views, with the Search tab as the Detailed view's fallback. A Session opened from search takes
+// focus to its composer, except on a touch device. Message search results come from a
 // page-level stand-in for /api/history/search (the route itself has backend tests); everything
 // else is the real server. Screenshots go to FOXWARM_SCREENSHOT_DIR when it is set.
 import test from 'node:test'
@@ -10,10 +11,11 @@ import assert from 'node:assert/strict'
 import { createHostFixture, until } from './mainHostFixture.mjs'
 import {
   INPUT, chatOpen, chord, closed, ctrlK, delay, highlighted, historySearchCount, openPalette, revealed, route, rowIds,
-  searchShows, seedSessions, shot as capture, standIn, typeQuery,
+  searchShows, seedSessions, shot as capture, standIn, typeQuery, typesInComposer,
 } from './globalSearchHelpers.mjs'
 import { screenshotDir } from './screenshots.mjs'
 
+const STATE_KEY = 'foxwarm_workbench_state_v4'
 const shots = screenshotDir(import.meta.url)
 const shot = (page, name) => capture(page, shots, name)
 
@@ -353,6 +355,236 @@ test('global search opens Sessions, references and message hits from one box', a
     await closed(page)
     await searchShows(page, `sessionId=${long} msg#32`, 'ORIGINAL-032:')
     assert.equal(await page.evaluate(() => localStorage.getItem('foxwarm_timeline_view_v1')), 'detailed')
+    assert.deepEqual(errors, [])
+  } catch (error) {
+    await fixture.retainDiagnostics()
+    throw error
+  } finally {
+    await fixture.cleanup()
+  }
+})
+
+test('a Session opened from search is ready to type in', async () => {
+  const fixture = await createHostFixture('search-focus', { onPage: page => page.evaluateOnNewDocument(standIn) })
+  const errors = []
+  try {
+    const { long, fork, pdf, fix, digest } = await seedSessions(fixture)
+    const page = await fixture.openApp()
+    page.on('pageerror', error => errors.push(error.message))
+    await page.setViewport({ width: 1440, height: 900 })
+    await page.waitForSelector('[data-global-search-field]')
+    const script = () => page.evaluate((long, fork) => {
+      const hit = (sessionId, anchorSeq) => ({ key: `${sessionId}:${anchorSeq}`, sessionId, topicId: long, topicName: 'Long conversation', kind: 'messages', anchorSeq, anchorTime: Date.now(), displayName: 'Long conversation', agent: 'main', snippet: { text: 'Original persisted conversation.', speaker: 'user' } })
+      window.__historyResults = [hit(long, 30), hit(fork, 10)]
+      window.__fullResults = [{ sessionId: long, anchorSeq: 200 }]
+    }, long, fork)
+    await script()
+    const show = async id => { await page.evaluate(id => window.foxwarmTest.switchToSession(id), id); await chatOpen(page, id) }
+    const find = async query => { await openPalette(page); await typeQuery(page, query) }
+    const row = (kind, id) => `[data-global-search-row="${kind}"][data-session-id="${id}"]`
+    const focused = () => page.evaluate(() => {
+      const active = document.activeElement
+      if (active?.matches('[data-global-search-input]')) return 'search'
+      return active?.closest('.foxwarm-chat-composer') ? active.closest('.foxwarm-chat-root').dataset.chatSessionId : null
+    })
+    const settle = () => new Promise(done => setTimeout(done, 500))
+    // The timeline's place, and that it isn't following its end.
+    const place = id => page.$eval(`.foxwarm-chat-root[data-chat-session-id="${id}"]`, root => ({
+      top: root.querySelector('.foxwarm-chat-messages').scrollTop, away: !!root.querySelector('[data-chat-scroll-button="bottom"]'),
+    }))
+    const staysPut = async (id, marker) => {
+      await revealed(page, id, marker)
+      const before = await place(id)
+      assert.equal(before.away, true)
+      await typesInComposer(page, id)
+      await settle()
+      assert.deepEqual(await place(id), before)
+    }
+
+    // Enter on a recent Session and on a Session result, then a click.
+    await show(long)
+    await show(fix)
+    await openPalette(page)
+    await page.waitForSelector(row('session', long))
+    await page.keyboard.press('Enter')
+    await closed(page)
+    await typesInComposer(page, long)
+    await find('invoice pdf')
+    await page.keyboard.press('Enter')
+    await closed(page)
+    await typesInComposer(page, pdf)
+    await find('failing')
+    await page.waitForSelector(row('session', fix))
+    await page.click(row('session', fix))
+    await closed(page)
+    await typesInComposer(page, fix)
+    // Esc still returns focus where it was.
+    await openPalette(page)
+    await page.keyboard.press('Escape')
+    await closed(page)
+    assert.equal(await focused(), fix)
+
+    // A reference and a message hit keep the message in place.
+    await find(`${long} msg#40`)
+    await page.waitForSelector('[data-global-search-row="reference"]')
+    await page.keyboard.press('Enter')
+    await closed(page)
+    await staysPut(long, 'ORIGINAL-040:')
+    // Again in the Session already open.
+    await find('persisted conversation')
+    await page.waitForSelector('[data-global-search-no-sessions]')
+    await chord(page, 'Control', 'Enter')
+    await page.waitForSelector(row('message', long))
+    await page.click(row('message', long))
+    await closed(page)
+    await staysPut(long, 'ORIGINAL-030:')
+
+    // An archived Session has a composer too.
+    await find('digest')
+    await page.waitForSelector(row('session', digest))
+    await page.keyboard.press('Enter')
+    await closed(page)
+    await typesInComposer(page, digest)
+
+    // The Search tab's Session rows and results.
+    const view = '[data-history-search-view]'
+    await find('invoice')
+    await page.waitForSelector(row('session', pdf))
+    await chord(page, 'Alt', 'Enter')
+    await closed(page)
+    await page.waitForSelector(`${view} [data-search-row="session"][data-session-id="${pdf}"]`, { visible: true })
+    await page.waitForSelector(`${view} [data-history-result]`, { visible: true })
+    await page.click(`${view} [data-search-row="session"][data-session-id="${pdf}"]`)
+    await typesInComposer(page, pdf)
+    await page.click('.foxwarm-workbench-tab[data-tab-id^="search:"]')
+    await page.waitForSelector(`${view} [data-search-open-at-message]`, { visible: true })
+    await page.click(`${view} [data-search-open-at-message]`)
+    await staysPut(long, 'ORIGINAL-200:')
+
+    // While the Session's history loads, a press elsewhere, search opened again or another Session
+    // keeps focus where it went.
+    const slowly = async () => {
+      await show(fix)
+      await page.evaluate(() => document.activeElement?.blur())
+      await delay(page, { [`/api/sessions/${encodeURIComponent(pdf)}/history`]: 1200 })
+      await find('invoice pdf')
+      await page.waitForSelector(row('session', pdf))
+      await page.keyboard.press('Enter')
+      await closed(page)
+      assert.equal(await page.$(`.foxwarm-chat-root[data-chat-session-id="${pdf}"]`), null)
+    }
+    await slowly()
+    await typesInComposer(page, pdf)
+    await slowly()
+    // The sidebar's empty space: a press in the Chat shown now stays there instead of opening the other.
+    await page.mouse.click(120, 650)
+    await chatOpen(page, pdf)
+    await settle()
+    assert.equal(await focused(), null)
+    await slowly()
+    await openPalette(page)
+    await chatOpen(page, pdf)
+    await settle()
+    assert.equal(await focused(), 'search')
+    await page.keyboard.press('Escape')
+    await closed(page)
+    await slowly()
+    await show(digest)
+    await new Promise(done => setTimeout(done, 1500))
+    assert.equal(await focused(), null)
+    await show(pdf)
+    await settle()
+    assert.equal(await focused(), null)
+    await delay(page, {})
+
+    // Side by side, only the opened Session's composer takes focus.
+    await page.evaluate((key, left, right) => {
+      const pane = (id, session) => ({ id, kind: 'pane', tabIds: [`chat:${session}`], activeTabId: `chat:${session}`, collapsed: false })
+      localStorage.setItem(key, JSON.stringify({ version: 1, state: {
+        version: 4, focusedPaneId: 'left', recentPaneIds: ['left'],
+        tabsById: Object.fromEntries([left, right].map(id => [`chat:${id}`, { id: `chat:${id}`, type: 'chat', sessionId: id, title: id }])),
+        root: { id: 'root', kind: 'split', direction: 'row', sizes: [50, 50], children: [pane('left', left), pane('right', right)] },
+      } }))
+      history.replaceState(null, '', '#tab/' + encodeURIComponent(`chat:${left}`))
+    }, STATE_KEY, fix, long)
+    await page.reload({ waitUntil: 'networkidle0' })
+    await chatOpen(page, fix)
+    await chatOpen(page, long)
+    await find(`${long} msg#40`)
+    await page.waitForSelector('[data-global-search-row="reference"]')
+    await page.keyboard.press('Enter')
+    await closed(page)
+    await staysPut(long, 'ORIGINAL-040:')
+    await find('failing')
+    await page.waitForSelector(row('session', fix))
+    await page.keyboard.press('Enter')
+    await closed(page)
+    await typesInComposer(page, fix)
+
+    // A narrow desktop window still focuses; its Search page takes the palette's place.
+    await page.setViewport({ width: 480, height: 844 })
+    await page.evaluate(() => { location.hash = '' })
+    await page.waitForSelector('#mobile-tab-search', { visible: true })
+    await page.click('#mobile-tab-search')
+    const mobileRow = `#mobile-panel-search [data-search-row="session"][data-session-id="${pdf}"]`
+    await page.waitForSelector('#mobile-panel-search [data-history-query-input]', { visible: true })
+    await typeQuery(page, 'invoice pdf', '#mobile-panel-search [data-history-query-input]')
+    await page.waitForSelector(mobileRow)
+    await page.click(mobileRow)
+    await typesInComposer(page, pdf)
+
+    // A touch device doesn't, at any width.
+    for (const width of [1440, 390]) {
+      await page.setViewport({ width, height: 900, hasTouch: true, isMobile: width < 1000 })
+      await page.reload({ waitUntil: 'networkidle0' })
+      assert.equal(await page.evaluate(() => matchMedia('(pointer: coarse)').matches), true)
+      if (width > 1000) {
+        await find('failing')
+        await page.waitForSelector(row('session', fix))
+        await page.keyboard.press('Enter')
+        await closed(page)
+      } else {
+        await page.evaluate(() => { location.hash = '' })
+        await page.waitForSelector('#mobile-tab-search', { visible: true })
+        await page.tap('#mobile-tab-search')
+        await page.waitForSelector('#mobile-panel-search [data-history-query-input]', { visible: true })
+        await typeQuery(page, 'failing', '#mobile-panel-search [data-history-query-input]')
+        await page.waitForSelector(mobileRow.replace(pdf, fix))
+        await page.tap(mobileRow.replace(pdf, fix))
+      }
+      await chatOpen(page, fix)
+      await settle()
+      assert.equal(await focused(), null)
+    }
+
+    // Simple mode: a topic, then a hit in its own conversation; background work's view has no composer.
+    assert.equal((await fixture.api('POST', '/api/webui/settings', { mode: 'simple' })).status, 200)
+    await page.setViewport({ width: 1440, height: 900 })
+    await page.reload({ waitUntil: 'networkidle0' })
+    await page.waitForSelector('[data-simple-app] [data-simple-search]')
+    await script()
+    for (const [query, topic] of [['long', long], ['failing', fix]]) {
+      await find(query)
+      await page.waitForSelector(row('session', topic))
+      await page.click(row('session', topic))
+      await closed(page)
+      await typesInComposer(page, topic)
+    }
+    await find('persisted')
+    await page.keyboard.press('Enter')
+    await page.waitForSelector(row('message', long))
+    await page.waitForFunction(selector => document.querySelector(selector)?.getAttribute('aria-selected') === 'true', {}, row('message', long))
+    await page.keyboard.press('Enter')
+    await closed(page)
+    await staysPut(long, 'ORIGINAL-030:')
+    await find('persisted')
+    await page.keyboard.press('Enter')
+    await page.waitForSelector(row('message', fork))
+    await page.click(row('message', fork))
+    await closed(page)
+    await revealed(page, fork, 'ORIGINAL-010:')
+    await settle()
+    assert.equal(await page.evaluate(() => document.activeElement?.hasAttribute('data-child-view-close')), true)
     assert.deepEqual(errors, [])
   } catch (error) {
     await fixture.retainDiagnostics()

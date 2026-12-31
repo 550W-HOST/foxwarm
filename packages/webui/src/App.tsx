@@ -19,6 +19,7 @@ import Sidebar from './components/Sidebar'
 import SearchView from './components/SearchView'
 import GlobalSearchPalette from './components/GlobalSearchPalette'
 import { beginJump, checkReference, noteRevealPlace, parseSearchReference, readSessionsById, recordRecentSession, requestMessageReveal } from './globalSearch'
+import { beginComposerFocus, type FocusComposer } from './composerFocus'
 import WorkbenchContentHost, { WorkbenchContentLayer, WorkbenchContentProvider, WorkbenchContentSlot } from './components/WorkbenchContentHost'
 import CollapsedSidebarContainer from './components/CollapsedSidebarContainer'
 import WorkbenchLayout from './components/WorkbenchLayout'
@@ -1319,7 +1320,7 @@ function App({ initialSetupPending }: { initialSetupPending: boolean }) {
   // A lookup that finishes after another jump, or after the user went elsewhere, does nothing.
   // From the Search tab that fallback would be the place the user just left, so a message only
   // Conversation can show (compacted out of the current context) switches to that view first.
-  const openSessionAtMessage = (sessionId: string, seq: number | null, reference?: string, fromSearch = false) => {
+  const openSessionAtMessage = (sessionId: string, seq: number | null, reference?: string, fromSearch = false, focusComposer?: FocusComposer) => {
     const latest = beginJump()
     const origin = placeRef.current()
     const stayed = () => latest() && placeRef.current() === origin
@@ -1329,7 +1330,7 @@ function App({ initialSetupPending }: { initialSetupPending: boolean }) {
       if (!block) return
       void checkReference(block, sessionId, new AbortController().signal).then(check => {
         if (!stayed()) return
-        if (check.status === 'found' && check.target.kind === 'block') openSessionAtMessage(check.target.session.id, check.target.seq, reference, fromSearch)
+        if (check.status === 'found' && check.target.kind === 'block') openSessionAtMessage(check.target.session.id, check.target.seq, reference, fromSearch, focusComposer)
         else inHistory()
       })
       return
@@ -1339,11 +1340,19 @@ function App({ initialSetupPending }: { initialSetupPending: boolean }) {
       const here = () => latest() && (placeRef.current() === origin || focusedChatRef.current === id)
       requestMessageReveal(id, seq, { current: here, onUnavailable: inHistory, switchView: fromSearch })
       void showChatTab(id)
+      focusComposer?.(id, here)
     }
     void readSessionsById([sessionId], new AbortController().signal).then(
       ([session]) => { if (!stayed()) return; if (session) open(session.id); else inHistory() },
       () => { if (stayed()) open(sessionId) },
     )
+  }
+  // A Session opened from global search or the Search tab is ready to type in.
+  const openSearchedSession = (sessionId: string) => {
+    const focusComposer = beginComposerFocus()
+    const origin = placeRef.current()
+    void openChatTab(sessionId)
+    focusComposer(sessionId, () => placeRef.current() === origin || focusedChatRef.current === sessionId)
   }
   const openSessionAtMessageRef = useRef(openSessionAtMessage)
   openSessionAtMessageRef.current = openSessionAtMessage
@@ -2113,7 +2122,7 @@ function App({ initialSetupPending }: { initialSetupPending: boolean }) {
     if (tab.type === 'search') return <SearchView
       visible={visible} mobileHome={tab.id.startsWith('mobile:')} tabId={tab.id} isMobile={isMobile} timelineView={timelineView}
       showUsageBadge={showUsageBadge} showUserMessageMetadata={showUserMessageMetadata}
-      agents={agents} onBack={onBack} onOpenSession={openChatTab} onOpenMessage={(id, seq, reference) => openSessionAtMessage(id, seq, reference, true)} onOpenTask={openTask}
+      agents={agents} onBack={onBack} onOpenSession={openSearchedSession} onOpenMessage={(id, seq, reference) => openSessionAtMessage(id, seq, reference, true, beginComposerFocus())} onOpenTask={openTask}
       initialDraft={{ query: tab.searchQuery || '', agentName: tab.searchAgentName || '', sessionId: tab.searchSessionId || '' }}
       submitNonce={historySubmit?.tabId === tab.id ? historySubmit.nonce : undefined}
       onDraftChange={(draft) => updateTab(tab.id, current => current.type === 'search' ? {
@@ -2512,8 +2521,8 @@ function App({ initialSetupPending }: { initialSetupPending: boolean }) {
                   currentSession={focusedChatSessionId ? { id: focusedChatSessionId, name: sessionTitle(focusedChatSessionId) } : null}
                   agents={agents}
                   onClose={() => closeGlobalSearch(true)}
-                  onOpenSession={id => { closeGlobalSearch(false); void openChatTab(id) }}
-                  onOpenMessage={(id, seq, reference) => { closeGlobalSearch(false); openSessionAtMessage(id, seq, reference) }}
+                  onOpenSession={id => { closeGlobalSearch(false); openSearchedSession(id) }}
+                  onOpenMessage={(id, seq, reference) => { closeGlobalSearch(false); openSessionAtMessage(id, seq, reference, false, beginComposerFocus()) }}
                   onOpenTask={id => { closeGlobalSearch(false); openTask(id) }}
                   onOpenSearchTab={(query, sessionId) => { closeGlobalSearch(false); openSearchTab(query, { submit: true, sessionId }) }}
                   onOpenedPage={() => closeGlobalSearch(false)}

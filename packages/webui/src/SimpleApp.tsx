@@ -8,6 +8,7 @@ import { hasBrief, useBriefUnread } from './sessionBrief'
 import { loadMasterNodeOffered } from './masterNode'
 import GlobalSearchPalette from './components/GlobalSearchPalette'
 import { beginJump, noteRevealPlace, requestMessageReveal, type MessageHit } from './globalSearch'
+import { beginComposerFocus } from './composerFocus'
 import { modalUiActive, shortcutPlatform, workbenchShortcut } from './workbenchShortcuts'
 import Chat from './components/Chat'
 import SimpleSidebar, { SimpleDrawer } from './components/SimpleSidebar'
@@ -377,7 +378,8 @@ export default function SimpleApp() {
     return () => window.removeEventListener('keydown', onKeyDown)
   }, [openSearch])
   // A hit opens its topic; one in background work also opens that work's view. Either Chat
-  // scrolls to the message once its history is ready.
+  // scrolls to the message once its history is ready. The topic's composer takes focus; the
+  // background work's view is read-only and focuses its Close button.
   const openHit = useCallback((hit: MessageHit) => {
     closeSearch(false)
     setMessageGone(0)
@@ -386,6 +388,7 @@ export default function SimpleApp() {
     if (hit.sessionId === topic) setDetail(null)
     else setDetail({ id: hit.sessionId, displayName: hit.displayName ?? null })
     if (hit.anchorSeq) requestMessageReveal(hit.sessionId, hit.anchorSeq, { current: beginJump(), onUnavailable: () => setMessageGone(Date.now()) })
+    if (hit.sessionId === topic) beginComposerFocus()(topic)
   }, [closeSearch, openTopic, topicId])
 
   // A Session a command opened (`/session new`, `/fork --attach`): a topic (a top-level Session
@@ -535,7 +538,7 @@ export default function SimpleApp() {
       </NoticeToast>}
       {notice && !messageGone && <TopicNoticeToast notice={notice} onDismiss={dismissNotice} onOpen={id => { openTopic(id); setTopicName(null) }} />}
       {searchOpen && <PageCatalog.Provider value={pageCatalog}><GlobalSearchPalette variant="simple" onClose={() => closeSearch(true)} onOpenedPage={() => closeSearch(false)}
-        onOpenSession={id => { closeSearch(false); if (id !== topicId) { openTopic(id); setTopicName(null) } else setDetail(null) }}
+        onOpenSession={id => { closeSearch(false); if (id !== topicId) { openTopic(id); setTopicName(null) } else setDetail(null); beginComposerFocus()(id) }}
         onOpenHit={openHit} /></PageCatalog.Provider>}
       {setupNonce > 0 && (
         <div data-simple-setup className="fixed inset-0 z-50 flex flex-col bg-fw-canvas">
