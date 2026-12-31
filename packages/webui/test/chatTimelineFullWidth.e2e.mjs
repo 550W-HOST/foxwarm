@@ -23,6 +23,8 @@ before(async () => {
   assert.ok(cssName, 'build packages/webui before running the full-width timeline browser test')
   const css = await readFile(new URL(cssName, assets), 'utf8')
   const photo = await sharp({ create: { width: 90, height: 60, channels: 3, background: '#2563eb' } }).png().toBuffer()
+  // As the server writes it: only this exact hint (ChannelFileNames.FolderHint) is left out.
+  const agentFile = `<foxwarm-file name="plan.txt" node="@agent" path="$fw_agentdir/plan.txt" mime="text/plain" hint="On the Foxwarm server, not on a Node. Read it with run_script: return call_tool('node:@agent/read', {'filePath': '...'}) with this path. Other Sessions of this Agent can do the same." />`
   const source = `
     import React from 'react'
     import { createRoot } from 'react-dom/client'
@@ -77,7 +79,7 @@ before(async () => {
       ])
       const image = () => ({ inlineData: { data: '${photo.toString('base64')}', mimeType: 'image/png' } })
       const descriptor = '<foxwarm-image name="photo.png" node="master" path="photo.png" />'
-      const agentFile = '<foxwarm-file name="plan.txt" node="@agent" path="$fw_agentdir/plan.txt" mime="text/plain" hint="Read it with run_script: return call_tool(&apos;node:@agent/read&apos;)" />'
+      const agentFile = ${JSON.stringify(agentFile)}
       messages.length = 0
       messages.push(
         media('matrix', '@dana:example.org', descriptor, image()),
