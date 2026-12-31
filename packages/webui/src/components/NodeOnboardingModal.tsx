@@ -144,10 +144,11 @@ export default function NodeOnboardingModal({ pending, onClose, onNodesChanged, 
   const [othersOpen, setOthersOpen] = useState(false)
   const selected = platform.methods.find(item => item.id === methodId) || platform.methods[0]
   const method = selected.kind
-  const [baseUrl, setBaseUrl] = useState('')
-  // An address Main chose follows its listener; one the user entered or picked stays.
+  // The addresses Main suggests follow its listener; one the user entered or picked stays.
+  const [suggested, setSuggested] = useState({ command: '', here: '', elsewhere: '' })
+  const [entered, setEntered] = useState<string | null>(null)
   const addressEdited = useRef(false)
-  const editAddress = (value: string) => { addressEdited.current = true; setBaseUrl(value); setCommands({}); setCopied(false); setBrowserCopied(null) }
+  const editAddress = (value: string) => { addressEdited.current = true; setEntered(value); setCommands({}); setCopied(false); setBrowserCopied(null) }
   const [nodeId, setNodeId] = useState('my-node')
   // Null until edited: each platform then shows Main's default and requests omit the directory.
   const [installDir, setInstallDir] = useState<string | null>(null)
@@ -170,6 +171,11 @@ export default function NodeOnboardingModal({ pending, onClose, onNodesChanged, 
   // code. On the computer that runs Foxwarm, or on another kind of device, it's another one.
   const [whereChoice, setWhere] = useState<'other' | 'this' | null>(null)
   const where = whereChoice ?? (onMainComputer() || detectNodeSetupPlatform() !== platformId ? 'other' : 'this')
+  // Only a Node that is on another computer for certain gets the network address in place of a
+  // configured loopback one. The browser extension is usually on the computer that runs Foxwarm.
+  const baseUrl = entered ?? (method === 'browser' ? suggested.here
+    : method === 'android' || method === 'app' && (where === 'other' || !onMainComputer()) ? suggested.elsewhere
+      : method === 'app' ? suggested.here : suggested.command)
   const [appConnected, setAppConnected] = useState(false)
   const [appSlow, setAppSlow] = useState(false)
   const [unused, setUnused] = useState<string | null>(null)
@@ -204,8 +210,8 @@ export default function NodeOnboardingModal({ pending, onClose, onNodesChanged, 
       return payload
     } finally { requests.current.delete(controller) }
   }, [])
-  const applyCommands = useCallback((payload: { baseUrl: string; commands: Commands; defaultInstallDirs?: Record<string, string>; appDownloads?: { windows?: string; macos?: string }; listener?: NodeSetupListener }) => {
-    setBaseUrl(payload.baseUrl); setCommands(payload.commands); setDefaultInstallDirs(payload.defaultInstallDirs || {}); setAppDownloads(payload.appDownloads || {}); setListener(payload.listener)
+  const applyCommands = useCallback((payload: { baseUrl: string; hereUrl: string; elsewhereUrl: string; commands: Commands; defaultInstallDirs?: Record<string, string>; appDownloads?: { windows?: string; macos?: string }; listener?: NodeSetupListener }) => {
+    setSuggested({ command: payload.baseUrl, here: payload.hereUrl, elsewhere: payload.elsewhereUrl }); setCommands(payload.commands); setDefaultInstallDirs(payload.defaultInstallDirs || {}); setAppDownloads(payload.appDownloads || {}); setListener(payload.listener)
   }, [])
   const taken = (failure: unknown) => (failure as { status?: number } | null)?.status === ID_EXISTS
 
@@ -271,7 +277,7 @@ export default function NodeOnboardingModal({ pending, onClose, onNodesChanged, 
       const payload = await post('commands', { baseUrl: address, nodeId: name, ...directoryInput, ...(direct && created ? { authToken: created.authToken } : {}) })
       if (mounted.current) {
         if (direct && created) setCreated({ ...created, commands: payload.commands })
-        else { setBaseUrl(payload.baseUrl); setCommands(payload.commands) }
+        else { if (addressEdited.current) setEntered(payload.baseUrl); setCommands(payload.commands) }
       }
     } catch (failure) { if (mounted.current) setError(failure instanceof Error ? failure.message : t('nodeSetup.error.updateCommands')) }
     finally { if (mounted.current) setBusy(false) }
@@ -381,8 +387,8 @@ export default function NodeOnboardingModal({ pending, onClose, onNodesChanged, 
     if (next.kind !== 'browser' || pairingToken || target) return
     setBusy(true)
     try {
-      const payload = await post('browser', { baseUrl })
-      if (mounted.current) { setBaseUrl(payload.baseUrl); setPairingToken(payload.pairingToken) }
+      const payload = await post('browser', entered === null ? { fallbackUrl: browserUrl() } : { baseUrl: entered })
+      if (mounted.current) { if (addressEdited.current) setEntered(payload.baseUrl); setPairingToken(payload.pairingToken) }
     } catch (failure) { if (mounted.current) setError(failure instanceof Error ? failure.message : t('nodeSetup.error.browser')) }
     finally { if (mounted.current) setBusy(false) }
   }

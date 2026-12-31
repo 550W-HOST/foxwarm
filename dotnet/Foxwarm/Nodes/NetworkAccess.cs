@@ -140,19 +140,19 @@ internal sealed class NetworkAccess(
             : browserAddress;
 
     /// <summary>
-    /// The configured <c>url</c> as the address a new Node starts from. A loopback one only works
-    /// on this computer, so a network address Main serves goes before it, then the address the
-    /// browser uses from another device.
+    /// The address for a Node that is on another computer for certain. A loopback one, configured
+    /// or not, would be that computer itself, so a network address Main serves goes before it,
+    /// then the address the browser uses from another device.
     /// </summary>
-    internal string? ConfiguredAddress(string? configured, string? browserAddress)
+    internal string ElsewhereAddress(string address, string? browserAddress)
     {
         static bool Loopback(string? address) =>
             Uri.TryCreate(address, UriKind.Absolute, out var url) && url.IsLoopback;
-        if (!Loopback(configured))
-            return configured;
-        var reachable = ReachableAddress(configured);
+        if (!Loopback(address))
+            return address;
+        var reachable = ReachableAddress(address)!;
         return Loopback(reachable) && !string.IsNullOrWhiteSpace(browserAddress) && !Loopback(browserAddress)
-            ? null
+            ? browserAddress
             : reachable;
     }
 

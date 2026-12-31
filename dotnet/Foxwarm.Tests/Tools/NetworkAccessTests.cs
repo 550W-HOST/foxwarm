@@ -245,20 +245,19 @@ public sealed class NetworkAccessTests : IDisposable
     }
 
     [Fact]
-    public async Task A_loopback_url_gives_way_to_an_address_another_computer_can_use()
+    public async Task Another_computer_gets_a_network_address_instead_of_a_loopback_one()
     {
         const string local = "http://127.0.0.1:3001", lan = "http://192.168.1.20:3001";
         var access = Access(Configuration("url: http://127.0.0.1:3001\n" + Local), addresses: ["192.168.1.20"]);
-        Assert.Equal(local, access.ConfiguredAddress(local, local));
+        Assert.Equal(local, access.ElsewhereAddress(local, local));
         Assert.Null(await access.SetAsync(true));
-        Assert.Equal(lan, access.ConfiguredAddress(local, local));
-        Assert.Equal(lan, access.ConfiguredAddress("http://localhost:3001", null));
-        Assert.Equal("https://fox.example.com", access.ConfiguredAddress("https://fox.example.com", local));
-        Assert.Null(access.ConfiguredAddress(null, local));
+        Assert.Equal(lan, access.ElsewhereAddress(local, local));
+        Assert.Equal(lan, access.ElsewhereAddress("http://localhost:3001/fox", null));
+        Assert.Equal("https://fox.example.com", access.ElsewhereAddress("https://fox.example.com", local));
         // Nothing served on this network: the browser's address from another device, else loopback.
         interfaces = [];
-        Assert.Null(access.ConfiguredAddress(local, "http://192.168.1.30:3001"));
-        Assert.Equal(local, access.ConfiguredAddress(local, local));
+        Assert.Equal("http://192.168.1.30:3001", access.ElsewhereAddress(local, "http://192.168.1.30:3001"));
+        Assert.Equal(local, access.ElsewhereAddress(local, local));
     }
 
     [Fact]

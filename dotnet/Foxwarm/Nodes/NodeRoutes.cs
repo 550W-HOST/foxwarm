@@ -141,18 +141,15 @@ internal static class NodeRoutes
                 );
             }
         );
-        // Without a configured or entered address, a new Node starts from the browser's, or from
-        // this computer's network address where the browser's only works on this computer.
+        // Without a configured or entered address, a command starts from the browser's, or from
+        // this computer's network address where the browser's only works on this computer. A
+        // configured address is used as it is.
         JsonObject Reachable(JsonObject body)
         {
             if (networkAccess?.ReachableAddress(SessionWait.Text(body["fallbackUrl"])) is { } reachable)
                 body["fallbackUrl"] = reachable;
             return body;
         }
-        string? Configured(JsonObject body) =>
-            networkAccess is null
-                ? configuredBaseUrl
-                : networkAccess.ConfiguredAddress(configuredBaseUrl, SessionWait.Text(body["fallbackUrl"]));
         JsonObject Listener(NetworkAccess access)
         {
             var result = access.ToJson();
@@ -190,7 +187,7 @@ internal static class NodeRoutes
                 Task.FromResult(
                     new JsonObject
                     {
-                        ["baseUrl"] = NodeBootstrap.OnboardingBaseUrl(Reachable(body), Configured(body)),
+                        ["baseUrl"] = NodeBootstrap.OnboardingBaseUrl(body, configuredBaseUrl),
                         ["pairingToken"] = hub.Registry.PairingToken,
                     }
                 )
@@ -200,7 +197,9 @@ internal static class NodeRoutes
             "/api/nodes/onboarding/commands",
             (body, _) =>
             {
-                var input = CommandInput(Reachable(body), Configured(body));
+                var browserUrl = SessionWait.Text(body["fallbackUrl"]);
+                var here = NodeBootstrap.OnboardingBaseUrl(body, configuredBaseUrl);
+                var input = CommandInput(Reachable(body), configuredBaseUrl);
                 var result = bootstrap.Commands(
                     input.Url,
                     input.Id,
@@ -209,6 +208,8 @@ internal static class NodeRoutes
                         ? Field(body, "authToken", "", "auth token")
                         : null
                 );
+                result["hereUrl"] = here;
+                result["elsewhereUrl"] = networkAccess?.ElsewhereAddress(here, browserUrl) ?? here;
                 result["appDownloads"] = NodeBootstrap.AppDownloads();
                 if (networkAccess is not null)
                     result["listener"] = Listener(networkAccess);
@@ -240,7 +241,7 @@ internal static class NodeRoutes
         JsonObject Create(JsonObject body, bool shellOnly)
         {
             // Validate command inputs before reserving an identity, without reading pairing credentials.
-            var input = CommandInput(body, Configured(body));
+            var input = CommandInput(body, configuredBaseUrl);
             var created = hub.Registry.Create(input.Id, Text(body, "parentNode"));
             var commands = bootstrap.Commands(
                 input.Url,
@@ -307,7 +308,7 @@ internal static class NodeRoutes
                 var record = ApprovedRecord(id);
                 if (SessionWait.Text(record["nodeType"]) is not ("cli-node" or "shell-node"))
                     throw new InvalidDataException("This Node has no command-line launcher.");
-                var url = NodeBootstrap.OnboardingBaseUrl(Reachable(body), Configured(body));
+                var url = NodeBootstrap.OnboardingBaseUrl(Reachable(body), configuredBaseUrl);
                 var launch = bootstrap.ExistingLaunch(record, body);
                 // Validate all command inputs before replacing the credential.
                 var result = bootstrap.ExistingCommand(url, id, launch);

@@ -15,11 +15,15 @@ import { connect } from 'node:net'
 import { once } from 'node:events'
 import { spawn } from 'node:child_process'
 import { chmod, mkdir, readFile, writeFile } from 'node:fs/promises'
+import { networkInterfaces } from 'node:os'
 import { join, resolve } from 'node:path'
 import { createHostFixture, chooseManagementSection, until, sleep } from './mainHostFixture.mjs'
 import { waitForWebUiReady } from './webuiReadiness.mjs'
 import { functionCall } from './ctlModelCalls.mjs'
 
+// The test runner's proxy refuses everything but loopback. The browser and the other computer's
+// Node reach Main at this machine's own addresses, which don't go through it either.
+process.env.NO_PROXY = [process.env.NO_PROXY, ...Object.values(networkInterfaces()).flat().filter(item => item.family === 'IPv4' && !item.internal).map(item => item.address)].filter(Boolean).join()
 const host = await createHostFixture('second-device')
 await writeFile(join(host.data, 'state/config.yaml'), (await readFile(join(host.data, 'state/config.yaml'), 'utf8')).replace('bot:\n', 'bot:\n  httpHost: 127.0.0.1\n'))
 const shots = process.env.FOXWARM_SECOND_DEVICE_SHOTS
@@ -484,6 +488,45 @@ test('behind a public address or in a container, the notice points there', async
     notice = await page.$eval('[data-node-address-notice]', node => node.textContent)
     assert.ok(notice.includes("the computer that runs Foxwarm's container") , notice)
     assert.equal(await page.$('[data-node-network-address]'), null)
+    await page.keyboard.press('Escape')
+  } finally { page.off('request', patch); await page.setRequestInterception(false) }
+})
+
+// Main's answers are fixed here, so this machine's own network doesn't matter.
+for (const network of [true, false]) test(`each method starts from the address its Node can use, ${network ? 'with' : 'without'} a network address`, async () => {
+  const here = `${host.origin}/fox`, elsewhere = network ? `http://192.0.2.10:${host.port}` : here
+  const listener = { localOnly: false, publicAddress: here, publicNetwork: false, publicAddresses: [], networkAddresses: network ? ['192.0.2.10'] : [], networkAccess: { open: true, saved: true, changed: false, offOnly: false } }
+  const patch = async request => {
+    const path = new URL(request.url()).pathname
+    if (path.endsWith('/onboarding/listener')) return request.respond({ status: 200, contentType: 'application/json', body: JSON.stringify(listener) })
+    if (!/\/onboarding\/(commands|browser)$/.test(path)) return request.continue()
+    const { fallbackUrl, ...input } = JSON.parse(request.postData())
+    const answer = await host.api('POST', path, { ...input, baseUrl: input.baseUrl ?? here })
+    request.respond({ status: answer.status, contentType: 'application/json', body: JSON.stringify(path.endsWith('commands') ? { ...answer.body, hereUrl: here, elsewhereUrl: elsewhere, listener: { ...answer.body.listener, ...listener } } : answer.body) })
+  }
+  const value = label => page.$eval(`input[aria-label="${label}"]`, input => input.value)
+  await page.setRequestInterception(true); page.on('request', patch)
+  try {
+    await openNodesMenu(); await page.click('[data-nodes-footer-action="new"]')
+    await clickEnabled('[data-node-platform="linux"]')
+    await until(async () => await address().catch(() => '') === here, 'the configured address for a command')
+    assert.ok((await page.$eval('[data-node-command]', node => node.textContent)).includes(`${here}/node/run.sh`))
+    await clickEnabled('[data-node-platform="windows"]'); await page.waitForSelector('[data-node-app-where="other"]')
+    await page.click('[data-node-app-where="other"]')
+    await until(async () => await address() === elsewhere, 'the address for another computer')
+    await page.waitForSelector(`[data-node-app-connect]${network ? ':not(:disabled)' : ':disabled'}`)
+    await page.click('[data-node-app-where="this"]')
+    await until(async () => await address() === here, 'the configured address for this computer')
+    await clickEnabled('[data-node-platform="android"]'); await page.waitForSelector('[aria-label="Main server address"]')
+    assert.equal(await value('Main server address'), elsewhere)
+    // The centered dialog moves when the download's QR code arrives.
+    await page.waitForSelector('[role="dialog"] img')
+    await clickEnabled('[data-node-platform="browser"]'); await page.waitForSelector('[aria-label="Copy pairing token"]:not(:disabled)')
+    assert.equal(await page.$eval('#browser-main-address', input => input.value), here)
+    // One the user entered goes with every method.
+    await page.$eval('#browser-main-address', input => input.select()); await page.type('#browser-main-address', 'https://fox.example.com')
+    await clickEnabled('[data-node-platform="windows"]'); await page.waitForSelector('[data-node-app-where="this"]')
+    assert.equal(await address(), 'https://fox.example.com')
     await page.keyboard.press('Escape')
   } finally { page.off('request', patch); await page.setRequestInterception(false) }
 })
