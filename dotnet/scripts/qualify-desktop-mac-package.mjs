@@ -13,6 +13,7 @@ import { fileURLToPath } from 'node:url'
 import { WebSocket } from 'ws'
 import { readPack, packName, codePrefix } from '../../scripts/asset-pack.mjs'
 import { runCleanup } from './desktop-cleanup.mjs'
+import { macShell as shell, webUi } from './desktop-ui.mjs'
 
 const run = promisify(execFile)
 assert.equal(`${process.platform}-${process.arch}`, 'darwin-arm64', 'macOS Desktop qualification requires Apple Silicon macOS')
@@ -37,12 +38,15 @@ async function validateBundle() {
   assert.equal(await plist('CFBundleShortVersionString'), version)
   const executable = join(app, 'Contents/MacOS', await plist('CFBundleExecutable'))
   assert((await stat(executable)).mode & 0o111, 'The bundle executable is not executable')
+  const sharpLibrary = join(resources, 'node_modules/@img/sharp-darwin-arm64/lib')
+  const sharpNative = (await readdir(sharpLibrary)).find(file => /^sharp-darwin-arm64-.*\.node$/.test(file))
+  assert(sharpNative, `Missing packaged sharp native module: ${sharpLibrary}`)
   for (const file of [
     packName, 'templates/agents/00_SYSTEM.md', 'templates/models.example.yaml',
     'skills/code-index/SKILL.md', 'packages/cli-node/dist/client.bundle.js', 'packages/artifact-runtime/dist/managedPrepare.js',
     'ToolScript/native/monty', 'liblancedb_ffi.dylib', 'libfoxwarm-pty.dylib',
-    'node_modules/esbuild/lib/main.js', 'node_modules/sharp/lib/index.js',
-    'node_modules/@img/sharp-darwin-arm64/lib/sharp-darwin-arm64.node', 'foxwarm-pty-helper',
+    'node_modules/esbuild/lib/main.js', 'node_modules/sharp/dist/index.cjs',
+    'node_modules/@img/sharp-darwin-arm64/index.cjs', `node_modules/@img/sharp-darwin-arm64/lib/${sharpNative}`, 'foxwarm-pty-helper',
     'LICENSE.txt', 'LanceDB-LICENSE.txt', 'SkiaSharp-LICENSE.txt', 'YARP-LICENSE.txt', 'ToolScript/MONTY-LICENSE',
     '../Resources/Foxwarm.icns', '../Resources/Foxwarm-icon-LICENSE.txt',
   ]) assert((await stat(join(resources, file))).size > 0, `Missing or empty bundle file: ${file}`)
@@ -101,10 +105,10 @@ const closeWindow = pid => accessibility(`
     return 'true'`, pid)
 const chooseQuit = pid => accessibility(`
     for (const item of process.menuBars[0].menuBarItems()) {
-      const quit = item.menus[0].menuItems.whose({ name: 'Quit Foxwarm' })
+      const quit = item.menus[0].menuItems.whose({ name: argv[1] })
       if (quit.length) { quit[0].click(); return 'true' }
     }
-    throw new Error('Quit Foxwarm is not in the menu bar')`, pid)
+    throw new Error(argv[1] + ' is not in the menu bar')`, pid, shell.quit)
 
 // The Vector owner's pipe is a Unix socket under TMPDIR, whose path macOS limits to 104 bytes;
 // the runner's per-user temporary directory plus this fixture's nesting would exceed it.
@@ -188,8 +192,8 @@ const gone = pid => { try { process.kill(pid, 0); return false } catch (error) {
 
 // The first screen offers a service picker and the YAML alternative. Save appears only
 // after choosing one of those paths. A configured installation opens the workbench.
-const FIRST_RUN = { label: 'first-run surface', test: texts => texts.includes('Connect a model') && texts.includes('Edit YAML instead') && !texts.includes('Open settings') }
-const WORKBENCH = { label: 'workbench', test: texts => texts.includes('Open settings') && !texts.includes('Connect a model') }
+const FIRST_RUN = { label: 'first-run surface', test: texts => texts.includes(webUi.connectModel) && texts.includes(webUi.editYamlInstead) && !texts.includes(webUi.openSettings) }
+const WORKBENCH = { label: 'workbench', test: texts => texts.includes(webUi.openSettings) && !texts.includes(webUi.connectModel) }
 async function start(surface) {
   child = spawn(executable, [], { cwd, env, stdio: ['ignore', 'ignore', 'pipe'] })
   let stderr = ''
@@ -209,7 +213,7 @@ async function start(surface) {
   }, 'extracted Desktop loopback startup')
   // The web view navigates only to the owned origin. The original WebUI renders its application,
   // the first-run surface or the workbench, only after /api/auth/session accepted the native
-  // cookie; without it the page offers "Sign in again".
+  // cookie; without it the page offers to sign in again.
   let last
   const view = await until(async () => {
     last = await readWindow(child.pid)
@@ -218,8 +222,8 @@ async function start(surface) {
     throw new Error(`${error.message}; last window: ${JSON.stringify(last)?.slice(0, 3000)}`)
   })
   console.log(`Native window: ${view.texts.length} accessible texts`)
-  assert(!view.texts.some(text => text.includes('Sign in again')), 'The WebUI did not accept the native sign-in')
-  assert(!view.texts.some(text => text.includes('Starting Foxwarm')), 'The startup label remains in the accessibility tree')
+  assert(!view.texts.some(text => text.includes(webUi.signInAgain)), 'The WebUI did not accept the native sign-in')
+  assert(!view.texts.some(text => text.includes(shell.starting)), 'The startup label remains in the accessibility tree')
 }
 async function stopped(label) {
   const result = await Promise.race([

@@ -1,8 +1,8 @@
 ---
-// Header shared by the homepage and the blog: brand, section links, language menu and theme toggle.
+// Header shared by the homepage, the features page and the blog: brand, section links, language menu and theme toggle.
 import { Icon as StarlightIcon } from '@astrojs/starlight/components';
 import Icon from './Icon.astro';
-import { strings, languageNames, githubUrl, demoUrl, docsPath, blogPath, type Lang } from '../i18n/home';
+import { strings, languageNames, githubUrl, demoUrl, docsPath, blogPath, featuresPath, type Lang } from '../i18n/home';
 
 interface Props {
   lang: Lang;
@@ -10,7 +10,7 @@ interface Props {
   path: string;
   /** The same page in the other language, or its nearest equivalent. */
   languageHref: string;
-  current?: 'blog';
+  current?: 'blog' | 'features';
 }
 const { lang, path, languageHref, current } = Astro.props;
 const t = strings[lang];
@@ -31,10 +31,11 @@ const languages = (['en', 'zh'] as const).map((code) => ({
     </a>
     <nav class="primary-nav" aria-label="Primary">
       <slot />
+      <a href={featuresPath(lang)} aria-current={current === 'features' ? 'page' : undefined}>{t.nav.features}</a>
       <a href={docsPath(lang)}>{t.nav.docs}</a>
       <a class="nav-download" href={`${t.path}#download`}>{t.nav.download}</a>
       <a href={demoUrl}>{t.nav.demo}</a>
-      <a href={blogPath(lang)} aria-current={current === 'blog' ? 'page' : undefined}>{t.nav.blog}</a>
+      <a class="nav-blog" href={blogPath(lang)} aria-current={current === 'blog' ? 'page' : undefined}>{t.nav.blog}</a>
       <a class="nav-github" href={githubUrl}>{t.nav.github}</a>
       <div class="language-menu">
         <button class="language-button" type="button" aria-expanded="false" aria-controls="site-languages" aria-label={t.nav.languageMenu} title={t.nav.languageMenu}>

@@ -21,6 +21,8 @@ llm:
 
 `compactThresholdPercent` sets the automatic trigger relative to the selected model's context window. `compactKeepPercent` sets how much recent history stays unsummarized after a compaction, in estimated tokens, as a share of the automatic compaction threshold, or of the unsummarized history when that is smaller. Both take a number greater than 0 and at most 1. A Session-specific threshold-token override takes precedence over the global trigger.
 
+If a model refuses a request because the context is too long, Foxwarm compacts the conversation and tries again. When the tool results of one step would take up more than a quarter of the context, Foxwarm shortens the longest ones and saves the full text to files the agent can read. Neither needs any setup. Sessions with an external runtime manage their own context.
+
 ## Enable semantic search
 
 Vector search is disabled by default. It requires an embedding service in addition to your chat model endpoint, plus the bundled LanceDB native library's platform dependencies:
@@ -72,7 +74,7 @@ Put `--session-id <session-id>` or `--agent-name <agent-name>` before the query 
 
 Results lead back to archived source messages or summaries. They do not replace the active conversation or rewrite Agent memory.
 
-**Search** in the WebUI (<kbd>Ctrl</kbd>+<kbd>K</kbd>) always finds Sessions by name. Searching inside messages needs semantic search enabled; otherwise it says that message search isn't available on this server.
+To search the current Session in the WebUI, use **Find in chat** in the Session options menu, then **Search the whole session**; this doesn't need semantic search. **Search** in the sidebar (<kbd>Ctrl</kbd>+<kbd>K</kbd>) always finds Sessions by name. Searching inside messages across Sessions needs semantic search enabled; otherwise it says that message search isn't available on this server.
 
 To turn semantic search off, use `vector: false` and restart. Compaction, archived history, and exact message reads remain available.
 

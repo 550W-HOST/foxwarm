@@ -41,7 +41,7 @@ internal sealed class ChannelProgress(TimeProvider? clock = null)
     )
     {
         // The question itself is delivered as text, so ask_user needs no progress line.
-        if (tool is "wait" or "ask_user")
+        if (tool is "wait" or "ask_user" or "desktop_request_access")
             return;
         lock (gate)
         {
@@ -220,6 +220,20 @@ internal sealed class ChannelProgress(TimeProvider? clock = null)
             foreach (var key in states.Keys.ToArray())
                 Remove(key);
         }
+    }
+
+    // Drops the targets of these channel instances only; their old transports are going away.
+    internal void Reset(IReadOnlyCollection<string> instances)
+    {
+        if (instances.Count == 0)
+            return;
+        lock (gate)
+            foreach (
+                var key in states
+                    .Keys.Where(key => instances.Contains(ChannelRegistry.Parse(key.Target).Instance))
+                    .ToArray()
+            )
+                Remove(key);
     }
 
     private void Remove((string Turn, string Target) key)

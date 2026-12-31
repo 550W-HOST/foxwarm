@@ -1,5 +1,6 @@
 using System.Text.Json.Nodes;
 using Foxwarm.Nodes;
+using Foxwarm.DesktopControl;
 
 namespace Foxwarm.CliNode;
 
@@ -12,7 +13,9 @@ internal sealed partial class NodeClient
             connection,
             value => connection.Send(value),
             connection.Tunnels,
-            refusal
+            refusal,
+            args => NodePathPolicy.Resolve(paths, nodeId ?? requestedName, args),
+            options.HostTools as DesktopTools
         );
 }
 
@@ -28,7 +31,11 @@ internal static class NodeServiceDispatch
         object owner,
         Func<JsonObject, Task> send,
         NodePortTunnel? tunnels = null,
-        Exception? refusal = null
+        Exception? refusal = null,
+        Func<JsonObject, JsonObject>? resolvePaths = null,
+        DesktopTools? desktop = null,
+        BrowserHost? browser = null,
+        CancellationToken token = default
     )
     {
         var service = Text(frame, "service") ?? "";
@@ -50,13 +57,19 @@ internal static class NodeServiceDispatch
             // A refused frame answers with its error before any effect.
             if (refusal is not null)
                 throw refusal;
-            if (service == PortTunnelProtocol.Service && tunnels is not null)
+            if (!command && service == BrowserHost.Service && browser is not null)
+                await Reply((await browser.CallAsync(operation, frame["args"] as JsonObject ?? new(), token))!.AsObject());
+            else if (!command && service == DesktopTools.SharingService && desktop is not null)
+                await Reply(await desktop.SharingServiceRequest(operation, frame["args"] as JsonObject ?? new(), CancellationToken.None));
+            else if (service == PortTunnelProtocol.Service && tunnels is not null)
             {
                 if (command)
                     tunnels.Command(operation, frame["args"] as JsonObject ?? new());
                 else
                     await Reply(await tunnels.Request(operation, frame["args"] as JsonObject ?? new()));
             }
+            else if (service == NodePathProtocol.Service && operation == NodePathProtocol.Resolve && resolvePaths is not null)
+                await Reply(resolvePaths(frame["args"] as JsonObject ?? new()));
             else if (service == "vscode-pty" && pty is not null)
                 await pty.Dispatch(operation, frame["args"] as JsonObject ?? new(), owner, Reply);
             else

@@ -1,6 +1,7 @@
 import { isMember } from '../memberAccess'
 import { useEffect, useId, useLayoutEffect, useRef, useState } from 'react'
-import { CircleHelp, Contrast, FileText, LogOut, MessageCircle, Monitor, Moon, Palette, RefreshCw, Settings, Sun } from 'lucide-react'
+import { Bell, CircleHelp, Contrast, Download, FileText, LogOut, MessageCircle, Monitor, Moon, Palette, RefreshCw, Settings, Sun } from 'lucide-react'
+import { openPersonalNotifications } from './PersonalNotifications'
 import { useTheme } from '../theme/useTheme'
 import ReloadAppButton from './ReloadAppButton'
 import { MENU_VIEWPORT_GUTTER, clampAnchoredMenuHorizontally, listenForFocusIntoFrame, readHorizontalViewportBounds } from './menuPositioning'
@@ -8,6 +9,7 @@ import { useI18n } from '../i18n/react'
 import { saveWebUiMode, useWebUiMode } from '../webUiMode'
 import { confirmDiscardModels } from '../management/modelsDraft'
 import { canSignOut, signOutAccount } from '../accountLogin'
+import { downloadBrowserLog } from '../browserLog/client'
 import { cloudHelpUrl, useHostedSpace } from '../cloudSpace'
 import SegmentedControl from './SegmentedControl'
 
@@ -138,7 +140,7 @@ export default function GlobalUiSettingsMenu({ menuAlign = 'end', menuSide = 'bo
           type="button"
           onClick={() => setOpen(current => !current)}
           className={`inline-flex items-center justify-center transition focus:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-fw-focus-ring/40 ${rail ? 'h-8 w-8' : 'h-[34px] w-[34px]'} ${setupActive ? 'bg-fw-accent-surface text-fw-accent dark:bg-fw-accent-surface-strong/40 dark:text-fw-accent' : open ? 'bg-fw-hover text-fw-text-strong dark:text-fw-text-inverse' : 'text-fw-text hover:bg-fw-hover hover:text-fw-text-strong dark:text-fw-text dark:hover:bg-fw-hover dark:hover:text-fw-text-inverse'}`}
-          title={t('sidebar.settings.menu')}
+          data-tooltip={t('sidebar.settings.menu')}
           aria-label={t('sidebar.settings.openMenu')}
           aria-haspopup="dialog"
           aria-expanded={open}
@@ -180,6 +182,8 @@ export default function GlobalUiSettingsMenu({ menuAlign = 'end', menuSide = 'bo
                 <span className="inline-flex items-center gap-2"><RefreshCw className="h-3.5 w-3.5" aria-hidden="true" />{t('sidebar.settings.reload')}</span>
               </ReloadAppButton>
               {!isMember() && onOpenLogs && <button type="button" className={menuButtonClass} onClick={() => { onOpenLogs(); setOpen(false) }}><span className="inline-flex items-center gap-2"><FileText className="h-3.5 w-3.5" aria-hidden="true" />{t('sidebar.settings.openLogs')}</span></button>}
+              {isMember() && <button type="button" className={menuButtonClass} onClick={() => { setOpen(false); openPersonalNotifications() }}><span className="inline-flex items-center gap-2"><Bell className="h-3.5 w-3.5" aria-hidden="true" />{t('management.section.notifications')}</span></button>}
+              {isMember() && <button type="button" data-download-browser-log className={menuButtonClass} onClick={() => { void downloadBrowserLog(); setOpen(false) }}><span className="inline-flex items-center gap-2"><Download className="h-3.5 w-3.5" aria-hidden="true" />{t('sidebar.settings.downloadBrowserLog')}</span></button>}
               {modeSwitch && <button type="button" data-switch-simple-mode className={menuButtonClass} disabled={switching} onClick={async () => {
                 if (!confirmDiscardModels()) return
                 setSwitching(true)

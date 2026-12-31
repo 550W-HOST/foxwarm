@@ -38,11 +38,11 @@ First run. Open a new installation, sign in, connect the first model and choose 
 
 ### J02 models
 
-Models. Add model connections, pick the default model and switch the model of a conversation. Steps: `models-section`, `add-connection`, `default-model`, `model-picker`, `platform-models`. Behaviors: [models-and-requests](../behaviors/models-and-requests.md), [configuration-and-activation](../behaviors/configuration-and-activation.md).
+Models. Add model connections, pick the default model and switch the model of a conversation. Steps: `models-section`, `add-connection`, `default-model`, `model-picker`, `runtime-switch`, `platform-models`. Behaviors: [models-and-requests](../behaviors/models-and-requests.md), [configuration-and-activation](../behaviors/configuration-and-activation.md).
 
 ### J03 conversation
 
-Conversation. Send a message, watch the reply stream, stop and continue, queue more input, attach files and answer questions. Steps: `compose`, `streaming`, `reply`, `stop-continue`, `queued-input`, `attachments`, `question`. Behaviors: [messages-and-turns](../behaviors/messages-and-turns.md), [execution-and-waiting](../behaviors/execution-and-waiting.md), [files-images-and-attachments](../behaviors/files-images-and-attachments.md), [workbench-and-chat](../behaviors/workbench-and-chat.md).
+Conversation. Send a message, watch the reply stream, stop and continue, queue more input, attach files and answer questions. Steps: `compose`, `mentions`, `streaming`, `reply`, `turn-files`, `stop-continue`, `send-failed`, `queued-input`, `attachments`, `question`. Behaviors: [messages-and-turns](../behaviors/messages-and-turns.md), [execution-and-waiting](../behaviors/execution-and-waiting.md), [files-images-and-attachments](../behaviors/files-images-and-attachments.md), [workbench-and-chat](../behaviors/workbench-and-chat.md).
 
 ### J04 session-list
 
@@ -50,7 +50,7 @@ Session list and search. Find, create, pin and organize Sessions, browse child S
 
 ### J05 background-work
 
-Background work and Tasks. Follow long-running commands, delegated child Sessions, Tasks and the live Overview. Steps: `running-command`, `delegation`, `tasks`, `overview`, `activity`. Behaviors: [collaboration-and-tasks](../behaviors/collaboration-and-tasks.md), [execution-and-waiting](../behaviors/execution-and-waiting.md), [persistence-and-recovery](../behaviors/persistence-and-recovery.md).
+Background work and Tasks. Follow long-running commands, delegated child Sessions, Tasks and the live Overview. Steps: `running-command`, `delegation`, `tasks`, `task-answer`, `task-delivery`, `overview`, `activity`. Behaviors: [collaboration-and-tasks](../behaviors/collaboration-and-tasks.md), [execution-and-waiting](../behaviors/execution-and-waiting.md), [persistence-and-recovery](../behaviors/persistence-and-recovery.md).
 
 ### J06 channels
 
@@ -62,7 +62,7 @@ Memory. See what an Agent remembers, edit it, and review the memory changes it p
 
 ### J08 agents
 
-Agents, permissions and skills. Create an Agent, adjust what it may do, give it skills and move Agents between installations. Steps: `agents-section`, `create-agent`, `agent-detail`, `skills`, `permissions`, `approval`, `transfers`. Behaviors: [sessions-and-agents](../behaviors/sessions-and-agents.md), [nodes-workspaces-and-permissions](../behaviors/nodes-workspaces-and-permissions.md).
+Agents, permissions and skills. Create an Agent, adjust what it may do, give it skills and move Agents between installations. Steps: `agents-section`, `create-agent`, `agent-template-form`, `agent-choices`, `agent-detail`, `skills`, `permissions`, `approval`, `transfers`. Behaviors: [sessions-and-agents](../behaviors/sessions-and-agents.md), [nodes-workspaces-and-permissions](../behaviors/nodes-workspaces-and-permissions.md).
 
 ### J09 usage-cost
 
@@ -78,15 +78,15 @@ On a phone. The main paths on a 390 px phone screen. Steps: `session-list`, `cha
 
 ### J12 simple-full
 
-Simple and full mode. One conversation with progress cards and a question dock, and the switch to the full workbench. Steps: `simple-home`, `progress-cards`, `topics`, `switch-mode`. Behaviors: [workbench-and-chat](../behaviors/workbench-and-chat.md), [collaboration-and-tasks](../behaviors/collaboration-and-tasks.md).
+Simple and full mode. One conversation with progress cards and a question dock, and the switch to the full workbench. Steps: `simple-home`, `simple-sidebar`, `progress-cards`, `topics`, `simple-settings`, `switch-mode`. Behaviors: [workbench-and-chat](../behaviors/workbench-and-chat.md), [collaboration-and-tasks](../behaviors/collaboration-and-tasks.md).
 
 ### J13 nodes
 
-Nodes. Add a computer as a Node, choose where a Session runs and preview ports it serves. Steps: `nodes-section`, `add-node`, `session-node`, `ports-preview`. Behaviors: [nodes-workspaces-and-permissions](../behaviors/nodes-workspaces-and-permissions.md).
+Nodes. Add a computer as a Node, choose where a Session runs and preview ports it serves. Steps: `nodes-section`, `add-node`, `session-node`, `ports-preview`, `web-previews`. Behaviors: [nodes-workspaces-and-permissions](../behaviors/nodes-workspaces-and-permissions.md).
 
 ### J14 files-code
 
-Files, Code and Terminal. Open files the Agent mentions, review changes, edit in Code and use a terminal. Steps: `file-link`, `patch`, `session-files`, `code`, `terminal`. Behaviors: [files-images-and-attachments](../behaviors/files-images-and-attachments.md), [workbench-and-chat](../behaviors/workbench-and-chat.md), [nodes-workspaces-and-permissions](../behaviors/nodes-workspaces-and-permissions.md).
+Files, Code and Terminal. Open files the Agent mentions, review changes, edit in Code and use a terminal. Steps: `file-link`, `document-notes`, `patch`, `session-files`, `code`, `terminal`. Behaviors: [files-images-and-attachments](../behaviors/files-images-and-attachments.md), [workbench-and-chat](../behaviors/workbench-and-chat.md), [nodes-workspaces-and-permissions](../behaviors/nodes-workspaces-and-permissions.md).
 
 ### J15 tool-activity
 
@@ -98,7 +98,7 @@ Workbench layout. Arrange Sessions and tools in tabs and split panes. Steps: `ta
 
 ### J17 automation
 
-Timers, webhooks and scripts. Schedule work, react to external events and run ToolScript programs. Steps: `timers`, `webhooks`, `toolscript`. Behaviors: [automation-and-scheduled-work](../behaviors/automation-and-scheduled-work.md).
+Timers, webhooks and scripts. Schedule work, react to external events and run ToolScript programs. Steps: `timers`, `timer-examples`, `webhooks`, `toolscript`. Behaviors: [automation-and-scheduled-work](../behaviors/automation-and-scheduled-work.md).
 
 ### J18 accounts
 

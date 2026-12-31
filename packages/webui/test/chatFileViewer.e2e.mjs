@@ -48,6 +48,7 @@ before(async () => {
     import { PromptLayers } from './src/components/SystemAgentLayers'
     import { initializeThemeRuntime, setThemeSelection } from './src/theme'
     import { initializeLocale } from './src/i18n'
+    import { setPendingOwner } from './src/pendingStore'
     initializeThemeRuntime()
     setThemeSelection({ themeId: 'foxwarm.default', colorMode: new URLSearchParams(location.search).get('mode') === 'dark' ? 'dark' : 'light' })
     const image = Uint8Array.from(atob(${JSON.stringify(image)}), c => c.charCodeAt(0))
@@ -157,6 +158,7 @@ before(async () => {
     const onOpenCodeFile = (label, lines, target) => window.__fixture.codeOpened.push({ label, lines, target })
     const agent = { id: 'fixture', inherit: null, inheritanceChain: ['fixture'], createdBy: null, creatorChain: ['fixture'], rules: [], ruleCount: 0, inheritable: false, restricted: false, isolationMigration: null, defaultNode: null, defaultCwd: null, memoryRoot: '/data/agents/fixture/memory' }
     // The language from the page's lang parameter (stored before the bundle runs).
+    setPendingOwner({})
     initializeLocale().then(() => createRoot(document.getElementById('root')).render(<>
       <div style={{ height: '100%' }}><Chat historyMode="active" sessionId="fixture/files" canonicalSessionId="fixture/files" sessionDisplayName="Files" timelineView="detailed" onOpenCodeFile={onOpenCodeFile} /></div>
       <div id="agents" style={{ position: 'fixed', right: 0, bottom: 0, width: 360, padding: 8, background: 'white' }}><PromptLayers agent={agent} installation={{path:'/agents/00_SYSTEM.local.md', exists:true, hasOperatorPrompt:true}} onOpen={(workspace, path) => window.__fixture.codeFolders.push({ workspace, path })} onCreateInstallation={async () => {}} onShowAgent={() => {}} /></div>
@@ -515,7 +517,7 @@ test('video and audio play in the viewer: metadata, seeking, the Main server pat
   await page.keyboard.press('Tab')
   assert.ok(await focused('[data-file-viewer-player]'), 'Tab from Close reaches the player')
   await page.keyboard.press('Tab')
-  assert.ok(await focused('[data-file-viewer] [data-file-viewer-new-tab]'), 'Tab from the player wraps to the first control')
+  assert.ok(await focused('[data-file-viewer] [data-note-write]'), 'Tab from the player wraps to the first control')
   await page.keyboard.down('Shift'); await page.keyboard.press('Tab'); await page.keyboard.up('Shift')
   assert.ok(await focused('[data-file-viewer-player]'), 'Shift+Tab from the first control reaches the player')
   await page.keyboard.down('Control'); await page.keyboard.press('f'); await page.keyboard.up('Control')

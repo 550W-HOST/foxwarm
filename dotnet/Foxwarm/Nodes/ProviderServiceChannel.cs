@@ -191,7 +191,7 @@ internal sealed class ProviderServiceChannel : IAsyncDisposable
                     || version != Math.Truncate(version)
                 )
                     throw ExecutableNodeProvider.Invalid("Provider service version is invalid.");
-                if (NodeServiceReplies.FixedServices.Contains(name))
+                if (ExecutableNodeProvider.ServiceNames.Contains(name))
                     services[name] = (int)version;
             }
             generation.Services = services;
@@ -420,9 +420,11 @@ internal sealed class ProviderServiceChannel : IAsyncDisposable
         );
         calls[requestId] = invocation;
         using var deadline = CancellationTokenSource.CreateLinkedTokenSource(token, shutdown.Token);
-        deadline.CancelAfter(RequestDeadline);
+        var browser = target.Service == BrowserHost.Service;
+        deadline.CancelAfter(browser ? BrowserHost.CallDeadline : RequestDeadline);
         try
         {
+            deadline.Token.ThrowIfCancellationRequested();
             await SendAsync(
                 generation,
                 new JsonObject
@@ -434,9 +436,18 @@ internal sealed class ProviderServiceChannel : IAsyncDisposable
                     ["args"] = args.DeepClone(),
                 },
                 deadline.Token,
-                beforeSend
+                beforeSend,
+                finishFrame: browser
             );
-            return await invocation.Result.Task.WaitAsync(deadline.Token);
+            try
+            {
+                return await invocation.Result.Task.WaitAsync(deadline.Token);
+            }
+            catch (OperationCanceledException) when (browser)
+            {
+                _ = CancelBrowserAsync(target, requestId);
+                throw;
+            }
         }
         catch (OperationCanceledException)
             when (!token.IsCancellationRequested && !shutdown.IsCancellationRequested)
@@ -450,6 +461,19 @@ internal sealed class ProviderServiceChannel : IAsyncDisposable
         finally
         {
             calls.TryRemove(requestId, out _);
+        }
+    }
+
+    private async Task CancelBrowserAsync(NodeServiceTarget target, string requestId)
+    {
+        using var deadline = new CancellationTokenSource(RequestDeadline);
+        try
+        {
+            await CommandAsync(target, "cancel", new() { ["requestId"] = requestId }, deadline.Token);
+        }
+        catch (Exception error) when (error is CodeServiceException or OperationCanceledException)
+        {
+            // A lost generation ends its own browser. Never send cancellation to its replacement.
         }
     }
 
@@ -476,7 +500,8 @@ internal sealed class ProviderServiceChannel : IAsyncDisposable
         Generation generation,
         JsonObject message,
         CancellationToken token,
-        Action? beforeSend
+        Action? beforeSend,
+        bool finishFrame = false
     )
     {
         var bytes = Encoding.UTF8.GetBytes(message.ToJsonText());
@@ -494,10 +519,13 @@ internal sealed class ProviderServiceChannel : IAsyncDisposable
             beforeSend?.Invoke();
             try
             {
+                // A caller cancelling a browser request must not tear down unrelated terminals
+                // mid-frame. Finish this write under its own bound before sending the cancel.
+                using var write = finishFrame ? new CancellationTokenSource(RequestDeadline) : null;
                 await NdjsonLineReader.WriteAsync(
                     generation.Child.StandardInput.BaseStream,
                     bytes,
-                    token
+                    write?.Token ?? token
                 );
             }
             catch (Exception error)

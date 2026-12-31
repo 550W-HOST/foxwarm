@@ -15,7 +15,7 @@ public sealed partial class LocalSessionTurnHost
     private static bool NeedsForegroundAnchor(JsonObject call)
     {
         var (name, args) = ForegroundTarget(call);
-        return name is "submit_compact_plan" or "compact_session" or "ask_user" or "wait"
+        return name is "submit_compact_plan" or "compact_session" or "ask_user" or "desktop_request_access" or "wait"
             || name is "task" or "create_child_session" or "send_to_session"
                 && SessionWait.Text(args["currentSessionTurnAction"]) is "end_turn" or "wait"
             || name == "create_child_session" && args["fork"]?.ToString() == "true";
@@ -171,8 +171,13 @@ public sealed partial class LocalSessionTurnHost
         executor.BeginBatch(assistant, result);
         try
         {
-            var parts = await ExecuteToolBatchAsync(ToolCallControls.Plan(calls), token);
-            StampInitiator(parts);
+            // The configured automatic observation has no model proposal.
+            var parts = await ExecuteToolBatchAsync(
+                ToolCallControls.Plan(calls, result is not null && ConfirmModelCalls),
+                token,
+                modelCalls: result is not null
+            );
+            StampTurn(parts);
             var rows = await FinishParallelAsync("fast", assistant,
                 new JsonObject { ["role"] = "tool", ["parts"] = parts }, result);
             executor.ConsumeReceipts();

@@ -141,6 +141,7 @@ export async function downloadPackage(harness, browser, setup) {
   );
   assert(!names.some((name) => name.startsWith('test/')));
   assert(!names.includes('manifest.firefox.json'));
+  assert(!names.includes('package.json'));
   const manifest = JSON.parse(await readFile(join(dir, 'manifest.json'), 'utf8'));
   if (firefox) {
     assert.equal(manifest.browser_specific_settings.gecko.strict_min_version, '153.0');

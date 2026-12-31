@@ -1,7 +1,10 @@
+import { useMemo } from 'react'
 import { ArrowUpRight, ChevronDown, ChevronUp, Layers, MessageSquareText } from 'lucide-react'
 import type { TimelineView } from '../chatPreferences'
 import ChatTimeline from './ChatTimeline'
 import type { Message } from './chatShared'
+import { findSessionSearchMatches, projectSessionSearchFields, type SessionSearchMatch } from './chatSessionSearch'
+import { nextPairedToolResponse } from './timelineRows'
 import { formatTimelineTimeMarker } from './timelineTime'
 import { makeFoxwarmPopupUrl } from '../popupWebUi'
 import { t } from '../i18n'
@@ -79,13 +82,41 @@ function RangeRow({ result, direction, onLoad }: {
   ) : <div data-history-range className={className}>{content}</div>
 }
 
-export default function SearchResultCard({ result, session, agentName, isMobile, timelineView, showUsageBadge, showUserMessageMetadata, onLoad, onOpenSession, onOpenMessage }: {
+const messageSeq = (message: Message | undefined): number | null => {
+  const seq = message?.__meta?.seq
+  return typeof seq === 'number' && Number.isFinite(seq) ? seq : null
+}
+
+// A paired result is rendered with its call but owns a different archive sequence.
+function resultSearchTarget(result: SearchResult, query: string, timelineView: TimelineView): SessionSearchMatch | null {
+  if (result.kind !== 'messages' || !result.anchorSeq) return null
+  const owned = projectSessionSearchFields(result.messages, timelineView).filter(field => {
+    const source = result.messages[field.sourceIndex]
+    const response = field.surface === 'response' && nextPairedToolResponse(result.messages, field.sourceIndex)
+    return messageSeq(response || source) === result.anchorSeq
+  })
+  if (!owned.length) return null
+  const literal = query.trim() ? findSessionSearchMatches(owned, query)[0] : undefined
+  const field = literal || owned.find(item => item.surface === 'call' || item.surface === 'response') || owned[0]
+  return {
+    ...field,
+    id: `${result.key}:${field.rowKey}:${field.surface}:${field.partIndex}:${field.toolIndex ?? ''}:${field.responseIndex ?? ''}:${field.pastedIndex ?? ''}:${result.anchorSeq}`,
+    offset: literal?.offset ?? 0,
+    ordinal: literal?.ordinal ?? 0,
+    query,
+  }
+}
+
+export default function SearchResultCard({ result, session, agentName, isMobile, timelineView, showUsageBadge, showUserMessageMetadata, query = '', onLoad, onOpenSession, onOpenMessage }: {
   result: SearchResult
   session?: SearchResultSession
   /** The Agent's display name. */
   agentName?: string
   isMobile: boolean
+  /** The Chat's timeline view preference; this standalone history card shows Grouped in its place. */
   timelineView: TimelineView
+  /** The submitted search text, used to locate the hit inside its message window. */
+  query?: string
   showUsageBadge: boolean
   showUserMessageMetadata: boolean
   onLoad: (direction: 'earlier' | 'later') => void
@@ -94,6 +125,9 @@ export default function SearchResultCard({ result, session, agentName, isMobile,
   onOpenMessage?: () => void
 }) {
   useI18n()
+  // This viewer never owns Conversation activities: that view is projected by Chat on Main.
+  const effectiveTimelineView: TimelineView = timelineView === 'conversation' ? 'grouped' : timelineView
+  const searchTarget = useMemo(() => resultSearchTarget(result, query, effectiveTimelineView), [result, query, effectiveTimelineView])
   const sessionId = session?.sessionId || result.sessionId
   // The ID follows as secondary text whenever the title isn't the ID itself.
   const title = sessionDisplayTitle({ id: result.sessionId, displayName: session?.displayName })
@@ -127,7 +161,7 @@ export default function SearchResultCard({ result, session, agentName, isMobile,
         <>
           {result.hasEarlier && <div className="mb-3"><RangeRow result={result} direction="earlier" onLoad={() => onLoad('earlier')} /></div>}
           {!result.hasEarlier && !result.hasLater && !!result.firstSeq && <div className="mb-3"><RangeRow result={result} /></div>}
-          <ChatTimeline sessionId={result.sessionId} messages={result.messages} isMobile={isMobile} timelineView={timelineView} showUsageBadge={showUsageBadge} showUserMessageMetadata={showUserMessageMetadata} />
+          <ChatTimeline sessionId={result.sessionId} messages={result.messages} isMobile={isMobile} timelineView={effectiveTimelineView} showUsageBadge={showUsageBadge} showUserMessageMetadata={showUserMessageMetadata} searchTarget={searchTarget} />
           {result.hasLater && <div className="mt-3"><RangeRow result={result} direction="later" onLoad={() => onLoad('later')} /></div>}
           {result.matchedFacts?.map((fact, factIndex) => <p key={factIndex} className="mt-2 text-xs text-fw-text-muted">{fact.kind ? t('historySearch.factKind', { kind: fact.kind, text: fact.text }) : t('historySearch.fact', { text: fact.text })}</p>)}
           {result.error && <p role="alert" className="mt-2 text-sm text-fw-warning">{result.error}</p>}

@@ -49,6 +49,12 @@ internal sealed partial class TerminalRouter
             NodeId = target.NodeId;
         }
 
+        internal bool IsOn(string nodeId, Guid connection)
+        {
+            lock (gate)
+                return NodeId == nodeId && target.ConnectionId == connection;
+        }
+
         internal JsonObject Describe()
         {
             lock (gate)

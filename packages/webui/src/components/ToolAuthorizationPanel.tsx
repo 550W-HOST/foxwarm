@@ -9,7 +9,10 @@ import { yamlErrorPosition, yamlSaveError, YamlSaveError, type YamlErrorPosition
 import SimpleCodeEditor from './SimpleCodeEditor'
 import SetupLoadState from './SetupLoadState'
 import SaveBar from './SaveBar'
-import { RuleList, pill } from './SystemAgentLayers'
+import ManagementAgentsDialog from './ManagementAgentsDialog'
+import { INSTALLATION_RULES_CHANGED, RuleList, pill } from './SystemAgentLayers'
+import PolicyExamples from './PolicyExamples'
+import { policyStarter } from '../policyExamples'
 
 type PolicyState = {
   exists: boolean
@@ -68,32 +71,25 @@ function policyError(data: Record<string, unknown>, fallback: string) {
   return new YamlSaveError(typeof data.ruleId === 'string' ? t('toolAuthorization.error.rule', { id: data.ruleId, message }) : message, position)
 }
 
-// The commented examples preserve the absent policy. The Node restriction comes first so
-// enabling all three together never lets an approval override read-only access.
-function policyTemplate(selector: string) {
+// An ordinary policy: only the chosen Agents may write configuration. The deny has no caller, so it
+// covers Agents created later; everything else keeps the default.
+function managementPolicy(agents: string[]) {
   return `version: 1
 defaultAction: allow
 
-## ${t('toolAuthorization.examples.start')}
-## ${t('toolAuthorization.examples.order')}
-#rules:
-## ${t('toolAuthorization.examples.readOnly')}
-#  - id: read-only-node
-#    ${selector}
-#    op: [env.write, env.exec, env.browser, env.tool]
-#    action: deny
+# ${t('toolAuthorization.management.yaml.order')}
+rules:
+  # ${t('toolAuthorization.management.yaml.allow')}
+  - id: management-agents-config
+    agent: [${agents.map(agent => JSON.stringify(agent)).join(', ')}]
+    op: config.write
+    action: allow
 
-## ${t('toolAuthorization.examples.exec')}
-#  - id: ask-exec
-#    op: env.exec
-#    action: ask
-
-## ${t('toolAuthorization.examples.write')}
-#  - id: ask-write
-#    op: env.write
-#    node: master
-#    path: {within: "\${agent.dir}/protected"}
-#    action: ask
+  # ${t('toolAuthorization.management.yaml.deny')}
+  - id: deny-config-write
+    op: config.write
+    action: deny
+    reason: ${JSON.stringify(t('toolAuthorization.management.yaml.reason'))}
 `
 }
 
@@ -103,17 +99,21 @@ defaultAction: allow
 export default function ToolAuthorizationPanel({ active, refreshRequest, nodeId }: ToolAuthorizationPanelProps) {
   const { t, rich } = useI18n()
   const selector = `node: {exact: ${JSON.stringify(nodeId ?? 'build-box')}}`
-  const template = policyTemplate(selector)
+  const template = policyStarter(nodeId)
   const [policy, setPolicy] = useState<PolicyState | null>(null)
   const [text, setText] = useState('')
   const [loadError, setLoadError] = useState<string | null>(null)
   const [saving, setSaving] = useState(false)
   const [saveResult, setSaveResult] = useState<SaveResult | null>(null)
   // Reveal a syntax or policy validation failure only in the document it describes.
+  // An inserted example is revealed the same way.
   const [errorAt, setErrorAt] = useState<YamlErrorPosition | null>(null)
   const [previewing, setPreviewing] = useState(false)
   const [preview, setPreview] = useState<PreviewState | null>(null)
   const [previewOpen, setPreviewOpen] = useState(false)
+  const [choosing, setChoosing] = useState(false)
+  // The draft the management template wrote; until it is edited, choosing again replaces it.
+  const [generated, setGenerated] = useState<{ text: string; agents: string[] } | null>(null)
   const textRef = useRef(text)
   const editRevisionRef = useRef(0)
   const baseRevisionRef = useRef<string | null>(null)
@@ -257,6 +257,7 @@ export default function ToolAuthorizationPanel({ active, refreshRequest, nodeId 
       if (!response.ok) throw policyError(data, t('toolAuthorization.error.save', { status: response.status }))
       baseRevisionRef.current = String(data.revision ?? '')
       loadedTextRef.current = submitted
+      window.dispatchEvent(new Event(INSTALLATION_RULES_CHANGED))
       const warnings = warningsOf(data.warnings)
       const scripted = data.scripted === true
       const defaultAction = typeof data.defaultAction === 'string' ? data.defaultAction : 'allow'
@@ -295,6 +296,15 @@ export default function ToolAuthorizationPanel({ active, refreshRequest, nodeId 
     setPreview(savedPreview(policy))
   }
 
+  const generatedDraft = generated !== null && text === generated.text
+  const canUseTemplate = !saving && (text === loadedTextRef.current || generatedDraft)
+  const useManagementTemplate = (agents: string[]) => {
+    const next = managementPolicy(agents)
+    setGenerated({ text: next, agents })
+    updateText(next)
+    setChoosing(false)
+  }
+
   const handleSaveShortcut = (event: React.KeyboardEvent<HTMLDivElement>) => {
     if (!active
       || event.key.toLowerCase() !== 's'
@@ -324,7 +334,16 @@ export default function ToolAuthorizationPanel({ active, refreshRequest, nodeId 
           </p>
         )}
         {policy && !policy.exists && (
-          <p data-authorization-absent className="mt-2 text-sm text-fw-text-muted">{t('toolAuthorization.absent')}</p>
+          <>
+            <p data-authorization-absent className="mt-2 text-fw-control text-fw-text-muted">{t('toolAuthorization.absent')}</p>
+            <div className="mt-3 flex flex-wrap items-center gap-x-3 gap-y-2">
+              <button type="button" data-authorization-management disabled={!canUseTemplate} onClick={() => setChoosing(true)} className="fw-button fw-button-compact">{t('toolAuthorization.management.open')}</button>
+              <p data-authorization-management-help className="min-w-0 flex-[1_1_16rem] text-fw-small text-fw-text-muted">
+                {t(generatedDraft ? 'toolAuthorization.management.review' : canUseTemplate || saving ? 'toolAuthorization.management.help' : 'toolAuthorization.management.unsaved')}
+              </p>
+            </div>
+            {choosing && <ManagementAgentsDialog initial={generatedDraft ? generated.agents : []} onChoose={useManagementTemplate} onClose={() => setChoosing(false)} />}
+          </>
         )}
         {policy?.error && (
           <p role="alert" data-authorization-invalid className="mt-2 break-words text-fw-control text-fw-danger">{t('toolAuthorization.invalid', { error: policy.error })}</p>
@@ -337,7 +356,10 @@ export default function ToolAuthorizationPanel({ active, refreshRequest, nodeId 
 
       {/* Nothing editable until the policy has loaded once: an empty editor would read as "no policy". */}
       {!policy ? <div className="mt-4 flex flex-1 flex-col"><SetupLoadState error={loadError} onRetry={() => void load(false)} /></div> : <>
-      <div className="mt-4 min-h-72 flex-1" onKeyDownCapture={handleSaveShortcut}>
+      <div className="mt-3 shrink-0">
+        <PolicyExamples text={text} shape="policy" nodeId={nodeId} disabled={saving} onInsert={(next, at) => { updateText(next); setErrorAt(at) }} />
+      </div>
+      <div className="mt-3 min-h-72 flex-1" onKeyDownCapture={handleSaveShortcut}>
         <SimpleCodeEditor value={text} onChange={updateText} revealRequest={errorAt} language="yaml" height="100%" modelUri={TOOL_AUTHORIZATION_YAML_MODEL_URI} ariaLabel={t('toolAuthorization.editor')} />
       </div>
       <SaveBar className="mt-4 shrink-0" dirty={text !== loadedTextRef.current} saving={saving} saveLabel={t('toolAuthorization.save')} onSave={() => void save()}

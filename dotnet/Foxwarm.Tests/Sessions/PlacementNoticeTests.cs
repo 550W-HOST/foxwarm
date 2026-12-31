@@ -303,7 +303,7 @@ public sealed class PlacementNoticeTests
     [Fact]
     public async Task A_child_created_with_a_cwd_names_it_from_its_opening_rows()
     {
-        await using var h = await Harness.Create(1);
+        await using var h = await Harness.Create(2);
         var fromAgent = h.Directory("from-agent");
         var fromCreate = h.Directory("from-create");
         await h.F.Manager.SetAgentDefaultPlacementAsync("main", false, null, true, fromAgent);
@@ -324,6 +324,28 @@ public sealed class PlacementNoticeTests
         Assert.Contains($"cwd=\"{fromCreate}\"", h.Inputs[0]);
         Assert.DoesNotContain(fromAgent, h.Inputs[0]);
         Assert.Equal(0, Count(h.Inputs[0], Notice));
+
+        // So does a child an Agent creates with its tool.
+        var tools = new Foxwarm.Tools.SessionToolExecutor(
+            h.F.Manager.AgentWorkspace("main"),
+            h.Owner,
+            h.F.Manager,
+            h.F.Manager.ToolRegistry
+        );
+        tools.BeginTurn();
+        var created = await tools.ExecuteAsync(
+            new JsonObject
+            {
+                ["id"] = "create",
+                ["name"] = "create_child_session",
+                ["args"] = new JsonObject { ["suffix"] = "tool", ["cwd"] = fromCreate },
+            },
+            default
+        );
+        await h.Turn("first", h.F.Manager.Find(created!["sessionId"]!.GetValue<string>()));
+        Assert.Contains($"cwd=\"{fromCreate}\"", h.Inputs[1]);
+        Assert.DoesNotContain(fromAgent, h.Inputs[1]);
+        Assert.Equal(0, Count(h.Inputs[1], Notice));
     }
 
     [Fact]

@@ -80,6 +80,8 @@ internal static class VectorRows
         return segments;
     }
 
+    private static string FirstChunkId(string messageId) => messageId + ":0";
+
     private static JsonObject Common(
         string session,
         string agent,
@@ -95,7 +97,7 @@ internal static class VectorRows
     ) =>
         new()
         {
-            ["id"] = messageId + ":0",
+            ["id"] = FirstChunkId(messageId),
             ["message_id"] = messageId,
             ["session_id"] = session,
             ["agent"] = agent.Length == 0 ? "main" : agent,
@@ -200,7 +202,11 @@ internal static class VectorRows
 
     internal static string FactText(JsonNode? text) => Trim(Text(text));
 
-    internal static IReadOnlyList<JsonObject> Facts(ArchiveBlockRecord block)
+    internal static IReadOnlyList<JsonObject> Facts(
+        ArchiveBlockRecord block,
+        IArchiveSession? archive = null,
+        Func<string, bool>? indexed = null
+    )
     {
         var result = new List<JsonObject>();
         var seen = new HashSet<string>(StringComparer.Ordinal);
@@ -212,8 +218,11 @@ internal static class VectorRows
             var kind = Text(fact["kind"]);
             var hash = FactHash(kind, text);
             var id = $"{block.SessionId}:fact:B{block.Id}:{hash}";
-            if (!seen.Add(id))
+            if (!seen.Add(id) || indexed?.Invoke(FirstChunkId(id)) == true)
                 continue;
+            // A covered legacy block needs no message endpoint reads.
+            if (result.Count == 0 && archive is not null)
+                block = ArchiveContextReader.HydrateBlock(archive, block);
             var attribution = SessionWait.Text(fact["attributedTo"]) ?? "both";
             var context = Trim(Text(fact["context"]));
             var range =

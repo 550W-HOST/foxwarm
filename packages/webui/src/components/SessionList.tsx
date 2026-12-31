@@ -1,6 +1,9 @@
+import type { ManagementSection } from '../management/sections'
 import { isMember, workAgents } from '../memberAccess'
-import { CircleHelp, Code2, LayoutDashboard, Lightbulb, LogOut, MessageCircle, MessageSquare, MoreHorizontal, Search, SquareTerminal, X } from 'lucide-react'
+import { Bell, CircleHelp, Code2, Download, LayoutDashboard, Lightbulb, LogOut, MessageCircle, MessageSquare, MoreHorizontal, Search, SquareTerminal, X } from 'lucide-react'
+import { openPersonalNotifications } from './PersonalNotifications'
 import { canSignOut, signOutAccount } from '../accountLogin'
+import { downloadBrowserLog } from '../browserLog/client'
 import { cloudHelpUrl, useHostedSpace } from '../cloudSpace'
 import { saveWebUiMode, useWebUiMode } from '../webUiMode'
 import { confirmDiscardModels } from '../management/modelsDraft'
@@ -14,11 +17,11 @@ import type { SessionIdleNotificationMode } from '../sessionIdleNotifications'
 import CreateTabButton from './CreateTabButton'
 import CodeLaunchButton from './CodeLaunchButton'
 import AgentCreationMenu, { type SessionCreationRequest } from './AgentCreationMenu'
-import type { AgentSettingsChanges, AgentSummary, SessionRuntimeSelection } from '../agentCreation'
+import type { AgentCreationRequest, AgentSummary, SessionRuntimeSelection } from '../agentCreation'
 import { defaultNodeTarget, type WebUiNodeTarget } from '../nodeTargets'
 import { RunningTerminalCount, type TerminalListOptions } from './TerminalList'
 import { useI18n } from '../i18n/react'
-import { useBackdropDismiss } from './backdropDismiss'
+import { onDialogCancel, useBackdropDismiss } from './backdropDismiss'
 
 export type HomeTab = 'sessions' | 'search' | 'manage'
 interface SessionListProps {
@@ -49,10 +52,12 @@ interface SessionListProps {
   terminalList?: TerminalListOptions
   /** No listed Node can host a terminal and the runtime offers no master. */
   noTerminalNode?: boolean
-  onCreateAgent: (agentId: string, settings: AgentSettingsChanges) => Promise<void>
+  onCreateAgent: (request: AgentCreationRequest) => Promise<void>
+  onShowAgent: (agent: string, tab?: 'overview' | 'rules') => void
+  onOpenSection?: (section: ManagementSection) => void
   onCreateSession: (agentId: string, sessionId?: string, runtime?: SessionRuntimeSelection, parentSessionId?: string, cwd?: string) => Promise<void>
   idleNotificationModes: Record<string, SessionIdleNotificationMode>
-  unreadSessionIds?: ReadonlySet<string>
+  newResultIds?: ReadonlySet<string>
   onToggleIdleNotificationMode: (sessionId: string, mode: SessionIdleNotificationMode) => void
   bounded: BoundedSessionListPresentationProps
 }
@@ -84,9 +89,11 @@ export default function SessionList({
   terminalList,
   noTerminalNode = false,
   onCreateAgent,
+  onShowAgent,
+  onOpenSection,
   onCreateSession,
   idleNotificationModes,
-  unreadSessionIds,
+  newResultIds,
   onToggleIdleNotificationMode,
   bounded,
 }: SessionListProps) {
@@ -134,6 +141,9 @@ export default function SessionList({
       } }] : []),
     ...(cloud ? [{ key: 'help', label: t('sidebar.settings.help'), icon: <CircleHelp size={16} />,
       onSelect: () => { window.open(cloudHelpUrl(locale), '_blank', 'noopener,noreferrer') } }] : []),
+    ...(isMember() ? [{ key: 'notifications', label: t('management.section.notifications'), icon: <Bell size={16} />, onSelect: () => { openPersonalNotifications() } },
+      { key: 'browserLog', label: <span data-download-browser-log>{t('sidebar.settings.downloadBrowserLog')}</span>, icon: <Download size={16} />,
+      onSelect: () => { void downloadBrowserLog() } }] : []),
     ...(canSignOut(cloud) ? [{ key: 'signOut', label: t('sidebar.settings.signOut'), icon: <LogOut size={16} />,
       onSelect: () => {
         if (!confirmDiscardModels()) return
@@ -156,7 +166,7 @@ export default function SessionList({
       </div>}
       <div className="relative min-h-0 flex-1">
         <SessionListCore sessions={sessions} agents={agents} currentSession={currentSession} onSelectSession={onSelectSession} onKeepSession={onKeepSession}
-          idleNotificationModes={idleNotificationModes} unreadSessionIds={unreadSessionIds} onToggleIdleNotificationMode={onToggleIdleNotificationMode}
+          idleNotificationModes={idleNotificationModes} newResultIds={newResultIds} onToggleIdleNotificationMode={onToggleIdleNotificationMode}
           bounded={bounded} dragEnabled={false} onRequestSession={setCreationRequest} onOpenSearch={() => onSelectTab('search')}
           onStartSession={isMember() && !agents.length ? undefined : () => { void onCreateSession(workAgents()[0] ?? 'main').catch(error => window.alert(t('sidebar.createSessionFailed', { error: error instanceof Error ? error.message : String(error) }))) }} mobileHeaderActions={(
         <button ref={moreRef} type="button" aria-label={t('sidebar.mobile.tools')} aria-haspopup="menu" aria-expanded={!!moreAnchor}
@@ -167,7 +177,7 @@ export default function SessionList({
 
         )} toolbarContainerClassName="px-4 py-2" listContainerClassName="mobile-session-scroll px-4 pt-2" />
         <div className="fixed right-4 z-20" style={{bottom: 'calc(var(--foxwarm-app-safe-area-bottom) + 88px)'}}>
-          <AgentCreationMenu agents={agents} currentAgent={currentSessionRecord?.agent} onCreateAgent={onCreateAgent} onCreateSession={onCreateSession}
+          <AgentCreationMenu agents={agents} currentAgent={currentSessionRecord?.agent} onCreateAgent={onCreateAgent} onShowAgent={onShowAgent} onOpenSection={onOpenSection} onCreateSession={onCreateSession}
             creationRequest={creationRequest} onCreationRequestHandled={() => setCreationRequest(null)} directCreate
             triggerLabel={t('sidebar.newSession')} triggerClassName="inline-flex h-11 items-center justify-center gap-2 rounded-xl bg-fw-accent px-4 text-sm font-medium text-fw-accent-text shadow-lg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-fw-focus-ring focus-visible:ring-offset-2"
             optionsTriggerClassName="inline-flex h-11 w-9 items-center justify-center rounded-xl border-l border-fw-accent-text/30 bg-fw-accent text-fw-accent-text shadow-lg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-fw-focus-ring focus-visible:ring-offset-2" />
@@ -189,7 +199,7 @@ export default function SessionList({
           onClick={() => onSelectTab(id)} className={`${navClass} ${primaryTab === id ? 'text-fw-accent' : 'text-fw-text-muted'}`}><Icon className="h-5 w-5" /><span>{label}</span></button>)}
       </nav>
       {utility && createPortal(
-        <dialog ref={dialogRef} aria-labelledby="mobile-tool-title" onCancel={event => {event.preventDefault(); setUtility(null)}}
+        <dialog ref={dialogRef} aria-labelledby="mobile-tool-title" onCancel={onDialogCancel(() => setUtility(null))}
           {...utilityBackdrop}
           className="m-auto max-h-[calc(var(--foxwarm-app-height,100dvh)-2rem)] w-[calc(100%-2rem)] max-w-sm overflow-y-auto rounded-xl border border-fw-border bg-fw-surface p-4 text-fw-text shadow-xl backdrop:bg-fw-overlay/40">
           <header className="mb-2 flex items-center justify-between gap-3"><h2 id="mobile-tool-title" className="text-base font-semibold text-fw-text-strong">{utility === 'code' ? 'Code' : t('sidebar.mobile.terminal')}</h2>

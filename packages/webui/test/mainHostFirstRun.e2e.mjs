@@ -81,9 +81,17 @@ test('first-run welcome opens at its start and later rows rejoin bottom follow',
     assert.ok(opened.distanceFromBottom > 100, 'the welcome is longer than the viewport and its end is below')
     assert.match(await page.$eval('.foxwarm-chat-messages', container => container.textContent), /Hi, I'm Foxwarm/)
 
+    // The opening before the welcome is written for the model and is no turn.
+    assert.deepEqual((await fixture.api('GET', '/api/sessions/main/history/turns')).body.turns, [])
+    const leaks = () => page.evaluate(() => /first-run setup has just finished/.test(document.documentElement.outerHTML))
+    assert.equal(await leaks(), false)
+
     assert.equal((await fixture.api('POST', '/api/sessions/main/message', { text: 'Call me Ming.' })).status, 202)
     await page.waitForFunction(() => document.querySelector('.foxwarm-chat-messages')?.textContent.includes('Call me Ming.'), { timeout: 15_000 })
     await until(async () => (await viewport(page)).distanceFromBottom <= 2, 'conversation follows the latest message')
+
+    await until(async () => (await fixture.api('GET', '/api/sessions/main/history/turns')).body.turns.map(turn => turn.preview).join() === 'Call me Ming.', 'the first turn')
+    assert.equal(await leaks(), false)
 
     // A Session that already has a conversation opens at the latest message as before.
     await page.reload({ waitUntil: 'networkidle0' })

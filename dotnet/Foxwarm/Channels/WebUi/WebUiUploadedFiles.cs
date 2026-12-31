@@ -22,6 +22,9 @@ internal sealed class UploadPreparationException(
         InnerException is ImageInputException or InvalidDataException or ArgumentException or AgentStoreQuotaException;
 }
 
+internal sealed class StagedUploadUnavailableException()
+    : ImageInputException("Uploaded file is not a regular file in server upload staging.");
+
 internal sealed class WebUiUploadedFiles(SessionManager sessions)
 {
     internal const long Limit = 1024L * 1024 * 1024;
@@ -287,9 +290,7 @@ internal sealed class WebUiUploadedFiles(SessionManager sessions)
             !physical.StartsWith(root + Path.DirectorySeparatorChar, StringComparison.Ordinal)
             || !WorkspaceTools.RegularFile(path)
         )
-            throw new ImageInputException(
-                "Uploaded file is not a regular file in server upload staging."
-            );
+            throw new StagedUploadUnavailableException();
         var stream = new FileStream(
             path,
             FileMode.Open,

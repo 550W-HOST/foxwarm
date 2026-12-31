@@ -1,0 +1,10 @@
+{
+  "agentId": "project-lead",
+  "icon": "workflow",
+  "permissions": "none",
+  "directory": false,
+  "field": {
+    "id": "project",
+    "required": true
+  }
+}

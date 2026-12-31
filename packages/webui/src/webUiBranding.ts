@@ -24,8 +24,10 @@ export async function saveWebUiBranding(value: WebUiBranding): Promise<WebUiBran
   return { instanceName: settings.instanceName, tabIcon: settings.tabIcon }
 }
 
-export function webUiTitle(instanceName: string) {
+/** The browser tab's title. `page` is the Session or page shown, if one is. */
+export function webUiTitle(instanceName: string, page?: string) {
   const name = instanceName.trim()
+  if (page?.trim()) return `${page.trim()} · ${name || 'Foxwarm'}`
   return name ? `${name} · Foxwarm` : 'Foxwarm'
 }
 

@@ -7,7 +7,7 @@ Tools perform actions such as reading files, running commands, or searching hist
 
 ## Use tools
 
-Ask the agent for the task you want done. It can discover available tools and call them with the needed arguments. Availability depends on the Agent, selected Node, configured servers, and authorization rules.
+Ask the agent for the task you want done. It can discover available tools and call them with the needed arguments. Availability depends on the Agent, selected Node, configured servers, and authorization rules. When an agent makes several independent calls in one reply, such as a few commands, they run at the same time; commands wait for earlier file edits to finish.
 
 Check the current Node before working on files or running commands. Review access before giving an agent a workspace or service containing private data. Tool authorization controls the call; the chosen environment determines what the command or external service can reach.
 
@@ -72,5 +72,9 @@ To make Foxwarm itself an MCP server, use the separate [external MCP client guid
 ## Combine calls with ToolScript
 
 ToolScript lets the agent coordinate several tool calls in one script and work with their structured results. It is useful when a task needs repeated reads, transformations, or a sequence of dependent actions.
+
+A script the agent runs in the background can also create child Sessions and collect their replies: it calls `listen()` first, creates the children, then takes messages and Task notices one at a time with `receive()`. Scripts run by timers and webhooks can't do this.
+
+A script's run record is deleted 30 days after it ends; Session history is not affected. Have the script write any output you want to keep to a file.
 
 Load the `toolscript-automation` Skill for the calling conventions, or see the repository's [ToolScript examples](https://github.com/550W-HOST/foxwarm/tree/main/skills/toolscript-automation/examples).

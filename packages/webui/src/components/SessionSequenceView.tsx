@@ -1,6 +1,8 @@
-import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
+import type { TimelineViewProps } from './SessionTimeline'
+import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { ArrowDown, RefreshCw } from 'lucide-react'
-import { CHAT_BOTTOM_FOLLOW_REJOIN_THRESHOLD_PX, openSessionAtSeq, updateChatBottomFollow, type ChatBottomFollowState } from '../chatViewportState'
+import { CHAT_BOTTOM_FOLLOW_REJOIN_THRESHOLD_PX, updateChatBottomFollow, type ChatBottomFollowState } from '../chatViewportState'
+import { openSessionAtStep } from '../globalSearch'
 import { SessionMessageNamesContext } from './SessionMessageCard'
 import { formatTimelineTimeMarker } from './timelineTime'
 import { OTHER_SESSION_PEER, SequenceCell, type SequenceItemActions } from './SessionSequenceItems'
@@ -111,12 +113,9 @@ function ColumnHeader({ column, width, pinned, onOpen }: { column: SequenceColum
   )
 }
 
-export default function SessionSequenceView({ currentSession, onSelectSession, viewSwitch }: { currentSession?: string; onSelectSession: (sessionId: string) => void; viewSwitch?: ReactNode }) {
+export default function SessionSequenceView({ pinned, connectedOnly, setConnectedOnly, onSelectSession, viewSwitch }: TimelineViewProps) {
   const { t } = useI18n()
-  const pinned = currentSession || null
   const { data, paging, loading, error, loadNewest, loadOlder, trimOlder } = useSequencePaging()
-  const [connectedOnly, setConnectedOnly] = useState(!!pinned)
-  useEffect(() => { setConnectedOnly(!!pinned) }, [pinned])
   const [now, setNow] = useState(Date.now())
   const [highlightKey, setHighlightKey] = useState<string | null>(null)
   const [viewport, setViewport] = useState({ top: 0, height: 0, width: 0 })
@@ -407,7 +406,7 @@ export default function SessionSequenceView({ currentSession, onSelectSession, v
     for (const session of data?.sessions || []) result[session.id] = sessionLabel(session)
     return result
   }, [data?.sessions, data?.peers, t])
-  const open = useCallback((sessionId: string, seq?: number) => openSessionAtSeq(sessionId, seq, onSelectSession), [onSelectSession])
+  const open = useCallback((sessionId: string, seq?: number, step?: number) => openSessionAtStep(sessionId, seq, step, onSelectSession), [onSelectSession])
   const actions = useMemo<SequenceItemActions>(() => ({ highlightKey, onHighlight: setHighlightKey, onOpen: open }), [highlightKey, open])
 
   const [start, end] = sequenceRowWindow(offsets, viewport.top, viewport.height || 800, viewport.height || 800)
@@ -427,7 +426,7 @@ export default function SessionSequenceView({ currentSession, onSelectSession, v
             <SegmentedControl label={t('sequence.shown')} size="compact" attribute="data-sequence-shown" value={connectedOnly ? 'connected' : 'all'} onChange={value => setConnectedOnly(value === 'connected')}
               options={[{ value: 'all', label: t('sequence.all') }, { value: 'connected', label: t('sequence.connected', { session: pinnedLabel || '' }), title: t('sequence.connectedTitle', { session: pinnedLabel || '' }) }]} />
           ) : null}
-          <button type="button" aria-label={t('sequence.reload')} title={t('sequence.reload')} onClick={reload} className="fw-button fw-button-compact fw-button-icon"><RefreshCw className={`h-3.5 w-3.5 ${loading ? 'animate-spin' : ''}`} /></button>
+          <button type="button" aria-label={t('sequence.reload')} data-tooltip onClick={reload} className="fw-button fw-button-compact fw-button-icon"><RefreshCw className={`h-3.5 w-3.5 ${loading ? 'animate-spin' : ''}`} /></button>
         </div>
       </div>
       {error ? <div className="rounded-xl border border-fw-danger-border bg-fw-danger-surface px-3 py-2 text-xs text-fw-danger">{error}</div> : null}

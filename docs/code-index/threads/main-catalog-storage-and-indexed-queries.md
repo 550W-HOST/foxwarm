@@ -130,6 +130,13 @@ their real relation. Opaque cursors bind mode/scope/parent/agent plus a
 process-instance catalog revision and volatile sequence; a matching mutation
 returns a first-page reset instead of applying a stale key.
 
+`SessionListQueries.SelectPageAsync` bounds root, child and group results by
+what the keyset seek has covered. A live Session may already have appeared
+at a newer position when the seek reaches its persisted row. If filtering
+leaves room, later local projections must wait for the intervening catalog
+rows. The cursor can advance through the last scanned key even on an empty
+page. A zero-sized recent window still has no cursor.
+
 The first `/api/session-list/sidebar` page (no cursor) also carries
 `questionSessions`: up to 50 rows of Sessions with open `ask_user` questions
 from the question-presence partial index, so the Sidebar can elevate them
@@ -233,6 +240,10 @@ schema migrations and the same narrow admission test.
 The Session `metadata_json` projection is an explicit allowlist, not a filtered
 copy of a legacy row. Queue/managed-inbox/history/prompt/cache/mailbox,
 goal, prompt-file, indexing, deferred-wait, and message bodies are prohibited.
+A nonempty queue with no waking item carries `passiveQueue: true` for the
+[temporary Agent idle check](../behaviors/sessions-and-agents.md#temporary-agents)
+after owner release. Older rows with a positive queue length and no such flag
+conservatively count as work until the next publication.
 Optional raw `effort` and `childEffortDefault` values are admitted only as
 bounded semantic presentation projections alongside `model` and
 `childModelDefault`; they add no SQL columns or schema-version change and never

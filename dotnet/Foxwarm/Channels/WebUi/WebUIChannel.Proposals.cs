@@ -142,6 +142,7 @@ internal sealed partial class WebUIChannel
             ["finishedAt"] = run.FinishedAt,
             ["status"] = run.Status,
             ["detail"] = run.Detail,
+            ["outcome"] = run.Outcome?.DeepClone(),
             ["proposals"] = run.Proposals,
         };
         if (produced is not null)

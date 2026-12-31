@@ -75,7 +75,7 @@ try {
   }
   async function stopHost() {
     assert.equal((await request(hostPort, 'POST', '/admin/shutdown')).status, 202)
-    const code = host.child.exitCode ?? await Promise.race([once(host.child, 'exit').then(([code]) => code), sleep(18000).then(() => 'timeout')])
+    const code = host.child.exitCode ?? await once(host.child, 'exit', { signal: AbortSignal.timeout(18000) }).then(([code]) => code, () => 'timeout')
     assert.equal(code, 0, `Host stop failed: ${host.output}`)
   }
   async function create() {
@@ -222,7 +222,7 @@ PY`, timeout: 5 })
     .find(card => card.querySelector('.foxwarm-tool-call-summary')?.textContent.includes('batch.txt')))
   await batch.evaluate(card => card.querySelector('.foxwarm-tool-header').click())
   await page.waitForFunction(card => card.querySelectorAll('.foxwarm-diff-preview').length === 3, {}, batch)
-  await batch.evaluate(card => card.querySelector('button[title="Split"]').click())
+  await batch.evaluate(card => [...card.querySelectorAll('button')].find(button => button.textContent === 'Split').click())
   await page.waitForFunction(card => card.querySelectorAll('.foxwarm-diff-removed-header').length === 3, {}, batch)
   assert.deepEqual(await batch.evaluate(card => [...card.querySelectorAll('.foxwarm-diff-preview')].map(diff => [
     diff.querySelector('.foxwarm-diff-removed-header').parentElement.querySelector('.foxwarm-diff-span')?.textContent ?? null,

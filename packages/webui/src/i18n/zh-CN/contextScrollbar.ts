@@ -19,6 +19,7 @@ const zh: Translation<typeof en> = {
   'contextScrollbar.showMinimap': '显示缩略图',
   'contextScrollbar.label': '上下文概览',
   'contextScrollbar.scrollbar': '上下文概览滚动条',
+  'contextScrollbar.usage': '上下文用量',
   'contextScrollbar.usageButton': '上下文用量 {percent}%，查看详情',
   'contextScrollbar.usageButtonUnknown': '上下文用量未知，查看详情',
   'contextScrollbar.usedOfCapacity': '已用 {used} / {capacity}',

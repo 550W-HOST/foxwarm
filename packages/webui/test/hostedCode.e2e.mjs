@@ -12,7 +12,7 @@ import { access, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promise
 import { join, resolve } from 'node:path'
 import puppeteer from 'puppeteer-core'
 import { processEnvironment } from '../../../deploy/hosted/drills/env-process.mjs'
-import { chooseManagementSection, createHostFixture, until } from './mainHostFixture.mjs'
+import { chooseManagementSection, codeChromeArgs, createHostFixture, until } from './mainHostFixture.mjs'
 import { checkHostedAgentFiles, checkHostedAgentSkills, openPromptMemory, showAgentPrompt } from './codeAgentFiles.mjs'
 import { waitForWebUiReady } from './webuiReadiness.mjs'
 
@@ -28,7 +28,7 @@ const skip = missing
 const node = 'sandbox/svc'
 
 test('file-mode Prompt opens the memory file in the master workspace', { skip: !assets }, async () => {
-  const fixture = await createHostFixture('prompt-files')
+  const fixture = await createHostFixture('prompt-files', { chromeArgs: codeChromeArgs })
   try {
     await writeFile(fixture.modelPath, JSON.stringify({ default: 'mock/wire', providers: { mock: { providerType: 'openai-responses', apiKey: 'fixture', baseUrl: 'http://127.0.0.1:1', models: ['wire'] } } }))
     await fixture.start()
@@ -80,7 +80,7 @@ test('hosted Code opens Agent files and Node files and runs a Node terminal with
     const models = JSON.stringify({ default: 'mock/wire', providers: { mock: { providerType: 'openai-responses', apiKey: 'synthetic', baseUrl: env.modelBaseUrl, models: ['wire'] } } }, null, 2) + '\n'
     assert.equal((await api('POST', '/api/setup/models', { yaml: models })).status, 200)
 
-    browser = await puppeteer.launch({ executablePath: process.env.FOXWARM_E2E_CHROMIUM || process.env.FOXWARM_CHROMIUM || '/usr/bin/chromium', headless: true, args: ['--no-sandbox', '--disable-dev-shm-usage'], userDataDir: join(root, 'browser') })
+    browser = await puppeteer.launch({ executablePath: process.env.FOXWARM_E2E_CHROMIUM || process.env.FOXWARM_CHROMIUM || '/usr/bin/chromium', headless: true, args: ['--no-sandbox', '--disable-dev-shm-usage', ...codeChromeArgs], userDataDir: join(root, 'browser') })
     const page = await browser.newPage(); await page.setViewport({ width: 1440, height: 1000 })
     const errors = []; page.on('pageerror', error => errors.push(error.message))
     page.on('response', response => {

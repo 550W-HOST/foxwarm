@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import { ExternalLink, ListFilter, X } from 'lucide-react'
 import { useLocalDay, useUsageReport } from '../useUsageReport'
 import { useMobileChatViewport } from '../chatPreferences'
+import { useTheme } from '../theme/useTheme'
 import { formatUsdCost } from '../usageCost'
 import TokenUsageDetails from './TokenUsageDetails'
 import SystemUsageRedaction from './SystemUsageRedaction'
@@ -10,17 +11,17 @@ import { usePlatformBudget } from '../platformUsage'
 import Select from './Select'
 import { USAGE_TABLE_FIRST_COLUMN as STICKY_FIRST } from './SystemShared'
 import {
-  MAX_USAGE_DAYS, USAGE_GROUPINGS, USAGE_PERIODS, budgetWeekRange, toDateInput, usageBucketLabel, usageGroupDetail,
-  usageGroupLabel, usageMetricValue, usageQuery, usageRange, usageRecordsBegin, usageSeries, usageTokens,
-  type UsageGroup, type UsageGrouping, type UsageMetric, type UsagePeriod, type UsageReport,
+  MAX_USAGE_DAYS, USAGE_GROUPINGS, USAGE_PERIODS, USAGE_SERIES_COLOR_COUNT, budgetWeekRange, toDateInput, usageBucketLabel,
+  usageGroupDetail, usageGroupLabel, usageMetricValue, usageQuery, usageRange, usageRecordsBegin, usageSeries,
+  usageSeriesColors, usageSeriesId, usageTokens,
+  type UsageGroup, type UsageGrouping, type UsageMetric, type UsagePeriod, type UsageReport, type UsageSeries,
 } from '../usageOverview'
 import { formatCompactCount, formatCount, formatDateTime } from '../i18n'
 import { useI18n } from '../i18n/react'
 import SegmentedControl from './SegmentedControl'
 
 const PERIOD_KEY = 'foxwarm.systemUsage.period'
-const SERIES_COLORS = ['accent', 'special', 'success', 'warning', 'info', 'tool', 'syntax-keyword', 'danger'].map(name => `var(--foxwarm-color-${name})`)
-const OTHER_COLOR = 'var(--foxwarm-color-text-subtle)'
+const OTHER_SERIES = USAGE_SERIES_COLOR_COUNT - 1
 
 // Requests from elsewhere (the status bar) apply once, not again when the section remounts.
 let appliedRequest = 0
@@ -33,12 +34,10 @@ const storedPeriod = (): UsagePeriod => {
 }
 
 const formatDay = (time: number) => formatDateTime(time, { year: 'numeric', month: 'short', day: 'numeric' })
-const seriesColor = (id: string, index: number) => id === 'other' ? OTHER_COLOR : SERIES_COLORS[index % SERIES_COLORS.length]
+const seriesColor = (palette: string[], id: string, index: number) => id === 'other' ? palette[OTHER_SERIES] : palette[Math.min(index, OTHER_SERIES - 1)]
 
-function UsageChart({ report, unit, metric }: { report: UsageReport; unit: 'hour' | 'day'; metric: UsageMetric }) {
+function UsageChart({ report, series, unit, metric, palette, phone }: { report: UsageReport; series: UsageSeries[]; unit: 'hour' | 'day'; metric: UsageMetric; palette: string[]; phone: boolean }) {
   const { t } = useI18n()
-  const phone = useMobileChatViewport()
-  const series = useMemo(() => usageSeries(report, metric), [report, metric])
   const totals = report.buckets.map((_, index) => series.reduce((sum, item) => sum + item.values[index], 0))
   const max = Math.max(0, ...totals)
   const format = (value: number) => metric === 'cost' ? formatUsdCost(value) : t('systemUsage.tokensValue', { tokens: formatCompactCount(value) })
@@ -49,7 +48,7 @@ function UsageChart({ report, unit, metric }: { report: UsageReport; unit: 'hour
         {report.buckets.map((_, index) => (
           <div key={index} title={`${usageBucketLabel(report.boundaries[index], unit)} · ${format(totals[index])}`} className="flex h-full min-w-0 flex-1 flex-col-reverse hover:bg-fw-hover" data-usage-bucket={index}>
             {max > 0 ? series.map((item, seriesIndex) => item.values[index] > 0 ? (
-              <span key={item.id} className="block w-full" style={{ height: `${item.values[index] / max * 100}%`, minHeight: 1, background: seriesColor(item.id, seriesIndex) }} />
+              <span key={item.id} data-usage-chart-series={item.id} className="block w-full" style={{ height: `${item.values[index] / max * 100}%`, minHeight: 1, background: seriesColor(palette, item.id, seriesIndex) }} />
             ) : null) : null}
           </div>
         ))}
@@ -64,8 +63,8 @@ function UsageChart({ report, unit, metric }: { report: UsageReport; unit: 'hour
       {series[0]?.id !== 'total' ? (
         <div className="mt-3 flex flex-wrap gap-x-3 gap-y-1 text-[11px] text-fw-text-muted">
           {series.map((item, index) => (
-            <span key={item.id} className="inline-flex min-w-0 max-w-[16rem] items-center gap-1.5">
-              <span aria-hidden="true" className="h-2 w-2 shrink-0 rounded-sm" style={{ background: seriesColor(item.id, index) }} />
+            <span key={item.id} data-usage-legend={item.id} className="inline-flex min-w-0 max-w-[16rem] items-center gap-1.5">
+              <span aria-hidden="true" data-usage-legend-swatch={item.id} className="h-2 w-2 shrink-0 rounded-sm" style={{ background: seriesColor(palette, item.id, index) }} />
               <span className="truncate">{item.label}</span>
             </span>
           ))}
@@ -91,6 +90,9 @@ export interface SystemUsageProps {
 
 export default function SystemUsage({ request, onOpenSession }: SystemUsageProps) {
   const { t } = useI18n()
+  const phone = useMobileChatViewport()
+  const { effectiveMode } = useTheme()
+  const palette = useMemo(() => usageSeriesColors(effectiveMode), [effectiveMode])
   const [period, setPeriodState] = useState<UsagePeriod>(storedPeriod)
   const [grouping, setGrouping] = useState<UsageGrouping>('agent')
   const [agent, setAgent] = useState<string | null>(null)
@@ -133,6 +135,9 @@ export default function SystemUsage({ request, onOpenSession }: SystemUsageProps
   const metric: UsageMetric = priced ? metricChoice : 'tokens'
   const shares = shown?.report.groups?.map(group => usageMetricValue(group.usage, metric)) || []
   const shareTotal = shown ? usageMetricValue(shown.report.total, metric) : 0
+  const series = useMemo(() => shown ? usageSeries(shown.report, metric) : [], [shown?.report, metric])
+  const seriesColors = useMemo(() => new Map<string, string>(series.filter(item => item.id !== 'other' && item.id !== 'total').map((item, index) => [item.id, palette[index]] as const)), [series, palette])
+  const otherColor = palette[OTHER_SERIES]
   const groupingEntry = USAGE_GROUPINGS.find(item => item.id === (shown?.report.groupBy || grouping))!
   const groupingLabel = t(groupingEntry.label)
 
@@ -163,7 +168,7 @@ export default function SystemUsage({ request, onOpenSession }: SystemUsageProps
           {agent ? (
             <span className="inline-flex max-w-full items-center gap-1 rounded-full bg-fw-accent-surface px-2.5 py-1 text-xs text-fw-accent" data-usage-agent-filter={agent}>
               <ListFilter className="h-3 w-3" /><span className="truncate">{t('systemUsage.agentFilter', { agent })}</span>
-              <button type="button" aria-label={t('systemUsage.clearAgent')} onClick={() => setAgent(null)} className="rounded-full p-0.5 hover:bg-fw-hover"><X className="h-3 w-3" /></button>
+              <button type="button" aria-label={t('systemUsage.clearAgent')} data-tooltip onClick={() => setAgent(null)} className="rounded-full p-0.5 hover:bg-fw-hover"><X className="h-3 w-3" /></button>
             </span>
           ) : null}
         </div>
@@ -202,7 +207,7 @@ export default function SystemUsage({ request, onOpenSession }: SystemUsageProps
                 options={[{ value: 'cost', label: t('systemUsage.column.costShort') }, { value: 'tokens', label: t('systemUsage.column.tokens') }]} />
             ) : null}
           </div>
-          <UsageChart report={shown.report} unit={shown.unit} metric={metric} />
+          <UsageChart report={shown.report} series={series} unit={shown.unit} metric={metric} palette={palette} phone={phone} />
         </section>
 
         <section className="overflow-hidden rounded-xl border border-fw-border bg-fw-surface" data-usage-groups>
@@ -230,7 +235,7 @@ export default function SystemUsage({ request, onOpenSession }: SystemUsageProps
                         {drill ? (
                           <button type="button" onClick={() => { setAgent(group.key); setGrouping('tree') }} title={t('systemUsage.showTrees', { agent: group.key! })} className="min-w-0 truncate text-left font-medium text-fw-accent hover:underline">{label}</button>
                         ) : <span className="min-w-0 truncate font-medium text-fw-text-strong" title={group.key ?? undefined}>{label}</span>}
-                        {openable ? <button type="button" aria-label={t('system.sessions.openNamed', { session: label })} title={t('system.sessions.open')} onClick={() => onOpenSession(group.key!)} className="shrink-0 rounded p-0.5 text-fw-text-muted hover:bg-fw-hover hover:text-fw-accent"><ExternalLink className="h-3 w-3" /></button> : null}
+                        {openable ? <button type="button" aria-label={t('system.sessions.openNamed', { session: label })} data-tooltip={t('system.sessions.open')} onClick={() => onOpenSession(group.key!)} className="shrink-0 rounded p-0.5 text-fw-text-muted hover:bg-fw-hover hover:text-fw-accent"><ExternalLink className="h-3 w-3" /></button> : null}
                       </div>
                       {detail ? <div className="truncate text-[11px] text-fw-text-muted" title={detail}>{detail}</div> : null}
                     </td>
@@ -240,7 +245,7 @@ export default function SystemUsage({ request, onOpenSession }: SystemUsageProps
                     <td className="hidden px-4 py-2 md:table-cell" data-usage-share>
                       <div className="flex items-center gap-2">
                         <div className="h-1.5 min-w-0 flex-1 overflow-hidden rounded-full bg-fw-border-muted">
-                          <div className="h-full rounded-full" style={{ width: `${shareTotal > 0 ? Math.min(1, shares[index] / shareTotal) * 100 : 0}%`, background: group.buckets ? seriesColor('', index) : OTHER_COLOR }} />
+                          <div className="h-full rounded-full" style={{ width: `${shareTotal > 0 ? Math.min(1, shares[index] / shareTotal) * 100 : 0}%`, background: group.buckets ? seriesColors.get(usageSeriesId(group)) ?? otherColor : otherColor }} />
                         </div>
                         <span className="w-9 shrink-0 text-right tabular-nums text-fw-text-muted">{formatCount(shareTotal > 0 ? shares[index] / shareTotal : 0, { style: 'percent', maximumFractionDigits: 0 })}</span>
                       </div>

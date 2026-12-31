@@ -8,7 +8,7 @@ const selected = t.items.map(({ id }) => `.shelf:has(#device-${id}:checked) [dat
 <div class="shelf">
   <style is:inline set:html={selected.join('\n')} />
   <fieldset>
-    <legend class="visually-hidden">{t.eyebrow}</legend>
+    <legend class="visually-hidden">{t.label}</legend>
     {t.items.map(({ id, name }, index) => (
       <label>
         <input type="radio" name="device" id={`device-${id}`} checked={index === 0} />
@@ -20,7 +20,7 @@ const selected = t.items.map(({ id }) => `.shelf:has(#device-${id}:checked) [dat
   <div aria-live="polite">
     {t.items.map(({ id, via, can, guide }) => (
       <div data-device={id}>
-        <strong>{via}</strong><span>{can}</span>
+        <strong><small>{t.connect}</small>{via}</strong><span>{can}</span>
         <a href={guide ?? t.link.href} class="more">{t.link.label} →</a>
       </div>
     ))}

@@ -255,6 +255,7 @@ internal sealed partial class ImportRun
         await StepAsync("channel bindings", () => CopyDocument(StateDocumentName.Channels, "state/channels.json"));
         await StepAsync("channel cursors", () => CopyDocument(StateDocumentName.ChannelCursors, "state/channel-cursors.json"));
         await StepAsync("terminal owners", () => CopyDocument(StateDocumentName.TerminalOwners, "state/terminal-owners.json"));
+        await StepAsync("seen results", () => CopyDocument(StateDocumentName.SessionSeen, "state/session-seen.json"));
         await StepAsync("previews", () => CopyDocument(StateDocumentName.Previews, "state/previews.json"));
         await StepAsync("code workspaces", ImportCodeWorkspaces);
         await StepAsync("blobs and artifacts", ImportBlobsAsync);

@@ -7,8 +7,8 @@ using Foxwarm.Nodes;
 namespace Foxwarm.Tests;
 
 // The shared desktop tools over a fake driver: geometry, validation, input planning,
-// serialization, the menu toggle and cancellation. The Windows driver itself is qualified on
-// a real desktop.
+// window listing and capture, foreground input, per-connection access, serialization and cancellation.
+// The platform drivers themselves are qualified on real desktops.
 public sealed class DesktopToolsTests
 {
     internal sealed class FakeDriver : IDesktopDriver
@@ -23,6 +23,13 @@ public sealed class DesktopToolsTests
         internal (int X, int Y)? Pointer { get; set; } = (1920, 1080);
         internal List<DesktopInput> Sent { get; } = [];
         internal List<(DesktopMonitor Monitor, int Width, int Height)> Captures { get; } = [];
+        internal List<DesktopWindow> OpenWindows { get; } = [];
+        internal List<(DesktopWindow Window, int Width, int Height, int MaxBytes)> WindowCaptures { get; } = [];
+        internal List<DesktopWindow> Activated { get; } = [];
+        internal List<(DesktopWindow Window, (int X, int Y)? Point)> ForegroundChecks { get; } = [];
+        internal Func<DesktopWindow, (int X, int Y)?, bool> Foreground { get; set; } = (_, _) => true;
+        internal Action<DesktopWindow>? OnCaptureWindow { get; set; }
+        internal int WindowListCalls { get; private set; }
         // Refuses the send with this zero-based index.
         internal int? RefuseAt { get; set; }
         internal Action<DesktopInput>? OnSend { get; set; }
@@ -46,6 +53,48 @@ public sealed class DesktopToolsTests
 
         public IReadOnlyList<DesktopMonitor> Monitors() => Displays.ToArray();
 
+        public Task<IReadOnlyList<DesktopWindow>> Windows()
+        {
+            lock (gate)
+            {
+                WindowListCalls++;
+                return Task.FromResult<IReadOnlyList<DesktopWindow>>(OpenWindows.ToArray());
+            }
+        }
+
+        internal bool Blocked { get; set; }
+        public bool BlockedByDialog(DesktopWindow window) => Blocked;
+
+        public bool IsOpen(DesktopWindow window)
+        {
+            lock (gate)
+                return OpenWindows.Any(open => open.Id == window.Id);
+        }
+
+        public Task<DesktopImage> CaptureWindow(DesktopWindow window, int width, int height, int maxBytes, CancellationToken token)
+        {
+            token.ThrowIfCancellationRequested();
+            OnCaptureWindow?.Invoke(window);
+            lock (gate)
+                WindowCaptures.Add((window, width, height, maxBytes));
+            return Task.FromResult(new DesktopImage([0x89, 0x50, 0x4E, 0x47], "image/png", width, height));
+        }
+
+        public Task Activate(DesktopWindow window, CancellationToken token)
+        {
+            token.ThrowIfCancellationRequested();
+            lock (gate)
+                Activated.Add(window);
+            return Task.CompletedTask;
+        }
+
+        public bool IsForeground(DesktopWindow window, (int X, int Y)? point)
+        {
+            lock (gate)
+                ForegroundChecks.Add((window, point));
+            return Foreground(window, point);
+        }
+
         public (int X, int Y)? Cursor() => Pointer;
 
         public bool CanPress(string key) => DesktopKeys.NamedKeys.Contains(key) || key.Length == 1 && key[0] < 0x80;
@@ -68,6 +117,8 @@ public sealed class DesktopToolsTests
                     return false;
                 }
                 Sent.Add(input);
+                if (input.Kind == DesktopInputKind.Move)
+                    Pointer = (input.X, input.Y);
                 return true;
             }
         }
@@ -96,6 +147,20 @@ public sealed class DesktopToolsTests
 
     private static JsonObject Action(string frame, params JsonObject[] actions) =>
         new() { ["frame"] = frame, ["actions"] = new JsonArray(actions) };
+
+    private static DesktopWindow Window(
+        long handle = 0x101,
+        int processId = 0x20,
+        string application = "Editor",
+        string title = "notes.txt",
+        bool? minimized = false,
+        int left = 100,
+        int top = 50,
+        int width = 1000,
+        int height = 500,
+        double scale = 1.0,
+        string appId = ""
+    ) => new(handle, processId, application, title, minimized, left, top, width, height, scale, appId);
 
     [Theory]
     [InlineData(3840, 2160, 1600, 900)]
@@ -166,6 +231,7 @@ public sealed class DesktopToolsTests
         var status = await Call(tools, DesktopToolCopy.Status);
         Assert.True(status["ready"]!.GetValue<bool>());
         Assert.True(status["enabled"]!.GetValue<bool>());
+        Assert.Equal("all", status["mode"]!.ToString());
         Assert.Equal("windows", status["platform"]!.ToString());
         var displays = status["displays"]!.AsArray();
         Assert.Equal(2, displays.Count);
@@ -198,10 +264,11 @@ public sealed class DesktopToolsTests
         driver.Displays = monitors;
 
         driver.State = DesktopUnavailable.None;
-        tools.Enabled = false;
+        tools.ChangeAccess(a => a with { Mode = DesktopMode.Off });
         status = await Call(tools, DesktopToolCopy.Status);
         Assert.False(status["enabled"]!.GetValue<bool>());
         Assert.Equal("off", status["reason"]!.ToString());
+        Assert.Equal("off", status["mode"]!.ToString());
         Assert.Null(status["displays"]);
         Assert.Equal("desktop_off", (await Fails(tools, DesktopToolCopy.Screenshot, new JsonObject())).Code);
         Assert.Empty(driver.Captures);
@@ -246,7 +313,7 @@ public sealed class DesktopToolsTests
         Assert.Equal(DesktopInput.KeyDown("win"), driver.Events[0]);
         Assert.Contains(DesktopInput.KeyDown("alt"), driver.Events);
         Assert.Equal([1, 1, 2, 2], driver.Events.Where(input => input.Kind is DesktopInputKind.ButtonDown or DesktopInputKind.ButtonUp).Select(input => input.ClickCount));
-        tools.Enabled = false;
+        tools.ChangeAccess(a => a with { Mode = DesktopMode.Off });
     }
 
     [Fact]
@@ -256,6 +323,7 @@ public sealed class DesktopToolsTests
         var tools = Tools(driver);
         var shot = await Call(tools, DesktopToolCopy.Screenshot);
         Assert.Equal("d1", shot["display"]!.ToString());
+        Assert.False(shot.ContainsKey("window"));
         Assert.Equal(1600, shot["width"]!.GetValue<int>());
         Assert.Equal(900, shot["height"]!.GetValue<int>());
         Assert.Matches("^f[0-9a-f]{6}$", shot["frame"]!.ToString());
@@ -291,6 +359,9 @@ public sealed class DesktopToolsTests
         var receipt = await Call(tools, DesktopToolCopy.Annotate, request);
         Assert.Equal(4, (int)receipt["shown"]!);
         var layer = Assert.IsType<DesktopAnnotations>(driver.Visible);
+        second.ChangeAccess(a => a with { Mode = DesktopMode.Selected });
+        Assert.Same(layer, driver.Visible);
+        second.ChangeAccess(a => a with { Mode = DesktopMode.All });
         Assert.Equal(driver.Displays[1], layer.Monitor);
         Assert.Equal(new DesktopMark("circle", 960, 540), layer.Marks[0]);
         Assert.Equal(new DesktopMark("box", 0, 0, 1919, 1079), layer.Marks[1]);
@@ -342,7 +413,7 @@ public sealed class DesktopToolsTests
         var queue = new Queue<Action>();
         driver.Post = queue.Enqueue;
         var pending = Call(tools, DesktopToolCopy.Annotate, request);
-        tools.Enabled = false;
+        tools.ChangeAccess(a => a with { Mode = DesktopMode.Off });
         queue.Dequeue()();
         Assert.Equal("desktop_off", (await Assert.ThrowsAsync<HostToolException>(() => pending)).Code);
         queue.Dequeue()();
@@ -369,6 +440,7 @@ public sealed class DesktopToolsTests
             )
         );
         Assert.Equal(5, receipt["performed"]!.GetValue<int>());
+        Assert.False(receipt.ContainsKey("method"));
         var events = driver.Events;
         Assert.Equal(DesktopInput.MoveTo(-960, 340), events[0]);
         Assert.Equal(
@@ -509,13 +581,13 @@ public sealed class DesktopToolsTests
             default
         );
         await held.Task.WaitAsync(TimeSpan.FromSeconds(5));
-        tools.Enabled = false;
+        tools.ChangeAccess(a => a with { Mode = DesktopMode.Off });
         var error = await Assert.ThrowsAsync<HostToolException>(() => running);
         Assert.Equal("desktop_off", error.Code);
         Assert.Contains("actions[0] was performed.", error.Message);
         Assert.DoesNotContain(driver.Events, input => input.Kind == DesktopInputKind.Text);
-        // Frames end with the toggle.
-        tools.Enabled = true;
+        // Frames end with turning the desktop control access off.
+        tools.ChangeAccess(a => a with { Mode = DesktopMode.All });
         Assert.Equal("frame_expired", (await Fails(tools, DesktopToolCopy.Action, Action(frame, new JsonObject { ["type"] = "wait", ["ms"] = 1 }))).Code);
 
         // Main's Stop mid-drag: the button that is down is released.
@@ -534,6 +606,328 @@ public sealed class DesktopToolsTests
             )
         );
         Assert.Equal(DesktopInput.Up(DesktopButton.Left), driver.Events[^1]);
+    }
+
+    [Fact]
+    public async Task Windows_lists_identity_minimized_state_and_generated_ids()
+    {
+        var driver = new FakeDriver();
+        var first = Window(handle: 0x1a2b, processId: 0x42, application: "Editor", title: "notes.txt", minimized: false);
+        var second = Window(handle: 0x99, processId: 0x7, application: "Terminal", title: "Build", minimized: true);
+        var unknown = Window(handle: 0x1a2b, processId: 0x43, application: "Editor", title: "other", minimized: null);
+        driver.OpenWindows.AddRange([first, second, unknown]);
+        var tools = Tools(driver);
+
+        var windows = (await Call(tools, DesktopToolCopy.Windows))["windows"]!.AsArray();
+        Assert.Equal(3, windows.Count);
+        Assert.Equal(
+            [first.Id, second.Id, unknown.Id],
+            windows.Select(entry => entry!["id"]!.ToString())
+        );
+        // The same handle in another process is another window.
+        Assert.NotEqual(first.Id, unknown.Id);
+        Assert.Equal(
+            [("Editor", "notes.txt", false), ("Terminal", "Build", true)],
+            windows.Take(2).Select(entry => (
+                entry!["application"]!.ToString(),
+                entry!["title"]!.ToString(),
+                entry!["minimized"]!.GetValue<bool>()
+            ))
+        );
+        Assert.False(windows[2]!.AsObject().ContainsKey("minimized"));
+
+        driver.OpenWindows.Clear();
+        Assert.Empty((await Call(tools, DesktopToolCopy.Windows))["windows"]!.AsArray());
+    }
+
+    [Fact]
+    public async Task Windows_follow_the_toggle_and_desktop_state_without_listing()
+    {
+        var driver = new FakeDriver();
+        driver.OpenWindows.Add(Window());
+        var tools = Tools(driver);
+        foreach (var (state, code) in new[]
+        {
+            (DesktopUnavailable.Locked, "desktop_locked"),
+            (DesktopUnavailable.NoInteractiveDesktop, "desktop_unavailable"),
+            (DesktopUnavailable.SecureDesktop, "secure_desktop"),
+        })
+        {
+            driver.State = state;
+            Assert.Equal(code, (await Fails(tools, DesktopToolCopy.Windows, new JsonObject())).Code);
+        }
+        Assert.Equal(0, driver.WindowListCalls);
+        driver.State = DesktopUnavailable.None;
+        tools.ChangeAccess(a => a with { Mode = DesktopMode.Off });
+        Assert.Equal("desktop_off", (await Fails(tools, DesktopToolCopy.Windows, new JsonObject())).Code);
+        Assert.Equal(0, driver.WindowListCalls);
+    }
+
+    [Fact]
+    public async Task Null_display_does_not_conflict_with_a_window()
+    {
+        var driver = new FakeDriver();
+        var window = Window();
+        driver.OpenWindows.Add(window);
+        var result = await Call(Tools(driver), DesktopToolCopy.Screenshot, new JsonObject { ["window"] = window.Id, ["display"] = null });
+        Assert.Equal(window.Id, result["window"]!.ToString());
+    }
+
+    [Fact]
+    public async Task Window_screenshot_returns_the_image_carrier_without_display_or_cursor()
+    {
+        var driver = new FakeDriver { Pointer = (400, 300) };
+        var window = Window(left: -120, top: 80, width: 2000, height: 1000, scale: 1.5, minimized: null);
+        driver.OpenWindows.Add(window);
+        var delays = new List<int>();
+        var tools = Tools(driver, (milliseconds, _) =>
+        {
+            delays.Add(milliseconds);
+            return Task.CompletedTask;
+        });
+
+        var shot = await Call(tools, DesktopToolCopy.Screenshot, new JsonObject { ["window"] = window.Id, ["delayMs"] = 120 });
+        Assert.Contains(120, delays);
+        Assert.Equal(1600, shot["width"]!.GetValue<int>());
+        Assert.Equal(800, shot["height"]!.GetValue<int>());
+        Assert.Equal(window.Id, shot["window"]!.ToString());
+        Assert.False(shot.ContainsKey("display"));
+        Assert.False(shot.ContainsKey("cursor"));
+        Assert.Contains(shot["frame"]!.ToString(), shot["output"]!.ToString());
+        Assert.Contains(window.Id, shot["output"]!.ToString());
+        Assert.Equal("image/png", shot["inlineData"]!["mimeType"]!.ToString());
+        Assert.Equal(Convert.ToBase64String([0x89, 0x50, 0x4E, 0x47]), shot["inlineData"]!["data"]!.ToString());
+        var capture = Assert.Single(driver.WindowCaptures);
+        Assert.Equal((window, 1600, 800, DesktopTools.MaxImageBytes), capture);
+        Assert.Empty(driver.Captures);
+    }
+
+    [Fact]
+    public async Task Window_screenshot_validates_mutual_exclusion_and_reports_window_errors()
+    {
+        var driver = new FakeDriver();
+        var window = Window();
+        driver.OpenWindows.Add(window);
+        var tools = Tools(driver);
+
+        foreach (var bad in new[]
+        {
+            new JsonObject { ["window"] = window.Id, ["display"] = "d1" },
+            new JsonObject { ["window"] = "" },
+            new JsonObject { ["window"] = "  " },
+            new JsonObject { ["window"] = 7 },
+            new JsonObject { ["window"] = null },
+        })
+            Assert.Equal("invalid_arguments", (await Fails(tools, DesktopToolCopy.Screenshot, bad)).Code);
+        Assert.Empty(driver.WindowCaptures);
+
+        Assert.Equal("window_unavailable", (await Fails(tools, DesktopToolCopy.Screenshot, new JsonObject { ["window"] = "w0-gone" })).Code);
+        driver.OpenWindows[0] = window with { Minimized = true };
+        Assert.Equal("window_minimized", (await Fails(tools, DesktopToolCopy.Screenshot, new JsonObject { ["window"] = window.Id })).Code);
+        Assert.Empty(driver.WindowCaptures);
+        driver.State = DesktopUnavailable.Locked;
+        driver.OpenWindows[0] = window;
+        Assert.Equal("desktop_locked", (await Fails(tools, DesktopToolCopy.Screenshot, new JsonObject { ["window"] = window.Id })).Code);
+        driver.State = DesktopUnavailable.None;
+
+        // Closed between desktop_windows and the screenshot.
+        driver.OpenWindows.Clear();
+        Assert.Equal("window_unavailable", (await Fails(tools, DesktopToolCopy.Screenshot, new JsonObject { ["window"] = window.Id })).Code);
+
+        // Resized while it was being captured: the frame doesn't describe the window any more.
+        driver.OpenWindows.Add(window);
+        driver.OnCaptureWindow = _ => driver.OpenWindows[0] = window with { Width = 1200 };
+        Assert.Equal("window_changed", (await Fails(tools, DesktopToolCopy.Screenshot, new JsonObject { ["window"] = window.Id })).Code);
+        Assert.Single(driver.WindowCaptures);
+    }
+
+    [Fact]
+    public async Task Window_action_activates_the_window_and_maps_through_its_latest_position_and_title()
+    {
+        var driver = new FakeDriver();
+        var original = Window(handle: 0x200, processId: 0x30, left: 100, top: 50, width: 1000, height: 500);
+        driver.OpenWindows.Add(original);
+        var tools = Tools(driver);
+        var frame = (await Call(tools, DesktopToolCopy.Screenshot, new JsonObject { ["window"] = original.Id }))["frame"]!.ToString();
+        var moved = original with { Left = 320, Top = -40, Title = "renamed" };
+        driver.OpenWindows[0] = moved;
+
+        var receipt = await Call(
+            tools,
+            DesktopToolCopy.Action,
+            Action(frame, new JsonObject { ["type"] = "click", ["x"] = 200, ["y"] = 100 })
+        );
+        Assert.Equal(frame, receipt["frame"]!.ToString());
+        Assert.Equal(1, receipt["performed"]!.GetValue<int>());
+        Assert.Equal(2, receipt.Count);
+        var activated = Assert.Single(driver.Activated);
+        Assert.Equal(moved, activated);
+        Assert.Equal(
+            [DesktopInput.MoveTo(520, 60), DesktopInput.Down(DesktopButton.Left), DesktopInput.Up(DesktopButton.Left)],
+            driver.Events
+        );
+        Assert.Equal((520, 60), driver.Pointer);
+        Assert.Contains(driver.ForegroundChecks, check => check.Window == moved && check.Point == (520, 60));
+    }
+
+    private static async Task<(FakeDriver Driver, DesktopTools Tools, string Frame)> ControlWindow()
+    {
+        var driver = new FakeDriver();
+        var window = Window();
+        driver.OpenWindows.Add(window);
+        var tools = Tools(driver);
+        var frame = (await Call(tools, DesktopToolCopy.Screenshot, new JsonObject { ["window"] = window.Id }))["frame"]!.ToString();
+        return (driver, tools, frame);
+    }
+
+    [Fact]
+    public async Task Modal_dialog_stops_window_actions_before_input()
+    {
+        var (driver, tools, frame) = await ControlWindow();
+        driver.Blocked = true;
+        foreach (var action in new[] { new JsonObject { ["type"] = "click", ["x"] = 10, ["y"] = 20 }, new JsonObject { ["type"] = "keypress", ["keys"] = new JsonArray("escape") } })
+            Assert.Equal("window_blocked_by_dialog", (await Fails(tools, DesktopToolCopy.Action, Action(frame, action))).Code);
+        Assert.Empty(driver.Activated);
+        Assert.Empty(driver.Sent);
+    }
+
+    [Fact]
+    public void Windows_application_grants_follow_versioned_release_directories_only()
+    {
+        var first = DesktopAccess.WindowsAppId(@"C:\Programs\Editor\app-1.2.3\edit.exe");
+        Assert.Equal(first, DesktopAccess.WindowsAppId(@"C:\Programs\Editor\app-2.4\edit.exe"));
+        Assert.NotEqual(first, DesktopAccess.WindowsAppId(@"C:\Programs\Editor\app-release\edit.exe"));
+        Assert.NotEqual(first, DesktopAccess.WindowsAppId(@"C:\Programs\Other\app-1.2.3\edit.exe"));
+    }
+
+    [Fact]
+    public async Task Window_action_rejects_invalid_groups_before_activating_and_reports_window_changes()
+    {
+        var driver = new FakeDriver();
+        var window = Window(left: 50, top: 60, width: 800, height: 400, scale: 1.0, minimized: false);
+        driver.OpenWindows.Add(window);
+        var tools = Tools(driver);
+        var frame = (await Call(tools, DesktopToolCopy.Screenshot, new JsonObject { ["window"] = window.Id }))["frame"]!.ToString();
+        JsonObject Click() => new() { ["type"] = "click", ["x"] = 10, ["y"] = 10 };
+
+        // The whole group is checked before the window is activated.
+        var invalid = await Fails(
+            tools,
+            DesktopToolCopy.Action,
+            Action(frame, Click(), new JsonObject { ["type"] = "move", ["x"] = 800, ["y"] = 10 })
+        );
+        Assert.Equal("invalid_arguments", invalid.Code);
+        Assert.Contains("actions[1]", invalid.Message);
+        Assert.Empty(driver.Activated);
+        Assert.Empty(driver.Sent);
+
+        // Moving and renaming keep the frame usable; a new size or scale does not.
+        foreach (var changed in new[]
+        {
+            window with { Width = 801 },
+            window with { Height = 401 },
+            window with { Scale = 1.5 },
+        })
+        {
+            driver.OpenWindows[0] = changed;
+            Assert.Equal("window_changed", (await Fails(tools, DesktopToolCopy.Action, Action(frame, Click()))).Code);
+            Assert.Empty(driver.Activated);
+        }
+
+        driver.OpenWindows[0] = window with { Minimized = true };
+        Assert.Equal("window_minimized", (await Fails(tools, DesktopToolCopy.Action, Action(frame, Click()))).Code);
+        Assert.Empty(driver.Activated);
+
+        driver.OpenWindows.Clear();
+        Assert.Equal("window_unavailable", (await Fails(tools, DesktopToolCopy.Action, Action(frame, Click()))).Code);
+        // The same native number in another process must not inherit the old ID.
+        driver.OpenWindows.Add(new DesktopWindow(window.Handle, window.ProcessId + 1, window.Application, window.Title, false, window.Left, window.Top, window.Width, window.Height, window.Scale));
+        Assert.Equal("window_unavailable", (await Fails(tools, DesktopToolCopy.Action, Action(frame, Click()))).Code);
+        Assert.Empty(driver.Activated);
+        Assert.Empty(driver.Sent);
+    }
+
+    [Fact]
+    public async Task Window_action_stops_when_the_window_loses_the_foreground_and_releases_what_it_held()
+    {
+        var driver = new FakeDriver();
+        var window = Window(left: 10, top: 20, width: 800, height: 600);
+        driver.OpenWindows.Add(window);
+        var tools = Tools(driver);
+        var frame = (await Call(tools, DesktopToolCopy.Screenshot, new JsonObject { ["window"] = window.Id }))["frame"]!.ToString();
+        JsonObject Click() => new() { ["type"] = "click", ["x"] = 100, ["y"] = 200 };
+
+        driver.Foreground = (_, _) => false;
+        Assert.Equal("window_activation_failed", (await Fails(tools, DesktopToolCopy.Action, Action(frame, Click()))).Code);
+        Assert.Empty(driver.Sent);
+
+        // An unrelated window covers the destination before the move.
+        driver.Foreground = (_, point) => point != (110, 220);
+        Assert.Equal("window_not_foreground", (await Fails(tools, DesktopToolCopy.Action, Action(frame, Click()))).Code);
+        Assert.Empty(driver.Sent);
+
+        // The point becomes covered between moving and pressing, or before scrolling.
+        foreach (var action in new[] { Click(), new JsonObject { ["type"] = "scroll", ["x"] = 100, ["y"] = 200, ["direction"] = "up" } })
+        {
+            driver.Sent.Clear();
+            driver.Foreground = (_, point) => driver.Sent.Count == 0 || point != (110, 220);
+            Assert.Equal("window_not_foreground", (await Fails(tools, DesktopToolCopy.Action, Action(frame, action))).Code);
+            Assert.Equal([DesktopInput.MoveTo(110, 220)], driver.Events);
+        }
+
+        // A shortcut that closes the window on key-down still finishes its releases.
+        driver.Sent.Clear();
+        driver.Foreground = (_, _) => !driver.Sent.Contains(DesktopInput.KeyDown("f4"));
+        var closed = await Call(tools, DesktopToolCopy.Action, Action(frame,
+            new JsonObject { ["type"] = "keypress", ["keys"] = new JsonArray("alt", "f4") }));
+        Assert.Equal(1, (int)closed["performed"]!);
+        Assert.Equal(DesktopInput.KeyUp("alt"), driver.Events.Last());
+
+        // A focus loss during the click releases the held button and stops the group.
+        driver.Sent.Clear();
+        driver.Foreground = (_, _) => !driver.Sent.Any(input => input.Kind == DesktopInputKind.ButtonDown);
+        var lost = await Fails(tools, DesktopToolCopy.Action, Action(frame, Click(), Click()));
+        Assert.Equal("window_not_foreground", lost.Code);
+        Assert.Contains("actions[0] was performed.", lost.Message);
+        Assert.Equal(
+            [DesktopInput.MoveTo(110, 220), DesktopInput.Down(DesktopButton.Left), DesktopInput.Up(DesktopButton.Left)],
+            driver.Events
+        );
+    }
+
+    [Fact]
+    public async Task Annotations_reject_window_frames_and_leave_display_marks_untouched()
+    {
+        var driver = new FakeDriver();
+        var window = Window();
+        driver.OpenWindows.Add(window);
+        var tools = Tools(driver);
+        var displayFrame = (await Call(tools, DesktopToolCopy.Screenshot))["frame"]!.ToString();
+        await Call(
+            tools,
+            DesktopToolCopy.Annotate,
+            new JsonObject
+            {
+                ["frame"] = displayFrame,
+                ["marks"] = new JsonArray(new JsonObject { ["type"] = "circle", ["x"] = 1, ["y"] = 2 }),
+            }
+        );
+        var layer = driver.Visible;
+        Assert.NotNull(layer);
+
+        var windowFrame = (await Call(tools, DesktopToolCopy.Screenshot, new JsonObject { ["window"] = window.Id }))["frame"]!.ToString();
+        var rejected = await Fails(
+            tools,
+            DesktopToolCopy.Annotate,
+            new JsonObject
+            {
+                ["frame"] = windowFrame,
+                ["marks"] = new JsonArray(new JsonObject { ["type"] = "circle", ["x"] = 1, ["y"] = 2 }),
+            }
+        );
+        Assert.Equal("invalid_arguments", rejected.Code);
+        Assert.Contains("display", rejected.Message);
+        Assert.Same(layer, driver.Visible);
     }
 
     [Fact]
@@ -556,6 +950,8 @@ public sealed class DesktopToolsTests
         using var root = new TempDirectory();
         await using var peer = await NodeCorePeer.Start();
         var driver = new FakeDriver();
+        var window = Window();
+        driver.OpenWindows.Add(window);
         var started = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var tools = Tools(
             driver,
@@ -572,10 +968,26 @@ public sealed class DesktopToolsTests
         var socket = await peer.Accept();
         var registration = await socket.Register();
         var names = registration["capabilities"]!["tools"]!.AsArray().Select(tool => tool!["name"]!.ToString()).ToArray();
+        Assert.Equal(1, (int)registration["capabilities"]!["services"]!["desktop-sharing"]!);
+        await socket.Send(new JsonObject
+        {
+            ["type"] = "node_service_request", ["requestId"] = "sharing", ["service"] = "desktop-sharing",
+            ["operation"] = "mode", ["args"] = new JsonObject(),
+        });
+        var mode = await socket.Next("node_service_response");
+        Assert.Equal("all", mode["result"]!["mode"]!.ToString());
+        Assert.Null(mode["result"]!["windows"]);
         Assert.Contains("desktop_status", names);
+        Assert.Contains("desktop_windows", names);
+        Assert.Contains("desktop_screenshot", names);
         Assert.Contains("desktop_action", names);
         Assert.Contains("desktop_annotate", names);
         Assert.Contains("read", names);
+
+        await socket.Send(new JsonObject { ["type"] = "tool_call", ["callId"] = "c0", ["tool"] = "desktop_windows", ["args"] = new JsonObject(), ["agentName"] = "main" });
+        var listed = await socket.Next("tool_call_response");
+        Assert.Equal("c0", listed["callId"]!.ToString());
+        Assert.Equal(window.Id, listed["result"]!["windows"]!.AsArray()[0]!["id"]!.ToString());
 
         await socket.Send(new JsonObject { ["type"] = "tool_call", ["callId"] = "c1", ["tool"] = "desktop_screenshot", ["args"] = new JsonObject(), ["agentName"] = "main" });
         var shot = await socket.Next("tool_call_response");
@@ -604,10 +1016,22 @@ public sealed class DesktopToolsTests
     }
 
     [Fact]
-    public async Task The_menu_toggle_is_checked_by_default_and_persists_off()
+    public async Task Desktop_access_is_per_connection_and_persists()
     {
         using var root = new TempDirectory();
         var paths = NodeAppPaths.Under(root.Path);
+        Directory.CreateDirectory(paths.State);
+        var selected = new DesktopAccess(DesktopMode.Selected) { Apps = [new DesktopApp("app.two", "Two")] };
+        var entries = new NodeAppConnectionSettings[]
+        {
+            new("https://one.example", "one") { Paused = true },
+            new("https://two.example", "two") { Id = "abcdef", Paused = true, Folder = "two.example", Access = selected },
+        };
+        new NodeAppSettings { Connections = entries }.Save(paths.Settings);
+        foreach (var entry in entries)
+            await new NodeCredentialFile(Path.Combine(paths.ConnectionState(entry), "credential.json")).Save(
+                new NodeCredential(entry.NodeId, "synthetic-" + entry.Id) { BaseUrl = entry.BaseUrl }
+            );
         using var log = new NodeAppLog(paths.Logs);
         var options = new NodeAppOptions(
             paths,
@@ -624,43 +1048,48 @@ public sealed class DesktopToolsTests
         await using (var app = new NodeAppController(options))
         {
             await app.Start();
-            Assert.True(app.DesktopControl);
-            var settings = NodeAppMenu.Build(
-                [new NodeAppMenuConnection("c0", NodeAppState.For(NodeAppStatus.Connected, "http://127.0.0.1:1", "one"), null)],
-                new NodeAppMenuOptions("1.0") { DesktopControl = app.DesktopControl },
-                NodeAppStrings.English,
-                DateTimeOffset.UtcNow
-            );
-            var toggle = Assert.Single(settings, item => item.Command == NodeAppCommand.DesktopControl);
-            Assert.True(toggle.Checked);
-            Assert.Equal(NodeAppStrings.English[NodeAppText.MenuDesktopControl], toggle.Text);
-            app.SetDesktopControl(false);
-            Assert.False(app.Desktop!.Enabled);
+            var (first, second) = (app.Connections[0], app.Connections[1]);
+            Assert.NotNull(first.Desktop);
+            Assert.NotNull(second.Desktop);
+            Assert.NotSame(first.Desktop, second.Desktop);
+            Assert.True(first.Desktop!.Enabled);
+            Assert.Equal(DesktopMode.Selected, second.Desktop!.Access.Mode);
+            Assert.Equal(new DesktopApp("app.two", "Two"), Assert.Single(second.Desktop!.Access.Apps));
+            // Turning one connection off leaves the other's access and the saved file entry alone.
+            first.Desktop!.ChangeAccess(a => a with { Mode = DesktopMode.Off });
+            Assert.False(first.Desktop!.Enabled);
+            Assert.True(second.Desktop!.Enabled);
+            Assert.Equal(DesktopMode.Selected, second.Desktop!.Access.Mode);
+            var saved = NodeAppSettings.Load(paths.Settings);
+            Assert.Equal(DesktopMode.Off, saved.Connection(first.Id)!.Access.Mode);
+            Assert.Equal(DesktopMode.Selected, saved.Connection(second.Id)!.Access.Mode);
+            Assert.Equal(new DesktopApp("app.two", "Two"), Assert.Single(saved.Connection(second.Id)!.Access.Apps));
+            Assert.False(saved.DesktopControl);
         }
         await using (var reopened = new NodeAppController(options))
         {
             await reopened.Start();
-            Assert.False(reopened.DesktopControl);
+            var (first, second) = (reopened.Connections[0], reopened.Connections[1]);
+            Assert.Equal(DesktopMode.Off, first.Desktop!.Access.Mode);
             Assert.Equal(
                 "desktop_off",
-                (await Assert.ThrowsAsync<HostToolException>(() => reopened.Desktop!.Execute(DesktopToolCopy.Screenshot, null, default))).Code
+                (await Assert.ThrowsAsync<HostToolException>(() => first.Desktop!.Execute(DesktopToolCopy.Screenshot, null, default))).Code
             );
-            reopened.SetDesktopControl(true);
+            Assert.Equal(DesktopMode.Selected, second.Desktop!.Access.Mode);
+            Assert.Equal(
+                "window_required",
+                (await Assert.ThrowsAsync<HostToolException>(() => second.Desktop!.Execute(DesktopToolCopy.Screenshot, null, default))).Code
+            );
+            // The old global switch is true only while every connection shares the whole desktop.
+            first.Desktop!.ChangeAccess(a => a with { Mode = DesktopMode.All });
+            Assert.False(NodeAppSettings.Load(paths.Settings).DesktopControl);
+            second.Desktop!.ChangeAccess(a => a with { Mode = DesktopMode.All });
         }
         Assert.True(NodeAppSettings.Load(paths.Settings).DesktopControl);
-        // Without a driver there are no desktop tools and no toggle.
+        // Without a driver the connections have no desktop tools.
         await using var plain = new NodeAppController(options with { Desktop = null });
-        Assert.Null(plain.DesktopControl);
-        Assert.DoesNotContain(
-            NodeAppMenu.Build(
-                [new NodeAppMenuConnection("c0", NodeAppState.For(NodeAppStatus.Connected, "http://127.0.0.1:1", "one"), null)],
-                new NodeAppMenuOptions("1.0"),
-                NodeAppStrings.SimplifiedChinese,
-                DateTimeOffset.UtcNow
-            ),
-            item => item.Command == NodeAppCommand.DesktopControl
-        );
-        Assert.NotEmpty(NodeAppStrings.SimplifiedChinese[NodeAppText.MenuDesktopControl]);
+        await plain.Start();
+        Assert.All(plain.Connections, connection => Assert.Null(connection.Desktop));
     }
 
     private sealed class NoLoginStart : INodeAppLoginStart
@@ -671,24 +1100,262 @@ public sealed class DesktopToolsTests
     }
 
     [Fact]
-    public async Task Scopes_share_the_toggle_but_keep_their_own_frames()
+    public async Task Picker_confirms_app_access_and_preserves_choices_across_mode_changes()
+    {
+        var driver = new FakeDriver();
+        var window = Window(appId: "app.editor");
+        driver.OpenWindows.Add(window);
+        var tools = Tools(driver);
+        var menu = new DesktopSharing(tools, "example");
+        Task Select(int index, bool accept, int choice = 0) => menu.Run(menu.Menu().Children[index],
+            rows => Assert.Single(rows).Children[choice], _ => Task.FromResult(accept));
+        await Select(1, false);
+        Assert.Equal(DesktopMode.All, tools.Access.Mode);
+        await Select(1, true);
+        await Select(4, false);
+        Assert.Single(tools.Access.Windows);
+        await Select(4, false, 1);
+        Assert.Empty(tools.Access.Apps);
+        await Select(4, true, 1);
+        await Select(0, false);
+        await Select(1, true);
+        Assert.Single(tools.Access.Windows);
+        Assert.Single(tools.Access.Apps);
+        var stopAll = menu.Menu().Children.Last().Children.Last();
+        await menu.Run(stopAll, _ => null, _ => Task.FromResult(false));
+        Assert.Empty(tools.Access.Windows);
+        Assert.Empty(tools.Access.Apps);
+    }
+
+    [Fact]
+    public async Task Sharing_service_lists_pickable_apps_and_updates_selected_grants()
+    {
+        var driver = new FakeDriver();
+        var editor = Window(handle: 0x501, processId: 0x51, application: "Editor", title: "notes.txt", appId: "app.editor");
+        var viewer = Window(handle: 0x502, processId: 0x52, application: "Viewer", title: "readme");
+        driver.OpenWindows.AddRange([editor, viewer]);
+        var tools = Tools(driver);
+        tools.ChangeAccess(_ => new DesktopAccess(DesktopMode.Selected));
+
+        var status = await tools.ManageSharing("status", new JsonObject(), default);
+        Assert.Equal("selected", status["mode"]!.ToString());
+        Assert.Empty(status["windows"]!.AsArray());
+        Assert.Empty(status["apps"]!.AsArray());
+
+        var windows = (await tools.ManageSharing("windows", new JsonObject(), default))["windows"]!.AsArray();
+        var editorEntry = windows.Single(entry => entry!["id"]!.ToString() == editor.Id);
+        Assert.Equal("app.editor", editorEntry!["appId"]!.ToString());
+        Assert.True((bool)editorEntry["canShareApp"]!);
+        var viewerEntry = windows.Single(entry => entry!["id"]!.ToString() == viewer.Id);
+        Assert.False((bool)viewerEntry!["canShareApp"]!);
+        Assert.Null(viewerEntry["appId"]);
+
+        var shared = await tools.ManageSharing("share", new JsonObject { ["window"] = editor.Id, ["scope"] = "app" }, default);
+        var app = Assert.Single(shared["apps"]!.AsArray());
+        Assert.Equal("app.editor", app!["id"]!.ToString());
+        Assert.Equal("Editor", app["name"]!.ToString());
+
+        var stopped = await tools.ManageSharing("stop", new JsonObject { ["scope"] = "app", ["id"] = "app.editor" }, default);
+        Assert.Empty(stopped["apps"]!.AsArray());
+    }
+
+    [Fact]
+    public async Task Sharing_service_refuses_changes_when_off_but_still_stops_grants()
+    {
+        var driver = new FakeDriver();
+        var editor = Window(handle: 0x511, processId: 0x53, application: "Editor", title: "notes.txt", appId: "app.editor");
+        driver.OpenWindows.Add(editor);
+        var tools = Tools(driver);
+        tools.ChangeAccess(_ => new DesktopAccess(DesktopMode.Selected)
+        {
+            Windows = [editor],
+            Apps = [new DesktopApp("app.editor", "Editor")],
+        });
+        tools.ChangeAccess(current => current with { Mode = DesktopMode.Off });
+
+        Assert.Equal(
+            "desktop_access_changed",
+            (await Assert.ThrowsAsync<HostToolException>(() => tools.ManageSharing("windows", new JsonObject(), default))).Code
+        );
+        Assert.Equal(
+            "desktop_access_changed",
+            (await Assert.ThrowsAsync<HostToolException>(() => tools.ManageSharing(
+                "share",
+                new JsonObject { ["window"] = editor.Id, ["scope"] = "app" },
+                default
+            ))).Code
+        );
+
+        var stopped = await tools.ManageSharing("stop", new JsonObject { ["scope"] = "app", ["id"] = "app.editor" }, default);
+        Assert.Equal("off", stopped["mode"]!.ToString());
+        Assert.Empty(stopped["apps"]!.AsArray());
+    }
+
+    [Fact]
+    public async Task Access_modes_are_reported_and_selected_shares_windows_and_apps()
+    {
+        var driver = new FakeDriver();
+        var editor = Window(handle: 0x201, processId: 0x21, application: "Editor", title: "notes.txt", appId: "app.editor");
+        var editor2 = Window(handle: 0x202, processId: 0x21, application: "Editor", title: "draft.txt", appId: "app.editor");
+        var terminal = Window(handle: 0x301, processId: 0x31, application: "Terminal", title: "build", appId: "app.terminal");
+        var terminal2 = Window(handle: 0x302, processId: 0x31, application: "Terminal", title: "shell", appId: "app.terminal");
+        var calculator = Window(handle: 0x401, processId: 0x41, application: "Calculator", title: "calc", appId: "app.calc");
+        driver.OpenWindows.AddRange([editor, editor2, terminal, terminal2, calculator]);
+        var tools = Tools(driver);
+
+        // All: every window and the displays.
+        var status = await Call(tools, DesktopToolCopy.Status);
+        Assert.Equal("all", status["mode"]!.ToString());
+        Assert.Equal(5, (await Call(tools, DesktopToolCopy.Windows))["windows"]!.AsArray().Count);
+        Assert.Equal("d1", (await Call(tools, DesktopToolCopy.Screenshot))["display"]!.ToString());
+
+        // Selected: one window by ID and every window of a shared application, nothing else.
+        tools.ChangeAccess(_ => new DesktopAccess(DesktopMode.Selected)
+        {
+            Windows = [editor],
+            Apps = [new DesktopApp("app.terminal", "Terminal")],
+        });
+        Assert.True(tools.Enabled);
+        status = await Call(tools, DesktopToolCopy.Status);
+        Assert.True((bool)status["enabled"]!);
+        Assert.True((bool)status["ready"]!);
+        Assert.Equal("selected", status["mode"]!.ToString());
+        Assert.Null(status["displays"]);
+        Assert.Equal(
+            [editor.Id, terminal.Id, terminal2.Id],
+            (await Call(tools, DesktopToolCopy.Windows))["windows"]!.AsArray().Select(entry => entry!["id"]!.ToString())
+        );
+        var shot = await Call(tools, DesktopToolCopy.Screenshot, new JsonObject { ["window"] = terminal.Id });
+        var frame = shot["frame"]!.ToString();
+        Assert.Equal(terminal.Id, shot["window"]!.ToString());
+        Assert.Equal("window_unavailable", (await Fails(tools, DesktopToolCopy.Screenshot, new JsonObject { ["window"] = editor2.Id })).Code);
+        Assert.Equal("window_unavailable", (await Fails(tools, DesktopToolCopy.Screenshot, new JsonObject { ["window"] = calculator.Id })).Code);
+        Assert.Equal("window_required", (await Fails(tools, DesktopToolCopy.Screenshot, new JsonObject())).Code);
+        Assert.Equal("window_required", (await Fails(tools, DesktopToolCopy.Screenshot, new JsonObject { ["display"] = "d1" })).Code);
+        var marks = new JsonArray(new JsonObject { ["type"] = "circle", ["x"] = 1, ["y"] = 1 });
+        Assert.Equal(
+            "window_required",
+            (await Fails(tools, DesktopToolCopy.Annotate, new JsonObject { ["frame"] = frame, ["marks"] = marks })).Code
+        );
+        Assert.Equal(
+            "window_required",
+            (await Fails(tools, DesktopToolCopy.Annotate, new JsonObject { ["marks"] = new JsonArray() })).Code
+        );
+        Assert.Null(driver.Visible);
+        // A shared window's frame still drives foreground input.
+        var receipt = await Call(
+            tools,
+            DesktopToolCopy.Action,
+            Action(frame, new JsonObject { ["type"] = "click", ["x"] = 10, ["y"] = 10 })
+        );
+        Assert.Equal(1, (int)receipt["performed"]!);
+        Assert.Equal([terminal], driver.Activated);
+
+        // Off: no tools at all.
+        tools.ChangeAccess(a => a with { Mode = DesktopMode.Off });
+        status = await Call(tools, DesktopToolCopy.Status);
+        Assert.Equal(
+            ("off", false, false, "off"),
+            (status["mode"]!.ToString(), (bool)status["enabled"]!, (bool)status["ready"]!, status["reason"]!.ToString())
+        );
+        Assert.Null(status["displays"]);
+        Assert.Equal("desktop_off", (await Fails(tools, DesktopToolCopy.Screenshot, new JsonObject())).Code);
+    }
+
+    [Fact]
+    public async Task Closed_shared_window_is_forgotten_and_its_frame_stops_working()
+    {
+        var driver = new FakeDriver();
+        var window = Window(handle: 0x210, processId: 0x33, application: "Editor", title: "notes.txt", appId: "app.editor");
+        driver.OpenWindows.Add(window);
+        var tools = Tools(driver);
+        tools.ChangeAccess(_ => new DesktopAccess(DesktopMode.Selected) { Windows = [window] });
+        var frame = (await Call(tools, DesktopToolCopy.Screenshot, new JsonObject { ["window"] = window.Id }))["frame"]!.ToString();
+        Assert.Single((await Call(tools, DesktopToolCopy.Windows))["windows"]!.AsArray());
+
+        // Listing after the window closed drops its grant.
+        driver.OpenWindows.Clear();
+        Assert.Empty((await Call(tools, DesktopToolCopy.Windows))["windows"]!.AsArray());
+        Assert.Empty(tools.Access.Windows);
+        // The same window coming back does not inherit the old grant, and the old frame can't reach it.
+        driver.OpenWindows.Add(window);
+        Assert.Empty((await Call(tools, DesktopToolCopy.Windows))["windows"]!.AsArray());
+        Assert.Equal(
+            "window_unavailable",
+            (await Fails(tools, DesktopToolCopy.Action, Action(frame, new JsonObject { ["type"] = "click", ["x"] = 1, ["y"] = 1 }))).Code
+        );
+        Assert.Empty(driver.Activated);
+        Assert.Empty(driver.Sent);
+    }
+
+    [Fact]
+    public async Task Narrowing_selected_access_cancels_a_running_action_and_forgets_frames()
+    {
+        var driver = new FakeDriver();
+        var held = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var tools = Tools(
+            driver,
+            async (milliseconds, token) =>
+            {
+                if (milliseconds == 1500)
+                {
+                    held.TrySetResult();
+                    await Task.Delay(Timeout.Infinite, token);
+                }
+            }
+        );
+        var window = Window(handle: 0x220, processId: 0x44, application: "Editor", title: "notes.txt", appId: "app.editor");
+        driver.OpenWindows.Add(window);
+        tools.ChangeAccess(_ => new DesktopAccess(DesktopMode.Selected) { Windows = [window] });
+        var frame = (await Call(tools, DesktopToolCopy.Screenshot, new JsonObject { ["window"] = window.Id }))["frame"]!.ToString();
+        var running = tools.Execute(
+            DesktopToolCopy.Action,
+            Action(
+                frame,
+                new JsonObject { ["type"] = "keypress", ["keys"] = new JsonArray("enter") },
+                new JsonObject { ["type"] = "wait", ["ms"] = 1500 },
+                new JsonObject { ["type"] = "type", ["text"] = "never" }
+            ),
+            default
+        );
+        await held.Task.WaitAsync(TimeSpan.FromSeconds(5));
+        tools.ChangeAccess(a => a with { Windows = [] });
+        var error = await Assert.ThrowsAsync<HostToolException>(() => running);
+        Assert.Equal("desktop_access_changed", error.Code);
+        Assert.Contains("actions[0] was performed.", error.Message);
+        Assert.DoesNotContain(driver.Events, input => input.Kind == DesktopInputKind.Text);
+        Assert.Equal("frame_expired", (await Fails(tools, DesktopToolCopy.Action, Action(frame, new JsonObject { ["type"] = "wait", ["ms"] = 1 }))).Code);
+    }
+
+    [Fact]
+    public async Task Scopes_keep_their_own_access_and_frames()
     {
         var driver = new FakeDriver();
         var first = Tools(driver);
         var second = first.Scope();
+        JsonObject Wait() => new() { ["type"] = "wait", ["ms"] = 1 };
         var frame = (await Call(first, "desktop_screenshot"))["frame"]!.ToString();
         // Another scope's screenshots don't push this scope's frame out, and it can't use it.
         for (var index = 0; index < DesktopTools.KeptFrames + 1; index++)
             await Call(second, "desktop_screenshot");
-        Assert.Equal("frame_expired", (await Fails(second, "desktop_action", Action(frame, new JsonObject { ["type"] = "wait", ["ms"] = 1 }))).Code);
-        Assert.Equal(1, (int)(await Call(first, "desktop_action", Action(frame, new JsonObject { ["type"] = "wait", ["ms"] = 1 })))["performed"]!);
-        // Turning it off in one scope turns it off for all and forgets every scope's frames.
-        second.Enabled = false;
+        Assert.Equal("frame_expired", (await Fails(second, "desktop_action", Action(frame, Wait()))).Code);
+        Assert.Equal(1, (int)(await Call(first, "desktop_action", Action(frame, Wait())))["performed"]!);
+        // Turning desktop control off on one connection leaves the other's access and frames alone.
+        first.ChangeAccess(a => a with { Mode = DesktopMode.Off });
         Assert.False(first.Enabled);
-        Assert.Equal("desktop_off", (await Fails(first, "desktop_screenshot", new JsonObject())).Code);
-        first.Enabled = true;
         Assert.True(second.Enabled);
-        Assert.Equal("frame_expired", (await Fails(first, "desktop_action", Action(frame, new JsonObject { ["type"] = "wait", ["ms"] = 1 }))).Code);
+        Assert.Equal(DesktopMode.All, second.Access.Mode);
+        Assert.Equal("desktop_off", (await Fails(first, "desktop_screenshot", new JsonObject())).Code);
+        var other = (await Call(second, "desktop_screenshot"))["frame"]!.ToString();
+        Assert.Equal(1, (int)(await Call(second, "desktop_action", Action(other, Wait())))["performed"]!);
+        // Growing back restores only the first; its old frames were forgotten when it turned off.
+        first.ChangeAccess(a => a with { Mode = DesktopMode.All });
+        Assert.True(first.Enabled);
+        Assert.Equal("frame_expired", (await Fails(first, "desktop_action", Action(frame, Wait()))).Code);
+        // A restricted scope doesn't restrict the other scope's display access.
+        first.ChangeAccess(a => a with { Mode = DesktopMode.Selected });
+        Assert.Equal("window_required", (await Fails(first, "desktop_screenshot", new JsonObject())).Code);
+        Assert.Equal("d1", (await Call(second, "desktop_screenshot"))["display"]!.ToString());
     }
 
     [Fact]
@@ -729,17 +1396,27 @@ public sealed class DesktopToolsTests
         var tools = Tools(new FakeDriver());
         var definitions = tools.Definitions();
         Assert.Equal(
-            ["desktop_status", "desktop_screenshot", "desktop_action", "desktop_annotate"],
+            ["desktop_status", "desktop_windows", "desktop_screenshot", "desktop_action", "desktop_annotate"],
             definitions.Select(definition => definition!["name"]!.ToString())
         );
         Assert.All(definitions, definition => Assert.Equal("object", definition!["parameters"]!["type"]!.ToString()));
-        var action = definitions[2]!["parameters"]!;
+        Assert.All(definitions, definition => Assert.True(tools.Handles(definition!["name"]!.ToString())));
+        var windows = definitions[1]!["parameters"]!;
+        Assert.Empty(windows["properties"]!.AsObject());
+        Assert.Empty(windows["required"]!.AsArray());
+        var screenshot = definitions[2]!["parameters"]!;
+        Assert.Empty(screenshot["required"]!.AsArray());
+        var screenshotProperties = screenshot["properties"]!.AsObject().Select(property => property.Key).ToArray();
+        Assert.Contains("window", screenshotProperties);
+        Assert.Contains("display", screenshotProperties);
+        Assert.Contains("delayMs", screenshotProperties);
+        var action = definitions[3]!["parameters"]!;
         Assert.Equal(["frame", "actions"], action["required"]!.AsArray().Select(name => name!.ToString()));
         Assert.Equal(
             DesktopActions.TypeNames,
             action["properties"]!["actions"]!["items"]!["properties"]!["type"]!["enum"]!.AsArray().Select(name => name!.ToString())
         );
-        tools.Enabled = false;
+        tools.ChangeAccess(a => a with { Mode = DesktopMode.Off });
         Assert.Equal(definitions.ToJsonString(), tools.Definitions().ToJsonString());
     }
 }

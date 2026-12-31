@@ -1,6 +1,7 @@
 using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
+using System.Text.RegularExpressions;
 using Foxwarm.Sessions;
 
 namespace Foxwarm.Secrets;
@@ -9,9 +10,10 @@ internal sealed record KnownSecret(string Label, string Value);
 
 // An immutable matcher for one generation of known values. Matching covers a fixed list
 // of encodings (raw, JSON string escapes, percent-encoding, the stable core of base64 and
-// base64url at each byte alignment, and hex); it is accident protection, not a guarantee
-// against a process that deliberately transforms a value.
-internal sealed class SecretRedactor
+// base64url at each byte alignment, and hex), plus the other line breaks of a value
+// with several lines and the lines of a private key; it is accident protection, not a guarantee against a process
+// that deliberately transforms a value.
+internal sealed partial class SecretRedactor
 {
     internal const string MarkerPrefix = "[[FW_SECRET:";
     private const ulong HashBase = 1099511628211UL;
@@ -39,7 +41,7 @@ internal sealed class SecretRedactor
             exactValues.Add(secret.Value);
             var label = Label(secret.Label);
             labels.Add(label);
-            foreach (var form in Forms(secret.Value))
+            foreach (var form in Forms(secret.Value).Concat(MultilineForms(secret.Value)))
                 if (form.Length >= SecretStore.MinimumRedactableLength)
                     patterns.TryAdd(form, label);
         }
@@ -240,6 +242,58 @@ internal sealed class SecretRedactor
             var core = Convert.ToBase64String(bytes, skip, whole);
             yield return core;
             yield return core.Replace('+', '-').Replace('/', '_');
+        }
+    }
+
+    private const int MinimumKeyLineLength = 20;
+
+    // The first line of every OpenSSH private key encodes only this format name and the
+    // cipher settings, so it is the same in unrelated keys.
+    private const string OpenSshHeader = "b3BlbnNzaC1rZXktdjE";
+
+    [GeneratedRegex(
+        "-----BEGIN ([A-Z0-9 ]*PRIVATE KEY)-----(.*?)-----END \\1-----",
+        RegexOptions.Singleline | RegexOptions.CultureInvariant
+    )]
+    private static partial Regex PrivateKeyPattern();
+
+    // Line breaks inside a key, also written as \n where the key is part of JSON.
+    [GeneratedRegex(@"\r?\n|(?:\\+r)?\\+n", RegexOptions.CultureInvariant)]
+    private static partial Regex KeyLineBreakPattern();
+
+    [GeneratedRegex("^[A-Za-z0-9+/=]+$", RegexOptions.CultureInvariant)]
+    private static partial Regex EncodedLinePattern();
+
+    // Ways a value with several lines appears other than as stored: the whole value with other
+    // line breaks or none and, for each private key in it, the encoded body alone or some of its
+    // lines. Lines of anything else, such as a commit in an .env file or a certificate, are not
+    // secret on their own, and a pattern for them would mask ordinary text everywhere.
+    internal static IEnumerable<string> MultilineForms(string value)
+    {
+        var whole = SecretStore.NormalizeValue(value);
+        yield return whole;
+        if (whole.Contains('\n'))
+        {
+            yield return whole.Replace("\n", "\r\n");
+            yield return whole.Replace("\n", " ");
+            yield return whole.Replace("\n", "");
+        }
+        foreach (Match key in PrivateKeyPattern().Matches(whole))
+        {
+            var lines = KeyLineBreakPattern()
+                .Split(key.Groups[2].Value)
+                .Select(line => line.Trim())
+                .Where(line => EncodedLinePattern().IsMatch(line))
+                .ToArray();
+            // Joined, the lines include a last one that is too short on its own.
+            foreach (var separator in new[] { "\n", "\r\n", "\\n", "\\r\\n", " ", "" })
+                yield return string.Join(separator, lines);
+            foreach (var line in lines)
+                if (
+                    line.Length >= MinimumKeyLineLength
+                    && !(lines.Length > 1 && line.StartsWith(OpenSshHeader, StringComparison.Ordinal))
+                )
+                    yield return line;
         }
     }
 

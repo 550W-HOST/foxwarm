@@ -31,7 +31,7 @@ public sealed class StateDocumentsTests
             return;
         using var temp = new TempDirectory();
         var documents = new FileStateDocuments(temp.Path);
-        foreach (var name in new[] { StateDocumentName.Nodes, StateDocumentName.McpOAuth })
+        foreach (var name in new[] { StateDocumentName.Nodes, StateDocumentName.McpOAuth, StateDocumentName.WebPush })
         {
             var document = documents.Open(name);
             document.ReplaceText("{}");

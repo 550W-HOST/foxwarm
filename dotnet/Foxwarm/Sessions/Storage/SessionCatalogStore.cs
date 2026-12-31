@@ -40,9 +40,12 @@ internal interface ISessionCatalogStore : IDisposable
     JsonObject[] GetMany(IEnumerable<string> requested);
     JsonObject[] List(int limit = int.MaxValue, int offset = 0);
     JsonObject[] BriefRows();
+    JsonObject[] AcpRows(string agent, string grant, string? cwd, string? exact, string? after);
     JsonObject[] QuestionRows(int limit);
+    JsonObject[] WaitAndFailureRows(AttentionWindow window, int limit);
     // `empty`: null for all, true for only Sessions nobody has written in (no messages, not
     // busy, nothing queued), false for all others.
+    JsonObject[] AgentSessions(string agent);
     JsonObject[] AgentRoots(string agent, int limit, bool? empty = null);
     string[] SubtreeQuestionSessions(string root, int limit);
     JsonObject Resolve(string requested);
@@ -59,6 +62,7 @@ internal interface ISessionCatalogStore : IDisposable
     string[] PendingApprovalIds();
     string[] RecentWaitIds(long activityCutoff);
     long Count(string? agent = null, string? parent = null);
+    long ArchivedCount(string? agent = null);
     JsonObject[] OffsetPage(
         int limit,
         int offset,
@@ -86,9 +90,14 @@ internal interface ISessionCatalogStore : IDisposable
     Dictionary<string, string[]> Paths(string[] ids);
     JsonObject Summary();
     JsonObject Summary(out long costCount);
-    Dictionary<string, (int Total, int Active, int Queued)> AgentActivityCounts();
+    Dictionary<string, (int Total, int Active, int Queued, int Waiting)> AgentActivityCounts(AttentionWindow window);
     JsonArray AgentCounts();
     JsonArray NodeCounts();
+    /// <summary>
+    /// Sessions per stored model selection; null counts those that never chose one. Sessions whose
+    /// external runtime manages its own model are left out.
+    /// </summary>
+    IReadOnlyList<(string? Model, long Count)> ModelSelectionCounts();
     Dictionary<string, double> AgentLastActivity();
     Task<bool> SetLastReplyExcerptIfNullAsync(string id, string excerpt);
     (JsonObject Summary, JsonObject[] Rows, long CostCount) Descendants(
@@ -127,6 +136,9 @@ internal interface ISessionCatalogStore : IDisposable
         bool descendants = false,
         bool singleCommand = false
     );
+    PresentationChange ArchiveMany(IReadOnlyList<string> requested, bool archived, bool descendants = false);
+    /// <summary>How many Sessions archiving these with their descendants would add.</summary>
+    int ArchiveDescendantCount(IReadOnlyList<string> requested);
     PresentationChange Pin(string requested, bool pinned);
     PresentationChange SetParent(string requested, string? parent);
     PresentationChange Move(string requested, JsonObject body, bool promote = false);
@@ -165,6 +177,9 @@ internal interface ISessionCatalogStore : IDisposable
         bool descendants = false,
         bool singleCommand = false
     ) => Completed(() => Archive(requested, archived, descendants, singleCommand));
+
+    Task<PresentationChange> ArchiveManyAsync(IReadOnlyList<string> requested, bool archived, bool descendants = false) =>
+        Completed(() => ArchiveMany(requested, archived, descendants));
 
     Task<PresentationChange> PinAsync(string requested, bool pinned) =>
         Completed(() => Pin(requested, pinned));

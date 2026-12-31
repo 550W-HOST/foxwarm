@@ -83,14 +83,14 @@ public sealed partial class CloudConnectionTests
         await using var f = await Fixture.OpenAsync();
         if (connected) await f.Confirm(await f.Candidate());
         await f.Db.RegisterBootsAsync("older");
-        await f.Db.ExecuteOwnerAsync("UPDATE replicas SET binary_level=1306 WHERE replica_id='older'");
+        await f.Db.ExecuteOwnerAsync("UPDATE replicas SET binary_level=1309 WHERE replica_id='older'");
         await using var op = new PgDatabase(f.Db.OperatorConnectionString, "operator");
         var store = new OperatorStore(op, HostedTestBackend.Kek);
         if (connected)
         {
             await Assert.ThrowsAsync<OperatorProblem>(() => store.RotateDekAsync("default", default));
             Assert.Equal(0L, await f.Db.ScalarAsync("SELECT dek_request FROM tenants WHERE name='default'"));
-            await f.Db.ExecuteOwnerAsync("UPDATE replicas SET binary_level=1307 WHERE replica_id='older'");
+            await f.Db.ExecuteOwnerAsync("UPDATE replicas SET binary_level=1310 WHERE replica_id='older'");
         }
         Assert.Equal("requested", (string?)(await store.RotateDekAsync("default", default))["dekRotation"]);
     }

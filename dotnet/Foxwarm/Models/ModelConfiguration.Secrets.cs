@@ -9,6 +9,9 @@ internal sealed partial class ModelConfiguration
 {
     internal InstanceSecrets Secrets { get; }
 
+    /// <summary>The ChatGPT account of an installation; null in a hosted runtime.</summary>
+    internal Foxwarm.ChatGpt.ChatGptAccount? ChatGpt { get; }
+
     private void RegisterSecretSources()
     {
         // Identity tokens come from the published snapshot, which changes after the save that

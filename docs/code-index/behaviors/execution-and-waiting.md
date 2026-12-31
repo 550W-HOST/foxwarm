@@ -112,7 +112,7 @@ A terminal handoff can also end a turn, with or without a Session activity wait.
 - **Rejected or expired:** the call never starts and returns an error with the approval ID; a rejection carries the note.
 - **Stop or Run queued:** the request is settled as cancelled and the call receives the ordinary not-started receipt.
 - **Restart:** a pending request expires and its call is not replayed; the resumed turn is told which call did not run.
-- **Parallel exec:** all approvals of a segment are requested before any member starts.
+- **[Parallel calls](../threads/tool-dispatch-authorization.md#d-dispatch-batch-order):** all approvals of a ready group are requested before any member starts.
 - **Deadlines:** foreground calls wait without a default deadline unless the rule sets `approval.timeoutSeconds`; unattended timer script slices and webhook handler runs default to one hour.
 
 External runtimes call tools over their Foxwarm MCP server, and an approval expires before the agent's own tool-call timeout. Claude Code's timeout is set (`MCP_TOOL_TIMEOUT`) to the longest approval deadline plus a margin, so its effective bound is the rule's deadline; agy abandons a call after three minutes, so its approvals are capped below that.

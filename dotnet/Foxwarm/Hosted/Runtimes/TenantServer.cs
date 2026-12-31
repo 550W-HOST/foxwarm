@@ -44,6 +44,7 @@ internal sealed class TenantServer : IServer
         typeof(IHttpMinResponseDataRateFeature),
         typeof(IConnectionItemsFeature),
         typeof(IHttpActivityFeature),
+        typeof(HttpRequestTrace.Identity),
     ];
 
     private readonly object gate = new();

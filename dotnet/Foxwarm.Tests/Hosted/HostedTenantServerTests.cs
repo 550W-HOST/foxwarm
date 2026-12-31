@@ -137,6 +137,9 @@ public sealed class HostedTenantServerTests
         var http = tenant.Client;
         var status = (await http.GetFromJsonAsync<JsonObject>("api/setup/status"))!;
         Assert.False((bool)status["capabilities"]!["weworkCallback"]!);
+        // Setup picks the hosted configuration schema from this.
+        Assert.False((bool)status["capabilities"]!["localRuntimes"]!);
+        Assert.Null(status["capabilities"]!["claudeCode"]);
         var baseline = (string)status["config"]!["rawYaml"]!;
         using var secret = await http.PutAsJsonAsync("api/setup/secrets/office", new { value = "https://example.invalid/hook", createOnly = true });
         secret.EnsureSuccessStatusCode();

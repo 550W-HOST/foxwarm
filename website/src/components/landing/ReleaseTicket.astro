@@ -1,0 +1,74 @@
+---
+// One release as nested job tickets: each ticket is a job handed one level down, with the agent that has it and
+// where it may work. The solid box in the innermost ticket is the container, and the mistake stays inside it.
+// The picture rests on the outcome; the button plays how it came about.
+import type { LandingStrings } from '../../i18n/landing.zh';
+import Icon from '../Icon.astro';
+
+interface Props { t: LandingStrings['swarm'] }
+const { t } = Astro.props;
+type Job = { title: string; agent: string; where: string; may?: string };
+const heads: Record<string, Job> = { release: t.release, pack: t.pack, verify: t.verify, install: t.install };
+const icons = { pack: 'server', verify: 'laptop', install: 'container', release: 'server' } as const;
+---
+<div class="release" data-release data-again={t.again}>
+  <article class="ticket is-root">
+    <header class="ticket-head">
+      <h3><img src="/favicon.svg" width="26" height="26" alt="" />{heads.release.title}</h3>
+      <p><b>{heads.release.agent}</b><span class="ticket-where"><Icon name="server" />{heads.release.where}</span></p>
+      <strong class="stamp">{t.release.stamp}</strong>
+    </header>
+    <div class="ticket-jobs">
+      {(['pack', 'verify'] as const).map(id => (
+        <article class={`ticket is-sub is-${id}`}>
+          <header class="ticket-head">
+            <h4><img src="/favicon.svg" width="22" height="22" alt="" />{heads[id].title}</h4>
+            <p><b>{heads[id].agent}</b><span class="ticket-where"><Icon name={icons[id]} />{heads[id].where}</span></p>
+            <p class="ticket-may">{heads[id].may}</p>
+          </header>
+          {id === 'pack' ? (
+            <div class="parcel is-original">
+              <svg viewBox="0 0 72 76" aria-hidden="true"><path class="parcel-box" d="M36 4 66 19V57L36 72 6 57V19z" /><path class="parcel-line" d="M6 19 36 34 66 19M36 34V72M21 11.500 51 26.500V38" /></svg>
+              <p>{t.original}<em><Icon name="check" />{t.safe}</em></p>
+            </div>
+          ) : (
+            <article class="ticket is-box">
+              <header class="ticket-head">
+                <h4><img src="/favicon.svg" width="22" height="22" alt="" />{t.install.title}</h4>
+                <p><b>{t.install.agent}</b><span class="ticket-where"><Icon name="container" />{t.install.where}</span></p>
+                <p class="ticket-may">{t.install.may}</p>
+              </header>
+              <div class="parcel is-copy">
+                <svg viewBox="0 0 72 76" aria-hidden="true"><path class="parcel-box" d="M36 4 66 19V57L36 72 6 57V19z" /><path class="parcel-line" d="M6 19 36 34 66 19M36 34V72" /><path class="parcel-cross" d="M8 8 64 68" pathLength="1" /></svg>
+                <p>{t.copy}</p>
+              </div>
+              <p class="mishap"><span aria-hidden="true">×</span>{t.wrong}</p>
+              <i class="sweep" aria-hidden="true"></i>
+            </article>
+          )}
+        </article>
+      ))}
+    </div>
+  </article>
+  <button type="button" class="release-play" data-play hidden>{t.play}</button>
+</div>
+
+<script>
+  import { reveal } from '../../scripts/reveal';
+
+  const root = document.querySelector<HTMLElement>('[data-release]')!;
+  const button = root.querySelector<HTMLButtonElement>('[data-play]')!;
+  button.hidden = false;
+  // The moment each step begins, in milliseconds; the resting picture is the end. CSS holds what each step shows.
+  const steps: [string, number][] = [['one', 0], ['split', 700], ['nested', 1600], ['copied', 2500], ['swept', 3500], ['deleted', 4300], ['checked', 5200], ['', 6400]];
+  let timers: number[] = [];
+  button.addEventListener('click', () => {
+    timers.forEach(clearTimeout);
+    button.textContent = root.dataset.again!;
+    reveal(root.firstElementChild!);
+    timers = steps.map(([step, at]) => window.setTimeout(() => {
+      if (step) root.dataset.step = step;
+      else delete root.dataset.step;
+    }, at));
+  });
+</script>

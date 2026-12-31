@@ -61,11 +61,16 @@ internal sealed partial class SessionOwner
     public SessionCompactor Compactor { get; set; } = null!;
     internal SessionAutoTitle.OwnerState AutoTitle { get; } = new();
     internal RecallWindowStore RecallWindows { get; } = new();
+    internal PreviousToolCalls PreviousCalls { get; } = new();
     internal Foxwarm.Tools.ToolApprovalWaiters ApprovalWaiters { get; } = new();
     internal IArchiveSession Archive { get; set; } = null!;
     public LocalExecManager Executor { get; set; } = null!;
     internal ISessionAuthority AuthorityStore { get; set; } = null!;
     internal bool Processing => !running.IsEmpty;
+
+    /// <summary>One delivery pass of this Session's message copies at a time.</summary>
+    internal SemaphoreSlim NotifyGate { get; } = new(1, 1);
+    internal Func<Task>? ProcessingEnded { get; set; }
 
     internal void NotifyDeleted()
     {
@@ -211,7 +216,11 @@ internal sealed partial class SessionOwner
                 {
                     running.TryRemove(index, out _);
                     if (running.IsEmpty)
+                    {
                         EndLiveActivity();
+                        if (ProcessingEnded is { } ended)
+                            await ended();
+                    }
                     Emit(SessionEventKind.StateChanged);
                 }
             }

@@ -186,7 +186,9 @@ window.addEventListener('message', event => {
     } else if (data.type === 'open-session') {
       vscode.postMessage({ type: 'open-session', sessionId: data.sessionId, title: data.title });
     } else if (data.type === 'open-agents') {
-      vscode.postMessage({ type: 'open-agents' });
+      vscode.postMessage({ type: 'open-agents', agent: data.agent, tab: data.tab });
+    } else if (data.type === 'agents-ready') {
+      vscode.postMessage({ type: 'agents-ready' });
     } else if (data.type === 'open-setup') {
       vscode.postMessage({ type: 'open-setup', ...(data.focus === 'models' ? { focus: 'models' } : {}) });
     } else if (data.type === 'setup-ready') {
@@ -198,7 +200,7 @@ window.addEventListener('message', event => {
     }
     return;
   }
-  if (!data || data.channel !== '${FOXWARM_EMBED_HOST_CHANNEL}' || data.version !== ${FOXWARM_EMBED_VERSION} || data.nonce !== bridgeNonce || (data.type !== 'active-target' && data.type !== 'focus-models')) return;
+  if (!data || data.channel !== '${FOXWARM_EMBED_HOST_CHANNEL}' || data.version !== ${FOXWARM_EMBED_VERSION} || data.nonce !== bridgeNonce || (data.type !== 'active-target' && data.type !== 'focus-models' && data.type !== 'show-agent')) return;
   frame.contentWindow.postMessage(data, ${JSON.stringify(frameOrigin)});
 });
 <\/script></body></html>`;
@@ -207,7 +209,12 @@ function normalizeHostMessage(value) {
   if (!value || typeof value !== "object") return null;
   const type = value.type;
   if (type === "sidebar-ready") return { type };
-  if (type === "open-agents") return { type };
+  if (type === "open-agents") {
+    const { agent, tab } = value;
+    const name = normalizeText(agent, 200);
+    return { type, ...name ? { page: { agent: name, tab: tab === "rules" ? "rules" : "overview" } } : {} };
+  }
+  if (type === "agents-ready") return { type };
   if (type === "open-setup") return { type, ...value.focus === "models" ? { focus: "models" } : {} };
   if (type === "setup-ready") return { type };
   if (type === "open-terminal") return { type };
@@ -241,6 +248,8 @@ var FoxwarmWebUiController = class {
     __publicField(this, "sidebarBridge", null);
     __publicField(this, "setupBridge", null);
     __publicField(this, "pendingModelsFocus", false);
+    __publicField(this, "agentsBridge", null);
+    __publicField(this, "pendingAgentPage", null);
     this.webUiBaseUrl = deriveWebUiBaseUrl(context.extensionUri);
   }
   getStoredTargets() {
@@ -308,6 +317,19 @@ var FoxwarmWebUiController = class {
       type: "focus-models"
     });
   }
+  publishAgentPage() {
+    const bridge = this.agentsBridge;
+    const page = this.pendingAgentPage;
+    if (!page || !bridge?.ready) return;
+    this.pendingAgentPage = null;
+    void bridge.webview.postMessage({
+      channel: FOXWARM_EMBED_HOST_CHANNEL,
+      version: FOXWARM_EMBED_VERSION,
+      nonce: bridge.nonce,
+      type: "show-agent",
+      ...page
+    });
+  }
   async handleHostMessage(value, sourceWebview) {
     const message = normalizeHostMessage(value);
     if (!message) return;
@@ -315,6 +337,13 @@ var FoxwarmWebUiController = class {
       if (this.setupBridge?.webview === sourceWebview) {
         this.setupBridge.ready = true;
         this.publishModelsFocus();
+      }
+      return;
+    }
+    if (message.type === "agents-ready") {
+      if (this.agentsBridge?.webview === sourceWebview) {
+        this.agentsBridge.ready = true;
+        this.publishAgentPage();
       }
       return;
     }
@@ -327,7 +356,9 @@ var FoxwarmWebUiController = class {
       return;
     }
     if (message.type === "open-agents") {
+      this.pendingAgentPage = message.page ?? null;
       await this.openTarget({ kind: "agents" });
+      this.publishAgentPage();
       return;
     }
     if (message.type === "open-setup") {
@@ -407,6 +438,12 @@ var FoxwarmWebUiController = class {
       this.setupBridge = { webview: panel.webview, nonce, ready: false };
       this.context.subscriptions.push(panel.onDidDispose(() => {
         if (this.setupBridge?.webview === panel.webview) this.setupBridge = null;
+      }));
+    }
+    if (target.kind === "agents") {
+      this.agentsBridge = { webview: panel.webview, nonce, ready: false };
+      this.context.subscriptions.push(panel.onDidDispose(() => {
+        if (this.agentsBridge?.webview === panel.webview) this.agentsBridge = null;
       }));
     }
     this.context.subscriptions.push(panel.webview.onDidReceiveMessage((message) => {

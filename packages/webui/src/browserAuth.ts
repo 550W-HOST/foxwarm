@@ -50,6 +50,10 @@ export function renewAuthenticatedBrowserCookie() {
   try { sessionStorage.removeItem(recoveryKey + browserAuthPath()) } catch { /* Storage is optional. */ }
 }
 
+// Set while this page signs itself out: it then leaves on its own, after letting go of its drafts.
+let signingOut = false
+export const setSigningOut = (value: boolean) => { signingOut = value }
+
 // A WebSocket close has no HTTP status. A service 401 can also refer to an
 // explicit credential. Confirm the page's own cookie before leaving the app.
 export function watchBrowserLogin(api: string) {
@@ -59,7 +63,7 @@ export function watchBrowserLogin(api: string) {
   let checking: Promise<void> | undefined
   const check = () => {
     checking ??= original.call(window, prefix + 'auth/session', { cache: 'no-store' }).then(response => {
-      if (active && response.status === 401) {
+      if (active && !signingOut && response.status === 401) {
         active = false
         clearBrowserAuth()
         location.replace('login.html#expired')

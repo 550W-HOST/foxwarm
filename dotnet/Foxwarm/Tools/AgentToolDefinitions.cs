@@ -258,6 +258,16 @@ internal static class AgentToolDefinitions
                         ["convertSession"] = Boolean(
                             "Convert an existing session into this agent's main session. Requires createMainSession=true."
                         ),
+                        ["temporary"] = Boolean("Mark the Agent as temporary. Once its Sessions' Tasks have all ended and its Sessions are idle, its Sessions are archived; the user can then remove it."),
+                        ["copySkills"] = new JsonObject
+                        {
+                            ["type"] = "array",
+                            ["items"] = new JsonObject { ["type"] = "string" },
+                            ["description"] = "Skills to copy once into the new Agent: names you can load from your own Agent or the Agents you inherit from. Built-in and shared skills are available to it without copying.",
+                        },
+                        ["rulesFrom"] = String(
+                            "Existing Agent whose own local rules are copied as the new Agent's initial rules, instead of rules. The copy is independent: later changes to either Agent's rules don't affect the other. Rules of that Agent's creators, and global rules that name it, are not copied; the result lists them."
+                        ),
                         ["rules"] = LocalRules(
                             "Initial local authorization rules for the new Agent, evaluated in order: a rule list, or {script, data?} whose ToolScript returns the list. Calls that match no rule pass this layer, so end with {\"action\":\"deny\"} to allow only the listed capabilities. Omit for an empty layer; ancestor rules still apply."
                         ),
@@ -323,7 +333,7 @@ internal static class AgentToolDefinitions
             ),
             Tool(
                 "set_agent_rules",
-                "Replace an Agent's local authorization rules. You may change only strict descendants; ancestor restrictions still apply.",
+                "Replace an Agent’s local tool rules. You can manage descendants, or any Agent if authorized to manage global tool rules. Otherwise, for your own Agent you can set initial rules or prepend deny rules to the existing list.",
                 Parameters(
                     new JsonObject
                     {
@@ -343,7 +353,7 @@ internal static class AgentToolDefinitions
                     new JsonObject
                     {
                         ["runtime"] = String(
-                            "Model loop for the new Session: foxwarm (default), claude-code using the installed Claude Code configuration, or the name of an ACP runtime configured on the Main server. Choose the runtime when creating the Session."
+                            "Model loop for the new Session: foxwarm (default), claude-code using the installed Claude Code configuration, or the name of an ACP runtime configured on the Main server."
                         ),
                         ["agentName"] = String("Existing agent that will own the session."),
                         ["sessionName"] = String(
@@ -355,6 +365,9 @@ internal static class AgentToolDefinitions
                         ),
                         ["node"] = String(
                             "Node for the new Session. If omitted, use the target Agent's default Node, then the installation default, then master; a recorded parent does not affect placement."
+                        ),
+                        ["cwd"] = String(
+                            "Working directory for the new Session, as an absolute path on its Node. Omit to use the default for its Agent and Node."
                         ),
                         ["systemPromptFiles"] = new JsonObject
                         {
@@ -387,6 +400,11 @@ internal static class AgentToolDefinitions
                         ["taskId"] = String(
                             "Existing Task to assign or transfer to the new Session. The child receives the full Task description and starts work. Completed or cancelled Tasks cannot be assigned."
                         ),
+                        ["newAgent"] = new JsonObject
+                        {
+                            ["type"] = "object",
+                            ["description"] = "Create the child in a new temporary Agent instead of an existing one. Accepts the settings of `ctl agent create` (name, rules or rulesFrom, inherit, inheritMemory, copySkills, defaultNode, defaultCwd, displayName, description). Your Agent is recorded as its creator, so your restrictions also apply to it. Its Sessions are archived when its Tasks have ended.",
+                        },
                         ["suffix"] = String(
                             "Name for the child. In the same Agent, a child of the main Session is named <agent>/<suffix>, and a child of another Session gets the suffix appended to its parent's ID. In a different Agent, the suffix is that Agent's Session name. A number is added when the ID already exists."
                         ),
@@ -411,6 +429,9 @@ internal static class AgentToolDefinitions
                         ),
                         ["node"] = String(
                             "Node for the new child Session. If omitted, a child in this Session's Agent uses this Session's current Node; a child in another Agent uses that Agent's default Node, then the installation default, then master."
+                        ),
+                        ["cwd"] = String(
+                            "Working directory for the new child Session, as an absolute path on its Node. Omit to use the default for its Agent and Node."
                         ),
                         ["model"] = ModelRequest(),
                         ["forceModel"] = ForceModel(),

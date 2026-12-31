@@ -216,6 +216,7 @@ public sealed class SessionTurnRunner
         // The last model turn ended without a wait or failure, so held when-idle input may follow.
         var completed = false;
         Exception? escapingError = null;
+        Exception? turnError = null;
         try
         {
             // A previous processor can have lost its settlement save while the owner stayed hot.
@@ -325,6 +326,9 @@ public sealed class SessionTurnRunner
                 }
                 var turnId = Guid.NewGuid().ToString();
                 foreground.Start(turnId, ordinary: batch is not null);
+                // A continued turn keeps the inputs it had.
+                if (batch is not null)
+                    entry.ClearTurnInputs();
                 using var span = registry.Traces?.StartRun(sessionId, turnId);
                 try
                 {
@@ -356,6 +360,8 @@ public sealed class SessionTurnRunner
                         .ConfigureAwait(false);
                     foreground.Seal(SessionForeground.Outcome(result));
                     completed = !result.Suspended;
+                    if (completed)
+                        await NotifyResultAsync(entry, host.RecordResult());
                     if (
                         (result.AssistantMessage is not null || result.Usage is not null)
                         && !closing
@@ -415,6 +421,7 @@ public sealed class SessionTurnRunner
                     foreground.Seal(ForegroundEnding.Failed);
                     FoxwarmTraces.End(span, "failed", error.GetType().Name);
                     failed = true; // This terminal outcome must not immediately consume/retrigger queued work.
+                    turnError = error;
                     entry.RecordBackgroundProcessorFailure(error);
                     if (registry.OnTurnFailure is not null)
                         await registry.OnTurnFailure(error, true).ConfigureAwait(false);
@@ -462,6 +469,7 @@ public sealed class SessionTurnRunner
                             ForegroundEnding.Refusal,
                         _ => ForegroundEnding.Failed,
                     }, llmFailed);
+                    turnError = error;
                     entry.RecordBackgroundProcessorFailure(error);
                     // Retry-notice persistence is best-effort; an unrepresented model failure uses temporary presentation.
                     if (registry.OnTurnFailure is not null)
@@ -472,6 +480,7 @@ public sealed class SessionTurnRunner
                     {
                         FoxwarmTraces.End(span, "cancelled", error.GetType().Name);
                         llmFailed = false;
+                        turnError = null;
                         if (await ResumeQueuedOverrideAsync(entry).ConfigureAwait(false))
                         {
                             AssertCanContinue();
@@ -528,7 +537,8 @@ public sealed class SessionTurnRunner
                         else
                             await host.ReleaseBusyAsync(
                                     llmFailed,
-                                    releaseHeld: completed && !failed && !llmFailed
+                                    releaseHeld: completed && !failed && !llmFailed,
+                                    turnError: escapingError ?? turnError
                                 )
                                 .ConfigureAwait(false);
                     }
@@ -592,6 +602,24 @@ public sealed class SessionTurnRunner
                 }
             }
         }
+    }
+
+    private async Task NotifyResultAsync(SessionEntry entry, long? time)
+    {
+        var viewers = SessionTurnResult.Viewers(entry.TurnInputs);
+        if (viewers.Length == 0 && entry.WithState(s => s.Meta[SessionTurnResult.Recipients] is null)) return;
+        bool moreWork;
+        try { moreWork = registry.HasOutstandingWork is { } active && await active(); }
+        catch (Exception) { return; } // A catalog failure must not fail the turn.
+        var alert = entry.WithState(state =>
+        {
+            if (state.Stopping || SessionWait.Current(state.Meta) is not null) return null;
+            SessionTurnResult.Remember(state.Meta, viewers);
+            if (time.HasValue) return SessionTurnResult.Finish(state.Meta, time.Value, moreWork);
+            if (!moreWork) state.Meta.Remove(SessionTurnResult.Recipients);
+            return null;
+        });
+        if (alert is not null) registry.OnResult?.Invoke(alert);
     }
 
     /// <summary>Queued input a drain may take now: everything but compact wakes and held when-idle input.</summary>

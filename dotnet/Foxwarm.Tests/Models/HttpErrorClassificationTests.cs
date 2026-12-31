@@ -6,6 +6,58 @@ namespace Foxwarm.Tests;
 
 public sealed class HttpErrorClassificationTests
 {
+    [Theory]
+    [InlineData("openai-responses", "data: {\"type\":\"response.failed\",\"response\":{\"error\":{\"code\":\"context_length_exceeded\",\"message\":\"invalid\"}}}\n\n", true)]
+    [InlineData("openai-completions", "data: {\"error\":{\"code\":\"context_length_exceeded\"}}\n\n", true)]
+    [InlineData("openai-completions", "data: {\"error\":\"The number of tokens to keep from the initial prompt is greater than the context length.\"}\n\n", true)]
+    [InlineData("openai-responses", "data: {\"type\":\"error\",\"error\":\"prompt is too long\"}\n\n", true)]
+    [InlineData("anthropic", "event: error\ndata: {\"type\":\"error\",\"error\":\"prompt is too long\"}\n\n", true)]
+    [InlineData("anthropic", "event: error\ndata: {\"type\":\"error\",\"error\":{\"type\":\"invalid_request_error\",\"message\":\"prompt is too long: 40000 tokens > 32000 maximum\"}}\n\n", true)]
+    [InlineData("openai-completions", "data: {\"choices\":[{\"delta\":{\"content\":\"Answer\"}}]}\n\ndata: {\"error\":{\"message\":\"prompt is too long\"}}\n\n", false)]
+    [InlineData("openai-completions", "data: {\"error\":{\"message\":\"rate limit: too many tokens per minute\"}}\n\n", false)]
+    public async Task Streaming_context_recovery_requires_a_pre_output_rejection(string protocol, string body, bool expected)
+    {
+        await using var peer = new ScriptedResponsesSequenceServer(1, (_, stream, _) =>
+            LoopbackResponsesServer.WriteResponseAsync(stream, 200, "text/event-stream", Encoding.UTF8.GetBytes(body)));
+        using var http = ProviderHttpRequest.CreateClient(Foxwarm.Net.EgressPolicy.Unguarded);
+        var owner = TestModelOwners.Create(http, ResponsesWsTests.Options(peer.BaseUri), new());
+        var catalog = HostModels.Parse(new JsonObject { ["providers"] = new JsonObject
+        {
+            ["p"] = new JsonObject { ["providerType"] = protocol, ["baseUrl"] = peer.BaseUri.ToString(), ["models"] = new JsonArray("m") },
+        }}, new());
+        var attempts = 0;
+        var failure = await Assert.ThrowsAsync<ModelRequestException>(() => owner.RequestAsync(
+            new("s", owner.Capture(catalog, "p/m", null), "cache", "turn",
+                RequestHistory.FromMutable([ResponsesWsTests.Message("user", "question")]),
+                (_, _) => Task.FromResult("prompt"), ModelRequestScope.Canonical, "normal-turn") { MaxAttempts = 1 },
+            new() { Turn = new() { RecoverContext = _ =>
+            {
+                attempts++;
+                return Task.FromResult<RequestHistory?>(null);
+            }}}, CancellationToken.None));
+        Assert.True(attempts == (expected ? 1 : 0), failure.Message);
+    }
+
+    [Theory]
+    [InlineData("The number of tokens to keep from the initial prompt is greater than the context length.", true)]
+    [InlineData("Trying to keep the first 111490 tokens when context the overflows. However, the model is loaded with context length of only 32768 tokens", true)]
+    [InlineData("The input token count (1100000) exceeds the maximum number of tokens allowed (1048576).", true)]
+    [InlineData("This model's maximum prompt length is 131072 but the request contains 136973 tokens.", true)]
+    [InlineData("Your request exceeded model token limit: 262144 (requested: 286657)", true)]
+    [InlineData("invalid params, context window exceeds limit (2013)", true)]
+    [InlineData("Prompt contains 321774 tokens and 0 draft tokens, too large for model with 262144 maximum context length", true)]
+    [InlineData("the prompt is longer than the context length currently available to the model", true)]
+    [InlineData("prompt is too long: 35100 tokens > 32000 maximum", true)]
+    [InlineData("This model's maximum context length is 32000 tokens. However, your prompt contains 34000 input tokens.", true)]
+    [InlineData("input (34000 tokens) is larger than the max context size (32000 tokens). skipping", true)]
+    [InlineData("request (35000 tokens) exceeds the available context size (32000 tokens), try increasing it", true)]
+    [InlineData("Request too large on tokens per min (TPM): Limit 30000, Requested 45000.", false)]
+    [InlineData("You exceeded your current quota, please check your plan and billing details.", false)]
+    [InlineData("messages.1.content.0.image.source.base64: image exceeds 5 MB maximum", false)]
+    [InlineData("max_tokens: 64000 > 32000, which is the maximum allowed number of output tokens for this model", false)]
+    public void Input_overflow_is_distinct_from_rate_quota_media_and_output_limits(string message, bool expected) =>
+        Assert.Equal(expected, RequestSizeDiagnostics.ContextRejected(message));
+
     [Fact]
     public void Connection_failures_identify_the_transport_without_changing_retry_policy()
     {
@@ -110,22 +162,24 @@ public sealed class HttpErrorClassificationTests
         );
         using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(10));
         var result = await owner.RequestAsync(
-            "s",
-            catalog,
-            "route",
-            null,
-            "cache",
-            "turn",
-            [],
-            (_, _) => Task.FromResult("prompt"),
-            retry =>
+            new(
+                "s",
+                owner.Capture(catalog, "route", null),
+                "cache",
+                "turn",
+                RequestHistory.FromMutable([]),
+                (_, _) => Task.FromResult("prompt"),
+                ModelRequestScope.LowLevel,
+                "low-level"
+            ),
+            new()
             {
-                retries.Add(retry);
-                return Task.FromResult(false);
+                Retry = retry =>
+                {
+                    retries.Add(retry);
+                    return Task.FromResult(false);
+                },
             },
-            null,
-            null,
-            null,
             deadline.Token
         );
         Assert.Contains("fallback accepted", result.AssistantMessage!.ToJsonString());

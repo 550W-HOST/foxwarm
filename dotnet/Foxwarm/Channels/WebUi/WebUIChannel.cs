@@ -213,6 +213,32 @@ internal sealed partial class WebUIChannel(
             }
         );
         app.MapPost(
+            "/api/sessions/{id}/runtime",
+            async (string id, HttpRequest request) =>
+            {
+                if (WebUiAccess.Request(request) is not null)
+                    return Results.StatusCode(403);
+                if (!sessions.Accepting)
+                    return Results.StatusCode(503);
+                try
+                {
+                    var body = await JsonNode.ParseAsync(request.Body) as JsonObject
+                        ?? throw new InvalidDataException("Runtime settings must be an object.");
+                    using var use = await UseRouteOwnerAsync(request, id, admitMutation: true);
+                    if (use is null)
+                        return Results.NotFound(new JsonObject { ["error"] = "Session not found" });
+                    return Results.Ok(await sessions.SwitchRuntimeAsync(use.Owner,
+                        body["runtime"]?.GetValue<string>(), body["preview"]?.GetValue<bool>() ?? false,
+                        body["from"]?.GetValue<string>(), body["historyVersion"]?.GetValue<long>(),
+                        body["nextMessageSeq"]?.GetValue<long>()));
+                }
+                catch (Exception error) when (error is JsonException or InvalidDataException or InvalidOperationException)
+                {
+                    return Results.BadRequest(new JsonObject { ["error"] = error.Message });
+                }
+            }
+        );
+        app.MapPost(
             "/api/sessions/{id}/acp-model",
             async (string id, HttpRequest request) =>
             {
@@ -310,6 +336,24 @@ internal sealed partial class WebUIChannel(
         RegisterQuestionRoutes(app);
         RegisterSimpleModeRoutes(app);
         RegisterApprovalRoutes(app);
+        RegisterWebSendRoutes(app);
+        // Where file paths start for a Session that has set no cwd. Members use `node-access`.
+        app.MapGet("/api/sessions/{id}/default-cwd", async (string id, HttpRequest request) =>
+        {
+            if (await FindRouteAsync(request, id) is not { } owner)
+                return Results.NotFound();
+            var token = request.HttpContext.RequestAborted;
+            var node = sessions.CurrentNode(owner);
+            if (node == "master" && !sessions.Capabilities.MasterNode)
+                return Results.Ok(new JsonObject { ["nodeId"] = node, ["cwd"] = null });
+            if (node != "master")
+                await sessions.NodeProviders.RefreshAsync(node, token);
+            return Results.Ok(new JsonObject
+            {
+                ["nodeId"] = node,
+                ["cwd"] = await sessions.DefaultCwdAsync(owner, node, authorize: false, token),
+            });
+        });
         app.MapPost(
             "/api/sessions/{id}/message",
             async (string id, HttpRequest request) =>
@@ -337,8 +381,11 @@ internal sealed partial class WebUIChannel(
                                 or "uploadedFiles"
                                 or "filePaths"
                                 or "clientMessageId"
+                                or "sendScope"
+                                or "attempt"
                                 or "controlRequestId"
                                 or "delivery"
+                                or "notifySessions"
                             )
                     )
                 )
@@ -458,6 +505,22 @@ internal sealed partial class WebUIChannel(
                             statusCode: 403
                         );
                 }
+                WebSend? send = null;
+                if (input.ContainsKey("sendScope") || input.ContainsKey("attempt"))
+                {
+                    send = ReadWebSend(request, input, initialPost: true);
+                    if (send is null || controlId is not null || MessageRouter.IsKnownCommand(text, allowMention: true))
+                        return Results.BadRequest(new JsonObject { ["error"] = "Invalid ordinary message attempt." });
+                }
+                string[] notify = [];
+                if (input.ContainsKey("notifySessions"))
+                {
+                    if (input["notifySessions"] is not JsonArray targets || targets.Any(value => SessionWait.Text(value) is null))
+                        return Results.BadRequest(new JsonObject { ["error"] = "notifySessions must be an array of Session IDs." });
+                    notify = SessionWait.Strings(targets).Distinct(StringComparer.Ordinal).ToArray();
+                    if (notify.Length > 0 && MessageRouter.IsKnownCommand(text, allowMention: true))
+                        return Results.BadRequest(new JsonObject { ["error"] = "Session commands can't be sent to other Sessions." });
+                }
                 IReadOnlyList<JsonObject> savedFiles = [];
                 try
                 {
@@ -480,7 +543,25 @@ internal sealed partial class WebUIChannel(
                             );
                         canonical = owner.Id;
                         ingressOwner = owner;
+                        // Reject stale scopes before attaching the channel or preparing files.
+                        // A previous admission may already have consumed the upload.
+                        if (send is not null)
+                        {
+                            scoped?.Require(owner.Id);
+                            if (send.Scope.Length == 0)
+                            {
+                                var instance = await owner.Entry.SaveLane.WebSendInstanceAsync(() => scoped?.Require(owner.Id));
+                                send = send with { Scope = $"{instance}:{send.Sender}" };
+                            }
+                            var prior = owner.Entry.WithState(state => send.Read(state.Meta));
+                            if (prior >= send.Attempt)
+                                throw new WebSendConflict("attempt_closed");
+                            if (prior == 0)
+                                return Results.Json(new JsonObject { ["accepted"] = true, ["sendScope"] = send.Scope }, statusCode: 202);
+                        }
                     }
+                    if (ingressOwner is not null)
+                        notify = NotifyTargets(scoped, ingressOwner.Id, notify);
                     if (hasUploads && MessageRouter.IsKnownCommand(text, allowMention: true))
                         return Results.BadRequest(
                             new JsonObject
@@ -532,11 +613,45 @@ internal sealed partial class WebUIChannel(
                             receivedAt,
                             WebUiAccess.Author(request)
                         ),
-                        hasUploads || scoped is not null ? ingressOwner : null,
-                        scoped is null ? null : () => scoped.Require(ingressOwner!.Id),
-                        delivery
+                        hasUploads || scoped is not null || send is not null || notify.Length > 0 ? ingressOwner : null,
+                        scoped is null && notify.Length == 0 ? null : () =>
+                        {
+                            scoped?.Require(ingressOwner!.Id);
+                            NotifyTargets(scoped, ingressOwner!.Id, notify);
+                        },
+                        delivery,
+                        send,
+                        notify.Length == 0 ? null : NotifiedSessions.Choice(notify, savedFiles
+                            .Where(file => SessionWait.Text(file["node"]) == AgentStorePaths.Endpoint)
+                            .Select(file => SessionWait.Text(file["path"])![(Foxwarm.Tools.AgentFolderPaths.Variable.Length + 1)..]))
                     );
                     return Results.Json(JsonData.WebNode(result.Value), statusCode: result.Status);
+                }
+                catch (WebSendConflict conflict)
+                {
+                    return SendConflict(conflict);
+                }
+                catch (NotifyUnavailableException error)
+                {
+                    return Results.Conflict(new JsonObject
+                    {
+                        ["code"] = "notify_unavailable",
+                        ["error"] = error.Message,
+                        ["sessionId"] = error.Session,
+                        ["reason"] = error.Reason,
+                        ["savedFiles"] = JsonData.WebNode(savedFiles),
+                    });
+                }
+                catch (Exception error) when (send is not null && (error is UploadAccessException
+                    or UploadPreparationException { InnerException: UploadAccessException or StagedUploadUnavailableException }))
+                {
+                    // Missing and other senders' files must be indistinguishable.
+                    return Results.BadRequest(new JsonObject
+                    {
+                        ["code"] = "upload_unavailable",
+                        ["error"] = "Upload the attachment again.",
+                        ["savedFiles"] = JsonData.WebNode((error as UploadPreparationException)?.SavedFiles ?? savedFiles),
+                    });
                 }
                 catch (WebUiAccessException)
                 {

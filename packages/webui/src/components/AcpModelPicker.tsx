@@ -6,6 +6,7 @@ import { formatCount } from '../i18n/format'
 import { useI18n } from '../i18n/react'
 import { ModelFamilyMark } from './BrandMarks'
 import { clampAnchoredMenuHorizontally, menuPortalContainer, readHorizontalViewportBounds, useAnchorBox, useMenuDismissal } from './menuPositioning'
+import { RuntimeSwitchEntry, useRuntimeSwitch } from './RuntimeSwitch'
 import Select, { type SelectOption } from './Select'
 
 export type ChangeAcpSelection = (field: AcpField, value: string | null, signal: AbortSignal) => Promise<void>
@@ -26,6 +27,7 @@ export default function AcpModelPicker({ name, runtime, disabled, onChange }: {
   onChange?: ChangeAcpSelection
 }) {
   const { t } = useI18n()
+  const runtimeSwitch = useRuntimeSwitch()
   const id = useId()
   const trigger = useRef<HTMLButtonElement>(null)
   const panel = useRef<HTMLDialogElement>(null)
@@ -66,7 +68,18 @@ export default function AcpModelPicker({ name, runtime, disabled, onChange }: {
   useEffect(() => { if (visible) panel.current?.focus({ preventScroll: true }) }, [visible])
   useEffect(() => () => request.current?.abort(), [])
 
-  if (!available) return <span className="min-w-0 truncate px-2 text-xs text-fw-text-muted" title={t('composer.externalRuntime.title', { name })}>{name} · {observed || t('composer.externalRuntime.configuredModel')}</span>
+  if (!available) {
+    const label = <>{name} · {observed || t('composer.externalRuntime.configuredModel')}</>
+    const managed = t('composer.externalRuntime.title', { name })
+    if (!runtimeSwitch?.menu) return <span className="min-w-0 truncate px-2 text-xs text-fw-text-muted" title={managed}>{label}</span>
+    // Nothing to show in a panel yet, so the label opens the runtime menu itself.
+    return <button type="button" data-runtime-switch-trigger aria-haspopup="menu" title={managed}
+      className="foxwarm-touch-target inline-flex h-8 min-w-0 max-w-[30rem] shrink items-center gap-1.5 rounded-fw-control px-2.5 text-fw-control text-fw-text-muted hover:bg-fw-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-fw-focus-ring"
+      onClick={event => { runtimeSwitch.refresh(); runtimeSwitch.openMenu(event.currentTarget, true) }}>
+      <span className="truncate">{label}</span>
+      <ChevronDown size={14} className="shrink-0" aria-hidden="true" />
+    </button>
+  }
 
   async function change(field: AcpField, value: string) {
     if (request.current || !onChange || disabled) return
@@ -146,6 +159,9 @@ export default function AcpModelPicker({ name, runtime, disabled, onChange }: {
               {counts.map(({ key, value }) => <div key={key} className="flex flex-wrap justify-between gap-x-1"><dt className="text-fw-text-muted">{t(usageLabels[key])}</dt><dd>{formatCount(value)}</dd></div>)}
             </dl>
           </div>}
+        </div>}
+        {runtimeSwitch?.menu && <div className="flex border-t border-fw-border px-2 py-1.5">
+          <RuntimeSwitchEntry trigger={trigger.current} onOpen={() => setOpen(false)} />
         </div>}
       </dialog>, menuPortalContainer(trigger.current),
     )}

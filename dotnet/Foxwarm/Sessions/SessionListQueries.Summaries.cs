@@ -25,7 +25,7 @@ internal sealed partial class SessionListQueries
                 summary[key] = (SessionCatalog.Number(summary[key]) ?? 0) + difference;
             Add(
                 "busy",
-                (SessionCatalog.Flag(row["busy"]) ? 1 : 0)
+                (SessionRuntimeState.Running(row) ? 1 : 0)
                     - (SessionCatalog.Flag(old["busy"]) ? 1 : 0)
             );
             Add(
@@ -58,8 +58,8 @@ internal sealed partial class SessionListQueries
     {
         if (visible is not null) return Summary([.. visible.Values]);
         var (summary, costCount) = await Catalog.QueryAsync(() => (Catalog.Summary(out var count), count));
-        var local = runtime.LocalProjections();
-        var live = await runtime.ProjectionsAsync(local.Select(Id).ToArray());
+        var local = snapshot?.Local ?? runtime.LocalProjections();
+        var live = await PresentAsync(local.Select(Id).ToArray());
         AdjustSummary(summary, live, await Catalog.QueryAsync(() => Persisted(live.Select(Id).ToArray())), costCount);
         return summary;
     }
@@ -70,11 +70,11 @@ internal sealed partial class SessionListQueries
 
     public Task<Dictionary<string, DescendantActivity>> DescendantActivityAsync(string[] ids)
     {
-        var local = runtime.LocalProjections();
+        var local = snapshot?.Local ?? runtime.LocalProjections();
         if (visible is not null)
             return Task.FromResult(ids.Distinct().ToDictionary(id => id, id => new DescendantActivity(
                 Descendants(id).Count(row => row.Busy), Descendants(id).Count(row => row.Waiting))));
-        var busy = local.Where(row => SessionCatalog.Flag(row["busy"])).Select(Id).ToArray();
+        var busy = local.Where(SessionRuntimeState.Running).Select(Id).ToArray();
         // An open question or pending approval: the Session waits for the user.
         var waiting = local
             .Where(row => (SessionCatalog.Number(row["meta"]?["questions"]?["open"]) ?? 0) > 0)
@@ -91,8 +91,11 @@ internal sealed partial class SessionListQueries
         );
     }
 
-    public async Task<JsonObject> DescendantsAsync(string requested, int limit, int offset = 0)
+    public async Task<JsonObject> DescendantsAsync(
+        string requested, int limit, int offset = 0, CancellationToken token = default
+    )
     {
+        token.ThrowIfCancellationRequested();
         var resolution = await Catalog.QueryAsync(() => Catalog.Resolve(requested));
         var kind = SessionCatalog.Text(resolution["kind"]);
         if (kind == "missing" || visible is not null && !visible.ContainsKey(SessionCatalog.Text(resolution["sessionId"]) ?? ""))
@@ -114,7 +117,9 @@ internal sealed partial class SessionListQueries
             return summary;
         }
         var baseRows = await Catalog.QueryAsync(() => Catalog.Descendants(id, limit, offset));
-        var projections = await runtime.ProjectionsAsync(baseRows.Rows.Select(Id).ToArray(), true);
+        token.ThrowIfCancellationRequested();
+        var projections = await PresentAsync(baseRows.Rows.Select(Id).ToArray(), true);
+        token.ThrowIfCancellationRequested();
         var descendants = await Catalog.QueryAsync(() => Catalog.FilterDescendants(id, projections.Select(Id).ToArray()));
         AdjustSummary(
             baseRows.Summary,
@@ -139,6 +144,37 @@ internal sealed partial class SessionListQueries
     /// `topics` keeps Simple mode's topics (the default Agent's top-level, unarchived Sessions)
     /// and matches their display names only.
     /// </summary>
+    /// <summary>
+    /// Archived Sessions wherever they sit in the tree, most recent activity first, or best match
+    /// first with a query. <c>total</c> counts every match.
+    /// </summary>
+    public async Task<JsonObject> ArchivedAsync(string? query, string? agent, int limit, int offset)
+    {
+        var rows = (searchable ?? await runtime.Manager.SearchRowsAsync(snapshot))
+            .Where(row => row.Archived && (agent is null || row.Agent == agent));
+        var ids = query is null
+            ? rows.OrderByDescending(row => row.Activity).ThenBy(row => row.Id, StringComparer.Ordinal).Select(row => row.Id).ToArray()
+            : SessionSearch.Rank(rows, query).Select(match => match.Row.Id).ToArray();
+        var page = ids.Skip(offset).Take(limit).ToArray();
+        var projected = (await PresentAsync(page)).ToDictionary(Id, StringComparer.Ordinal);
+        return new JsonObject
+        {
+            ["version"] = 1,
+            ["sessions"] = Array(page.Select(projected.GetValueOrDefault).OfType<JsonObject>()),
+            ["total"] = ids.Length,
+        };
+    }
+
+    /// <summary>How many Sessions the status filter's All and Archived cover, for every Agent or one.</summary>
+    public async Task<JsonObject> StatusCountsAsync(string? agent)
+    {
+        var (all, archived) = searchable is null
+            ? await Catalog.QueryAsync(() => (Catalog.Count(agent), Catalog.ArchivedCount(agent)))
+            : (searchable.LongCount(row => agent is null || row.Agent == agent),
+                searchable.LongCount(row => row.Archived && (agent is null || row.Agent == agent)));
+        return new JsonObject { ["all"] = all, ["archived"] = archived };
+    }
+
     public async Task<JsonObject> SearchAsync(
         string query,
         int limit,
@@ -147,7 +183,8 @@ internal sealed partial class SessionListQueries
         bool topics = false
     )
     {
-        var rows = searchable ?? await runtime.SearchRowsAsync();
+        using var timing = HttpRequestTrace.Measure("search");
+        var rows = searchable ?? await runtime.Manager.SearchRowsAsync(snapshot);
         IEnumerable<SessionSearchRow> candidates = rows;
         if (agent is not null)
             candidates = candidates.Where(row => row.Agent == agent);

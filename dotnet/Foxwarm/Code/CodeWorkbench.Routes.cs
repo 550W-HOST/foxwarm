@@ -108,6 +108,14 @@ internal sealed partial class CodeWorkbench
                   :root:not([data-theme="light"]) .option { border-color: #41444b; }
                   :root:not([data-theme="light"]) code { background: #202226; }
                 }
+                @media (max-height: 480px) {
+                  body { padding: 12px; }
+                  main { padding: 14px 20px; }
+                  main p { margin-block: 6px; }
+                  .eyebrow { display: none; }
+                  h1 { font-size: 22px; }
+                  .option { margin-top: 10px; padding: 10px 14px; }
+                }
               </style>
             </head>
             <body>
@@ -586,15 +594,18 @@ internal sealed partial class CodeWorkbench
                 Guard(
                     context,
                     async () =>
+                    {
+                        var home = context.Request.Query["path"].FirstOrDefault() == CodeFileOperations.HomeDirectory;
                         await Json(
                             context,
                             AgentTarget(context) is { } file ? file.List() : await Fs(
                                 context,
                                 "read-directory",
-                                new JsonObject { ["path"] = Target(context) },
-                                () => CodeFileService.ReadDirectory(Target(context))
+                                new JsonObject { ["path"] = home ? CodeFileOperations.HomeDirectory : Target(context) },
+                                () => home ? CodeFileOperations.ReadHomeDirectory() : CodeFileService.ReadDirectory(Target(context))
                             )
-                        )
+                        );
+                    }
                 )
         );
         app.MapPut(

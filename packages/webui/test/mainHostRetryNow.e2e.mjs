@@ -18,7 +18,7 @@ const peer = createServer(async (request, response) => {
   try {
     const chunks = []; for await (const chunk of request) chunks.push(chunk)
     requests.push(JSON.parse(Buffer.concat(chunks).toString()))
-    if (requests.length === 1) {
+    if (requests.length === 1 || JSON.stringify(requests.at(-1).input).includes('Check invoices')) {
       response.writeHead(503, { 'content-type': 'application/json' })
       response.end(JSON.stringify({ error: { message: 'synthetic overload' } }))
       return
@@ -85,6 +85,32 @@ try {
   // The wait already ended: a late request for it is a harmless no-op and starts nothing.
   assert.deepEqual((await host.api('POST', route + '/retry-now', { waitId })).body, { retried: false })
   assert.equal(requests.length, 2)
+  // The immutable first notice survives a recovered retry and a terminal retry sequence.
+  await host.save({ default: 'local', providers: { local: { providerType: 'openai-responses', baseUrl: `http://127.0.0.1:${peer.address().port}`, models: ['wire'], contextLimit: 100000, asyncCompact: false, retryIntervalsMs: [100] } } })
+  const failed = (await host.api('POST', '/api/sessions', { agentId: 'main', sessionId: 'invoices' })).body.sessionId
+  const failedRoute = '/api/sessions/' + encodeURIComponent(failed)
+  await host.api('POST', failedRoute + '/message', { text: 'Check invoices' })
+  await until(async () => (await host.api('GET', failedRoute + '/history')).body.session.runtimeState.state === 'llm-failed', 'terminal failure', 20000)
+  assert.ok(requests.length > 3)
+  const sequence = (await host.api('POST', '/api/session-sequence', { limit: 100 })).body
+  assert.equal(sequence.events.filter(event => event.sessionId === failed && event.status === 'error').length, 1)
+  await page.evaluate(() => { location.hash = '#overview' })
+  await page.waitForSelector(`[data-overview-session="${failed}"][data-overview-activity="failed"]`)
+  await page.click('[data-overview-timeline]')
+  for (const session of [id, failed]) await page.locator(`[data-waterfall-key="session|${session}"] button`).click()
+  await page.waitForFunction(() => {
+    const labels = [...document.querySelectorAll('[data-waterfall-row="call"]')].map(row => row.getAttribute('aria-label'))
+    return labels.some(label => label.includes('Retry succeeded after a failure')) && labels.some(label => label.includes('Model request failed'))
+  })
+  if (shots) await page.screenshot({ path: join(shots, 'retry-timeline.png'), captureBeyondViewport: false })
+  const moved = new Promise(resolve => page.once('popup', resolve))
+  await page.click('[data-tab-id="system:agents"]', { button: 'right' })
+  await page.locator('[data-context-menu-key="move-new-window"]').click()
+  const popup = await moved
+  await popup.bringToFront()
+  await popup.waitForSelector('[data-session-waterfall]')
+  assert.equal(new URL(popup.url()).searchParams.get('section'), 'timeline')
+  await popup.close()
   assert.deepEqual(errors, [])
   await host.stop()
   console.log(JSON.stringify({ qualified: 'Retry now ends the retry wait with one immediate attempt', requests: requests.length }))

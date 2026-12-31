@@ -122,6 +122,19 @@ internal static class CompactCandidateBuilder
             : split;
     }
 
+    internal static IEnumerable<(int Start, int End)> Exchanges(IReadOnlyList<JsonObject> history)
+    {
+        var counts = RawSequenceCounts(history);
+        for (var start = 0; start < history.Count; start++)
+        {
+            var end = Role(history[start]) == "model" && StartsExchange(history[start])
+                ? RawExchangeEnd(history, start, counts)
+                : start;
+            yield return (start, end);
+            start = end;
+        }
+    }
+
     internal static int WholeExchangeStart(IReadOnlyList<JsonObject> history, int split) =>
         WholeExchangeStart(history, split, RawSequenceCounts(history));
 

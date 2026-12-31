@@ -1,5 +1,5 @@
-// The optional Session panel: an app-level right side bar that follows the context Session.
-// Its open state, width and collapsed sections are a browser-local preference.
+// The optional Session panel inside a Session's Chat tab. Whether it is open beside the
+// conversation, its width and its collapsed sections are one browser-local preference for every Chat.
 import { useCallback, useSyncExternalStore } from 'react'
 import { orderProgressCards, type ProgressState, type SubtreeSession } from './simpleTopic'
 
@@ -9,25 +9,29 @@ const CHANGE_EVENT = 'foxwarm-session-panel-change'
 export const SESSION_PANEL_DEFAULT_WIDTH = 340
 export const SESSION_PANEL_MIN_WIDTH = 280
 export const SESSION_PANEL_MAX_WIDTH = 480
-/** Below this width left for the panes, the panel floats over them instead of taking room. */
-export const SESSION_PANEL_MIN_PANES_WIDTH = 640
-/** The gap between the panes and a docked panel, as between panes. */
-export const SESSION_PANEL_GAP = 6
+/** The width a docked panel leaves the conversation; its own width gives way first. */
+export const SESSION_PANEL_MIN_CONVERSATION_WIDTH = 640
+/** The strip of the conversation a floating panel leaves uncovered. */
+export const SESSION_PANEL_PEEK = 48
 
-export type SessionPanelSection = 'requests' | 'brief' | 'children' | 'tasks' | 'files'
-const SECTIONS: readonly SessionPanelSection[] = ['requests', 'brief', 'children', 'tasks', 'files']
+export type SessionPanelSection = 'requests' | 'brief' | 'children' | 'tasks' | 'files' | 'previews'
+const SECTIONS: readonly SessionPanelSection[] = ['requests', 'brief', 'children', 'tasks', 'files', 'previews']
+/** Collapsed until the user expands it: most Sessions serve no pages. */
+const CLOSED_AT_FIRST: SessionPanelSection = 'previews'
 
 export interface SessionPanelPreference {
   open: boolean
   width: number
-  /** Sections the user collapsed. */
-  collapsed: Partial<Record<SessionPanelSection, true>>
+  /** Sections the user collapsed, and `false` for the expanded one that starts collapsed. */
+  collapsed: Partial<Record<SessionPanelSection, boolean>>
   /** The Child sessions section lists finished work too. */
   showFinished: boolean
   /** The Files section includes the files of child Sessions. */
   filesTree: boolean
   briefExpanded: boolean
 }
+
+export const isSectionCollapsed = (preference: SessionPanelPreference, id: SessionPanelSection) => preference.collapsed[id] ?? id === CLOSED_AT_FIRST
 
 const DEFAULT: SessionPanelPreference = { open: false, width: SESSION_PANEL_DEFAULT_WIDTH, collapsed: {}, showFinished: false, filesTree: false, briefExpanded: false }
 
@@ -39,7 +43,7 @@ export function parseSessionPanelPreference(raw: string | null): SessionPanelPre
     const value = raw ? JSON.parse(raw) : null
     if (!value || typeof value !== 'object' || Array.isArray(value)) return DEFAULT
     const collapsed: SessionPanelPreference['collapsed'] = {}
-    for (const key of SECTIONS) if (value.collapsed?.[key] === true) collapsed[key] = true
+    for (const key of SECTIONS) if (value.collapsed?.[key] === (key !== CLOSED_AT_FIRST)) collapsed[key] = key !== CLOSED_AT_FIRST
     return {
       open: value.open === true,
       width: typeof value.width === 'number' ? clampSessionPanelWidth(value.width) : SESSION_PANEL_DEFAULT_WIDTH,
@@ -68,8 +72,6 @@ export function updateSessionPanelPreference(change: Partial<SessionPanelPrefere
   window.dispatchEvent(new Event(CHANGE_EVENT))
 }
 
-export const toggleSessionPanel = () => updateSessionPanelPreference(current => ({ open: !current.open }))
-
 function subscribe(notify: () => void) {
   const onStorage = (event: StorageEvent) => { if (event.key === null || event.key === SESSION_PANEL_STORAGE_KEY) notify() }
   window.addEventListener(CHANGE_EVENT, notify)
@@ -83,10 +85,11 @@ export function useSessionPanelPreference(): [SessionPanelPreference, typeof upd
   return [value, useCallback(updateSessionPanelPreference, [])]
 }
 
-/** Docked beside the panes while they keep enough width, otherwise floating over them. */
-export function sessionPanelMode(rowWidth: number, panelWidth: number): 'docked' | 'overlay' {
-  return rowWidth - panelWidth - SESSION_PANEL_GAP >= SESSION_PANEL_MIN_PANES_WIDTH ? 'docked' : 'overlay'
-}
+/** Whether the panel is open beside the conversation, for a Chat wide enough to dock it. */
+export const useSessionPanelOpen = () => useSyncExternalStore(subscribe, () => read().open, () => false)
+
+/** Whether a Chat this wide has room for the panel beside the conversation, at the panel's narrowest. */
+export const sessionPanelDocks = (chatWidth: number) => chatWidth >= SESSION_PANEL_MIN_CONVERSATION_WIDTH + SESSION_PANEL_MIN_WIDTH
 
 /** Items a list in the panel shows until its control reveals more. */
 export const SESSION_PANEL_SHOWN = 5

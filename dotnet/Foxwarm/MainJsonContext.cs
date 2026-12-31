@@ -29,7 +29,6 @@ namespace Foxwarm;
 [JsonSerializable(typeof(VectorConfiguration))]
 [JsonSerializable(typeof(VectorSearchOptions))]
 [JsonSerializable(typeof(VectorSearchResult))]
-[JsonSerializable(typeof(ArchiveBlockRecord))]
 [JsonSerializable(typeof(LogWindow))]
 [JsonSerializable(typeof(Dictionary<string, Terminal.TerminalOwner>))]
 [JsonSerializable(typeof(Microsoft.AspNetCore.Mvc.ProblemDetails))]

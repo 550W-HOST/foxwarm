@@ -588,7 +588,8 @@ internal sealed partial class SessionOwner
     }
 
     // An approval wait publishes its call without the tool-call activity of a started call.
-    internal object BeginTool(JsonObject? details = null, bool callActivity = true)
+    // `summarized`: the call states a summary, so the status can name it.
+    internal object BeginTool(JsonObject? details = null, bool callActivity = true, bool summarized = false)
     {
         var projection = new JsonObject
         {
@@ -600,7 +601,9 @@ internal sealed partial class SessionOwner
         lock (runtimeGate)
         {
             preparingRequest = null;
-            foregroundRuntime = projection;
+            runningTools.Add((projection, summarized));
+            ShowRunningToolLocked();
+            TrackHeldLocked();
         }
         try
         {
@@ -616,13 +619,35 @@ internal sealed partial class SessionOwner
         return projection;
     }
 
-    internal void EndTool(object lease, bool settlingBatch = false)
+    // The tool the status names: a held approval, else the latest started call that states a
+    // summary, else the latest started one. It stays the last shown call once none runs.
+    private bool ShowRunningToolLocked()
     {
-        if (lease is JsonObject projection)
-            SetToolCallActivity(projection, false);
+        if (runningTools.Count == 0)
+            return false;
+        var shown = runningTools.FindLast(tool => tool.Projection["tool"]?["approval"] is not null).Projection
+            ?? runningTools.FindLast(tool => tool.Summarized).Projection
+            ?? runningTools[^1].Projection;
+        foregroundRuntime = shown;
+        if (SessionWait.Text(shown["tool"]?["id"]) is { Length: > 0 } id)
+            shownToolCall = id;
+        return true;
+    }
+
+    internal void EndTool(object lease, bool settlingBatch = false, JsonObject? outcome = null)
+    {
         Interlocked.Decrement(ref activeTools);
+        bool ended;
         lock (runtimeGate)
-            if (ReferenceEquals(foregroundRuntime, lease))
+        {
+            runningTools.RemoveAll(tool => ReferenceEquals(tool.Projection, lease));
+            TrackHeldLocked();
+            // A ToolScript's last call can hold a lease under the script's own call ID; the
+            // script's call ends with the script.
+            var id = SessionWait.Text((lease as JsonObject)?["tool"]?["id"]);
+            ended = !runningTools.Exists(tool => SessionWait.Text(tool.Projection["tool"]?["id"]) == id);
+            // In a parallel batch the status moves on to a call that still runs.
+            if (ReferenceEquals(foregroundRuntime, lease) && !ShowRunningToolLocked())
                 // The invocation has ended. The turn still owns the batch through result
                 // assembly, the strict tool-row save and settlement of terminal controls.
                 foregroundRuntime = settlingBatch
@@ -632,6 +657,10 @@ internal sealed partial class SessionOwner
                         ["since"] = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds(),
                     }
                     : null;
+        }
+        // After the release, so no state published meanwhile still names the finished call.
+        if (ended && lease is JsonObject projection)
+            SetToolCallActivity(projection, false, outcome);
         PublishStateChanged();
     }
 }

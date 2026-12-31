@@ -5,7 +5,7 @@ Secondary files: packages/webui/src/components/SessionTimeline.tsx, packages/web
 
 ## Purpose
 
-Renders the Columns form of the System Sessions **Timeline** (its other form is the [waterfall](./webui-session-waterfall.md)) defined by [D-session-sequence-view](../threads/session-sequence-view.md#d-session-sequence-view) over `POST /api/session-sequence`.
+Renders the Columns form of the Management **Timeline** (its other form is the [waterfall](./webui-session-waterfall.md)) defined by [D-session-sequence-view](../threads/session-sequence-view.md#d-session-sequence-view) over `POST /api/session-sequence`.
 
 ## Function index
 
@@ -25,6 +25,7 @@ Renders the Columns form of the System Sessions **Timeline** (its other form is 
 | `useSequencePaging` | Newest page, older pages by `next` cursor, live `after` requests (cursor count bounded), Session-list subscription and page trimming |
 | `SessionSequenceView` | All/Connected filter, bottom follow with Chat intent rules, visual-anchor preservation, older-page triggering, virtualized rows, animated dynamic columns, pinned column |
 | `SequenceCell` and item renderers | Chat-styled items, pairing highlight, wait/unread hints, open-at-message clicks |
+| `openSessionAtStep` | Opens the Session with a reveal request that carries the tool call's position in its message: Chat opens the Activity or tool group around it and highlights that call, in Conversation when the call was compacted out of the view in use ([global search](./webui-global-search.md) owns the request queue) |
 | `openSessionAtSeq` | Store `seq-local-<seq>` viewport anchors for both history modes, then select the Session |
 
 ## Behavior

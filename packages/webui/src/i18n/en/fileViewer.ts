@@ -9,6 +9,7 @@ export default {
   'fileViewer.markdownView': 'Markdown view',
   'fileViewer.rendered': 'Rendered',
   'fileViewer.source': 'Source',
+  'fileViewer.more': 'More',
   'fileViewer.wrap': 'Wrap lines',
   'fileViewer.unsupported': "This file can't be previewed.",
   'fileViewer.tooLarge': 'This file is too large to preview.',

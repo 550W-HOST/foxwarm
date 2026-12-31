@@ -250,7 +250,7 @@ const ContextBlockCard = memo(function ContextBlockCard({
           type="button"
           data-context-block-review={block.id}
           className="shrink-0 rounded p-0.5 text-fw-text-muted opacity-0 transition hover:bg-fw-hover hover:text-fw-accent focus-visible:opacity-100 group-hover:opacity-100"
-          title={t('proposals.review.block', { id: block.id })}
+          data-tooltip
           aria-label={t('proposals.review.block', { id: block.id })}
           onClick={event => { event.stopPropagation(); reviewBlock(block.id) }}
         ><Lightbulb className="h-3.5 w-3.5" /></button>}

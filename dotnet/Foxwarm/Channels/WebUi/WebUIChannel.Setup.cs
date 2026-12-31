@@ -57,7 +57,9 @@ internal sealed partial class WebUIChannel
                     var (models, config, channels) = await configuration.SetupStatusAsync(token);
                     var runtimes = sessions.AcpRuntimes;
                     var localRuntimes = sessions.Capabilities.ClaudeRuntime;
-                    var claudeUnavailable = localRuntimes ? runtimes[Sessions.ExternalRuntimeState.ClaudeCode].UnavailableReason(sessions) : null;
+                    var claude = runtimes[Sessions.ExternalRuntimeState.ClaudeCode];
+                    var claudeListed = localRuntimes && claude.Listed(sessions);
+                    var claudeUnavailable = claudeListed ? claude.UnavailableReason(sessions) : null;
                     return Results.Ok(
                         new JsonObject
                         {
@@ -70,7 +72,9 @@ internal sealed partial class WebUIChannel
                             {
                                 ["agentTransfers"] = transfers?.Capabilities(),
                                 ["historySearch"] = HistorySearch(),
-                                ["claudeCode"] = !localRuntimes ? null : new JsonObject
+                                ["localRuntimes"] = localRuntimes,
+                                // Null when it is neither configured nor installed.
+                                ["claudeCode"] = !claudeListed ? null : new JsonObject
                                 {
                                     ["available"] = claudeUnavailable is null,
                                     ["reason"] = claudeUnavailable,
@@ -138,7 +142,14 @@ internal sealed partial class WebUIChannel
                         raw = input["yaml"] is JsonValue yaml && yaml.TryGetValue<string>(out var text)
                             ? text
                             : throw new InvalidDataException("Setup config yaml must be a string.");
-                        installation = await configuration.SaveAppAsync(raw);
+                        try
+                        {
+                            installation = await configuration.SaveAppAsync(raw, SessionWait.Text(input["baseYaml"]));
+                        }
+                        catch (Foxwarm.Models.ConfigChangedException)
+                        {
+                            return Results.Conflict(new JsonObject { ["code"] = "CONFIG_CHANGED" });
+                        }
                     }
                     installation["success"] = true;
                     installation["configPath"] = configuration.AppPath;
@@ -225,7 +236,7 @@ internal sealed partial class WebUIChannel
         );
         app.MapGet(
             "/api/setup/models/services",
-            () => Results.Ok(JsonData.WebNode(KnownModels.Default.ServicesPayload()))
+            () => Results.Ok(JsonData.WebNode(KnownModels.Default.ServicesPayload(configuration.ChatGpt is not null)))
         );
         app.MapPost(
             "/api/setup/models/effective",
@@ -273,6 +284,33 @@ internal sealed partial class WebUIChannel
             }
         );
         app.MapPost(
+            "/api/setup/models/default-impact",
+            async (HttpRequest request) =>
+            {
+                JsonObject? input = null;
+                try
+                {
+                    input =
+                        await JsonNode.ParseAsync(request.Body) as JsonObject
+                        ?? throw new InvalidDataException("Default model impact input must be an object.");
+                    var raw =
+                        SessionWait.Text(input["yaml"])
+                        ?? throw new InvalidDataException("Default model impact yaml must be a string.");
+                    return Results.Ok(JsonData.WebNode(await sessions.DefaultModelImpactAsync(raw)));
+                }
+                catch (Exception error)
+                    when (error
+                            is JsonException
+                                or InvalidDataException
+                                or InvalidOperationException
+                                or IOException
+                    )
+                {
+                    return Results.BadRequest(configuration.SetupErrorBody(error, input));
+                }
+            }
+        );
+        app.MapPost(
             "/api/setup/models/list",
             async (HttpRequest request, CancellationToken cancellationToken) =>
             {
@@ -298,7 +336,7 @@ internal sealed partial class WebUIChannel
                 catch (SetupProviderRequestException error)
                 {
                     return Results.Json(
-                        new JsonObject { ["error"] = error.Message },
+                        new JsonObject { ["error"] = error.Message, ["code"] = error.Code },
                         statusCode: error.StatusCode
                     );
                 }

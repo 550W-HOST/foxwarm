@@ -96,6 +96,8 @@ Configuration failures count toward failover health but are never repeated on th
 - HTTP 401 (`authentication`, refined to `missing-api-key` when the leaf sent no key) and HTTP 403 (`permission`), including a Responses WebSocket handshake rejected with those statuses;
 - model-not-found responses (`model-not-found`), identified by nested structured error code/type, Anthropic's `not_found_error` with a `model: <id>` message, or bounded model-specific text patterns, including on HTTP 400 and 404.
 
+[ChatGPT plan failures](../units/chatgpt-plan.md#requests-and-errors) add their own causes; a rejected token is renewed and resent once before it counts.
+
 A [platform budget refusal](../units/hosted-platform-models.md#admission-refusals) is a local policy outcome (`kind: platform-budget`), independent of provider configuration and health. `ModelRequestOwner` excludes every platform leaf for the rest of that request. A failover route can try an eligible tenant-owned target immediately, subject to the normal attempt limit and redaction requirement. `ModelRetryEvent` retains the structured refusal on either a retry or a terminal failure; its `UserMessage()` supplies the English fallback for the retry notice, channel delivery and terminal exception (including Task owner notifications).
 
 Abort, stop, and cancellation terminate immediately and do not count as target health failures.

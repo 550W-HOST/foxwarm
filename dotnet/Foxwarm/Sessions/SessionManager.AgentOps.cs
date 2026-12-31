@@ -46,7 +46,10 @@ internal sealed partial class SessionManager
         string? guestTemplate = null,
         string? displayName = null,
         string? description = null,
-        Guid? assistantScope = null
+        Guid? assistantScope = null,
+        string? copyMemoryFrom = null,
+        bool temporary = false,
+        SkillSnapshot[]? copySkills = null
     )
     {
         await EnsureIdentityStartupAsync();
@@ -62,18 +65,35 @@ internal sealed partial class SessionManager
         inherit = string.IsNullOrWhiteSpace(inherit) ? null : inherit.Trim();
         using var operation = TrackCreation();
         var mainId = SessionIdentity.Build(agentName, "main");
+        if (copyMemoryFrom is not null)
+        {
+            AgentCatalog.ValidateName(copyMemoryFrom);
+            if (!agents.Exists(copyMemoryFrom))
+                throw new InvalidDataException($"Memory source Agent '{copyMemoryFrom}' does not exist.");
+        }
+        var sourceAgent = sourceSession?.Agent;
         if (sourceSession is null && sourceSessionId is not null)
         {
             // Source resolves (and may create) its source only after the target-main preflight.
             // Do not hold the target creation key while entering another lifetime's creation owner.
             if (createMainSession && await IdReservedAsync(mainId))
                 throw new InvalidDataException("Agent main Session ID is already reserved.");
-            sourceSession = await ResolveAgentCreationSourceAsync(sourceSessionId, creator);
+            sourceSession = createMainSession
+                ? await ResolveAgentCreationSourceAsync(sourceSessionId, creator)
+                : await GetExistingAsync(sourceSessionId);
+            sourceAgent = SessionCreationDefaults.SourceAgent(sourceSessionId, sourceSession?.Agent);
+            if (sourceSession is null)
+            {
+                if (sourceAgent is null || !agents.Exists(sourceAgent))
+                    throw new InvalidDataException("Source Session must name an existing Agent.");
+                if (creator is not null)
+                    agents.RequireSessionTarget(creator.Agent, sourceAgent);
+            }
         }
         if (creator is not null)
             agents.RequireCreationSource(
                 creator.Agent,
-                sourceSession?.Agent ?? "main",
+                sourceAgent ?? "main",
                 conversion: false,
                 copyMemory: inheritMemory
             );
@@ -99,7 +119,8 @@ internal sealed partial class SessionManager
                     unlimitedChildren: guestTemplate is not null,
                     displayName: displayName,
                     description: description,
-                    assistantScope: assistantScope
+                    assistantScope: assistantScope,
+                    temporary: temporary
                 );
             }
             catch (AuthorityCommittedException error)
@@ -112,11 +133,12 @@ internal sealed partial class SessionManager
             }
             try
             {
-                if (inheritMemory)
+                if (inheritMemory || copyMemoryFrom is not null)
                     await agents.CopyIdentityMemoryAsync(
-                        SessionCreationDefaults.MemorySourceAgent(sourceSession?.Agent),
+                        copyMemoryFrom ?? SessionCreationDefaults.MemorySourceAgent(sourceAgent),
                         agentName
                     );
+                await CopyAgentSkillsAsync(agentName, copySkills);
                 if (!createMainSession)
                     return (agentName, null);
                 var source = sourceSession?.Entry.Snapshot().AuthorityEnvelope;
@@ -153,6 +175,65 @@ internal sealed partial class SessionManager
             gate.Release();
         }
     }
+
+    // A terminal Task triggers one archive, possibly deferred until processing drains.
+    // Old completed Tasks must never re-arm it after a manual unarchive or a new chat.
+    private readonly System.Collections.Concurrent.ConcurrentDictionary<string, byte> pendingArchives = new();
+
+    private bool IdleForArchive(JsonObject row)
+    {
+        if (FindCanonical(SessionCatalog.Text(row["id"])!) is { } owner)
+            return !owner.Processing && owner.Entry.WithState(state => !state.Busy && !state.Stopping
+                && !state.Queue.Any(item => item.Trigger) && SessionRuntimeState.WaitProjection(state.Meta) is null);
+        var current = Metadata(row);
+        return !current.Busy && !current.Stopping && current.Wait is null
+            && (current.QueueLength == 0 || SessionCatalog.Flag(row["passiveQueue"]));
+    }
+
+    private bool ArchivedTemporaryAgent(string agent)
+    {
+        var rows = Catalog.AgentSessions(agent);
+        return rows.Length > 0 && rows.All(row => SessionCatalog.Flag(row["archived"]) && IdleForArchive(row))
+            && !Tasks.HasOpenOwnedTasks(rows.Select(row => SessionCatalog.Text(row["id"])!).ToArray());
+    }
+
+    internal async Task TaskEndedForArchiveAsync(string owner)
+    {
+        try
+        {
+            var agent = await Catalog.QueryAsync(() => Find(owner)?.Agent ?? CatalogMetadata(owner)?.Agent);
+            if (agent is null || !agents.Temporary(agent))
+                return;
+            pendingArchives[agent] = 0;
+            await ArchiveIdleAgentAsync(agent);
+        }
+        catch (Exception error)
+        {
+            LogArchiveFailure(error);
+        }
+    }
+
+    private async Task ArchiveIdleAgentAsync(string agent)
+    {
+        if (!pendingArchives.ContainsKey(agent))
+            return;
+        try
+        {
+            var rows = await Catalog.QueryAsync(() => Catalog.AgentSessions(agent));
+            var ids = rows.Select(row => SessionCatalog.Text(row["id"])!).ToArray();
+            if (await Tasks.HasOpenOwnedTasksAsync(ids) || !rows.All(IdleForArchive))
+                return;
+            if (pendingArchives.TryRemove(agent, out _) && rows.Any(row => !SessionCatalog.Flag(row["archived"])))
+                await ChangePresentationAsync(catalog => catalog.ArchiveManyAsync(ids, true));
+        }
+        catch (Exception error)
+        {
+            LogArchiveFailure(error);
+        }
+    }
+
+    private static void LogArchiveFailure(Exception error) =>
+        MainLog.Diagnostic("Temporary Agent archival failed: " + MainLog.SafeFailure(error), failure: true);
 
     internal async Task RestoreRetainedAgentAsync(string name)
     {
@@ -236,7 +317,8 @@ internal sealed partial class SessionManager
         string runtime = "foxwarm",
         AcpBinding? acpBinding = null,
         Action? beforeCreation = null,
-        string? initialCwd = null
+        string? initialCwd = null,
+        bool userChild = false
     )
     {
         using var operation = TrackCreation();
@@ -268,7 +350,10 @@ internal sealed partial class SessionManager
                     runtime: runtime,
                     acpBinding: acpBinding,
                     beforeCreation: beforeCreation,
-                    initialCwd: initialCwd
+                    initialCwd: initialCwd,
+                    commitOpening: userChild && parentSessionId is not null
+                        ? child => AppendUserChildOpeningAsync(child, parentSessionId)
+                        : null
                 );
             }
             finally
@@ -338,7 +423,9 @@ internal sealed partial class SessionManager
         string? creatorCallId = null,
         JsonObject? model = null,
         string? scriptRootCallId = null,
-        Action<SessionDelivery>? delivered = null
+        Action<SessionDelivery>? delivered = null,
+        string? listener = null,
+        string? initialCwd = null
     )
     {
         var instructed = !string.IsNullOrEmpty(initialMessage);
@@ -401,7 +488,8 @@ internal sealed partial class SessionManager
                     creatorCallId: creatorCallId,
                     instructed: instructed,
                     suggestedModel: model,
-                    scriptRootCallId: scriptRootCallId
+                    scriptRootCallId: scriptRootCallId,
+                    initialCwd: initialCwd
                 );
             else
             {
@@ -437,53 +525,23 @@ internal sealed partial class SessionManager
                         parent.Agent,
                         CurrentNode(parent)
                     ),
-                    runtime: runtime
+                    runtime: runtime,
+                    initialCwd: initialCwd,
+                    commitOpening: owner => AppendChildOpeningAsync(owner, parentId, taskId, runtime)
                 );
-                try
-                {
-                    var time = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
-                    var system =
-                        SessionBoundary.Identity(
-                            parentId,
-                            child.Id,
-                            inherited: false,
-                            child.Entry.WithState(SessionBoundary.Placement),
-                            Clock.Zone
-                        )
-                        + "\nYou are a child session (new, empty context). "
-                        + SessionBoundary.Completion(
-                            parentId,
-                            taskId,
-                            ExternalRuntimeState.IsExternalSelection(runtime)
-                        );
-                    await child.Entry.SaveLane.CommitCanonicalAppendAsync(state =>
-                    {
-                        var message = new JsonObject
-                        {
-                            ["role"] = "user",
-                            ["parts"] = new JsonArray(new JsonObject { ["system"] = system }),
-                            ["__meta"] = new JsonObject { ["timestamp"] = time },
-                        };
-                        return LocalSessionTurnHost.PrepareCanonicalAppend(
-                            state,
-                            [message],
-                            [],
-                            updateLastMessageTime: false,
-                            finalizing: false,
-                            () => time
-                        );
-                    });
-                    child.Entry.InvokeCommitted(child.Entry.Snapshot());
-                }
-                catch (Exception error)
-                {
-                    throw new CommittedSessionCreationException(
-                        child.Id,
-                        $"Child Session '{child.Id}' was committed but its boundary message failed: {error.Message}",
-                        error
-                    );
-                }
             }
+            if (listener is not null)
+                await parent.Entry.SaveLane.BindScriptAsync(listener, child.Id);
+        }
+        catch (CommittedSessionCreationException error) when (!fork && (instructed || taskId is not null))
+        {
+            var missed = taskId is null ? "The initial message was not delivered." : "The task was not assigned.";
+            throw new CommittedSessionCreationException(
+                error.SessionId,
+                $"{error.Message} {missed}",
+                error.InnerException ?? error,
+                initialDeliveryCommitted: false
+            );
         }
         finally
         {
@@ -513,6 +571,38 @@ internal sealed partial class SessionManager
             );
         }
         return new(child, true, false) { ModelPlan = modelPlan };
+    }
+
+    private async Task AppendChildOpeningAsync(
+        SessionOwner child,
+        string parentId,
+        string? taskId,
+        string runtime
+    )
+    {
+        var time = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
+        var system =
+            SessionBoundary.Identity(
+                parentId,
+                child.Id,
+                inherited: false,
+                child.Entry.WithState(SessionBoundary.Placement),
+                Clock.Zone
+            )
+            + "\nYou are a child session (new, empty context). "
+            + SessionBoundary.Completion(parentId, taskId, ExternalRuntimeState.IsExternalSelection(runtime));
+        var message = SystemRow(system);
+        message["__meta"] = new JsonObject { ["timestamp"] = time };
+        await child.Entry.SaveLane.CommitCanonicalAppendAsync(state =>
+            LocalSessionTurnHost.PrepareCanonicalAppend(
+                state,
+                [message],
+                [],
+                updateLastMessageTime: false,
+                finalizing: false,
+                () => time
+            )
+        );
     }
 
     // Continues the child's copied turn: the creating call's result is already in its history.
@@ -549,7 +639,9 @@ internal sealed partial class SessionManager
         string? toolScriptRunId = null,
         Action<SessionDelivery>? delivered = null,
         QueueDelivery delivery = QueueDelivery.Now,
-        StrongBox<bool>? deliveredNow = null
+        StrongBox<bool>? deliveredNow = null,
+        // The timer or webhook whose script sends this, for display only.
+        JsonObject? automation = null
     )
     {
         var targetId = ResolveSessionReference(source, requestedTarget);
@@ -611,11 +703,22 @@ internal sealed partial class SessionManager
                 QueueItemType.Intersession,
                 [new JsonObject { ["system"] = wrapper }],
                 SourceSessionId: source.Id,
-                SourceSessionRelation: relation
+                SourceSessionRelation: relation,
+                OpenFields: selfSend && automation is not null
+                    ? new JsonObject { ["automation"] = automation.DeepClone() }
+                    : null
             ),
             delivery,
             trigger
         );
+        var candidate = sourceParent == target.Id && HasListeners(target)
+            ? ChildEvent(source, taskNotification is null ? "message" : "task", taskEvent, message, taskNotification)
+            : null;
+        if (candidate is not null)
+            item = item with { Candidate = candidate };
+        if (targetParent == source.Id && HasListeners(source) && (taskNotification is null || taskRecipient == "new"))
+            await source.Entry.SaveLane.ExpectScriptReportAsync(target.Id,
+                target.Entry.WithState(s => SessionWait.Strings(s.AuthorityEnvelope["aliases"])));
         deliveredNow ??= new StrongBox<bool>();
         try
         {
@@ -624,7 +727,7 @@ internal sealed partial class SessionManager
         catch (AuthorityCommittedException)
         {
             if (
-                (item.Trigger || deliveredNow.Value)
+                candidate?.ReservedFor is null && (item.Trigger || deliveredNow.Value)
                 && Accepting
                 && !target.Entry.WithState(state => state.Busy || state.Stopping)
                 && target.Registry.HasRunnableWork(target.Entry)
@@ -632,8 +735,13 @@ internal sealed partial class SessionManager
                 target.Registry.Trigger(target.Id);
             throw;
         }
+        finally
+        {
+            if (candidate?.ReservedFor is { } listener)
+                SignalListener(listener);
+        }
         if (
-            (item.Trigger || deliveredNow.Value)
+            candidate?.ReservedFor is null && (item.Trigger || deliveredNow.Value)
             && Accepting
             && !target.Entry.WithState(state => state.Busy || state.Stopping)
             && target.Registry.HasRunnableWork(target.Entry)
@@ -724,6 +832,20 @@ internal sealed partial class SessionManager
         return modelId;
     }
 
+    private void RequireCreationRuntime(string runtime, JsonObject? forceModel)
+    {
+        RequireRuntimeAvailable(runtime);
+        if (ExternalRuntimeState.IsExternalSelection(runtime) && forceModel is not null)
+        {
+            var name = ExternalRuntimeState.SelectionDisplayName(runtime);
+            throw new InvalidDataException(
+                $"forceModel is not supported for {name} Sessions; {name} manages its model."
+            );
+        }
+        if (ExternalRuntimeState.SelectionKind(runtime) == ExternalRuntimeState.Acp && !AcpRuntimes.ContainsKey(runtime))
+            throw new InvalidDataException(AcpRuntimeConfiguration.UnknownSelection(AcpRuntimes));
+    }
+
     private async Task<SessionOwner> CreateNamedLockedAsync(
         string agentName,
         string sessionName,
@@ -742,27 +864,12 @@ internal sealed partial class SessionManager
         AcpBinding? acpBinding = null,
         Action? beforeCreation = null,
         // A directory the creator chose; it replaces the Agent's default from the start.
-        string? initialCwd = null
+        string? initialCwd = null,
+        Func<SessionOwner, Task>? commitOpening = null
     )
     {
         runtime = ExternalRuntimeState.ValidateSelection(JsonValue.Create(runtime), present: true);
-        RequireRuntimeAvailable(runtime);
-        if (ExternalRuntimeState.IsExternalSelection(runtime) && forceModel is not null)
-        {
-            var name = ExternalRuntimeState.SelectionDisplayName(runtime);
-            throw new InvalidDataException(
-                "forceModel is not supported for "
-                    + name
-                    + " Sessions; "
-                    + name
-                    + " manages its model."
-            );
-        }
-        if (
-            ExternalRuntimeState.SelectionKind(runtime) == ExternalRuntimeState.Acp
-            && !AcpRuntimes.ContainsKey(runtime)
-        )
-            throw new InvalidDataException(AcpRuntimeConfiguration.UnknownSelection(AcpRuntimes));
+        RequireCreationRuntime(runtime, forceModel);
         using var membership = BeginAgentAdmission(agentName);
         if (!accepting)
             throw new HostShuttingDownException();
@@ -881,7 +988,10 @@ internal sealed partial class SessionManager
                 var branch = store.Archive.EnsureBranch();
                 try
                 {
-                    await entry.SaveLane.SaveStrictAsync();
+                    if (commitOpening is not null)
+                        await commitOpening(hosted);
+                    else
+                        await entry.SaveLane.SaveStrictAsync();
                 }
                 catch (AuthorityCommittedException error)
                 {

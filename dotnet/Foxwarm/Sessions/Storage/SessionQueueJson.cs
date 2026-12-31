@@ -114,6 +114,7 @@ internal static class SessionQueueJson
                 && queued.TryGetValue<bool>(out var observed)
                 && observed,
             Delivery = ParseDelivery(OptionalString(value, "delivery")),
+            QueuedAt = 0,
         };
     }
 

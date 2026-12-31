@@ -61,7 +61,10 @@ test('hosted terminal entries without a Node, then with a sandbox Node, never ta
       INSERT INTO tenant_hostnames(tenant_id,hostname,kind) SELECT tenant_id,'127.0.0.11','custom' FROM tenants WHERE name='${env.tenant}'`)
     await env.start('r1')
     const origin = env.replicaUrl('r1')
-    await until(async () => (await fetch(origin + '/api/sessions').catch(() => null))?.status === 401, 'the tenant activates', 60_000)
+    await until(async () => {
+      if (!env.running('r1')) throw new Error(`Replica exited during activation: ${env.logs('r1')}`)
+      return (await fetch(origin + '/api/sessions').catch(() => null))?.status === 401
+    }, 'the tenant activates', 60_000)
     const token = (await env.token()).stdout.trim()
     const api = async (method, path, body) => {
       const response = await fetch(origin + path, { method, headers: { authorization: 'Bearer ' + token, 'content-type': 'application/json' }, ...(body === undefined ? {} : { body: JSON.stringify(body) }) })

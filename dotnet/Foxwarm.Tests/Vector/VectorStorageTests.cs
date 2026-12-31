@@ -35,6 +35,35 @@ public sealed class VectorStorageTests
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
+    public async Task Child_uses_the_temp_directory_unless_the_Unix_socket_path_is_too_long(bool tooLong)
+    {
+        if (OperatingSystem.IsWindows())
+            return;
+        await using var f = await VectorFixture.CreateAsync();
+        var temp = Directory.CreateDirectory(
+            tooLong ? Path.Combine(f.Temp.Path, new string('t', 120)) : "/tmp/" + Guid.NewGuid().ToString("N"),
+            UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute
+        );
+        var original = Environment.GetEnvironmentVariable("TMPDIR");
+        try
+        {
+            Environment.SetEnvironmentVariable("TMPDIR", temp.FullName);
+            await using var service = new VectorService(f.Data, f.Configuration(child: true));
+            await service.StartAsync();
+            Assert.NotNull(service.ChildPid);
+            if (!tooLong)
+                Assert.NotEmpty(temp.EnumerateFiles("foxwarm-*"));
+        }
+        finally
+        {
+            Environment.SetEnvironmentVariable("TMPDIR", original);
+            temp.Delete(recursive: true);
+        }
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
     public async Task Actual_owner_indexes_committed_SQLite_and_searches_in_each_dbWorkers_mode(
         bool child
     )
@@ -59,8 +88,8 @@ public sealed class VectorStorageTests
         var status = await service.StatusAsync(id);
         Assert.Equal(2, VectorRuntime.Integer(status["lastIndexedSeq"]));
         Assert.Equal(1, VectorRuntime.Integer(status["lastIndexedBlockId"]));
-        await service.FactsAsync(block);
-        await service.FactsAsync(block);
+        await service.ForceAsync(id, 2, 1);
+        Assert.Single(f.Peer.Requests, request => request.Input.StartsWith("Memory fact ("));
         var result = await service.SearchAsync("violet", 10, new(SessionIds: [id]));
         Assert.NotEmpty(result.Hits);
         Assert.All(result.Hits, hit => Assert.Equal(id, hit["session_id"]!.GetValue<string>()));

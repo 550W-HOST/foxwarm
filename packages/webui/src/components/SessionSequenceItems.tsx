@@ -13,7 +13,8 @@ export const OTHER_SESSION_PEER = '<other session>'
 export interface SequenceItemActions {
   highlightKey: string | null
   onHighlight: (key: string | null) => void
-  onOpen: (sessionId: string, seq?: number) => void
+  /** `step`: the tool call's position in its message, from 1. */
+  onOpen: (sessionId: string, seq?: number, step?: number) => void
 }
 
 // Controls inside an item keep their own action; tool groups expand instead of navigating.
@@ -27,7 +28,7 @@ function ItemShell({ item, actions, linkKey, children, className = '' }: { item:
       data-sequence-seq={item.seq}
       title={item.seq !== undefined ? t('sequence.openAtPoint') : undefined}
       className={`min-w-0 cursor-pointer rounded-lg ${className}`}
-      onClick={event => { if (opensSession(event)) actions.onOpen(item.sessionId, item.seq) }}
+      onClick={event => { if (opensSession(event)) actions.onOpen(item.sessionId, item.seq, item.type === 'tools' ? item.tools[0].call ?? 1 : undefined) }}
       onMouseEnter={linkKey ? () => actions.onHighlight(linkKey) : undefined}
       onMouseLeave={linkKey ? () => actions.onHighlight(null) : undefined}
       onFocusCapture={linkKey ? () => actions.onHighlight(linkKey) : undefined}
@@ -58,7 +59,7 @@ const ToolsItem = memo(function ToolsItem({ item, onOpen }: { item: Extract<Sequ
       <div className="space-y-0.5 py-0.5">
         {item.tools.map(tool => (
           <div key={`${tool.seq}|${tool.call ?? 0}`} className="flex min-w-0 items-center gap-1.5 rounded px-0.5 text-[11px] hover:bg-fw-hover" data-sequence-tool={tool.name}
-            title={t('sequence.openAtPoint')} onClick={event => { event.stopPropagation(); onOpen(tool.sessionId, tool.callSeq ?? tool.seq) }}>
+            title={t('sequence.openAtPoint')} onClick={event => { event.stopPropagation(); onOpen(tool.sessionId, tool.callSeq ?? tool.seq, tool.call ?? 1) }}>
             <ToolTag {...toolTag(tool)} />
             <span className="min-w-0 flex-1 truncate text-fw-text-muted" title={tool.preview}>{tool.preview || (tool.subCalls?.length ? tool.subCalls.map(call => call.name).join(', ') : '')}</span>
             {tool.status === 'error' ? <span className="shrink-0 text-fw-danger">{tool.error || t('sequence.failed')}</span> : tool.status === 'canceled' ? <span className="shrink-0 text-fw-text-subtle">{t('sequence.canceled')}</span> : null}

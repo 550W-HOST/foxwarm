@@ -213,6 +213,7 @@ internal sealed partial class WebUIChannel
                             ["historyVersion"] = snapshot.HistoryVersion,
                         }
                     );
+                using var timing = HttpRequestTrace.Measure("build");
                 var result = WebUiContract.History(
                     snapshot,
                     models,
@@ -224,13 +225,22 @@ internal sealed partial class WebUIChannel
                     hosted.ExecutionNode(snapshot.AuthorityEnvelope),
                     hosted.RuntimeSnapshot()
                 );
+                // A window containing a native CTX anchor must start on the same raw sequence
+                // axis as its next /continuous page. A summary has no seq to use as a cursor.
+                if (prefix is null && after is null && ExternalRuntimeState.IsExternal(snapshot.AuthorityEnvelope)
+                    && AcpHistory.Anchored(snapshot.History) > Math.Max(0, snapshot.History.Count - (tail ?? int.MaxValue)))
+                {
+                    var page = WebUiContinuousHistory.ReadAcp(hosted.Archive, snapshot, null, null, tail ?? AcpHistory.Recent);
+                    var messages = page["messages"]!.AsArray();
+                    foreach (var message in messages.OfType<JsonObject>())
+                        WebUiMessageTransport.ProjectMessage(message);
+                    page.Remove("messages");
+                    result["messages"] = messages;
+                    result["hasEarlier"] = page["hasMore"]!.DeepClone();
+                    result["historyComplete"] = !SessionCatalog.Flag(page["hasMore"]);
+                }
                 result["session"]!["currentNode"] = hosted.PresentedNode(snapshot.AuthorityEnvelope);
-                var dto = hosted.BuildDto();
-                // Chat replaces its entire Session record on history refresh. Include
-                // owner-backed settings and activity also sent on the realtime path.
-                foreach (var field in new[] { "childPolicyChain", "runningExecs", "compactPrewarm", "effectiveCompactPrewarm", "asyncCompact" })
-                    if (dto.ContainsKey(field))
-                        result["session"]![field] = dto[field]?.DeepClone();
+                SessionDisplayFields.OverlayHistory(result["session"]!.AsObject(), hosted.BuildDto());
                 if (WebUiAccess.Request(request) is { } scoped)
                 {
                     scoped.Require(hosted.Id);
@@ -240,9 +250,13 @@ internal sealed partial class WebUIChannel
                     WebUiSessionImages.Project(result, hosted.Id, archive: false);
                     result = scoped.ForViewer(result);
                 }
-                return Results.Ok(JsonData.WebNode(result));
+                return HttpRequestTrace.Json(Results.Ok(JsonData.WebNode(result)));
             }
         );
+        app.MapGet("/api/sessions/{id}/history/conversation",
+            (string id, HttpRequest request) => ConversationAsync(id, request, details: false));
+        app.MapGet("/api/sessions/{id}/history/conversation/details",
+            (string id, HttpRequest request) => ConversationAsync(id, request, details: true));
         app.MapGet(
             "/api/sessions/{id}/history/continuous",
             async (string id, HttpRequest request) =>
@@ -297,7 +311,104 @@ internal sealed partial class WebUIChannel
                     WebUiSessionImages.Project(page, canonicalId, archive: true);
                     page = scoped.ForViewer(page);
                 }
-                return Results.Ok(JsonData.WebNode(page));
+                return HttpRequestTrace.Json(Results.Ok(JsonData.WebNode(page)));
+            }
+        );
+        app.MapGet(
+            "/api/sessions/{id}/history/find",
+            async (string id, HttpRequest request) =>
+            {
+                var hosted = await FindRouteAsync(request, id);
+                if (hosted is null)
+                    return Results.NotFound(new JsonObject { ["error"] = "Session not found" });
+                if (
+                    !TryReadHistoryQuery(
+                        request,
+                        ["query", "view", "beforeSeq"],
+                        out var query,
+                        out var error
+                    )
+                    || !TryParseSafe(
+                        query.GetValueOrDefault("beforeSeq"),
+                        "beforeSeq",
+                        out var before,
+                        out error
+                    )
+                )
+                    return Results.BadRequest(new JsonObject { ["error"] = error });
+                var text = query.GetValueOrDefault("query", "");
+                if (text.Length is 0 or > WebUiSessionFind.MaxQueryLength)
+                    return Results.BadRequest(
+                        new JsonObject
+                        {
+                            ["error"] =
+                                $"Enter text to find (up to {WebUiSessionFind.MaxQueryLength} characters).",
+                        }
+                    );
+                var view = query.GetValueOrDefault("view", "conversation");
+                if (view is not ("conversation" or "detailed"))
+                    return Results.BadRequest(
+                        new JsonObject { ["error"] = "view must be conversation or detailed." }
+                    );
+                var canonicalId = hosted.Id;
+                // Closing Find, another query or Cancel aborts the request and stops the scan.
+                var aborted = request.HttpContext.RequestAborted;
+                JsonObject found;
+                try
+                {
+                    found = WebUiSessionFind.Find(
+                        hosted.Archive,
+                        hosted.Entry.Snapshot(),
+                        text,
+                        view == "conversation",
+                        before,
+                        aborted
+                    );
+                }
+                catch (OperationCanceledException) when (aborted.IsCancellationRequested)
+                {
+                    return Results.Empty;
+                }
+                if (await CatalogRouteAsync(request) != canonicalId)
+                    return Results.Json(
+                        new JsonObject { ["error"] = "Session binding changed." },
+                        statusCode: 403
+                    );
+                WebUiAccess.Request(request)?.Require(canonicalId);
+                return Results.Ok(JsonData.WebNode(found));
+            }
+        );
+        app.MapGet(
+            "/api/sessions/{id}/history/delivery",
+            async (string id, HttpRequest request) =>
+            {
+                var hosted = await FindRouteAsync(request, id);
+                if (hosted is null)
+                    return Results.NotFound(new JsonObject { ["error"] = "Session not found" });
+                if (
+                    !TryReadHistoryQuery(request, [.. WebUiDeliveryLookup.Keys.SelectMany(key => key), "since"], out var query, out var error)
+                    || !TryParseSafe(query.GetValueOrDefault("since"), "since", out var since, out error)
+                )
+                    return Results.BadRequest(new JsonObject { ["error"] = error });
+                var given = query.Where(pair => pair.Key != "since").ToArray();
+                if (
+                    since is null
+                    || !WebUiDeliveryLookup.Keys.Any(key => key.Length == given.Length && key.All(query.ContainsKey))
+                )
+                    return Results.BadRequest(
+                        new JsonObject { ["error"] = "Give since with timerId and firedAt, or with webhook and deliveryId." }
+                    );
+                return Results.Ok(
+                    new JsonObject
+                    {
+                        ["seq"] = WebUiDeliveryLookup.Find(
+                            hosted.Archive,
+                            given,
+                            since.Value,
+                            request.HttpContext.RequestAborted
+                        ),
+                    }
+                );
             }
         );
         app.MapGet(
@@ -358,6 +469,7 @@ internal sealed partial class WebUIChannel
                     if (resident is null)
                         return Results.NotFound(new JsonObject { ["error"] = "Session not found" });
                 }
+                using var timing = HttpRequestTrace.Measure("turns");
                 var index = WebUiTurnIndex.Read(
                     sessions.ArchiveReader(canonicalId),
                     after ?? 0,
@@ -367,7 +479,7 @@ internal sealed partial class WebUIChannel
                 );
                 if (scoped is not null)
                     await runtime.Catalog.QueryAsync(() => { scoped.Require(canonicalId); return true; });
-                return Results.Ok(JsonData.WebNode(index));
+                return HttpRequestTrace.Json(Results.Ok(JsonData.WebNode(index)));
             }
         );
         app.MapGet(
@@ -603,6 +715,7 @@ internal sealed partial class WebUIChannel
                 var aborted = request.HttpContext.RequestAborted;
                 try
                 {
+                    using var timing = HttpRequestTrace.Measure("search");
                     var result = await sessions.SearchVectorHistoryAsync(
                         search,
                         (int)(limit ?? 5),
@@ -621,7 +734,7 @@ internal sealed partial class WebUIChannel
                         if (SessionWait.Text(source["topicId"]) is { } topic) member?.RequireWork(topic);
                         WebUiMessageTransport.ProjectHistoryViewerMessages(source["messages"]);
                     }
-                    return Results.Ok(JsonData.WebNode(member?.ForViewer(result) ?? result));
+                    return HttpRequestTrace.Json(Results.Ok(JsonData.WebNode(member?.ForViewer(result) ?? result)));
                 }
                 catch (WebUiAccessException) { throw; }
                 catch (OperationCanceledException) when (aborted.IsCancellationRequested)
@@ -830,6 +943,7 @@ internal sealed partial class WebUIChannel
                             ["code"] = "SESSION_NOT_FOUND",
                         }
                     );
+                using var timing = HttpRequestTrace.Measure("window");
                 var all = archive.EffectiveMessageStats();
                 if (blockId is long requestedBlock)
                     return await BlockWindowAsync(request, sessionId, archive, all, requestedBlock);

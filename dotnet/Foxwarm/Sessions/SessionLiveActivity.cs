@@ -21,6 +21,9 @@ internal sealed record LiveActivitySegment(IReadOnlyList<LiveActivityItem> Items
 /// <summary>The latest reasoning heading and tool summary since the latest input, and which is later.</summary>
 internal sealed record LiveActivity(string? Reasoning, string? Tool, bool ReasoningLatest)
 {
+    // The call whose summary is the later text.
+    internal string? CallId { get; init; }
+
     internal string Text => (ReasoningLatest ? Reasoning : Tool) ?? Reasoning ?? Tool ?? "";
 
     internal JsonObject ToJson()
@@ -200,31 +203,41 @@ internal static partial class SessionLiveActivity
 
     /// <summary>
     /// The last displayable items: committed history, then the live stream. A running call marks
-    /// the current position, so later calls of its batch appear when they run.
+    /// the current position, so later calls of its batch appear when they run. Once the batch has
+    /// ended, the call shown last keeps its place before what follows the batch.
     /// </summary>
     internal static LiveActivity? Select(
         LiveActivitySegment segment,
         IReadOnlyList<LiveActivityItem> stream,
         double? streamStartedAt,
-        string? runningCallId
+        string? shownCallId,
+        bool running
     )
     {
         IEnumerable<LiveActivityItem> items = segment.Items;
         var position = -1;
-        if (runningCallId is not null)
+        if (shownCallId is not null)
             for (var index = segment.Items.Count - 1; index >= 0; index--)
-                if (segment.Items[index].CallId == runningCallId)
+                if (segment.Items[index].CallId == shownCallId)
                 {
                     position = index;
                     break;
                 }
         if (position >= 0)
             items = segment.Items.Take(position + 1);
-        else if (!(segment.Since is { } since && streamStartedAt is { } started && started < since))
+        if (position >= 0 && !running)
+            items = items.Concat(
+                segment.Items.Skip(position + 1).SkipWhile(item => item.CallId is not null)
+            );
+        if (
+            (position < 0 || !running)
+            && !(segment.Since is { } since && streamStartedAt is { } started && started < since)
+        )
             items = items.Concat(stream);
         string? reasoning = null;
         string? tool = null;
         var reasoningLatest = false;
+        string? callId = null;
         foreach (var item in items)
         {
             if (item.Text is null)
@@ -234,8 +247,9 @@ internal static partial class SessionLiveActivity
             else
                 tool = item.Text;
             reasoningLatest = item.Reasoning;
+            callId = item.CallId;
         }
-        return reasoning is null && tool is null ? null : new(reasoning, tool, reasoningLatest);
+        return reasoning is null && tool is null ? null : new(reasoning, tool, reasoningLatest) { CallId = callId };
     }
 
     private static RowInfo Analyze(HistoryMessage message) =>

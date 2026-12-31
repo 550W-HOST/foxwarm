@@ -15,6 +15,11 @@ internal sealed class ToolCallResolution
         JsonObject?
     > descriptors = [];
 
+    /// <summary>Set once the call has waited: it must not decide from a cached inventory.</summary>
+    internal bool Fresh { get; private set; }
+
+    internal ToolCallResolution(bool fresh = false) => Fresh = fresh;
+
     internal bool TryGet(NodeProviderRegistry owner, string node, out JsonObject? descriptor)
     {
         lock (gate)
@@ -33,11 +38,14 @@ internal sealed class ToolCallResolution
             descriptors.Remove((owner, node));
     }
 
-    /// <summary>Drops every descriptor, so the call's later steps discover again.</summary>
+    /// <summary>Drops every descriptor, so the call's later steps list again.</summary>
     internal void Clear()
     {
         lock (gate)
+        {
             descriptors.Clear();
+            Fresh = true;
+        }
     }
 }
 
@@ -82,7 +90,7 @@ internal sealed partial class NodeProviderRegistry
             && call.TryGet(this, id, out var descriptor)
         )
             return descriptor;
-        return await ResolveAsync(id, token);
+        return await ResolveAsync(id, token, fresh: toolCall.Value?.Fresh == true);
     }
 
     /// <summary>Tool resolution's refresh of a Node capability target, once per tool call.</summary>

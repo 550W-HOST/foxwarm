@@ -64,7 +64,7 @@ test('the Search tab: live Sessions, scope chips, Open at message, B# and Task r
     await inView(page, '[data-history-result]')
     assert.match(await viewText(page), /2 results/)
     assert.match(await viewText(page), /Long conversation/)
-    assert.match(await page.$eval('.foxwarm-workbench-tab[data-tab-active]', tab => tab.dataset.tabId + ' ' + tab.textContent.replace(/\u200e/g, '')), /^search:\S+ invoice$/)
+    assert.match(await page.$eval('.foxwarm-workbench-tab[data-tab-active]', tab => tab.dataset.tabId + ' ' + tab.textContent), /^search:\S+ invoice$/)
     await shot(page, 'search-tab-light-en')
 
     // Open at message opens the Session at the hit.
@@ -79,7 +79,9 @@ test('the Search tab: live Sessions, scope chips, Open at message, B# and Task r
     await toSearchTab(page)
     await inView(page, '[data-search-scope="agent"]')
 
-    // The Agent chip narrows Sessions and messages to one Agent.
+    // The Agent chip narrows Sessions and messages to one Agent, and runs the submitted search again.
+    // Its answer is held back until after the next change of scope.
+    await delay(page, { 'agentName=main': 1500 })
     await page.evaluate(view => [...document.querySelectorAll(`${view} [data-search-scope="agent"]`)].find(button => button.checkVisibility({ visibilityProperty: true })).click(), VIEW)
     await page.waitForSelector('[role="menuitemradio"]')
     const agents = await page.$$eval('[role="menuitemradio"]', items => items.map(item => item.textContent))
@@ -88,8 +90,8 @@ test('the Search tab: live Sessions, scope chips, Open at message, B# and Task r
     assert.ok(mainIndex > 0, JSON.stringify(agents))
     await page.evaluate(index => document.querySelectorAll('[role="menuitemradio"]')[index].click(), mainIndex)
     await page.waitForFunction(() => window.__sessionSearches.at(-1)?.includes('agent=main'))
-    await (await searchBox(page)).press('Enter')
-    await page.waitForFunction(() => window.__historySearches.at(-1)?.includes('agentName=main'))
+    // The results of the earlier scope are gone while the new search runs.
+    await page.waitForFunction(view => ![...document.querySelectorAll(`${view} [data-history-result]`)].some(result => result.checkVisibility({ visibilityProperty: true })), {}, VIEW)
 
     // The Session chip picks one Session and replaces the Agent scope; Sessions then hide.
     await page.evaluate(view => [...document.querySelectorAll(`${view} [data-search-scope="session"]`)].find(button => button.checkVisibility({ visibilityProperty: true })).click(), VIEW)
@@ -100,11 +102,41 @@ test('the Search tab: live Sessions, scope chips, Open at message, B# and Task r
     await page.waitForSelector(`[data-search-scope="session"][data-scope-value="${fork}"]`)
     assert.equal(await page.$('[data-search-scope="agent"][data-scope-value]'), null)
     assert.equal(await page.$(`${VIEW} [data-search-section="sessions"]`), null)
-    await (await searchBox(page)).press('Enter')
-    await page.waitForFunction(fork => window.__historySearches.at(-1)?.includes(`sessionId=${encodeURIComponent(fork)}`) && !window.__historySearches.at(-1)?.includes('agentName'), {}, fork)
+    await page.waitForFunction(fork => window.__historySearches.some(url => url.includes(`sessionId=${encodeURIComponent(fork)}`) && !url.includes('agentName')), {}, fork)
+    await inView(page, '[data-history-result]')
+    // The late answer for the Agent changes nothing: only the last scope's results show.
+    await page.waitForFunction(() => window.__historySearches.some(url => url.includes('agentName=main')))
+    await new Promise(done => setTimeout(done, 500))
+    assert.match(await viewText(page), /1 result(?!s)/)
+    assert.deepEqual(await page.$$eval(`${VIEW} [data-history-result]`, results => results.map(result => result.dataset.sessionId)), [fork])
+    await shot(page, 'search-tab-scope-session')
+    await delay(page, {})
     await page.click(`[data-search-scope="session"][data-scope-value="${fork}"]`)
     await page.click('[data-search-scope-session-clear]')
     await page.waitForFunction(() => !document.querySelector('[data-search-scope="session"][data-scope-value]'))
+    // From one Session straight to another: until its name is read, the chip shows its ID, never
+    // the Session before it.
+    const pick = async id => {
+      await page.evaluate(view => [...document.querySelectorAll(`${view} [data-search-scope="session"]`)].find(button => button.checkVisibility({ visibilityProperty: true })).click(), VIEW)
+      await page.waitForSelector('[data-search-session-picker] [data-session-selector-input]')
+      await page.$eval('[data-search-session-picker] [data-session-selector-input]', input => { input.focus(); input.select() })
+      await page.keyboard.type(id)
+      await page.waitForSelector(`[data-session-option="${id}"]`)
+      await page.click(`[data-session-option="${id}"]`)
+      await page.waitForSelector(`[data-search-scope="session"][data-scope-value="${id}"]`)
+    }
+    const chip = () => page.$eval('[data-search-scope="session"][data-scope-value]', button => button.textContent)
+    await pick(pdf)
+    await page.waitForFunction(() => document.querySelector('[data-search-scope="session"][data-scope-value]')?.textContent.includes('Invoice PDF export'))
+    await delay(page, { '/session-list/by-id': 2000 })
+    await pick(fix)
+    assert.match(await chip(), /fix-ci/)
+    await page.waitForFunction(() => document.querySelector('[data-search-scope="session"][data-scope-value]')?.textContent.includes('Fix failing invoice tests'))
+    await delay(page, {})
+    await page.click('[data-search-scope="session"][data-scope-value]')
+    await page.click('[data-search-scope-session-clear]')
+    await page.waitForFunction(() => !document.querySelector('[data-search-scope="session"][data-scope-value]'))
+    await page.waitForFunction(view => /2 results/.test([...document.querySelectorAll(view)].find(element => element.checkVisibility({ visibilityProperty: true }))?.textContent || ''), {}, VIEW)
 
     // A CTX-BLOCK reference: a Go to row as you type, the block's card on Enter, and Open at
     // message at its first original message.
@@ -115,7 +147,7 @@ test('the Search tab: live Sessions, scope chips, Open at message, B# and Task r
     await inView(page, '[data-history-result]')
     assert.match(await viewText(page), /BLOCK-SUMMARY/)
     // The tab names the reference and its Session, as the Go to row does.
-    await page.waitForFunction(() => document.querySelector('.foxwarm-workbench-tab[data-tab-active]')?.textContent.replace(/\u200e/g, '') === 'B#1 · Long conversation')
+    await page.waitForFunction(() => document.querySelector('.foxwarm-workbench-tab[data-tab-active]')?.textContent === 'B#1 · Long conversation')
     await shot(page, 'search-tab-block-light-en')
     await page.evaluate(view => [...document.querySelectorAll(`${view} [data-search-open-at-message]`)].find(button => button.checkVisibility({ visibilityProperty: true })).click(), VIEW)
     await revealed(page, long, 'ORIGINAL-120:')
@@ -177,6 +209,19 @@ test('the Search tab: live Sessions, scope chips, Open at message, B# and Task r
     await page.waitForFunction(() => window.__historySearches.at(-1)?.includes('query=invoice'))
     assert.doesNotMatch(await page.evaluate(() => window.__historySearches.at(-1)), /agentName/)
     assert.equal(await page.$eval('.foxwarm-workbench-tab[data-tab-active]', tab => tab.dataset.tabId), 'history:tab_legacy')
+
+    // A move carries the submitted query and scope. The draft stays out of the HTTP URL.
+    await pick(fix)
+    const movedSearch = new Promise(resolve => page.once('popup', resolve))
+    await page.click('[data-tab-id="history:tab_legacy"]', { button: 'right' })
+    await page.locator('[data-context-menu-key="move-new-window"]').click()
+    const moved = await movedSearch
+    await moved.bringToFront()
+    await moved.waitForSelector(`[data-search-scope="session"][data-scope-value="${fix}"]`)
+    assert.equal(await moved.$eval('[data-history-query-input]', input => input.value), 'invoice')
+    assert.doesNotMatch(new URL(moved.url()).search, /invoice/)
+    await moved.close()
+    await page.bringToFront()
 
     // A popped-out Search window can't open Sessions at a message or Tasks: no Go to rows, and
     // a reference opens in its results. Its Agent scope lists the Agents.

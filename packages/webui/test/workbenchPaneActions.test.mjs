@@ -139,3 +139,86 @@ test('merging a pane moves its tabs in order behind the destination\'s and shows
   assert.deepEqual(state.root.tabIds, ['a1', 'a2', 'b1', 'b3', 'c1'])
   assert.equal(state.root.activeTabId, 'c1')
 })
+
+test('reopening closed tabs restores the batch in its pane and order, or in the current pane when that pane is gone', async () => {
+  const storage = new Map()
+  globalThis.localStorage = { getItem: key => storage.get(key) ?? null, setItem: (key, value) => storage.set(key, String(value)), removeItem: key => storage.delete(key) }
+  const { useWorkbenchStore } = await loadTypeScriptModule('../src/workbench/store.ts')
+  const tab = (id, extra = {}) => ({ id, type: 'chat', sessionId: id, title: id, ...extra })
+  const tabsById = Object.fromEntries(['a1', 'a2', 'a3', 'b1', 'b2'].map(id => [id, tab(id, id === 'a1' ? { preview: true } : {})]))
+  useWorkbenchStore.setState({
+    tabsById,
+    root: split('root', 'row', [
+      pane('left', ['a1', 'a2', 'a3'], { activeTabId: 'a2' }),
+      pane('right', ['b1', 'b2'], { activeTabId: 'b1' }),
+    ], [60, 40]),
+    focusedPaneId: 'left',
+    recentPaneIds: ['left', 'right'],
+    closedTabBatches: [],
+  })
+
+  // Closing other tabs around a2: a1 and a3 close as one batch, leaving a2 and the right pane.
+  useWorkbenchStore.getState().recordClosedTabs('left', [
+    { tab: tabsById.a1, index: 0 },
+    { tab: tabsById.a3, index: 2 },
+  ], 'a2')
+  useWorkbenchStore.getState().removeTab('a1')
+  useWorkbenchStore.getState().removeTab('a3')
+  useWorkbenchStore.getState().focusPane('right')
+  let reopen = useWorkbenchStore.getState().reopenLastClosedTabs()
+  let state = useWorkbenchStore.getState()
+  assert.deepEqual(reopen, { paneId: 'left', tabId: 'a2', restoredTabIds: ['a1', 'a3'] })
+  assert.deepEqual(state.root.children[0].tabIds, ['a1', 'a2', 'a3'], 'original places around the surviving tab')
+  assert.equal(state.root.children[0].activeTabId, 'a2')
+  assert.equal(state.root.children[1].tabIds.join(), 'b1,b2', 'the other pane is untouched')
+  assert.equal(state.focusedPaneId, 'left')
+  assert.equal(state.tabsById.a1.preview, true, 'restored tab records keep their flags')
+  assert.equal(state.closedTabBatches.length, 0)
+
+  // A tab closed on the right is already open in the left pane when the close is undone.
+  state.recordClosedTabs('right', [{ tab: tabsById.a1, index: 0 }], 'a1')
+  state.focusPane('right')
+  assert.equal(state.reopenLastClosedTabs().tabId, 'a1')
+  state = useWorkbenchStore.getState()
+  assert.equal(state.focusedPaneId, 'left')
+  assert.equal(state.root.children[0].activeTabId, 'a1')
+  assert.equal(state.closedTabBatches.length, 0)
+
+  // Closing a pane's last tabs removes the pane; reopening puts the batch in the current pane.
+  useWorkbenchStore.setState({
+    tabsById,
+    root: split('root', 'row', [
+      pane('stay', ['a1', 'a2'], { activeTabId: 'a2' }),
+      pane('gone', ['b1', 'b2'], { activeTabId: 'b1' }),
+    ], [50, 50]),
+    focusedPaneId: 'gone',
+    recentPaneIds: ['gone', 'stay'],
+    closedTabBatches: [],
+  })
+  useWorkbenchStore.getState().recordClosedTabs('gone', [
+    { tab: tabsById.b1, index: 0 },
+    { tab: tabsById.b2, index: 1 },
+  ], 'b1')
+  useWorkbenchStore.getState().removeTab('b1')
+  useWorkbenchStore.getState().removeTab('b2')
+  state = useWorkbenchStore.getState()
+  assert.equal(state.root.kind, 'pane')
+  reopen = state.reopenLastClosedTabs()
+  state = useWorkbenchStore.getState()
+  assert.equal(reopen.paneId, 'stay')
+  assert.equal(reopen.tabId, 'b1')
+  assert.deepEqual(state.root.tabIds, ['a1', 'a2', 'b1', 'b2'], 'restored in batch order in the current pane')
+  assert.equal(state.root.activeTabId, 'b1')
+  assert.equal(state.focusedPaneId, 'stay')
+
+  // The window keeps only its ten latest close operations, and none is persisted.
+  useWorkbenchStore.setState({ closedTabBatches: [] })
+  for (let index = 0; index < 12; index += 1) {
+    useWorkbenchStore.getState().recordClosedTabs('pane', [{ tab: tab(`x${index}`), index: 0 }], `x${index}`)
+  }
+  state = useWorkbenchStore.getState()
+  assert.deepEqual(state.closedTabBatches.map(batch => batch.entries[0].tab.id), ['x11', 'x10', 'x9', 'x8', 'x7', 'x6', 'x5', 'x4', 'x3', 'x2'])
+  const options = useWorkbenchStore.persist.getOptions()
+  const persisted = (await options.storage.getItem(options.name)).state
+  assert.equal(Object.hasOwn(persisted, 'closedTabBatches'), false, 'closed tab history stays in window memory')
+})

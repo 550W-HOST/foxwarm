@@ -1,3 +1,5 @@
+import modelFields from './modelFields.json'
+
 export const CONCRETE_PROVIDER_TYPES = [
   'openai-completions',
   'openai-responses',
@@ -235,24 +237,26 @@ const wsConnectionProperties = {
   wsMaxIdleConnections: { type: 'integer', minimum: 0, maximum: 2147483647, default: 5, description: 'Maximum idle openai-ws connections to keep per concrete model. The least recently used are closed first. Set to 0 to disable reuse.' },
 }
 
+// Keep the named properties of the published schema types when projecting the JSON table.
+type BehaviorSchemas = { [K in keyof typeof modelFields.behavior]: typeof modelFields.behavior[K]['schema'] }
+const behavior = Object.entries(modelFields.behavior)
+const behaviorDefaults = Object.fromEntries(behavior.filter(([, f]) => f.scope !== 'provider').map(([key, f]) => [key, f.schema])) as Pick<BehaviorSchemas, 'idleCompactMinutes' | 'idleCompactMinContextPercent' | 'idleCompactSessions'>
+const behaviorOverrides = Object.fromEntries(behavior.filter(([, f]) => f.scope === 'provider').map(([key, f]) => [key, f.schema])) as Pick<BehaviorSchemas, 'asyncCompact' | 'compactPrewarm' | 'disallowEmptyResponse'>
+const { disallowEmptyResponse, ...providerBehavior } = behaviorOverrides
+const inputs = modelFields.inputs
+
 const modelDefaultProperties = {
   ...wsConnectionProperties,
   retryIntervalsMs: { type: 'array', minItems: 1, items: { type: 'integer', minimum: 0, maximum: 2147483647 }, default: [2000, 5000, 10000, 20000, 40000, 60000], description: 'Delays in milliseconds for successive LLM retries; later retries reuse the last entry. Model overrides provider, then defaults. Virtual providers use only their own value or defaults; an alias uses those of its model. Saves apply to the next retry wait; an active wait keeps its deadline.' },
   textRedaction,
-  contextLimit: { ...positiveInteger, description: 'Context limit in tokens. Known models default to built-in values.' },
-  idleCompactMinutes: { type: 'number', minimum: 0, description: 'Compact idle Sessions after this many minutes from their last provider request, before the provider prompt cache expires. Zero or omitted disables idle compaction. Model overrides provider, then defaults.' },
-  idleCompactMinContextPercent: { type: 'number', exclusiveMinimum: 0, maximum: 1, description: 'Minimum fraction of the context window the last request must exceed for idle compaction; default 0.5. Model overrides provider, then defaults.' },
-  idleCompactSessions: {
-    type: 'array',
-    items: { type: 'string', pattern: '^(?:\\*(?:/main)?|[a-zA-Z0-9_-]+/\\*|(?=\\s*\\S)(?:[a-zA-Z0-9_-]+/)?[^/*\\u0000]+)$' },
-    description: 'Allow idle compaction for any matching Session ID. Use exact IDs, "agent/*" for one Agent, "*/main" for every main Session, or "*" for all. The main Agent uses bare IDs. Each list replaces the inherited list (model, provider, defaults). Default: all Sessions. Use [] for none.',
-  },
-  maxOutput: { ...positiveInteger, description: 'Maximum output tokens requested from the provider. Known models default to built-in values. Provider-specific extraFields may override this value.' },
-  providerImageOutputFormat: { enum: ['webp', 'jpeg'], description: 'Format used for optimized input images: webp, or jpeg with PNG for transparent images.' },
-  maxRequestImageBytes: { type: 'integer', minimum: 1, maximum: 2147483647, description: 'Budget in base64 bytes for images in Session history sent to Responses or Chat Completions. Older images become labels in batches. Native generated-image replay takes priority.' },
-  maxRequestImages: { type: 'integer', minimum: 1, maximum: 2147483647, description: 'Maximum number of distinct input images from Session history in a Responses or Chat Completions request.' },
-  imageInput: { type: 'boolean', default: true, description: 'Whether the model accepts image input. Known models default to built-in values. When false, images stay in the Session but each request to this model sends a short text placeholder instead.' },
-  audioInput: { type: 'boolean', default: false, description: 'Whether the model accepts audio input. Known models on supporting official services default to built-in values. When false, audio stays in the Session but each request to this model sends a short text placeholder instead. Only OpenAI Responses providers send audio.' },
+  contextLimit: inputs.contextLimit.schema,
+  ...behaviorDefaults,
+  maxOutput: inputs.maxOutput.schema,
+  providerImageOutputFormat: inputs.providerImageOutputFormat.schema,
+  maxRequestImageBytes: inputs.maxRequestImageBytes.schema,
+  maxRequestImages: inputs.maxRequestImages.schema,
+  imageInput: inputs.imageInput.schema,
+  audioInput: inputs.audioInput.schema,
 }
 
 const tokenRates = {
@@ -307,9 +311,7 @@ const listPrices = {
 const modelOverrideProperties = {
   ...modelDefaultProperties,
   pricing,
-  asyncCompact: { type: 'boolean', description: 'Whether background compaction may use this provider or model. Model entries override the provider default.' },
-  compactPrewarm: { enum: ['off', 'busy', 'always'], description: 'Warm the provider cache with the new history prefix after compaction. off (default) disables it; busy warms only while a turn is running; always also warms after idle compaction. Not allowed in defaults or on virtual routes; model entries override the provider default.' },
-  disallowEmptyResponse: { type: 'boolean', description: 'Treat a completed response with no content and no tool calls as a retryable failure. Default false accepts it as a normal turn end. Model entries override the provider default.' },
+  ...behaviorOverrides,
   streamContentInactivityTimeoutMs: { type: 'integer', minimum: 1, maximum: 2147483647, default: 60000, description: 'Streaming output inactivity timeout in milliseconds. Model overrides provider; default 60000. First-output timeout and explicit caller deadline remain independent. Safety buffering uses at least 600000.' },
   effort: modelEffortConfig,
   historyReasoningField: {
@@ -383,6 +385,13 @@ const serviceProtocolRules = SERVICE_PROTOCOL_GROUPS.map(({ services, protocols 
   }
 })
 
+const concreteOnly = [
+  'models', 'model', 'service', 'listPrices', 'knownAs', 'baseUrl', 'apiKey', 'requestCompression',
+  'extraFields', 'extraHeaders', 'webSearch', 'imageGeneration', ...Object.keys(inputs), 'textRedaction',
+  'pricing', 'streamContentInactivityTimeoutMs', 'effort', 'historyReasoningField',
+  ...Object.keys(modelFields.behavior), 'keepReasoningOnError', 'perMessageEffort', 'sameProviderAs',
+]
+
 const providerObjectEntry = {
   type: 'object',
   additionalProperties: true,
@@ -409,12 +418,9 @@ const providerObjectEntry = {
     streamContentInactivityTimeoutMs: modelOverrideProperties.streamContentInactivityTimeoutMs,
     effort: modelEffortConfig,
     historyReasoningField: modelOverrideProperties.historyReasoningField,
-    asyncCompact: modelOverrideProperties.asyncCompact,
-    compactPrewarm: modelOverrideProperties.compactPrewarm,
-    idleCompactMinutes: modelOverrideProperties.idleCompactMinutes,
-    idleCompactMinContextPercent: modelOverrideProperties.idleCompactMinContextPercent,
+    ...providerBehavior,
     requestCompression: { enum: ['gzip', 'br'], description: 'Optional request-body compression.' },
-    disallowEmptyResponse: modelOverrideProperties.disallowEmptyResponse,
+    disallowEmptyResponse,
     messageThreads: modelOverrideProperties.messageThreads,
     perMessageEffort: modelOverrideProperties.perMessageEffort,
     keepReasoningOnError: { type: 'boolean', default: false, description: 'Provider default for retaining completed encrypted reasoning after a failed normal Responses stream. Model entries may override it; this does not resume provider execution.' },
@@ -437,7 +443,7 @@ const providerObjectEntry = {
       then: {
         required: ['targets'],
         properties: { targets: { minItems: 1 } },
-        not: { anyOf: ['models', 'model', 'service', 'listPrices', 'knownAs', 'baseUrl', 'apiKey', 'requestCompression', 'extraFields', 'extraHeaders', 'webSearch', 'imageGeneration', 'contextLimit', 'maxOutput', 'providerImageOutputFormat', 'maxRequestImageBytes', 'maxRequestImages', 'imageInput', 'audioInput', 'textRedaction', 'pricing', 'streamContentInactivityTimeoutMs', 'effort', 'historyReasoningField', 'asyncCompact', 'compactPrewarm', 'idleCompactMinutes', 'idleCompactMinContextPercent', 'idleCompactSessions', 'disallowEmptyResponse', 'keepReasoningOnError', 'perMessageEffort', 'sameProviderAs', 'failureThreshold', 'cooldownMs'].map((field) => ({ required: [field] })) },
+        not: { anyOf: [...concreteOnly, 'failureThreshold', 'cooldownMs'].map((field) => ({ required: [field] })) },
       },
     },
     {
@@ -445,7 +451,7 @@ const providerObjectEntry = {
       then: {
         required: ['targets'],
         properties: { targets: { minItems: 2 } },
-        not: { anyOf: ['models', 'model', 'service', 'listPrices', 'knownAs', 'baseUrl', 'apiKey', 'requestCompression', 'extraFields', 'extraHeaders', 'webSearch', 'imageGeneration', 'contextLimit', 'maxOutput', 'providerImageOutputFormat', 'maxRequestImageBytes', 'maxRequestImages', 'imageInput', 'audioInput', 'textRedaction', 'pricing', 'streamContentInactivityTimeoutMs', 'effort', 'historyReasoningField', 'asyncCompact', 'compactPrewarm', 'idleCompactMinutes', 'idleCompactMinContextPercent', 'idleCompactSessions', 'disallowEmptyResponse', 'keepReasoningOnError', 'perMessageEffort', 'sameProviderAs'].map((field) => ({ required: [field] })) },
+        not: { anyOf: concreteOnly.map((field) => ({ required: [field] })) },
       },
     },
     {
@@ -742,8 +748,9 @@ export const APP_CONFIG_SCHEMA = {
                     properties: {
                       grantId: { type: 'string', pattern: '^[A-Za-z0-9_-]{1,128}$' },
                       agents: { type: 'array', minItems: 1, maxItems: 256, uniqueItems: true, items: { type: 'string', pattern: '^[A-Za-z0-9_-]{1,128}$' } },
-                      modelSelection: { const: false },
-                      usage: { const: false },
+                      device: { type: 'string', minLength: 1, maxLength: 80 },
+                      modelSelection: { type: 'boolean' },
+                      usage: { type: 'boolean' },
                     },
                   },
                   webhook: {
@@ -909,6 +916,11 @@ export const APP_CONFIG_SCHEMA = {
           },
         },
       },
+    },
+    toolCallConfirmation: {
+      type: 'boolean',
+      default: false,
+      description: 'Require the model to end tool calls that can have side effects with "__confirm": true. External runtimes that reorder arguments may have every such call rejected. Takes effect on restart.',
     },
     sessionAutoTitle: {
       type: 'boolean',

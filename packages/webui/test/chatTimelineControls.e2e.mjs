@@ -40,12 +40,54 @@ before(async () => {
     ]
     const filler = Array.from({ length: 10 }, (_, index) => row(index % 2 ? 'model' : 'user', [{ text: 'Filler ' + index + '\\n\\n' + 'Readable paragraph. '.repeat(30) }]))
     const messages = [...filler, ...turn('alpha', 'call-a'), ...turn('beta', 'call-b'),
-      // An unsaved row has no sequence and therefore no reference.
-      { role: 'user', parts: [{ text: 'UNSAVED-ROW' }], __meta: { timestamp: at() + 1000 } }]
+      // An unsaved local row has no sequence and therefore no reference.
+      { role: 'user', parts: [{ text: 'UNSAVED-ROW' }], __meta: { timestamp: at() + 1000, temporary: true } }]
     const queuedMessages = [{ role: 'user', parts: [{ text: 'QUEUED-ROW' }], __meta: { queuedPreview: true, queueType: 'user', clientMessageId: 'queued-1', timestamp: at() + 2000 } }]
+    // Static prepared Conversation rows. Activity usage and attribution are declared explicitly.
+    const conversationRows = [
+      ...messages.slice(0, 10).map(message => message.role === 'user'
+        ? { key: message.__meta.seq + ':0:user:0', kind: 'user', seq: message.__meta.seq, lastSeq: message.__meta.seq, literalUserText: true, message }
+        : { key: message.__meta.seq + ':0:text:0', kind: 'text', seq: message.__meta.seq, lastSeq: message.__meta.seq, partIndex: 0, message }),
+      { key: '11:0:user:0', kind: 'user', seq: 11, lastSeq: 11, literalUserText: true, message: messages[10] },
+      { key: '12:0:activity:0', kind: 'activity', seq: 12, lastSeq: 14, partIndex: 0, role: 'model', timestamp: messages[11].__meta.timestamp,
+        activity: { detailCount: 3, called: 1, created: 0, sent: 0, received: 0, requestFailed: false, pendingRequests: 0, missingRequests: 0,
+          usage: { usage: { cachedTokens: 1601000, inputTokens: 1500, outputTokens: 130, cost: 0.0246 }, callCount: 2,
+            attribution: { models: ['local/wire (high)', 'local/wire (high)'], timestamps: [messages[11].__meta.timestamp, messages[13].__meta.timestamp],
+              apiDurationsMs: [null, null], messageSeqs: [12, 14], textRedaction: [null, null] } } } },
+      { key: '14:1:text:0', kind: 'text', seq: 14, lastSeq: 14, partIndex: 1,
+        message: { role: 'model', __meta: { seq: 14, timestamp: messages[13].__meta.timestamp, modelId: 'local/wire', effort: 'high' },
+          parts: [{ text: messages[13].parts[1].text }] }, reasoningBadges: [{ reasoningTokens: 321 }] },
+      { key: '15:0:user:0', kind: 'user', seq: 15, lastSeq: 15, literalUserText: true, message: messages[14] },
+      { key: '16:0:activity:0', kind: 'activity', seq: 16, lastSeq: 18, partIndex: 0, role: 'model', timestamp: messages[15].__meta.timestamp,
+        activity: { detailCount: 3, called: 1, created: 0, sent: 0, received: 0, requestFailed: false, pendingRequests: 0, missingRequests: 0,
+          usage: { usage: { cachedTokens: 1601000, inputTokens: 1500, outputTokens: 130, cost: 0.0246 }, callCount: 2,
+            attribution: { models: ['local/wire (high)', 'local/wire (high)'], timestamps: [messages[15].__meta.timestamp, messages[17].__meta.timestamp],
+              apiDurationsMs: [null, null], messageSeqs: [16, 18], textRedaction: [null, null] } } } },
+      { key: '18:1:text:0', kind: 'text', seq: 18, lastSeq: 18, partIndex: 1,
+        message: { role: 'model', __meta: { seq: 18, timestamp: messages[17].__meta.timestamp, modelId: 'local/wire', effort: 'high' },
+          parts: [{ text: messages[17].parts[1].text }] }, reasoningBadges: [{ reasoningTokens: 321 }] },
+      // The unsaved local row has no message sequence and therefore no reference.
+      { key: '0:0:user:0', kind: 'user', seq: 0, lastSeq: 0, literalUserText: true,
+        message: { role: 'user', parts: [{ text: 'UNSAVED-ROW' }], __meta: { timestamp: messages.at(-1).__meta.timestamp } } },
+    ]
+    const conversationDetails = {
+      '12:0:activity:0': { historyVersion: 1, latestSeq: 18, row: '12:0:activity:0', throughSeq: 14, hasEarlier: false, hasLater: false,
+        messages: [messages[11], messages[12], { ...messages[13], parts: [messages[13].parts[0]] }] },
+      '16:0:activity:0': { historyVersion: 1, latestSeq: 18, row: '16:0:activity:0', throughSeq: 18, hasEarlier: false, hasLater: false,
+        messages: [messages[15], messages[16], { ...messages[17], parts: [messages[17].parts[0]] }] },
+    }
     const session = { id: 'fixture/timeline', busy: false, runtimeState: { state: 'idle', busy: false, queueLength: 1 }, queueLength: 1, messageCount: messages.length, historyVersion: 1 }
+    const conversationTail = { session, queueLength: 1, queuedMessages,
+      controls: { isEmpty: false, turnIncomplete: false, latestUserInputAt: [...messages].reverse().find(message => message.role === 'user' && message.__meta?.seq)?.__meta?.timestamp ?? null },
+      confirmedIds: [] }
+    const conversationResponse = (url, page) => Response.json(new URL(url, location.href).searchParams.get('tail') === '1' ? { ...page, tail: conversationTail } : page)
     window.fetch = async input => {
       const url = String(input)
+      if (url.includes('/history/conversation/details')) {
+        const row = new URL(url, location.href).searchParams.get('row')
+        return conversationDetails[row] ? Response.json(conversationDetails[row]) : Response.json({ error: 'Missing activity' }, { status: 404 })
+      }
+      if (url.includes('/history/conversation')) return conversationResponse(url, { historyVersion: 1, latestSeq: 18, hasEarlier: false, hasLater: false, rows: conversationRows })
       return Response.json(url.includes('/history') ? { session, messages, queuedMessages, queueLength: 1, historyVersion: 1 }
         : url.includes('/models') ? { models: [] }
         : url.includes('/asr/status') ? { configured: false, available: false } : {})
@@ -63,7 +105,7 @@ before(async () => {
     window.WebSocket = Socket
     window.__copied = []
     Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText: async text => { window.__copied.push(text) } } })
-    createRoot(document.getElementById('root')).render(<Chat historyMode="active" sessionId="fixture/timeline" canonicalSessionId="fixture/timeline" sessionDisplayName="Timeline controls" timelineView={params.get('view') || 'conversation'} />)
+    createRoot(document.getElementById('root')).render(<Chat sessionId="fixture/timeline" canonicalSessionId="fixture/timeline" sessionDisplayName="Timeline controls" timelineView={params.get('view') || 'conversation'} />)
   `
   const bundle = await build({ stdin: { contents: source, resolveDir: webui, sourcefile: 'chat-timeline-controls-fixture.tsx', loader: 'tsx' }, bundle: true, format: 'iife', platform: 'browser', target: 'chrome120', write: false, define: { 'process.env.NODE_ENV': JSON.stringify('test') }, logLevel: 'silent' })
   server = createServer((_request, response) => {
@@ -81,7 +123,10 @@ after(async () => { await browser?.close(); if (server) await new Promise(resolv
 async function mount(view, theme = 'light') {
   await page.setViewport({ width: 1200, height: 820 })
   await page.goto(`${fixtureUrl}/?view=${view}&theme=${theme}`, { waitUntil: 'load' })
-  await page.waitForFunction(() => document.querySelector('[data-chat-timeline="committed"]')?.textContent.includes('UNSAVED-ROW'))
+  await page.waitForFunction(() => {
+    const text = document.querySelector('[data-chat-timeline="committed"]')?.textContent || ''
+    return text.includes('UNSAVED-ROW') && text.includes('ALPHA-REPLY') && text.includes('BETA-REPLY')
+  })
   await wait(200)
 }
 const shot = async (name, element, margin = 24) => {
@@ -131,6 +176,7 @@ test('Conversation shows a reply reasoning badge only while its Activity is open
   }, alphaActivity)
   await (await alphaActivity.$('[data-activity-toggle="top"]')).click()
   await page.waitForFunction(activity => activity.dataset.activityExpanded === 'true', {}, alphaActivity)
+  await page.waitForSelector('[data-activity-details] .foxwarm-tool-card', { timeout: 5000 })
   await wait(400)
   const outside = await page.evaluate(() => {
     window.__observer.disconnect()
@@ -148,10 +194,13 @@ test('Conversation shows a reply reasoning badge only while its Activity is open
   await shot('1-conversation-badge-collapsed-light.png', alphaReply, 40)
   assert.ok(betaActivity)
 
-  // Detailed is unchanged: the badge shows on the reply.
+  // Detailed always shows the token count on the reply, before its usage badge.
   await mount('detailed')
   const detailed = await rowWith('[data-search-row]', 'ALPHA-REPLY')
-  assert.equal(await badgeDisplay(detailed), 'block')
+  assert.deepEqual(await detailed.evaluate(element => {
+    const tokens = element.querySelector('[data-reply-usage] [data-reasoning-handoff]'), badge = element.querySelector('[data-reply-usage] [data-usage-badge]')
+    return { tokens: tokens.textContent.includes('321') && tokens.checkVisibility(), before: tokens.getBoundingClientRect().right <= badge.getBoundingClientRect().left }
+  }), { tokens: true, before: true })
   await reveal(detailed)
   await shot('1-detailed-badge-light.png', detailed, 16)
 })
@@ -168,7 +217,7 @@ async function copyReference(row, screenshot) {
   const count = await page.evaluate(() => window.__copied.length)
   await button.click()
   await page.waitForFunction(count => window.__copied.length > count, {}, count)
-  const after = await button.evaluate(element => ({ active: element.dataset.active, label: element.getAttribute('aria-label'), title: element.title }))
+  const after = await button.evaluate(element => ({ active: element.dataset.active, label: element.getAttribute('aria-label'), tooltip: element.dataset.tooltip }))
   return { text: await page.evaluate(() => window.__copied.at(-1)), before, after, button }
 }
 
@@ -180,7 +229,7 @@ test('message hover actions copy the message reference in Detailed and Conversat
     assert.equal(model.text, 'sessionId=fixture/timeline msg#14')
     assert.equal(model.after.active, 'true')
     assert.notEqual(model.after.label, model.before)
-    assert.equal(model.after.title, model.after.label)
+    assert.equal(model.after.tooltip, model.after.label)
     // Same size as the neighbouring copy action.
     const sizes = await model.button.evaluate(element => [element, element.previousElementSibling].map(button => `${button.offsetWidth}x${button.offsetHeight}`))
     assert.equal(sizes[0], sizes[1])

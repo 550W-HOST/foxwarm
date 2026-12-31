@@ -62,6 +62,7 @@
 .shelf [data-device] { display: none; gap: 10px 30px; align-items: center; padding: 24px; background: var(--surface); color: var(--ink-soft); }
 .shelf strong { color: var(--ink); }
 .shelf .more { margin-left: auto; flex: none; }
+.shelf strong small { display: block; color: var(--muted); font-size: .8rem; font-weight: 400; }
 .runner { margin-top: 18px; }
 
 /* One example tool call, proposed by different Agents on different Nodes. */
@@ -88,6 +89,8 @@
 .verdict h3 span { font: 600 1rem var(--font-mono); border: 1.5px solid; width: 27px; height: 27px; display: grid; place-items: center; border-radius: 50%; }
 .verdict p, .policy-note { margin: 14px 0 6px; color: var(--ink-soft); font-size: .96rem; }
 .policy-note { margin-top: 24px; }
+.policy-note + .policy-note { margin-top: 8px; }
+.policy-cases { margin-top: 18px; }
 .policy-note .more { margin-left: 10px; }
 
 @media (max-width: 980px) {
@@ -146,4 +149,141 @@
   .tree .child-of-dev { margin-left: 26px; }
   .tree .tree-branch, .tree .child-of-admin { margin-left: 13px; }
   .tree label::before, .tree .tree-branch::before { left: -8px; width: 5px; }
+}
+
+/* One release as nested job tickets. */
+.swarm { position: relative; }
+.swarm > span { position: absolute; top: 0; }
+.swarm-ask { margin-top: 44px; color: var(--ink); font-size: clamp(1.1rem, 1.6vw, 1.3rem); font-weight: 600; text-wrap: balance; }
+.swarm-close { max-width: 46em; margin-top: 26px; color: var(--ink-soft); }
+.release { margin-top: 22px; }
+.ticket { position: relative; min-width: 0; }
+.ticket.is-root { padding: clamp(20px, 2.6vw, 34px); background: var(--surface); box-shadow: var(--shadow); clip-path: none; border: 1px solid var(--line-strong); border-radius: 4px; }
+/* A punched edge along the top of the outer sheet. */
+.ticket.is-root::before { content: ''; position: absolute; inset: -7px 14px auto; height: 13px; background: radial-gradient(circle, var(--bg-alt) 5px, transparent 5.5px) center/26px 13px repeat-x; }
+.ticket-head { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 18px; }
+.landing main .ticket-head :is(h3, h4) { display: flex; align-items: center; gap: 8px; letter-spacing: -.01em; }
+.landing main .ticket-head h3 { font-size: 1.45rem; }
+.landing main .ticket-head h4 { font-size: 1.16rem; font-weight: 700; line-height: 1.32; }
+.ticket-head p { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; color: var(--ink-soft); font-size: .94rem; }
+.ticket-head b { color: var(--ink); font-weight: 600; }
+.ticket-where { display: inline-flex; align-items: center; gap: 6px; padding: 2px 9px; border-radius: 5px; background: var(--bg-alt); }
+.ticket-where .icon { width: 15px; height: 15px; }
+.is-sub .ticket-head, .is-box .ticket-head { align-items: flex-start; flex-direction: column; }
+.stamp { margin-left: auto; padding: 5px 14px; border: 2.5px solid var(--accent); border-radius: 6px; color: var(--accent-strong); font-size: 1rem; transform: rotate(-4deg); }
+.ticket-jobs { display: grid; grid-template-columns: 1fr 2fr; gap: 0; margin-top: 22px; border-top: 2px dashed var(--line-strong); }
+.is-sub { padding: 24px 0 4px; }
+.is-pack { display: flex; flex-direction: column; justify-content: space-between; gap: 24px; padding-right: 28px; }
+.is-verify { display: grid; grid-template-columns: minmax(0, .78fr) minmax(0, 1.22fr); gap: 24px; padding-left: 28px; border-left: 2px dashed var(--line-strong); }
+.is-box { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 20px; align-content: space-between; overflow: hidden; padding: 20px 20px 0; border: 4px solid var(--ink); border-radius: 10px; background: var(--bg); }
+.parcel { display: grid; justify-items: center; align-content: end; gap: 8px; text-align: center; font-size: .92rem; }
+.parcel svg:not(.icon) { width: 92px; }
+.is-pack .parcel { justify-self: start; align-self: flex-start; }
+.parcel path { stroke-linejoin: round; stroke-linecap: round; }
+.parcel-box { fill: color-mix(in srgb, var(--brand) 78%, var(--surface)); stroke: var(--ink); stroke-width: 2; }
+.parcel-line { fill: none; stroke: var(--ink); stroke-width: 2; }
+.parcel p { color: var(--ink); font-weight: 600; }
+.parcel em { display: inline-flex; align-items: center; gap: 3px; margin-left: 8px; padding: 1px 8px; border-radius: 5px; background: color-mix(in srgb, var(--green) 15%, transparent); color: var(--green); font-style: normal; }
+.parcel em .icon { width: 15px; height: 15px; stroke-width: 2.8; }
+.is-copy .parcel-box { fill: var(--surface); stroke: var(--muted); stroke-dasharray: 5 4; }
+.is-copy .parcel-line { stroke: var(--muted); opacity: .6; }
+.parcel-cross { fill: none; stroke: var(--accent); stroke-width: 5; stroke-dasharray: 1; }
+.is-copy p { color: var(--muted); text-decoration: line-through; text-decoration-color: var(--accent); text-decoration-thickness: 2px; }
+.mishap { grid-column: 1 / -1; margin-inline: -20px; display: flex; align-items: center; gap: 9px; min-height: 44px; padding: 6px 20px; background: color-mix(in srgb, var(--brand) 24%, var(--surface)); color: var(--ink); font-size: .95rem; font-weight: 600; }
+.mishap span { display: grid; flex: none; place-items: center; width: 21px; height: 21px; border-radius: 50%; background: var(--accent); color: var(--accent-ink, #fff); line-height: 1; }
+.sweep { position: absolute; top: 0; bottom: 0; left: 0; width: 34%; opacity: 0; background: linear-gradient(90deg, transparent, color-mix(in srgb, var(--brand) 55%, transparent)); border-right: 3px solid var(--brand); }
+.release-play { min-height: 44px; margin-top: 18px; padding: 0 18px; border: 1px solid var(--ink); border-radius: 9px; background: none; color: var(--ink); font: 600 .95rem var(--font-sans); cursor: pointer; }
+.release-play:hover { border-color: var(--brand); color: var(--accent-strong); }
+/* Playing it: every step hides what hasn't happened yet, so the layout never moves. */
+.release :is(.is-sub > *, .is-box > *, .parcel svg, .parcel em, .parcel-cross) { transition: opacity .4s, transform .6s cubic-bezier(.22, .8, .28, 1), stroke-dashoffset .4s; }
+.release[data-step='one'] .is-sub > *, .release:is([data-step='one'], [data-step='split']) .is-box { opacity: 0; transform: translateY(10px); }
+.release:is([data-step='one'], [data-step='split'], [data-step='nested']) .is-copy { opacity: 0; transform: translateX(-120px); }
+.release[data-step]:not([data-step='deleted'], [data-step='checked']) .parcel-cross { stroke-dashoffset: 1; opacity: 0; }
+.release[data-step]:not([data-step='deleted'], [data-step='checked']) .mishap { opacity: 0; }
+.release[data-step]:not([data-step='deleted'], [data-step='checked']) .is-copy p { text-decoration-color: transparent; color: var(--ink); }
+.release[data-step]:not([data-step='checked']) .parcel em { opacity: 0; }
+.release[data-step='swept'] .sweep { animation: sweep .8s ease-in; }
+.release[data-step='checked'] .is-original svg:not(.icon) { transform: scale(1.12); }
+@keyframes sweep { from { opacity: 1; transform: translateX(-100%); } 90% { opacity: 1; } to { opacity: 0; transform: translateX(194%); } }
+@media (prefers-reduced-motion: reduce) {
+  .release-play { display: none; }
+}
+@media (max-width: 980px) {
+  .is-verify { grid-template-columns: minmax(0, 1fr); }
+}
+@media (max-width: 720px) {
+  .swarm-ask { margin-top: 28px; }
+  .release { margin-top: 16px; }
+  .ticket.is-root { padding: 20px 14px 14px; }
+  .landing main .ticket-head h3 { font-size: 1.25rem; }
+  .landing main .ticket-head h4 { font-size: 1.06rem; }
+  .ticket-head p { font-size: .88rem; }
+  .stamp { margin-left: 0; padding: 2px 10px; font-size: .88rem; transform: rotate(-2deg); }
+  .ticket-jobs { grid-template-columns: minmax(0, 1fr); margin-top: 14px; }
+  .is-sub { padding: 14px 0; }
+  .is-pack { flex-direction: row; gap: 12px; padding-right: 14px; }
+  .is-pack .parcel { align-self: center; }
+  .is-verify { gap: 12px; padding: 14px 0 0; border-left: 0; border-top: 2px dashed var(--line-strong); }
+  .is-box { gap: 10px; padding: 12px 12px 0; border-width: 3px; }
+  .landing:lang(en) .is-box .ticket-head { gap: 4px; }
+  .landing:lang(en) .ticket-where { padding-inline: 6px; gap: 4px; font-size: .82rem; }
+  .parcel { gap: 4px; width: 96px; font-size: .84rem; }
+  .parcel svg:not(.icon) { width: 58px; }
+  .parcel em { margin: 3px 0 0; }
+  .mishap { margin-inline: -12px; min-height: 36px; padding: 4px 12px; font-size: .88rem; }
+}
+
+/* Two machines opened up: a whole agent in each, beside a Node in each. */
+.places { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 40px 7%; margin-top: 48px; }
+.place { display: flex; flex-direction: column; }
+.place .icon { flex: none; width: 17px; height: 17px; }
+.place-name { margin-bottom: 18px; color: var(--ink-soft); font-size: 1.04rem; font-weight: 600; }
+.is-ours .place-name { color: var(--accent-strong); }
+.place-top { display: grid; justify-items: center; }
+.place-proxy { display: flex; justify-content: center; align-items: center; gap: 8px; min-width: 58%; padding: 10px 18px; border: 1.5px dashed var(--muted); border-radius: 10px; color: var(--ink-soft); font-size: .92rem; }
+.place-server { display: grid; gap: 12px; width: 100%; padding: 16px 20px; border: 2px solid var(--brand); border-radius: 14px; background: var(--accent-soft); }
+.place-server > b { color: var(--ink); }
+.place-agents, .place-shared { display: flex; flex-wrap: wrap; gap: 8px 22px; }
+.place-agents span, .place-shared span, .place-result { display: flex; align-items: center; gap: 7px; }
+.place-agents { color: var(--ink); font-weight: 600; }
+.place-shared { color: var(--ink-soft); font-size: .92rem; }
+.place-result { width: fit-content; margin-left: auto; padding: 6px 13px; border-radius: 8px; background: var(--surface); color: var(--ink); font-size: .92rem; font-weight: 600; }
+.place-result .icon { color: var(--accent-strong); }
+/* Wires stand over the middle of each machine; the orange one brings the result back. */
+.place-wires { position: relative; flex: 1 0 34px; }
+.place-wires i { position: absolute; left: 24%; top: 0; bottom: 0; border-left: 1.5px dashed var(--muted); }
+.place-wires i:nth-child(2) { left: 74%; }
+.is-ours .place-wires i { border-left: 2px solid var(--ink-soft); }
+.is-ours .place-wires .is-back { left: 80%; border-left: 3px solid var(--brand); }
+.place-wires .is-back::before { content: ''; position: absolute; left: -7px; top: 2px; width: 8px; height: 8px; border: solid var(--brand); border-width: 3px 0 0 3px; transform: rotate(45deg); }
+.place-machines { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; }
+.place-machine { display: flex; flex-direction: column; gap: 6px; min-height: 204px; padding: 13px; border: 2px solid var(--ink-soft); border-radius: 12px; background: var(--surface); }
+.place-machine p { display: flex; align-items: center; gap: 7px; margin-bottom: 4px; color: var(--ink); font-weight: 600; }
+.place-machine span { padding: 6px 11px; border: 1px solid var(--line-strong); border-radius: 6px; background: var(--bg-alt); color: var(--ink); font-size: .92rem; }
+.place-machine .place-node { border-color: var(--brand); background: var(--accent-soft); }
+.place-node b { color: var(--accent-strong); }
+.place-ties { position: relative; margin: 16px 24% 0; padding: 7px 10px; border: 1.5px dashed var(--muted); border-radius: 8px; color: var(--ink-soft); font-size: .92rem; text-align: center; }
+.place-ties::before { content: ''; position: absolute; inset: -17px 12% auto; height: 15px; border: dashed var(--muted); border-width: 0 1.5px; }
+.is-ours .place-ties { border: 2px solid var(--brand); background: var(--accent-soft); color: var(--ink); }
+.is-ours .place-ties::before { border: solid var(--brand); border-width: 0 2px; }
+@media (max-width: 980px) {
+  .places { grid-template-columns: minmax(0, 1fr); }
+}
+@media (max-width: 720px) {
+  .places { gap: 28px; margin-top: 24px; }
+  .place-name { margin-bottom: 11px; font-size: .98rem; }
+  .place-server { gap: 7px; padding: 10px 12px; }
+  .place-agents, .place-shared { gap: 3px 14px; }
+  .place-shared, .place-result, .place-proxy, .place-ties { font-size: .84rem; }
+  .place-proxy { padding-block: 6px; }
+  .place-result { padding: 3px 10px; }
+  .place-wires { flex-basis: 24px; }
+  .place-machines { gap: 10px; }
+  .place-machine { gap: 4px; min-height: 144px; padding: 8px; }
+  .is-ours .place-machine { min-height: 116px; }
+  .place-machine p { margin-bottom: 2px; font-size: .94rem; }
+  .place-machine span { padding: 3px 7px; font-size: .84rem; }
+  .landing:lang(en) .place-machine span { padding-inline: 5px; font-size: .77rem; }
+  .place-ties { margin: 13px 8% 0; padding-block: 4px; }
+  .place-ties::before { inset: -14px 18% auto; height: 12px; }
 }

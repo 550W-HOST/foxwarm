@@ -21,6 +21,8 @@ interface SimpleCodeEditorProps {
   /** Picks the language from this file name when `language` is not given. */
   fileName?: string
   wordWrap?: boolean
+  /** Receives the editor once it is ready. */
+  onReady?: (editor: CodeEditorHandle | null) => void
 }
 
 export default function SimpleCodeEditor({
@@ -37,6 +39,7 @@ export default function SimpleCodeEditor({
   revealRequest = null,
   ariaLabel,
   initialFoldLevel,
+  onReady,
 }: SimpleCodeEditorProps) {
   const { t } = useI18n()
   const containerRef = useRef<HTMLDivElement | null>(null)
@@ -100,12 +103,14 @@ export default function SimpleCodeEditor({
       if (initialFoldLevel !== undefined) editor.foldToLevel(initialFoldLevel)
       if (focusRequestRef.current > 0) editor.focus()
       setReady(true)
+      onReady?.(editor)
     }
 
     void start()
 
     return () => {
       disposed = true
+      if (editorRef.current) onReady?.(null)
       editorRef.current?.destroy()
       editorRef.current = null
       destroyYamlSupport?.()

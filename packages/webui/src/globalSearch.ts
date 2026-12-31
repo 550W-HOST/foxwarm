@@ -6,6 +6,7 @@ import { isMember } from './memberAccess'
 // `requestMessageReveal`, also when the Chat mounts after the request.
 import { useEffect, useRef, useState } from 'react'
 import { API_BASE_PATH } from './config'
+import type { TimelineView } from './chatPreferences'
 import { t } from './i18n/core'
 import type { Session } from './components/SessionListCore'
 
@@ -83,6 +84,7 @@ type StorageLike = Pick<Storage, 'getItem' | 'setItem'>
 
 const RECENT_SESSIONS_KEY = 'foxwarm_recent_sessions_v1'
 const RECENT_SEARCHES_KEY = 'foxwarm_recent_searches_v1'
+const RECENT_MENTIONS_KEYS = { nodes: 'foxwarm_recent_mention_nodes_v1', models: 'foxwarm_recent_mention_models_v1' }
 const RECENT_SESSIONS_KEPT = 12
 const RECENT_SEARCHES_KEPT = 3
 
@@ -112,6 +114,14 @@ function pushFront(key: string, value: string, kept: number, storage: StorageLik
 /** Session IDs, most recently opened first. */
 export const readRecentSessions = (storage = defaultStorage()) => readList(RECENT_SESSIONS_KEY, storage)
 export const recordRecentSession = (sessionId: string, storage = defaultStorage()) => pushFront(RECENT_SESSIONS_KEY, sessionId, RECENT_SESSIONS_KEPT, storage)
+/** Node IDs and model keys picked from the composer's @ menu, most recent first. */
+export const readRecentMentions = (group: 'nodes' | 'models', storage = defaultStorage()) => readList(RECENT_MENTIONS_KEYS[group], storage)
+export const recordRecentMention = (group: 'nodes' | 'models', id: string, storage = defaultStorage()) => pushFront(RECENT_MENTIONS_KEYS[group], id, RECENT_SESSIONS_KEPT, storage)
+/** Recently used rows first, in that order; the others keep theirs. */
+export function recentFirst<T>(rows: readonly T[], id: (row: T) => string, recent: readonly string[]): T[] {
+  const rank = (row: T) => { const at = recent.indexOf(id(row)); return at < 0 ? recent.length : at }
+  return [...rows].sort((left, right) => rank(left) - rank(right))
+}
 /** Drops Sessions that no longer exist. */
 export function forgetRecentSessions(sessionIds: readonly string[], storage = defaultStorage()) {
   if (!sessionIds.length) return
@@ -202,6 +212,16 @@ export async function searchMessages(query: string, options: { sessionId?: strin
   return payload.results || []
 }
 
+let latestJump = 0
+/**
+ * Starts a jump the user asked for. The returned check turns false once a later one starts, so a
+ * jump that had to look something up first doesn't override what the user did meanwhile.
+ */
+export function beginJump(): () => boolean {
+  const jump = ++latestJump
+  return () => jump === latestJump
+}
+
 /** Session records by ID or alias, in request order; null for one that doesn't exist. */
 export async function readSessionsById(ids: readonly string[], signal: AbortSignal): Promise<Array<Session | null>> {
   if (!ids.length) return []
@@ -266,13 +286,15 @@ export interface SessionsState {
  * Ranked Sessions for `query` (trimmed), read as one page of `limit` rows from the top: a larger
  * limit reads again and replaces the rows, so pages never mix rankings or queries. Typing is
  * debounced and the latest request wins; a larger limit than `firstPage` reads at once. A failed
- * read keeps the rows already shown for the same text.
+ * read keeps the rows already shown for the same text. Without `enabled` (a hidden Search tab)
+ * nothing is read and the rows stay; enabling reads again.
  */
-export function useSessionSearch(query: string, limit: number, firstPage: number, scope: SearchScope = {}): SessionsState {
+export function useSessionSearch(query: string, limit: number, firstPage: number, scope: SearchScope = {}, enabled = true): SessionsState {
   const key = `${scope.agent || ''}\n${scope.topics ? 'topics' : ''}\n${query}`
   const [state, setState] = useState<{ key: string; limit: number; page: SessionSearchPage | null; error: string }>({ key: '', limit: 0, page: null, error: '' })
   useEffect(() => {
     if (!query) { setState({ key: '', limit: 0, page: null, error: '' }); return }
+    if (!enabled) return
     const controller = new AbortController()
     const timer = window.setTimeout(() => {
       void searchSessions(query, limit, 0, controller.signal, scope).then(
@@ -284,7 +306,7 @@ export function useSessionSearch(query: string, limit: number, firstPage: number
     }, limit > firstPage ? 0 : SEARCH_DEBOUNCE_MS)
     return () => { window.clearTimeout(timer); controller.abort() }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [key, limit, firstPage])
+  }, [key, limit, firstPage, enabled])
   const current = !!query && state.key === key
   return { page: current ? state.page : null, error: current ? state.error : '', current, limit: current ? state.limit : 0 }
 }
@@ -322,7 +344,7 @@ export type ReferenceState = { status: 'checking' } | ReferenceCheck
  * The check of a parsed reference, after the same short delay as Session search; `checking`
  * until the answer for this reference (and fallback Session) arrives. Null without a reference.
  */
-export function useReferenceCheck(reference: SearchReference | null, fallbackSessionId: string | null | undefined): ReferenceState | null {
+export function useReferenceCheck(reference: SearchReference | null, fallbackSessionId: string | null | undefined, enabled = true): ReferenceState | null {
   const key = reference
     ? `${reference.kind === 'task' ? '' : reference.sessionId ?? `\n${fallbackSessionId || ''}`} ${formatReference(reference)}`
     : ''
@@ -331,7 +353,7 @@ export function useReferenceCheck(reference: SearchReference | null, fallbackSes
   referenceRef.current = reference
   useEffect(() => {
     const target = referenceRef.current
-    if (!target) return
+    if (!target || !enabled) return
     const controller = new AbortController()
     const timer = window.setTimeout(() => {
       void checkReference(target, fallbackSessionId, controller.signal).then(
@@ -341,7 +363,7 @@ export function useReferenceCheck(reference: SearchReference | null, fallbackSes
     }, SEARCH_DEBOUNCE_MS)
     return () => { window.clearTimeout(timer); controller.abort() }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [key])
+  }, [key, enabled])
   if (!reference) return null
   return state.key === key ? state.check : { status: 'checking' }
 }
@@ -376,46 +398,100 @@ export interface MessageRevealRequest {
   sessionId: string
   seq: number
   /**
+   * Whether this is still where the user last asked to go. Checked each time before the timeline
+   * moves: a history that loads late or after a failure doesn't bring back a jump given up.
+   */
+  current: () => boolean
+  /**
    * Called when the Session's timeline can't show the message: Conversation found no row for it
    * after loading the Archive around it (cleared or deleted history), or an active-context view
    * hasn't loaded it.
    */
   onUnavailable?: () => void
-  at: number
+  /**
+   * Lets Conversation, which reads the Archive too, show a message the view in use can't
+   * (compacted out of the current context).
+   */
+  switchView?: boolean
+  /** A tool call of the message, from 1: shown inside its opened Activity. */
+  step?: number
+  /** Set once the request waits for Conversation: the view to go back to if that fails too. */
+  returnTo?: TimelineView
 }
 
-// A request older than this was for a Chat that never opened; a later visit doesn't jump.
-const REVEAL_TTL_MS = 20_000
+let latestReveal: MessageRevealRequest | null = null
 const pendingReveals = new Map<string, MessageRevealRequest>()
 const revealListeners = new Set<(request: MessageRevealRequest) => void>()
 
-export function requestMessageReveal(sessionId: string, seq: number, onUnavailable?: () => void) {
-  const request = { sessionId, seq, onUnavailable, at: Date.now() }
+export function requestMessageReveal(sessionId: string, seq: number, options: Pick<MessageRevealRequest, 'current' | 'onUnavailable' | 'switchView' | 'step'>) {
+  const request = { sessionId, seq, ...options }
+  latestReveal = request
   pendingReveals.set(sessionId, request)
   for (const listener of revealListeners) listener(request)
 }
 
 /**
- * Takes reveal requests for a Chat once its history is ready, including one made before it
- * mounted. `reveal` calls `settle` once: true when the row is shown, false when it can't be.
+ * Tells which Sessions the user now has in front of them. Going anywhere but to the Session of the
+ * latest reveal gives that jump up, also when they come back to it later.
  */
-export function useMessageRevealRequests(sessionIds: readonly (string | undefined)[], ready: boolean, reveal: (seq: number, settle: (shown: boolean) => void) => void) {
+export function noteRevealPlace(sessionIds: readonly (string | null | undefined)[]) {
+  if (!latestReveal || sessionIds.includes(latestReveal.sessionId)) return
+  latestReveal = null
+  beginJump()
+}
+
+/** Opens a Session at one of its messages, from a timeline; a tool call is shown and highlighted. */
+export function openSessionAtStep(sessionId: string, seq: number | undefined, step: number | undefined, open: (sessionId: string) => void) {
+  let latest = () => true
+  if (seq !== undefined) requestMessageReveal(sessionId, seq, { step, switchView: true, current: () => latest() })
+  open(sessionId)
+  // After `open`, which starts a jump of its own.
+  latest = beginJump()
+}
+
+/**
+ * Takes reveal requests for a Chat once the history of its view is ready, including one made
+ * before it mounted. `reveal` calls `settle` once: true when the row is shown, false when it
+ * can't be. A request that then moves to Conversation is taken again when that view is ready.
+ */
+export function useMessageRevealRequests(sessionIds: readonly (string | undefined)[], ready: boolean, view: TimelineView, setView: ((view: TimelineView) => void) | undefined, reveal: (seq: number, settle: (shown: boolean) => void, current: () => boolean, step?: number) => void) {
   const callback = useRef(reveal)
   callback.current = reveal
+  const changeView = useRef(setView)
+  changeView.current = setView
   const key = sessionIds.filter(Boolean).join('\n')
+  // Choosing another view gives a waiting jump up; the switch to Conversation made for it doesn't.
+  const lastView = useRef(view)
+  useEffect(() => {
+    if (lastView.current === view) return
+    lastView.current = view
+    for (const id of key.split('\n')) {
+      const waiting = pendingReveals.get(id)
+      if (waiting && !(waiting.returnTo && view === 'conversation')) pendingReveals.delete(id)
+    }
+  }, [key, view])
   useEffect(() => {
     if (!ready) return
     const ids = key.split('\n')
     const take = (request: MessageRevealRequest) => {
       if (!ids.includes(request.sessionId) || pendingReveals.get(request.sessionId) !== request) return
+      if (request.returnTo && view !== 'conversation') return
       pendingReveals.delete(request.sessionId)
-      if (Date.now() - request.at > REVEAL_TTL_MS) return
+      if (!request.current()) return
       let settled = false
       callback.current(request.seq, shown => {
         if (settled) return
         settled = true
-        if (!shown) request.onUnavailable?.()
-      })
+        if (shown || !request.current()) return
+        if (request.returnTo) {
+          changeView.current?.(request.returnTo)
+        } else if (view !== 'conversation' && changeView.current && request.switchView) {
+          pendingReveals.set(request.sessionId, { ...request, returnTo: view })
+          changeView.current('conversation')
+          return
+        }
+        request.onUnavailable?.()
+      }, request.current, request.step)
     }
     for (const id of ids) {
       const waiting = pendingReveals.get(id)
@@ -423,5 +499,5 @@ export function useMessageRevealRequests(sessionIds: readonly (string | undefine
     }
     revealListeners.add(take)
     return () => { revealListeners.delete(take) }
-  }, [key, ready])
+  }, [key, ready, view])
 }

@@ -1,6 +1,6 @@
 # Unit: WebUI Logs
 
-Files: packages/webui/src/components/LogsView.tsx
+Files: packages/webui/src/components/LogsView.tsx, packages/webui/src/components/LogsFrame.tsx, packages/webui/src/components/BrowserLogsView.tsx, packages/webui/src/browserLog/format.ts, packages/webui/src/browserLog/recorder.ts, packages/webui/src/browserLog/capture.ts, packages/webui/src/browserLog/client.ts, packages/webui/build/browserLogHtml.ts, packages/webui/build/katexQuietPlugin.ts, packages/webui/test/browserLog.test.mjs, packages/webui/test/mainHostBrowserLog.e2e.mjs
 Secondary files: packages/webui/src/realtime.ts, packages/webui/src/App.tsx, packages/webui/src/PopupWebUiApp.tsx, packages/webui/src/EmbeddedWebUiApp.tsx, test/app-e2e/logs.e2e.mjs
 
 ## Purpose
@@ -8,6 +8,8 @@ Secondary files: packages/webui/src/realtime.ts, packages/webui/src/App.tsx, pac
 Provides the authenticated Main WebUI's read-only logger viewer: one Logs section, bounded byte-addressed history, an optional file-backed live topic on the existing realtime WebSocket, and approximate date/time navigation. It is not a general file browser, Session execution-log viewer, model tool, or external MCP surface.
 
 The managed Main implementation is owned by [managed Main Logs and file diagnostics](./dotnet-webui-logs.md), using these same Source contracts and unchanged production frontend.
+
+The same section shows a second source, the [browser log](#d-webui-browser-log): what this WebUI recorded in the user's own browser. It never reaches the server.
 
 ## Key exports and function index
 
@@ -47,6 +49,19 @@ A lookup reads the latest and first windows, performs at most 20 byte-bisection 
 
 ## Design decisions
 
+### D-webui-browser-log
+
+[2026-12-24, user request] The WebUI keeps its own log in the browser, a ring of about 4 MB, shown beside the server log and downloadable as one file that a user can send for troubleshooting. Nothing is uploaded.
+
+- **Capture** starts before the app: `build/browserLogHtml.ts` inlines `browserLog/capture.ts` ahead of the startup script. It records `console.log/info/warn/error`, uncaught errors, failed script and stylesheet loads, unhandled rejections, visibility, page hide and restore, network offline/online and long tasks of 500 ms or more; `realtime.ts` adds live connection close and establishment. The console methods still print. The script carries an inline source map that ignore-lists it, so DevTools can attribute a message to its caller.
+- **Privacy.** Entries are cleaned before they are stored: this browser's sign-in value, bearer and basic credentials, URL user info, sensitive query and fragment parameters, key/value secrets and recognizable token shapes are replaced. A request's trace ID is the exception among long hex runs: the 32 digits after `trace=` or in `traceId: "…"` stay, so a logged request can be found in the server log. Object arguments are described to a bounded depth; secret-named fields are redacted and fields that carry written text or file contents are reduced to their size. KaTeX prints what formulas say (`\message`, `\errmessage`, `\show`, some warnings), so `build/katexQuietPlugin.ts` gives every built KaTeX module, Mermaid's own copy included, a silent `console`; the Vite dev server's pre-bundled copy still prints. Callers must still not pass message bodies or file contents to `console` as plain strings.
+- **Bounds.** An entry is at most 8,000 characters. The total is about 4 MB, oldest dropped first. Recording never throws into the page and does not record itself.
+- **Persistence.** IndexedDB `foxwarm-browser-log` plus the deployment path (the BroadcastChannel has the same name), so instances under different paths of one origin share nothing; written in batches (1 s; errors and page hide at once). Each page load writes its own chunks (64 KiB), so tabs and popups never overwrite each other; trimming drops the least recently written chunks of all pages. Entries whose write failed are read and downloaded from memory. Without IndexedDB the log is memory-only.
+- **Accounts.** After authentication the page names its account (`setOwner`); chunks of other accounts are deleted and never shown. Explicit sign-out clears the log and ends recording and reading in every open page of the deployment until it reloads; a clear or sign-out also empties an open Logs page, in history too. An expired sign-in keeps it for the same account.
+- **Level words.** `LogsFrame` colors only the `WARN` and `ERROR` word of a line that starts with a full timestamp (the server's pretty records and browser entries) in the theme's warning and danger colors; JSON and older records stay plain.
+- **Entries.** Management › Logs switches between Server and This browser, with Clear and Download in the header; the toolbar (`LogsFrame`) is shared. Members, simple mode's account menu and the identity-scoped root's session bar (shown for guests and with several Sessions) offer Download browser log directly. The download is a `blob:` link, which the [Desktop download policy](./desktop-windows.md#d-desktop-downloads) admits.
+
+
 ### D-webui-logs-fixed-file-and-near-time
 
 Logs is a [Management](./webui-management.md) section reached from its navigation or the desktop settings dropdown's `Open logs` action. Mobile opens it from Manage. It supports section restoration and popout. Code's embedded sidebar opens that same-origin popup leaf rather than introducing a Code editor or host bridge. The [settings menu](./webui-settings-menu.md) includes `Reload WebUI` and `Open logs` under Application. [Tasks](./webui-tasks.md) has its own navigation.
@@ -62,4 +77,4 @@ History begins at the file tail and stays bounded by bytes. Live output follows 
 
 ## Workbench header integration
 
-The normal sole-tab header controls and empty-header pane movement use [Single-tab headers](./webui-workbench.md#single-tab-headers). Standalone and embedded leaf roots retain their existing navigation and do not own Workbench tabs.
+In a workbench pane the [tab strip](./webui-workbench-tabs.md#d-workbench-tab-strip) holds the title, icon and Close. Standalone and embedded leaf roots retain their existing navigation and do not own Workbench tabs.

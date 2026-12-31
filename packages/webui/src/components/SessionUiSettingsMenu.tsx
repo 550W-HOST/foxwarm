@@ -1,19 +1,24 @@
 import { isMember } from '../memberAccess'
 import type { TimelineView } from '../chatPreferences'
-import { useEffect, useLayoutEffect, useRef, useState } from 'react'
-import { Code2, Menu, MoreVertical, NotebookText, Search, Share2, SquareTerminal } from 'lucide-react'
+import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
+import { ChevronRight, Code2, Globe, Menu, MoreVertical, NotebookText, Search, Server, ServerOff, Share2, SquareTerminal } from 'lucide-react'
 import { useAccountSpace } from '../cloudSpace'
 import MemberAccessDialog, { type Notice, type SharedSession } from './MemberAccessDialog'
 import { CONTEXT_SCROLLBAR_SETTINGS_EVENT, TURN_RAIL_SETTINGS_EVENT, readContextScrollbarSettings, readShowTurnRail, readTurnRailRange, writeContextScrollbarSettings, writeShowTurnRail, writeTurnRailRange } from '../contextScrollbarSettings'
 import { MENU_VIEWPORT_GUTTER, clampAnchoredMenuHorizontally, listenForFocusIntoFrame, readHorizontalViewportBounds } from './menuPositioning'
 import { modifierKeyLabel } from '../sendKey'
 import BottomSheet from './BottomSheet'
+import { NodePagePortsSheet } from './NodePagePorts'
 import SegmentedControl from './SegmentedControl'
 import TimelineViewSwitch from './TimelineViewSwitch'
 import { listenForUserNavigation } from '../appNavigation'
+import { useBelowTabStrip } from './WorkbenchPaneContext'
 import { useI18n } from '../i18n/react'
 import { workbenchShortcutLabel } from '../workbenchShortcuts'
 import { usePrimaryPointerCoarse } from '../pointerQueries'
+import { useNodeDirectory, usePreviewNode, useSessionNodeProblem } from '../useNodeDirectory'
+import { useVoiceMode, writeVoiceMode } from '../voiceMode'
+import { useLiveEntry } from './LiveCalls'
 import { useToolCardTitleMode, writeToolCardTitleMode } from '../toolCardTitles'
 
 type SendKeyMode = 'modEnter' | 'enter'
@@ -34,6 +39,12 @@ interface SessionUiSettingsMenuProps {
   onFind: (trigger: HTMLElement | null) => void
   onOpenCode?: () => void
   onOpenTerminal?: () => void
+  /** The phone's context usage row. */
+  contextUsage?: ReactNode
+  /** The phone's execution Node row; null is a Session without a Node. */
+  node?: { sessionId: string; id: string | null; open: () => void }
+  /** Dictation and live calls share the composer's voice button when calls are available too. */
+  dictationAndCalls?: boolean
   sendKeyMode: SendKeyMode
   onSendKeyModeChange: (mode: SendKeyMode) => void
   timelineView: TimelineView
@@ -87,6 +98,19 @@ function PrewarmControl({ setting }: { setting: PrewarmSetting }) {
   )
 }
 
+function NodeRow({ sessionId, id, open }: { sessionId: string; id: string | null; open: () => void }) {
+  const { t } = useI18n()
+  const directory = useNodeDirectory({ enabled: id !== null && id !== 'master' })
+  const { problem } = useSessionNodeProblem(sessionId, id, directory)
+  const Icon = problem || id === null ? ServerOff : Server
+  return <button type="button" data-session-action="node" aria-haspopup="dialog" onClick={open}
+    className="fw-panel-row flex min-h-fw-menu-item w-full items-center gap-3 px-3 text-left text-fw-control text-fw-text">
+    <Icon size={16} aria-hidden="true" className={`shrink-0 ${problem ? 'text-fw-warning' : ''}`} /><span className="shrink-0">{t('sessionMenu.node')}</span>
+    <span className="ml-auto flex min-w-0 gap-1.5 text-fw-text-muted"><span className="truncate">{id ?? t('sessionMenu.nodeNone')}</span>{problem && <span className="shrink-0 text-fw-warning">{problem}</span>}</span>
+    <ChevronRight size={14} aria-hidden="true" className="shrink-0 text-fw-text-muted" />
+  </button>
+}
+
 const TIMELINE_VIEW_LABELS = {
   detailed: 'sessionMenu.view.detailed', grouped: 'sessionMenu.view.grouped', conversation: 'sessionMenu.view.conversation',
 } as const
@@ -98,6 +122,9 @@ export default function SessionUiSettingsMenu({
   onFind,
   onOpenCode,
   onOpenTerminal,
+  contextUsage,
+  node,
+  dictationAndCalls = false,
   sendKeyMode,
   onSendKeyModeChange,
   timelineView,
@@ -118,10 +145,14 @@ export default function SessionUiSettingsMenu({
   onOpenBrief,
   briefUnread,
 }: SessionUiSettingsMenuProps) {
+  const belowTabStrip = useBelowTabStrip()
   const { t } = useI18n()
   const [open, setOpen] = useState(false)
   const canShare = useAccountSpace() && !isMember() && !!session
   const [sharing, setSharing] = useState(false)
+  // A phone has no Session panel; the menu opens its web previews.
+  const previewNode = usePreviewNode(mobile ? node?.id : null)
+  const [showingPorts, setShowingPorts] = useState(false)
   const [shared, setShared] = useState<Notice | null>(null)
   useEffect(() => {
     if (!shared) return
@@ -132,6 +163,9 @@ export default function SessionUiSettingsMenu({
   const [showTurnRail, setShowTurnRail] = useState(readShowTurnRail)
   const [turnRailRange, setTurnRailRange] = useState(readTurnRailRange)
   const toolCardTitles = useToolCardTitleMode()
+  const voiceMode = useVoiceMode()
+  const live = useLiveEntry()
+  const switchesVoice = dictationAndCalls && !!live?.status?.enabled
   const touch = usePrimaryPointerCoarse()
   const [menuOffset, setMenuOffset] = useState(0)
   const [menuPositioned, setMenuPositioned] = useState(false)
@@ -249,12 +283,15 @@ export default function SessionUiSettingsMenu({
               {key: 'find', label: t('chat.header.find'), icon: Search, action: () => onFind(triggerRef.current)},
               {key: 'share', label: t('members.share.action'), icon: Share2, action: canShare ? () => setSharing(true) : undefined},
               {key: 'code', label: 'Code', icon: Code2, action: mobile ? onOpenCode : undefined},
+              {key: 'previews', label: t('previews.webPages'), icon: Globe, action: previewNode ? () => setShowingPorts(true) : undefined},
               {key: 'terminal', label: t('chat.header.terminal'), icon: SquareTerminal, action: mobile ? onOpenTerminal : undefined},
             ].filter(item => item.action).map(({key, label, icon: Icon, action}) => <button key={key} data-session-action={key} type="button" onClick={() => {setOpen(false); action?.()}}
               className="fw-panel-row flex min-h-fw-menu-item w-full items-center gap-3 px-3 text-left text-fw-control text-fw-text"><Icon size={16} />{label}
                 {key === 'brief' && briefUnread && <span className="ml-auto h-2 w-2 rounded-full bg-fw-accent"><span className="sr-only">{t('sessionPanel.brief.unread')}</span></span>}
                 {key === 'find' && !touch && <kbd className="ml-auto shrink-0 font-sans text-fw-caption text-fw-text-muted">{workbenchShortcutLabel('find-in-chat')}</kbd>}
               </button>)}
+            {mobile && node && <NodeRow {...node} open={() => { setOpen(false); node.open() }} />}
+            {mobile && contextUsage}
           </div>
           <div className="border-b border-fw-border px-4 py-3 dark:border-fw-border">
             <div className="mb-2 text-xs font-medium text-fw-text-muted">{t('sessionMenu.chat')}</div>
@@ -333,6 +370,12 @@ export default function SessionUiSettingsMenu({
               <button type="button" onClick={() => onShowUserMessageMetadataChange(!showUserMessageMetadata)} className={toggleRowClass}>
                 <span>{t('sessionMenu.showMetadata')}</span>{toggle(showUserMessageMetadata)}
               </button>
+              {/* The composer switches these by a long press, which not everyone can do or finds. */}
+              {mobile && switchesVoice && <fieldset data-session-ui-voice className="min-w-0 pb-1">
+                <legend className="px-2 py-1.5 text-xs text-fw-text">{t('sessionMenu.voice')}</legend>
+                <SegmentedControl label={t('sessionMenu.voice')} value={voiceMode} onChange={writeVoiceMode} attribute="data-voice-mode" fill
+                  options={[{ value: 'dictation' as const, label: t('composer.voice.dictation') }, { value: 'call' as const, label: t('composer.live.dial') }]} />
+              </fieldset>}
               <fieldset data-session-ui-send-key className="min-w-0 pb-1">
                 <legend className="px-2 py-1.5 text-xs text-fw-text">{t('sessionMenu.input')}</legend>
                 <SegmentedControl label={t('sessionMenu.input')} value={sendKeyMode} onChange={onSendKeyModeChange} attribute="data-send-key" fill
@@ -362,14 +405,16 @@ export default function SessionUiSettingsMenu({
         type="button"
         ref={triggerRef}
         onClick={() => setOpen(current => !current)}
-        className={`${mobile ? 'inline-flex h-11 w-11 items-center justify-center' : 'p-2'} rounded-lg text-fw-text hover:bg-fw-hover hover:text-fw-text-strong dark:text-fw-text-muted dark:hover:bg-fw-hover dark:hover:text-fw-text-inverse`}
-        title={t('sessionMenu.title')}
+        className={`${mobile ? 'inline-flex h-11 w-11 items-center justify-center' : belowTabStrip ? 'p-1.5' : 'p-2'} rounded-lg text-fw-text hover:bg-fw-hover hover:text-fw-text-strong dark:text-fw-text-muted dark:hover:bg-fw-hover dark:hover:text-fw-text-inverse`}
+        data-tooltip={t('sessionMenu.title')}
         aria-label={t(mobile && briefUnread ? 'sessionPanel.brief.menuUnread' : 'sessionMenu.open')}
+        aria-haspopup="dialog"
         aria-expanded={open}
       >
         {mobile ? <MoreVertical size={20} /> : <Menu size={20} />}
         {mobile && briefUnread && <span data-session-menu-brief-dot aria-hidden="true" className="pointer-events-none absolute right-2 top-2 h-2 w-2 rounded-full border border-fw-surface bg-fw-accent" />}
       </button>
+      {showingPorts && previewNode && <NodePagePortsSheet key={previewNode.id} node={previewNode} onClose={() => setShowingPorts(false)} />}
       {sharing && session && <MemberAccessDialog key={session.id} session={session} onClose={() => setSharing(false)} onSaved={done => { setSharing(false); setShared(done) }} />}
       {shared && !open && <p role="status" className="fw-popover absolute right-0 z-50 mt-2 w-64 break-words p-3 text-fw-control text-fw-text">
         {shared.kind === 'sent' ? t('members.invite.sent', { name: shared.name }) : t('members.share.done', { name: shared.name })}

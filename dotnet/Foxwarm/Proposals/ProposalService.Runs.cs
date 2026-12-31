@@ -212,11 +212,46 @@ internal sealed partial class ProposalService
         if (ledger.All(fact => fact.State != FactStates.Pending))
         {
             var idle = Store.StartRun("facts", agent, null);
-            Store.FinishRun(idle.Id, "done", "No new facts.", 0);
+            Store.FinishRun(idle.Id, "done", "No new facts.", 0, new("noFacts", 0, 0, 0));
             return $"Fact promotion for `{agent}`: no new facts.";
         }
         var owner = await FactSessionAsync(agent);
         var run = Store.StartRun("facts", agent, owner.Id);
+        var created = 0;
+        var matched = 0;
+        var decided = 0;
+        var seen = new HashSet<string>(StringComparer.Ordinal);
+        string Finish(string? failure = null, string reason = "completed")
+        {
+            var pending = Store
+                .Ledger(ledger, register: false)
+                .Where(f => f.State == FactStates.Pending)
+                .Select(f => f.Hash)
+                .Distinct()
+                .Count();
+            var status =
+                reason == "cancelled" ? "cancelled"
+                : failure is null && pending == 0 ? "done"
+                : failure is null || decided > 0 ? "partial"
+                : "failed";
+            var detail =
+                $"{decided} {(decided == 1 ? "fact" : "facts")} reviewed, {pending} pending.";
+            if (failure is not null)
+                detail = failure + " " + detail;
+            else if (pending > 0)
+            {
+                reason = "limit";
+                detail += " Run limit reached. Run again to continue.";
+            }
+            Store.FinishRun(
+                run.Id,
+                status,
+                detail,
+                created,
+                new(reason, matched, decided, pending, failure)
+            );
+            return $"Fact promotion for `{agent}`: {detail} {created} new proposal(s), {matched} matched.";
+        }
         try
         {
             var chain = manager.AgentMetadata.InheritanceChain(agent);
@@ -268,102 +303,72 @@ internal sealed partial class ProposalService
                         : $"- {member}"
                 )
             );
-            var (factText, shown) = FactPromotion.Render(ledger, memoryFiles);
-            var instruction = ReviewPrompts.Facts(
-                agent,
-                family,
-                relations,
-                memory.ToString().TrimEnd(),
-                skills.ToString().TrimEnd(),
-                PriorProposals(family),
-                factText,
-                FactPromotion.WindowDays
-            );
-            var validator = new ProposalValidator
+            for (var batch = 0; batch < FactPromotion.MaxBatches; batch++)
             {
-                Targets = Targets,
-                MaxProposals = FactPromotion.MaxProposals,
-                TargetAgents = family.ToHashSet(StringComparer.Ordinal),
-                DefaultAgent = agent,
-                Facts = shown,
-                CheckEvidence = locator =>
-                    locator.StartsWith("fact:", StringComparison.Ordinal)
-                    && shown.ContainsKey(locator[5..])
-                        ? null
-                        : $"{locator} is not a fact listed here; cite facts as fact:<hash>.",
-            };
-            var outcome = await RunValidatedAsync(
-                owner,
-                instruction,
-                "review-facts",
-                validator,
-                token
-            );
-            var filed = FileAll(outcome.Answer, "facts", agent, owner.Id, run.Id);
-            foreach (var (proposal, _) in filed)
-            {
-                var hashes = proposal
-                    .Draft.Evidence.Where(locator =>
+                token.ThrowIfCancellationRequested();
+                // Keep the archive snapshot fixed. Deferred hashes return only on the next run.
+                if (batch > 0)
+                    ledger = Store.Ledger(ledger, register: false);
+                if (!ledger.Any(f => f.State == FactStates.Pending && !seen.Contains(f.Hash)))
+                    break;
+                var (factText, shown) = FactPromotion.Render(ledger, memoryFiles, seen);
+                seen.UnionWith(shown.Keys);
+                var limit = FactPromotion.MaxProposals - created - matched;
+                var instruction = ReviewPrompts.Facts(
+                    agent,
+                    family,
+                    relations,
+                    memory.ToString().TrimEnd(),
+                    skills.ToString().TrimEnd(),
+                    PriorProposals(family),
+                    factText,
+                    FactPromotion.WindowDays,
+                    limit
+                );
+                var validator = new ProposalValidator
+                {
+                    Targets = Targets,
+                    MaxProposals = limit,
+                    TargetAgents = family.ToHashSet(StringComparer.Ordinal),
+                    DefaultAgent = agent,
+                    Facts = shown,
+                    CheckEvidence = locator =>
                         locator.StartsWith("fact:", StringComparison.Ordinal)
-                    )
-                    .Select(locator => locator[5..]);
-                if (proposal.Status == ProposalStatuses.Rejected)
-                    Store.MarkFacts(
-                        hashes,
-                        FactStates.Dropped,
-                        "rejected:" + proposal.Id,
-                        FactStates.Pending
-                    );
-                else
-                    Store.MarkFacts(hashes, FactStates.Promoted, proposal.Id, FactStates.Pending);
+                        && shown.ContainsKey(locator[5..])
+                            ? null
+                            : $"{locator} is not a fact listed here; cite facts as fact:<hash>.",
+                };
+                var outcome = await RunValidatedAsync(
+                    owner,
+                    instruction,
+                    "review-facts",
+                    validator,
+                    token
+                );
+                token.ThrowIfCancellationRequested();
+                if (outcome.Answer is { } answer)
+                {
+                    var saved = Store.SaveFactBatch(run, answer, shown);
+                    created += saved.Created;
+                    matched += saved.Matched;
+                    decided += saved.Decided;
+                }
+                if (outcome.Failure is not null)
+                    return Finish(outcome.Failure, outcome.Reason);
             }
-            var covered = 0;
-            var dropped = 0;
-            foreach (var entry in outcome.Answer?.Covered.OfType<JsonObject>() ?? [])
-                covered += Store.MarkFacts(
-                    FactPromotion.Hashes(entry).Where(shown.ContainsKey),
-                    FactStates.Covered,
-                    Bound(SessionWait.Text(entry["where"])),
-                    FactStates.Pending
-                );
-            foreach (var entry in outcome.Answer?.Dropped.OfType<JsonObject>() ?? [])
-                dropped += Store.MarkFacts(
-                    FactPromotion.Hashes(entry).Where(shown.ContainsKey),
-                    FactStates.Dropped,
-                    Bound(SessionWait.Text(entry["reason"])),
-                    FactStates.Pending
-                );
-            var summary =
-                Summary($"Fact promotion for `{agent}`", filed, outcome)
-                + (
-                    covered + dropped > 0
-                        ? $" Facts recorded as covered: {covered}, dropped: {dropped}."
-                        : ""
-                );
-            Store.FinishRun(
-                run.Id,
-                outcome.Failure is null ? "done" : "partial",
-                summary,
-                filed.Count(item => item.Created)
-            );
-            return summary;
+            return Finish();
         }
         catch (OperationCanceledException)
         {
-            Store.FinishRun(run.Id, "cancelled", null, 0);
+            Finish("Cancelled.", "cancelled");
             throw;
         }
         catch (Exception error)
         {
-            Store.FinishRun(run.Id, "failed", error.Message, 0);
+            Finish("Fact promotion failed: " + error.Message, "failed");
             throw;
         }
     }
-
-    private static string? Bound(string? text) =>
-        text is null ? null
-        : text.Length <= 300 ? text
-        : text[..297] + "...";
 
     // Open, stale and recently rejected proposals of these Agents, one line each: the
     // producer's guard against proposing the same lesson again.
@@ -394,6 +399,7 @@ internal sealed partial class ProposalService
     internal sealed record ValidatedOutcome(
         ProposalAnswer? Answer,
         string? Failure,
+        string Reason,
         int Rounds,
         JsonObject? Usage
     );
@@ -417,12 +423,30 @@ internal sealed partial class ProposalService
                 async (text, checkToken) =>
                 {
                     last = await validator.ValidateAsync(text, checkToken);
-                    return last.Valid ? null : ReviewPrompts.Repair(last.Errors);
+                    if (last.Valid)
+                        return null;
+                    // Exact-edit repair hints may include current file contents after the first line.
+                    var reason = last.Errors[0].Split('\n', 2)[0].TrimEnd();
+                    var (code, failure) =
+                        string.IsNullOrWhiteSpace(text)
+                            ? ("noAnswer", "No final answer: the model returned empty text.")
+                        : last.FormatError ? ("invalidFormat", "Invalid review format: " + reason)
+                        : last.MissingDecisions && last.Errors.Count == 1
+                            ? (
+                                "missingDecisions",
+                                "The model left facts unclassified. They remain pending."
+                            )
+                        : ("invalidAnswer", "Review answer failed validation: " + reason);
+                    return new ReviewCorrection(
+                        ReviewPrompts.Repair(last.Errors),
+                        failure[..Math.Min(400, failure.Length)],
+                        code
+                    );
                 }
             ),
             token
         );
-        return new(last, result.Failure, result.Rounds, result.Usage);
+        return new(last, result.Failure, result.Reason, result.Rounds, result.Usage);
     }
 
     private List<(Proposal Proposal, bool Created)> FileAll(
@@ -456,8 +480,7 @@ internal sealed partial class ProposalService
         if (created.Length == 0 && outcome.Answer?.None is { } none)
             text.Append(' ').Append(none);
         if (outcome.Failure is { } failure)
-            text.Append(" Invalid proposals were dropped: ")
-                .Append(failure.ReplaceLineEndings(" ")[..Math.Min(400, failure.Length)]);
+            return filed.Count == 0 ? failure : failure + " " + text;
         return text.ToString();
     }
 

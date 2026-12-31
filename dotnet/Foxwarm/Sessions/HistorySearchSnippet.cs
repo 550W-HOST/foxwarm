@@ -143,11 +143,12 @@ internal static class HistorySearchSnippet
             if (SessionWait.Text(part["system"]) is { } system)
                 value =
                     // An event (a finished command, script or transfer, a wait ending) reports
-                    // output nobody wrote.
+                    // output nobody wrote. The first-run opening is written for the model alone.
                     SessionSequenceProjection.ParseWrapper(system)
                         is { } wrapper
                         ? wrapper.Tag == "foxwarm-system"
-                        && wrapper.Attributes.GetValueOrDefault("kind") == "event"
+                        && (wrapper.Attributes.GetValueOrDefault("kind") == "event"
+                            || wrapper.Attributes.GetValueOrDefault("event") == "first-run")
                             ? null
                             : wrapper.Body
                         : system.TrimStart().StartsWith("</foxwarm-", StringComparison.Ordinal)
@@ -159,7 +160,8 @@ internal static class HistorySearchSnippet
             if (text.Length > Length * 20)
                 break;
         }
-        return Collapse(text.ToString());
+        var words = text.ToString();
+        return Collapse(SessionWait.Text(message["role"]) == "user" ? UserTextReferences.Names(words) : words);
     }
 
     private static string Collapse(string text) =>

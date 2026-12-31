@@ -30,8 +30,11 @@ import { t } from '../i18n'
 import { useI18n } from '../i18n/react'
 import { workbenchShortcutLabel } from '../workbenchShortcuts'
 import { dispatchSessionIdleDeleted } from '../sessionIdleAttention'
+import { clearPendingQueues } from '../pendingStore'
 import { isGeneratedSessionName, sessionDisplayTitle } from '../sessionTitle'
 import { getSessionQuestionAttention, type SessionQuestionsProjection } from '../sessionQuestions'
+import { tooltip } from '../tooltip'
+import { previewArchive } from '../sessionArchive'
 
 export interface Session {
   brief?: import('../sessionBrief').BriefStamp
@@ -54,6 +57,7 @@ export interface Session {
   runningExecs?: number
   /** Plain-text first line of the latest committed model reply, from the Main catalog. */
   lastReplyExcerpt?: string | null
+  lastResultAt?: number
   runtime?: SessionRuntimeKind
   /** Configured ACP runtime name of an `acp` Session. */
   runtimeName?: string
@@ -113,7 +117,7 @@ interface SessionListCoreProps {
   listContainerClassName?: string
   dragEnabled?: boolean
   idleNotificationModes?: Record<string, SessionIdleNotificationMode>
-  unreadSessionIds?: ReadonlySet<string>
+  newResultIds?: ReadonlySet<string>
   onToggleIdleNotificationMode?: (sessionId: string, mode: SessionIdleNotificationMode) => void
   /** Opens the New session dialog with presets. */
   onRequestSession?: (request: SessionCreationRequest) => void
@@ -462,7 +466,7 @@ function DraggableSessionRow({
   )
 }
 
-export default function SessionListCore({ sessions, currentSession, onSelectSession, onKeepSession, mobileHeaderActions, toolbarActions, onOpenSearch, toolbarContainerClassName = 'p-2 pb-1', listContainerClassName = 'p-2 pt-1', dragEnabled = true, idleNotificationModes = {}, unreadSessionIds = new Set(), onToggleIdleNotificationMode, onRequestSession, onOpenAgentSettings, onStartSession, agents, bounded }: SessionListCoreProps) {
+export default function SessionListCore({ sessions, currentSession, onSelectSession, onKeepSession, mobileHeaderActions, toolbarActions, onOpenSearch, toolbarContainerClassName = 'p-2 pb-1', listContainerClassName = 'p-2 pt-1', dragEnabled = true, idleNotificationModes = {}, newResultIds = new Set(), onToggleIdleNotificationMode, onRequestSession, onOpenAgentSettings, onStartSession, agents, bounded }: SessionListCoreProps) {
   const agentNames = useMemo(() => agentDisplayNames(agents), [agents])
   const agentName = (agent: string) => agentNames.get(agent) || agent
   const frozenAgents = useMemo(() => new Set((agents || []).filter(agent => agent.frozenForTransfer).map(agent => agent.id)), [agents])
@@ -511,7 +515,7 @@ export default function SessionListCore({ sessions, currentSession, onSelectSess
   const [deleteIncludeDescendants, setDeleteIncludeDescendants] = useState(false)
   const [deleteSubmitting, setDeleteSubmitting] = useState(false)
   const [deleteError, setDeleteError] = useState('')
-  const [archiveConfirm, setArchiveConfirm] = useState<string | null>(null)
+  const [archiveConfirm, setArchiveConfirm] = useState<{ sessionId: string; descendants: number } | null>(null)
   const [archiveIncludeDescendants, setArchiveIncludeDescendants] = useState(false)
   const [archiveSubmitting, setArchiveSubmitting] = useState(false)
   const [archiveError, setArchiveError] = useState('')
@@ -523,6 +527,7 @@ export default function SessionListCore({ sessions, currentSession, onSelectSess
   const [relationRows, setRelationRows] = useState<Map<string, Session>>(new Map())
   const relationGenerationRef = useRef(0)
   const descendantSummaryGenerationRef = useRef(new Map<string, number>())
+  const archiveActionRef = useRef(false)
   const renameInputRef = useRef<HTMLInputElement>(null)
   const sessionRefs = useRef<Map<string, HTMLDivElement | null>>(new Map())
   const [pendingFocusSessionId, setPendingFocusSessionId] = useState<string | null>(null)
@@ -727,21 +732,19 @@ export default function SessionListCore({ sessions, currentSession, onSelectSess
     const present = new Set(sessions.map(session => session.id))
     if (contextMenu && !present.has(contextMenu.sessionId)) setContextMenu(null)
     if (deleteConfirm && !present.has(deleteConfirm)) setDeleteConfirm(null)
-    if (archiveConfirm && !present.has(archiveConfirm)) setArchiveConfirm(null)
+    if (archiveConfirm && !present.has(archiveConfirm.sessionId)) setArchiveConfirm(null)
   }, [boundedOwnershipKey])
   useEffect(() => {
-    const active = new Set([contextMenu?.sessionId, deleteConfirm, archiveConfirm].filter((id): id is string => !!id))
+    const active = new Set([deleteConfirm].filter((id): id is string => !!id))
     if (!contextMenu) { relationGenerationRef.current += 1; setRelationRows(new Map()) }
     setDescendantSummaries(current => new Map([...current].filter(([id]) => active.has(id))))
     setDescendantSummaryLoading(current => new Set([...current].filter(id => active.has(id))))
     for (const id of descendantSummaryGenerationRef.current.keys()) if (!active.has(id)) descendantSummaryGenerationRef.current.delete(id)
-  }, [contextMenu?.sessionId, deleteConfirm, archiveConfirm])
+  }, [contextMenu?.sessionId, deleteConfirm])
   useEffect(() => {
-    // Open lifecycle actions reload their totals. The last total stays shown, so the descendant choice survives,
+    // The open Delete dialog reloads its total. The last total stays shown, so the descendant choice survives,
     // and Delete waits for the reload; the new generation fences answers requested before the invalidation.
-    if (contextMenu) void loadDescendantSummary(contextMenu.sessionId)
     if (deleteConfirm) void loadDescendantSummary(deleteConfirm)
-    if (archiveConfirm) void loadDescendantSummary(archiveConfirm)
   }, [bounded.invalidationVersion])
   useEffect(() => () => { relationGenerationRef.current += 1; descendantSummaryGenerationRef.current.clear(); sessionRefs.current.clear() }, [])
 
@@ -795,6 +798,19 @@ export default function SessionListCore({ sessions, currentSession, onSelectSess
     }
 
   }, [resolvedCurrentSessionId, normalizedParentMap, normalizedFilterQuery, viewMode])
+
+  // An expanded branch that had no children when it was opened gets its first child later:
+  // load that branch once, without reopening rows the user collapsed or retrying failures.
+  useEffect(() => {
+    if (normalizedFilterQuery || viewMode === 'flat-time') return
+    const needsLoad: string[] = []
+    for (const session of sessions) {
+      if (!expandedSessions.has(session.id)) continue
+      if (bounded.childPages.has(session.id) || bounded.branchLoadStates.has(session.id)) continue
+      if (typeof session.childTotal === 'number' && session.childTotal > 0) needsLoad.push(session.id)
+    }
+    if (needsLoad.length) bounded.onExpandBranches(needsLoad)
+  }, [sessions, expandedSessions, normalizedFilterQuery, viewMode, bounded.childPages, bounded.branchLoadStates, bounded.onExpandBranches])
 
   useEffect(() => {
     if (!resolvedCurrentSessionId) {
@@ -869,7 +885,6 @@ export default function SessionListCore({ sessions, currentSession, onSelectSess
       point: { x: e.clientX, y: e.clientY },
       preferredPlacement: 'point',
     })
-    void loadDescendantSummary(sessionId)
     void loadRelationParent(sessionId)
   }
 
@@ -893,7 +908,6 @@ export default function SessionListCore({ sessions, currentSession, onSelectSess
       preferredPlacement: 'bottom-start',
       returnFocus: row,
     })
-    void loadDescendantSummary(sessionId)
     void loadRelationParent(sessionId)
   }
 
@@ -910,7 +924,6 @@ export default function SessionListCore({ sessions, currentSession, onSelectSess
       preferredPlacement: 'bottom-end',
       returnFocus: keyboard ? button : undefined,
     })
-    void loadDescendantSummary(sessionId)
     void loadRelationParent(sessionId)
   }
 
@@ -944,7 +957,9 @@ export default function SessionListCore({ sessions, currentSession, onSelectSess
       } else {
         console.log('[DELETE] Success')
         const result = await response.json().catch(() => ({}))
-        dispatchSessionIdleDeleted(Array.isArray(result.deletedSessionIds) ? result.deletedSessionIds : [sessionId])
+        const deleted = Array.isArray(result.deletedSessionIds) ? result.deletedSessionIds : [sessionId]
+        dispatchSessionIdleDeleted(deleted)
+        void clearPendingQueues(deleted).catch(() => {})
         setContextMenu(null)
         setDeleteConfirm(null)
         setDeleteIncludeDescendants(false)
@@ -958,7 +973,8 @@ export default function SessionListCore({ sessions, currentSession, onSelectSess
   }
 
   const toggleArchive = async (sessionId: string, archived: boolean, includeDescendants: boolean = false) => {
-    if (archiveSubmitting) return
+    if (archiveActionRef.current) return
+    archiveActionRef.current = true
     try {
       setArchiveSubmitting(true)
       setArchiveError('')
@@ -997,6 +1013,7 @@ export default function SessionListCore({ sessions, currentSession, onSelectSess
       if (archiveConfirm) setArchiveError(t('common.unreachable'))
       else alert(t('sessionList.error.archiveUnreachable'))
     } finally {
+      archiveActionRef.current = false
       setArchiveSubmitting(false)
     }
   }
@@ -1009,12 +1026,32 @@ export default function SessionListCore({ sessions, currentSession, onSelectSess
     setContextMenu(null)
   }
 
-  const openArchiveDialog = (sessionId: string) => {
-    void loadDescendantSummary(sessionId)
-    setArchiveConfirm(sessionId)
-    setArchiveIncludeDescendants(false)
-    setArchiveError('')
-    setContextMenu(null)
+  // Archive from the row menu: ask once how many unarchived descendants the Session has.
+  const archiveFromMenu = async (sessionId: string, isArchived: boolean) => {
+    if (isArchived) { await toggleArchive(sessionId, false); return }
+    if (archiveActionRef.current) return
+    archiveActionRef.current = true
+    try {
+      let descendants: number
+      try {
+        descendants = await previewArchive([sessionId])
+      } catch (error) {
+        if (error instanceof TypeError) alert(t('sessionList.error.archiveUnreachable'))
+        else alert(t('sessionList.error.archive', { error: error instanceof Error ? error.message : String(error) }))
+        return
+      }
+      if (descendants > 0) {
+        setArchiveConfirm({ sessionId, descendants })
+        setArchiveIncludeDescendants(false)
+        setArchiveError('')
+        setContextMenu(null)
+        return
+      }
+      archiveActionRef.current = false
+      await toggleArchive(sessionId, true)
+    } finally {
+      archiveActionRef.current = false
+    }
   }
 
   const togglePinned = async (sessionId: string, pinned: boolean) => {
@@ -1172,9 +1209,10 @@ export default function SessionListCore({ sessions, currentSession, onSelectSess
   // title column of the rows it continues. `contentX` is those rows' content start. `owner` names
   // the list being continued (a parent Session ID, `roots`, `pinned` or `group:<key>`), and with
   // `data-session-continuation` gives tests and tools a stable anchor independent of the copy.
-  const continuationRow = (props: { onClick: () => void; label: string; contentX: number; owner: string; attributes?: Record<string, string> }) => (
+  const continuationRow = (props: { onClick: () => void; label: string; contentX: number; owner: string; disabled?: boolean; attributes?: Record<string, string> }) => (
     <button
       type="button"
+      disabled={props.disabled}
       onClick={props.onClick}
       data-session-continuation="more"
       data-session-continuation-owner={props.owner}
@@ -1254,7 +1292,7 @@ export default function SessionListCore({ sessions, currentSession, onSelectSess
                     // A frozen Agent takes no new Sessions; the tooltip says why.
                     disabled={frozenAgents.has(group.key)}
                     aria-label={t('sessionList.group.newSession', { agent: label })}
-                    title={frozenAgents.has(group.key) ? t('agentCreation.frozen') : t('sessionList.group.newSession', { agent: label })}
+                    {...tooltip({ detail: frozenAgents.has(group.key) ? t('agentCreation.frozen') : undefined })}
                     data-session-group-create={group.key}
                     className="mr-1 inline-flex h-6 w-6 shrink-0 items-center justify-center rounded text-fw-text-muted opacity-0 hover:bg-fw-selected hover:text-fw-text-strong focus:opacity-100 focus:outline-none focus:ring-2 focus:ring-fw-focus-ring/40 group-hover/header:opacity-100 disabled:cursor-not-allowed disabled:hover:bg-transparent disabled:hover:text-fw-text-muted"
                   >
@@ -1291,9 +1329,10 @@ export default function SessionListCore({ sessions, currentSession, onSelectSess
     const emptyWindow = !!boundedChildPage && !branchLoadState && children.length === 0
     const isExpanded = isFiltering || (expandedSessions.has(session.id) && !emptyWindow)
     const hiddenCount = childTotal === null ? 0 : Math.max(0, childTotal - children.length)
-    const showBranchLoading = branchLoadState?.status === 'loading'
-    const showBranchRetry = branchLoadState?.status === 'error' || (!boundedChildPage && !branchLoadState)
-    const showMoreChildren = hiddenCount > 0 && !!boundedChildPage && !branchLoadState
+    const branchAwaitingLoad = !boundedChildPage && !branchLoadState
+    const showBranchLoading = (branchLoadState?.status === 'loading' || branchAwaitingLoad) && children.length === 0
+    const showBranchRetry = branchLoadState?.status === 'error'
+    const showMoreChildren = hiddenCount > 0 && !!boundedChildPage && !showBranchLoading && !showBranchRetry
     const contentPaddingLeft = `${12 + level * 16}px`
 
     // Get display ID (with parent prefix removed if applicable)
@@ -1328,11 +1367,11 @@ export default function SessionListCore({ sessions, currentSession, onSelectSess
         onKeyDown={(e) => e.stopPropagation()}
         onDoubleClick={(e) => e.stopPropagation()}
         className="inline-flex h-6 w-4 items-center justify-center rounded text-left text-fw-text-muted hover:text-fw-text focus:outline-none focus:ring-2 focus:ring-fw-focus-ring/40 dark:text-fw-text-muted dark:hover:text-fw-text-strong"
-        title={[
+        {...tooltip({ name: [
           isExpanded ? t('sessionList.children.collapse') : t('sessionList.children.expand'),
           childTotal === null ? t('sessionList.children.unknown') : t('sessionList.children.count', { count: childTotal }),
           ...(descendantBusyCount ? [t('sessionList.children.active', { count: descendantBusyCount })] : []),
-        ].join(' · ')}
+        ].join(' · '), describe: true })}
         aria-label={isExpanded ? t('sessionList.children.collapse') : t('sessionList.children.expand')}
         aria-expanded={isExpanded}
       >
@@ -1445,7 +1484,7 @@ export default function SessionListCore({ sessions, currentSession, onSelectSess
                 disclosureColumn={treeColumn}
                 detailedFields={detailedFields}
                 now={detailedNow}
-                unread={unreadSessionIds.has(session.id)}
+                newResult={newResultIds.has(session.id)}
                 descendantBusyCount={descendantBusyCount}
                 mobileList={mobileList}
               />
@@ -1461,7 +1500,7 @@ export default function SessionListCore({ sessions, currentSession, onSelectSess
                 aria-label={t('sessionList.row.moreOptionsFor', { name: title })}
                 aria-haspopup="menu"
                 aria-expanded={isMenuTarget}
-                title={t('sessionList.row.moreOptions')}
+                data-tooltip={t('sessionList.row.moreOptions')}
               >
                 {overlayMenuTrigger ? <MoreHorizontal className="w-4 h-4" /> : <MoreVertical className="w-4 h-4" />}
               </button>
@@ -1478,7 +1517,7 @@ export default function SessionListCore({ sessions, currentSession, onSelectSess
                 className="p-2 text-xs text-fw-text-muted"
                 style={{ paddingLeft: `${28 + (level + 1) * 16}px` }}
               >
-                {children.length ? t('sessionList.children.loadingMore') : t('sessionList.children.loading')}
+                {t('sessionList.children.loading')}
               </div>
             ))}
             {showBranchRetry && branchRow('retry', (
@@ -1489,15 +1528,20 @@ export default function SessionListCore({ sessions, currentSession, onSelectSess
                 onPointerDown={(event) => event.stopPropagation()}
                 className="w-full p-2 text-left text-xs text-fw-danger hover:text-fw-danger dark:text-fw-danger dark:hover:text-fw-danger"
                 style={{ paddingLeft: `${28 + (level + 1) * 16}px` }}
-                title={branchLoadState?.message || t('sessionList.children.loadFailed')}
+                {...tooltip({ detail: branchLoadState?.message || t('sessionList.children.loadFailed') })}
               >
-                {branchLoadState?.status === 'error'
-                  ? children.length ? t('sessionList.children.retryMore') : t('sessionList.children.retry')
-                  : t('sessionList.children.retryNotLoaded')}
+                {children.length ? t('sessionList.children.retryMore') : t('sessionList.children.retry')}
               </button>
             ))}
             {showMoreChildren && branchRow('more', (
-              continuationRow({ onClick: () => bounded.onLoadMoreChildren(session.id), label: t('sessionList.showMore', { count: Math.min(hiddenCount, MORE_VISIBLE_CHILDREN_STEP) }), contentX: SESSION_ROW_PADDING_PX + (level + 1) * 16, owner: session.id })
+              continuationRow({
+                onClick: () => bounded.onLoadMoreChildren(session.id),
+                disabled: branchLoadState?.status === 'loading',
+                label: branchLoadState?.status === 'loading' ? t('common.loading')
+                  : t('sessionList.showMore', { count: Math.min(hiddenCount, MORE_VISIBLE_CHILDREN_STEP) }),
+                contentX: SESSION_ROW_PADDING_PX + (level + 1) * 16,
+                owner: session.id,
+              })
             ))}
           </div>
         )}
@@ -1513,8 +1557,6 @@ export default function SessionListCore({ sessions, currentSession, onSelectSess
     const hasParent = !!session?.parentSessionId
     const parentSession = hasParent ? sessionMap.get(session!.parentSessionId!) : undefined
     const grandparentId = parentSession?.parentSessionId || undefined
-    const descendantSummaryKnown = descendantSummaries.has(contextMenu.sessionId) && !descendantSummaryLoading.has(contextMenu.sessionId)
-    const descendantCount = descendantSummaries.get(contextMenu.sessionId)?.total || 0
 
     // Off / next time / every time: choosing the current mode keeps it, Off turns the current one off.
     const chooseNotifyMode = (mode: SessionIdleNotificationMode | null) => {
@@ -1615,11 +1657,7 @@ export default function SessionListCore({ sessions, currentSession, onSelectSess
         key: 'archive',
         icon: isArchived ? <ArchiveRestore size={14} /> : <Archive size={14} />,
         label: isArchived ? t('sessionList.menu.unarchive') : t('sessionList.menu.archive'),
-        disabled: !isArchived && !descendantSummaryKnown,
-        onSelect: () => {
-          if (!isArchived && descendantCount > 0) openArchiveDialog(contextMenu.sessionId)
-          else void toggleArchive(contextMenu.sessionId, !isArchived)
-        },
+        onSelect: () => { void archiveFromMenu(contextMenu.sessionId, isArchived) },
       },
       {
         key: 'delete',
@@ -1635,7 +1673,7 @@ export default function SessionListCore({ sessions, currentSession, onSelectSess
   })() : []
 
   const deleteDescendantCount = deleteConfirm ? descendantSummaries.get(deleteConfirm)?.total || 0 : 0
-  const archiveDescendantCount = archiveConfirm ? descendantSummaries.get(archiveConfirm)?.total || 0 : 0
+  const archiveDescendantCount = archiveConfirm?.descendants || 0
   const deleteDescendantSummaryLoading = !!deleteConfirm && descendantSummaryLoading.has(deleteConfirm)
   const effectiveDeleteIncludeDescendants = deleteIncludeDescendants && deleteDescendantCount > 0
   const effectiveArchiveIncludeDescendants = archiveIncludeDescendants && archiveDescendantCount > 0
@@ -1700,7 +1738,6 @@ export default function SessionListCore({ sessions, currentSession, onSelectSess
                   event.preventDefault()
                   onOpenSearch(event.key)
                 }}
-                title={t('globalSearch.fieldTitle', { shortcut: workbenchShortcutLabel('open-search') })}
                 data-global-search-field
                 className="flex min-w-0 flex-1 items-center gap-2 rounded-lg border border-fw-border bg-fw-surface py-1 pl-2.5 pr-1.5 text-left text-sm text-fw-text-muted outline-none transition hover:border-fw-accent-border focus-visible:border-fw-accent-border focus-visible:ring-2 focus-visible:ring-fw-focus-ring/20 dark:bg-fw-canvas"
               >
@@ -1724,7 +1761,7 @@ export default function SessionListCore({ sessions, currentSession, onSelectSess
                   onClick={() => setFilterText('')}
                   className="absolute inset-y-0 right-1.5 my-auto inline-flex h-6 w-6 items-center justify-center rounded text-fw-text-muted hover:bg-fw-hover hover:text-fw-text-muted dark:hover:bg-fw-hover dark:hover:text-fw-text-strong"
                   aria-label={t('sessionList.clearSearch')}
-                  title={t('sessionList.clearSearchTitle')}
+                  data-tooltip={t('sessionList.clearSearchTitle')}
                 >
                   <X className="h-3.5 w-3.5" />
                 </button>
@@ -1740,7 +1777,7 @@ export default function SessionListCore({ sessions, currentSession, onSelectSess
               aria-expanded={!!displayAnchor}
               data-session-list-display-options
               data-session-list-grouping={groupView?.grouping}
-              title={t('sessionList.display.title')}
+              data-tooltip={t('sessionList.display.title')}
               className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-lg border border-fw-border bg-fw-surface text-fw-text-muted transition hover:border-fw-accent-border hover:text-fw-accent focus:outline-none focus:ring-2 focus:ring-fw-focus-ring/30 dark:border-fw-border dark:bg-fw-canvas dark:text-fw-text"
             >
               <SlidersHorizontal className="h-3.5 w-3.5" />
@@ -1754,7 +1791,7 @@ export default function SessionListCore({ sessions, currentSession, onSelectSess
         <ContextMenu open={!!displayAnchor} entries={displayEntries} anchor={displayAnchor} preferredPlacement="bottom-end" onClose={() => { setDisplayAnchor(null); displayButtonRef.current?.focus({ preventScroll: true }) }} />
         <ContextMenu open={!!mobileViewAnchor} entries={displayEntries} anchor={mobileViewAnchor} preferredPlacement="bottom-end" title={t('sessionList.display.label')} onClose={() => {setMobileViewAnchor(null); mobileViewRef.current?.focus({preventScroll:true})}} />
         <div className="relative flex min-h-0 flex-1 flex-col">
-          <SessionListQuestionHint scroller={listScroller} section={questionSection} count={questionRoots.length} />
+          <SessionListQuestionHint currentSession={resolvedCurrentSessionId} scroller={listScroller} section={questionSection} count={questionRoots.length} />
           <div ref={setListScroller} className="min-h-0 flex-1 touch-pan-y overflow-y-auto" data-session-list-scroll-container>
             <div className={listContainerClassName}>
               {rootSessions.length > 0 || (groupedRoots && groupView!.groups.length > 0) ? (
@@ -1958,14 +1995,14 @@ export default function SessionListCore({ sessions, currentSession, onSelectSess
 
       {/* Archive Confirmation Dialog */}
       {archiveConfirm && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-fw-overlay">
+        <div data-session-archive-dialog className="fixed inset-0 z-50 flex items-center justify-center bg-fw-overlay">
           <div className="mx-4 w-full max-w-md rounded-lg bg-fw-surface p-6 dark:bg-fw-surface">
             <h3 className="mb-4 text-lg font-semibold text-fw-text-strong">{t('sessionList.archive.title')}</h3>
             <p className="mb-4 text-fw-text-muted">
-              {t('sessionList.archive.body', { name: sessionDisplayTitle(sessionMap.get(archiveConfirm), archiveConfirm) })}
+              {t('sessionList.archive.body', { name: sessionDisplayTitle(sessionMap.get(archiveConfirm.sessionId), archiveConfirm.sessionId) })}
             </p>
             {archiveDescendantCount > 0 && (
-              <label className="mb-4 flex cursor-pointer items-start gap-2 rounded border border-fw-border p-3 text-sm text-fw-text dark:border-fw-border dark:text-fw-text">
+              <label data-archive-descendants className="mb-4 flex cursor-pointer items-start gap-2 rounded border border-fw-border p-3 text-sm text-fw-text dark:border-fw-border dark:text-fw-text">
                 <input
                   type="checkbox"
                   className="mt-0.5"
@@ -1994,7 +2031,7 @@ export default function SessionListCore({ sessions, currentSession, onSelectSess
                 {t('common.cancel')}
               </button>
               <button
-                onClick={() => toggleArchive(archiveConfirm, true, effectiveArchiveIncludeDescendants)}
+                onClick={() => toggleArchive(archiveConfirm.sessionId, true, effectiveArchiveIncludeDescendants)}
                 className="rounded bg-fw-accent px-4 py-2 text-sm text-fw-accent-text hover:bg-fw-accent disabled:opacity-60"
                 disabled={archiveSubmitting}
               >

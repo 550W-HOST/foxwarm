@@ -7,9 +7,12 @@ namespace Foxwarm.Tools;
 // whose permission depends on its arguments is kept, as in tool discovery.
 internal static class CtlHelp
 {
+    private static string Summary(CtlNoun noun, string ingress, ConnectionServices services) =>
+        noun.Name == "connection" && services.HasFlag(ConnectionServices.GitHub) ? "Find connected services." : CtlRegistry.NounSummary(noun, ingress);
+
     internal const int MaxLength = 16_000;
 
-    internal static string Overview(Func<CtlCommand, bool> visible, string ingress = CtlRegistry.Ingress)
+    internal static string Overview(Func<CtlCommand, bool> visible, string ingress = CtlRegistry.Ingress, ConnectionServices services = ConnectionServices.None)
     {
         if (ingress == "user")
             return UserOverview(visible);
@@ -26,7 +29,7 @@ internal static class CtlHelp
             builder
                 .Append("  ")
                 .Append(noun.Name.PadRight(width + 2))
-                .Append(CtlRegistry.NounSummary(noun, ingress))
+                .Append(Summary(noun, ingress, services))
                 .Append('\n');
         builder.Append(
             "\nOptions use --name value or --name=value; booleans also take --name and --no-name. Quote arguments containing spaces. Pass long text or JSON as @name and supply it in values; write @@ for a literal leading @. ctl runs one command and is not a shell"
@@ -51,14 +54,14 @@ internal static class CtlHelp
         return Bound(builder.ToString());
     }
 
-    internal static string? Noun(string noun, Func<CtlCommand, bool> visible, string ingress = CtlRegistry.Ingress, bool masterNode = true)
+    internal static string? Noun(string noun, Func<CtlCommand, bool> visible, string ingress = CtlRegistry.Ingress, bool masterNode = true, ConnectionServices services = ConnectionServices.None)
     {
-        var commands = Commands(noun, visible, ingress).ToArray();
+        var commands = Commands(noun, visible, ingress).Select(c => c.ForRuntime(masterNode, services)).ToArray();
         if (commands.Length == 0 || CtlRegistry.Noun(noun) is not { } entry)
             return null;
         if (ingress == "user")
             return Bound(
-                $"📋 */{noun}* - {CtlRegistry.NounSummary(entry, ingress)}\n\n"
+                $"📋 */{noun}* - {Summary(entry, ingress, services)}\n\n"
                     + string.Join(
                         "\n",
                         commands.Select(command =>
@@ -68,14 +71,14 @@ internal static class CtlHelp
                     + $"\n\nSend `/help {noun} <verb>` for a command's arguments."
             );
         var builder = new StringBuilder(
-            Prefix(ingress) + noun + ": " + CtlRegistry.NounSummary(entry, ingress) + "\n\n"
+            Prefix(ingress) + noun + ": " + Summary(entry, ingress, services) + "\n\n"
         );
         foreach (var command in commands)
             builder
                 .Append("  ")
                 .Append(Synopsis(command, compact: true, ingress))
                 .Append("\n      ")
-                .Append(command.ForRuntime(masterNode).Summary)
+                .Append(command.Summary)
                 .Append('\n');
         builder.Append(
             ingress == "user"
@@ -111,7 +114,7 @@ internal static class CtlHelp
 
     // The text returned for a parse error: the message, suggestions and the usage the caller
     // may see. Suggestions come only from visible commands, like help.
-    internal static string Error(CtlError error, Func<CtlCommand, bool> visible, string ingress = CtlRegistry.Ingress, bool masterNode = true)
+    internal static string Error(CtlError error, Func<CtlCommand, bool> visible, string ingress = CtlRegistry.Ingress, bool masterNode = true, ConnectionServices services = ConnectionServices.None)
     {
         // A command that exists but is hidden from this caller can't run here, whatever its
         // arguments: say so instead of reporting a usage problem or an unknown command.
@@ -119,7 +122,7 @@ internal static class CtlHelp
             return Bound(
                 $"`{Prefix(ingress)}{hidden.Display ?? hidden.Path}` is not available to {Caller(ingress)}."
                     + (
-                        hidden.Display is null && Noun(hidden.Noun, visible, ingress, masterNode) is { } listing
+                        hidden.Display is null && Noun(hidden.Noun, visible, ingress, masterNode, services) is { } listing
                             ? "\n\n" + listing
                             : HelpPointer(ingress)
                     )
@@ -133,9 +136,9 @@ internal static class CtlHelp
         var usage =
             error.Command is { } command
                 ? visible(command)
-                    ? Command(command.ForRuntime(masterNode), ingress)
+                    ? Command(command.ForRuntime(masterNode, services), ingress)
                     : null
-            : error.Noun is { } noun ? Noun(noun, visible, ingress, masterNode)
+            : error.Noun is { } noun ? Noun(noun, visible, ingress, masterNode, services)
             : null;
         return Bound(message + (usage is not null ? "\n\n" + usage : HelpPointer(ingress)));
     }
@@ -242,16 +245,16 @@ internal static class CtlHelp
         CtlHelpRequest request,
         Func<CtlCommand, bool> visible,
         string ingress = CtlRegistry.Ingress,
-        bool masterNode = true
+        bool masterNode = true, ConnectionServices services = ConnectionServices.None
     )
     {
         if (request.Noun is null)
-            return Overview(visible, ingress);
+            return Overview(visible, ingress, services);
         if (request.Verb is null)
-            return Noun(request.Noun, visible, ingress, masterNode);
+            return Noun(request.Noun, visible, ingress, masterNode, services);
         return CtlRegistry.Find(request.Noun, request.Verb, ingress) is { } command
             && visible(command)
-            ? Command(command.ForRuntime(masterNode), ingress)
+            ? Command(command.ForRuntime(masterNode, services), ingress)
             : null;
     }
 

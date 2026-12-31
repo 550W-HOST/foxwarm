@@ -1,13 +1,11 @@
 import { FoxSpinner } from './FoxLoaders'
 import { createContext, useCallback, useContext, useLayoutEffect, useMemo, useRef, type ReactNode, type SyntheticEvent } from 'react'
 import { createPortal } from 'react-dom'
-import { WorkbenchTabHeaderProvider } from './WorkbenchTabHeader'
+import { BelowTabStripProvider } from './WorkbenchPaneContext'
 import WorkbenchTabErrorBoundary from './WorkbenchTabErrorBoundary'
-import { PaneDropTargets, WorkbenchPaneToolbar, type WorkbenchPaneProps } from './WorkbenchPane'
-import { useWorkbenchTabMenu } from './useWorkbenchTabMenu'
+import { PaneDropTargets, type WorkbenchPaneProps } from './WorkbenchPane'
 import { ContentBeforeResizeContext, type ContentResizeOwner } from '../contentResize'
 import type { WorkbenchTab } from '../workbench/types'
-import { isWorkbenchPaneDragBlankTarget } from './WorkbenchPaneDragArea'
 import { isHistoryButton } from '../workbenchShortcuts'
 
 type PositionedHost = { element: HTMLElement; paneId: string; visible: boolean; onFocus: () => void; beforeResize: () => void }
@@ -165,11 +163,11 @@ export function WorkbenchContentProvider({ layout, children }: { layout?: unknow
   return <ContentPositions.Provider value={positions}>{children}</ContentPositions.Provider>
 }
 
-export function WorkbenchContentSlot({ paneId, soleTab, tabType }: { paneId: string; soleTab: boolean; tabType?: WorkbenchTab['type'] }) {
+export function WorkbenchContentSlot({ paneId, tabType }: { paneId: string; tabType?: WorkbenchTab['type'] }) {
   const positions = useContext(ContentPositions)!
   const setRef = useCallback((element: HTMLDivElement | null) => positions.registerSlot(paneId, element), [positions, paneId])
   return <div ref={setRef} className="foxwarm-workbench-content-slot h-full min-h-0 w-full"
-    data-workbench-content-slot={paneId} data-workbench-sole-content={soleTab || undefined}
+    data-workbench-content-slot={paneId}
     data-foxwarm-vscode-web-slot={tabType === 'vscode' ? 'true' : undefined} />
 }
 
@@ -180,9 +178,7 @@ export function WorkbenchContentLayer({ children }: { children: ReactNode }) {
 }
 
 type ContentHostProps = Pick<WorkbenchPaneProps,
-  'paneId' | 'focused' | 'collapseDirection' | 'tabs' | 'dragEnabled' | 'hideTabStrip' | 'showPaneControls' | 'multiPane' |
-  'onFocusPane' | 'onSetCollapsed' | 'getMergeTargets' | 'onMergePane' | 'onCloseTab' | 'onKeepTab' | 'onMoveTabToNewWindow' |
-  'canMoveTabToNewWindow' | 'onCloseOtherTabs' | 'onCloseAllTabs'> & {
+  'paneId' | 'focused' | 'hideTabStrip' | 'onFocusPane' | 'onCloseTab'> & {
   tab: WorkbenchTab
   visible: boolean
   canClose?: boolean
@@ -204,7 +200,7 @@ function RenderedTabContent({ renderContent }: { renderContent: () => ReactNode 
 }
 
 export default function WorkbenchContentHost(props: ContentHostProps) {
-  const { tab, paneId, visible, tabs, dragEnabled = true, hideTabStrip, renderContent, onFocusPane, onCloseTab } = props
+  const { tab, paneId, visible, hideTabStrip, renderContent, onFocusPane, onCloseTab } = props
   const positions = useContext(ContentPositions)!
   const elementRef = useRef<HTMLDivElement | null>(null)
   const bodyRef = useRef<HTMLDivElement>(null)
@@ -222,15 +218,6 @@ export default function WorkbenchContentHost(props: ContentHostProps) {
   const handleOverlayMount = useCallback((element: HTMLDivElement | null) => {
     if (element) positions.measure()
   }, [positions])
-  const { openContextMenu, openMenuAtElement, menu } = useWorkbenchTabMenu(props)
-  const header = visible && hideTabStrip && props.showPaneControls !== false && tabs.length === 1 ? {
-    tab, paneId, dragEnabled, canMovePane: props.multiPane, onCloseTab, onKeepTab: props.onKeepTab, openContextMenu, openMenuAtElement,
-    paneControls: <WorkbenchPaneToolbar paneId={paneId} collapsed={false}
-      verticalRail={props.collapseDirection === 'row'} multiPane={props.multiPane} tabCount={tabs.length}
-      onSetCollapsed={props.onSetCollapsed} getMergeTargets={props.getMergeTargets} onMergePane={props.onMergePane}
-      onCloseAllTabs={props.onCloseAllTabs} />,
-  } : null
-
   useLayoutEffect(() => {
     if (elementRef.current) positions.registerHost(tab.id, {
       element: elementRef.current,
@@ -252,9 +239,8 @@ export default function WorkbenchContentHost(props: ContentHostProps) {
   // The layer is outside the pane DOM; focus and pointer activation are explicit.
   const activateFrom = (target: HTMLElement) => {
     if (historyPress.current) return
-    // Pane/Close/menu controls own their navigation and must not queue an
-    // activation that can reopen a pane immediately after collapsing it.
-    if (isWorkbenchPaneDragBlankTarget(target) || target.closest('[data-workbench-pane-controls], [data-workbench-tab-close], [role="menu"]')) return
+    // A menu item owns its navigation; activating the pane first could undo it.
+    if (target.closest('[role="menu"]')) return
     onFocusPane(paneId)
   }
   const activate = (event: SyntheticEvent) => activateFrom(event.target as HTMLElement)
@@ -273,18 +259,17 @@ export default function WorkbenchContentHost(props: ContentHostProps) {
     onPointerDownCapture={event => { notePress(event); activate(event) }} onMouseDownCapture={notePress} onFocusCapture={activate}>
     <div ref={bodyRef} className="h-full min-h-0 overflow-hidden transition-opacity duration-150 motion-reduce:transition-none" style={{ opacity: props.navigationPending?.showLoader ? 0.65 : 1, borderRadius: 'inherit' }}>
       <ContentBeforeResizeContext.Provider value={contentResize}>
-        <WorkbenchTabHeaderProvider value={header}>
+        <BelowTabStripProvider value={!hideTabStrip}>
           <WorkbenchTabErrorBoundary tabId={tab.id} tabTitle={tab.title} canClose={props.canClose !== false}
             onClose={() => onCloseTab(tab.id)}>
             <RenderedTabContent renderContent={renderContent} />
           </WorkbenchTabErrorBoundary>
-        </WorkbenchTabHeaderProvider>
+        </BelowTabStripProvider>
       </ContentBeforeResizeContext.Provider>
     </div>
     {visible && <PaneDropTargets paneId={paneId} onOverlayMount={handleOverlayMount} />}
     {props.navigationPending && <div data-pane-navigation-pending={props.navigationPending.sessionId} className="absolute inset-0 flex items-center justify-center" style={{borderRadius:'inherit'}}>
       {props.navigationPending.showLoader && <div role="status" className="inline-flex max-w-[80%] items-center gap-2 rounded-lg border border-fw-border bg-fw-surface px-3 py-2 text-sm text-fw-text shadow-sm"><FoxSpinner size={20}/><span className="truncate">Opening {props.navigationPending.title}</span></div>}
     </div>}
-    {menu}
   </div></WorkbenchContentActivation.Provider>
 }

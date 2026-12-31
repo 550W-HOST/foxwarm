@@ -14,6 +14,8 @@ type SessionSelectorProps = {
   allowUnassigned?: boolean
   placeholder?: string
   disabled?: boolean
+  /** Opens the results above the field, at the bottom of a dialog. */
+  upward?: boolean
 }
 
 function displaySession(session: Session): string {
@@ -32,7 +34,7 @@ async function readJson<T>(path: string, signal: AbortSignal): Promise<T> {
   return payload as T
 }
 
-export default function SessionSelector({ value, onChange, allowUnassigned = false, placeholder, disabled = false }: SessionSelectorProps) {
+export default function SessionSelector({ value, onChange, allowUnassigned = false, placeholder, disabled = false, upward }: SessionSelectorProps) {
   const { t } = useI18n()
   const [query, setQuery] = useState('')
   const [options, setOptions] = useState<Session[]>([])
@@ -163,7 +165,7 @@ export default function SessionSelector({ value, onChange, allowUnassigned = fal
       />
       {allowUnassigned && <button type="button" onClick={() => choose(null)} disabled={disabled || !hasValue} className="shrink-0 text-xs text-fw-text-muted hover:text-fw-text disabled:opacity-40">{t('sessionSelector.clear')}</button>}
     </div>
-    {open && !disabled && <div data-session-selector-options className="fw-popover fw-menu-list absolute z-30 mt-1 max-h-64 w-full min-w-[18rem] overflow-y-auto">
+    {open && !disabled && <div data-session-selector-options className={`${upward ? 'bottom-full mb-1' : 'mt-1'} fw-popover fw-menu-list absolute z-30 max-h-64 w-full min-w-[18rem] overflow-y-auto`}>
       {loading && <p className="px-2 py-2 text-xs text-fw-text-muted">{t('sessionSelector.searching')}</p>}
       {error && <p role="alert" className="px-2 py-2 text-xs text-fw-danger">{error}</p>}
       {!loading && !error && !query.trim() && <p className="px-2 py-2 text-xs text-fw-text-muted">{t('sessionSelector.typeToSearch')}</p>}

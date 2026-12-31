@@ -2,7 +2,12 @@ using System.Text.RegularExpressions;
 
 namespace Foxwarm.Tools;
 
-internal sealed record PatchOperation(string Action, string Path, string[] Lines);
+internal sealed record PatchOperation(string Action, string Path, string[] Lines)
+{
+    internal int Added =>
+        Action == "add" ? Lines.Length : Lines.Count(line => line.StartsWith('+'));
+    internal int Removed => Action == "add" ? 0 : Lines.Count(line => line.StartsWith('-'));
+}
 
 /// <summary>Source patch parsing and matching, without filesystem effects or caller policy.</summary>
 internal static class WorkspacePatch
@@ -368,9 +373,9 @@ internal static class WorkspacePatch
     internal static string Summary(PatchOperation operation) =>
         operation.Action switch
         {
-            "add" => $"Added {operation.Path} (+{operation.Lines.Length})",
+            "add" => $"Added {operation.Path} (+{operation.Added})",
             "delete" => $"Deleted {operation.Path}",
             _ =>
-                $"Updated {operation.Path} (+{operation.Lines.Count(line => line.StartsWith('+'))} -{operation.Lines.Count(line => line.StartsWith('-'))} lines)",
+                $"Updated {operation.Path} (+{operation.Added} -{operation.Removed} lines)",
         };
 }

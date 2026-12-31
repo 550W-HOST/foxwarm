@@ -116,6 +116,6 @@ export default {
   'simple.settings.chatAppsEmpty': 'No chat apps connected yet.',
   'simple.settings.modelsDescription': 'Which model answers you',
   'simple.settings.appearanceDescription': 'Interface mode, language and theme',
-  'simple.settings.notificationsDescription': 'Alerts in this browser for replies and questions',
+  'simple.settings.notificationsDescription': 'Questions, approvals and completed work',
   'simple.menu.chatApps': 'Chat apps',
 } as const

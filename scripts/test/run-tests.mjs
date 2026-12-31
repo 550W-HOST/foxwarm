@@ -25,18 +25,25 @@ const validTargets = new Set(['inventory', 'unit', 'unit-components', 'managed',
 let shard = null
 let browserWorkers = 1
 let managedFilter = null
+let neutralHostedOnly = false
 const options = new Set()
 for (const argument of process.argv.slice(3)) {
-  const match = /^(--shard|--workers|--filter)=(.+)$/.exec(argument)
-  const allowed = target === 'browser' ? ['--shard', '--workers'] : target === 'managed' ? ['--filter'] : []
+  const match = /^(--shard|--workers|--filter|--neutral)=(.+)$/.exec(argument)
+  const allowed = target === 'browser' ? ['--shard', '--workers'] : target === 'managed' ? ['--filter', '--neutral'] : []
   if (!match || !allowed.includes(match[1]) || options.has(match[1]) || !match[2].trim()) {
-    console.error(`Invalid test option: ${argument}. Browser options: --shard=INDEX/TOTAL --workers=COUNT; managed option: --filter=EXPRESSION`)
+    console.error(`Invalid test option: ${argument}. Browser options: --shard=INDEX/TOTAL --workers=COUNT; managed options: --filter=EXPRESSION --neutral=hosted`)
     process.exit(2)
   }
   options.add(match[1])
   const positive = value => /^[1-9]\d*$/.test(value) && Number.isSafeInteger(Number(value))
   if (match[1] === '--filter') {
     managedFilter = match[2]
+  } else if (match[1] === '--neutral') {
+    if (match[2] !== 'hosted') {
+      console.error('Invalid --neutral value; use hosted.')
+      process.exit(2)
+    }
+    neutralHostedOnly = true
   } else if (match[1] === '--shard') {
     const parts = match[2].split('/')
     if (parts.length !== 2 || !parts.every(positive) || Number(parts[0]) > Number(parts[1])) {
@@ -135,10 +142,13 @@ function directStep(name, command, args, timeoutMs = 180_000, env = {}) {
 // (FOXWARM_TEST_VERSITYGW or FOXWARM_TEST_S3_URL). Without its fixture a batch is
 // excluded with an explicit notice, never reported as passed. With PostgreSQL, the
 // selected classes that carry Backend=neutral run a second time on the hosted stores.
+// neutralHostedOnly leaves them out of the first run, for a CI job beside one that
+// already runs them on the file stores.
 function managedHostedSelection(filter, env = process.env) {
   const postgres = Boolean(env.FOXWARM_TEST_PG_PREFIX || env.FOXWARM_TEST_PG_URL)
   const s3 = Boolean(env.FOXWARM_TEST_VERSITYGW || env.FOXWARM_TEST_S3_URL)
   const excluded = [...(postgres ? [] : ['Backend!=postgres']), ...(s3 ? [] : ['Backend!=s3'])]
+  if (neutralHostedOnly && postgres) excluded.push('Backend!=neutral')
   const selected = excluded.length ? [...(filter ? [`(${filter})`] : []), ...excluded].join('&') : filter
   const notices = [
     ...(postgres ? [] : ['Hosted batch not run: set FOXWARM_TEST_PG_PREFIX or FOXWARM_TEST_PG_URL to include Backend=postgres tests and the hosted run of Backend=neutral tests.']),

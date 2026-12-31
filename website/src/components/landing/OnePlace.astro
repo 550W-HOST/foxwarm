@@ -1,0 +1,37 @@
+---
+// The same two machines, opened up twice: with a whole agent in each, and with only a Node in each. The machine
+// boxes match in size and place, so what the right side doesn't repeat shows as empty space.
+import type { LandingStrings } from '../../i18n/landing.zh';
+import Icon from '../Icon.astro';
+
+interface Props { art: LandingStrings['hands']['art'] }
+const { art } = Astro.props;
+const icons = ['laptop', 'server'];
+---
+<div class="places" role="img" aria-label={art.alt}>
+  {[false, true].map(ours => (
+    <div class:list={['place', { 'is-ours': ours }]} aria-hidden="true">
+      <p class="place-name">{ours ? art.ours : art.usual}</p>
+      <div class="place-top">
+        {ours ? (
+          <div class="place-server">
+            <b>{art.server}</b>
+            <p class="place-agents">{art.agents.map(agent => <span><img src="/favicon.svg" width="24" height="24" alt="" />{agent}</span>)}</p>
+            <p class="place-shared"><span><Icon name="key" />{art.config}</span><span><Icon name="check" />{art.rules}</span></p>
+            <p class="place-result"><Icon name="chat" />{art.result}</p>
+          </div>
+        ) : <p class="place-proxy"><Icon name="key" />{art.proxy}</p>}
+      </div>
+      <div class="place-wires"><i></i><i></i>{ours && <i class="is-back"></i>}</div>
+      <div class="place-machines">
+        {art.machines.map((machine, i) => (
+          <div class="place-machine">
+            <p><Icon name={icons[i]} />{machine}</p>
+            {ours ? <span class="place-node"><b>{art.node}</b> · {art.work[i]}</span> : art.layers.map(layer => <span>{layer}</span>)}
+          </div>
+        ))}
+      </div>
+      <p class="place-ties">{ours ? art.builtin : art.ties}</p>
+    </div>
+  ))}
+</div>

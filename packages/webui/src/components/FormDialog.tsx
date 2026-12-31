@@ -1,6 +1,6 @@
 import { useContext, useId, useLayoutEffect, useRef, type FormEvent, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
-import { useBackdropDismiss } from './backdropDismiss'
+import { onDialogCancel, useBackdropDismiss } from './backdropDismiss'
 import { OverlayOwnerVisible } from './menuPositioning'
 import { useI18n } from '../i18n/react'
 
@@ -13,7 +13,7 @@ import { useI18n } from '../i18n/react'
 export default function FormDialog({ title, description, submitLabel, hideCancel, busy = false, canSubmit = true, error, onSubmit, onClose, children, ...rest }: {
   title: string
   description?: ReactNode
-  submitLabel: string
+  submitLabel: string | null
   hideCancel?: boolean
   busy?: boolean
   canSubmit?: boolean
@@ -41,13 +41,16 @@ export default function FormDialog({ title, description, submitLabel, hideCancel
     const target = opener.current
     if (target instanceof HTMLElement && target.isConnected) target.focus({ preventScroll: true })
   }, [])
+  useLayoutEffect(() => {
+    if (!busy && error && document.activeElement === document.body) dialog.current?.querySelector<HTMLButtonElement>('[data-form-dialog-submit]')?.focus()
+  }, [busy, error])
   const submit = (event: FormEvent) => {
     event.preventDefault()
-    if (!busy && canSubmit) onSubmit()
+    if (submitLabel !== null && !busy && canSubmit) onSubmit()
   }
   return createPortal(
     <dialog ref={dialog} aria-labelledby={titleId} {...rest} {...backdrop}
-      onCancel={event => { event.preventDefault(); dismiss() }}
+      onCancel={onDialogCancel(dismiss)}
       className="m-auto w-[min(520px,calc(100vw-32px))] max-h-[90dvh] overflow-y-auto rounded-fw-lg border border-fw-border bg-fw-surface-raised p-0 text-fw-text shadow-fw-float backdrop:bg-fw-overlay/70">
       <form onSubmit={submit} aria-busy={busy || undefined}>
         <div className="px-5 pb-4 pt-5">
@@ -58,7 +61,7 @@ export default function FormDialog({ title, description, submitLabel, hideCancel
         </div>
         <div className="flex flex-wrap justify-end gap-2 px-5 pb-5">
           {!hideCancel && <button type="button" className="fw-button" disabled={busy} onClick={dismiss}>{t('common.cancel')}</button>}
-          <button type="submit" data-form-dialog-submit className="fw-button fw-button-primary" disabled={busy || !canSubmit}>{busy ? t('common.saving') : submitLabel}</button>
+          {submitLabel !== null && <button type="submit" data-form-dialog-submit className="fw-button fw-button-primary" disabled={busy || !canSubmit}>{busy ? t('common.saving') : submitLabel}</button>}
         </div>
       </form>
     </dialog>,

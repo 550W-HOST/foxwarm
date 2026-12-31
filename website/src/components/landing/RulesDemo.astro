@@ -6,8 +6,11 @@ const { t } = Astro.props;
 const policies: Record<string, { node: string; action: 'allow' | 'ask' }[]> = {
   frontend: [{ node: 'dev-sandbox', action: 'allow' }, { node: 'production', action: 'ask' }],
   qa: [{ node: 'dev-sandbox', action: 'allow' }, { node: 'test-win', action: 'allow' }],
-  support: []
+  research: []
 };
+// Cases to try; their outcomes come from the rules above. The first is the hero's restart, shown at the start.
+const cases = [{ agent: 'frontend', node: 'production' }, { agent: 'research', node: 'production' }, { agent: 'qa', node: 'dev-sandbox' }];
+const [initial] = cases;
 const outcomes = t.agents.flatMap(agent => t.nodes.map(node => {
   const id = `${agent.id}/${node.id}`;
   const action = policies[agent.id].find(rule => rule.node === node.id)?.action ?? 'deny';
@@ -21,18 +24,18 @@ const outcomes = t.agents.flatMap(agent => t.nodes.map(node => {
     <legend>{t.agentLabel}</legend>
     <p>{t.admin}</p>
     <p class="tree-branch">{t.dev}</p>
-    {t.agents.map(({ id, parent, name }, i) => (
+    {t.agents.map(({ id, parent, name }) => (
       <label class={`policy-opt child-of-${parent}`}>
-        <input type="radio" name="agent" id={`agent-${id}`} checked={i === 0} />
+        <input type="radio" name="agent" id={`agent-${id}`} checked={id === initial.agent} />
         <img src="/favicon.svg" width="21" height="21" alt="" />{name}
       </label>
     ))}
   </fieldset>
   <fieldset class="policy-nodes">
     <legend>{t.nodeLabel}</legend>
-    {t.nodes.map(({ id, name }, i) => (
+    {t.nodes.map(({ id, name }) => (
       <label class="policy-opt">
-        <input type="radio" name="node" id={`node-${id}`} checked={i === 0} />
+        <input type="radio" name="node" id={`node-${id}`} checked={id === initial.node} />
         <span>{name}<code>{id}</code></span>
       </label>
     ))}
@@ -49,4 +52,18 @@ const outcomes = t.agents.flatMap(agent => t.nodes.map(node => {
     ))}
   </div>
 </div>
-<p class="policy-note">{t.note} <a class="more" href={t.link.href}>{t.link.label} →</a></p>
+<div class="rx-presets policy-cases" hidden>
+  {cases.map(({ agent, node }, i) => <button type="button" data-agent={agent} data-node={node}>{t.presets[i]} →</button>)}
+</div>
+<p class="policy-note">{t.note} <a class="more" href={t.limits.href}>{t.limits.label} →</a> <a class="more" href={t.link.href}>{t.link.label} →</a></p>
+<script>
+  import { reveal } from '../../scripts/reveal';
+  const cases = document.querySelector<HTMLElement>('.policy-cases')!;
+  cases.hidden = false;
+  cases.addEventListener('click', event => {
+    const { agent, node } = (event.target as Element).closest('button')?.dataset ?? {};
+    if (!agent) return;
+    for (const id of [`agent-${agent}`, `node-${node}`]) (document.getElementById(id) as HTMLInputElement).checked = true;
+    reveal(document.querySelector('.policy .verdict')!);
+  });
+</script>

@@ -4,6 +4,7 @@ export default {
   'systemWebhooks.summary': '{webhooks} · {attention}',
   'systemWebhooks.summary.webhooks': { one: '{value} webhook', other: '{value} webhooks' },
   'systemWebhooks.summary.attention': { one: '{value} needs attention', other: '{value} need attention' },
+  'systemWebhooks.gone': 'This webhook is no longer in the configuration.',
   'systemWebhooks.empty': 'No webhooks yet. Add an identity with a {surface} surface in Management › Config file to receive events from GitHub, Cloudflare or your own tools.',
   'systemWebhooks.noDeliveries': 'No deliveries yet',
   'systemWebhooks.sessionUnavailable': 'Session unavailable',

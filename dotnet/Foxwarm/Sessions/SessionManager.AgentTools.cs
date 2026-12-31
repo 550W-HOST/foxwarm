@@ -14,7 +14,9 @@ internal sealed partial class SessionManager
         Action<SessionDelivery>? sessionMessageDelivered = null,
         string? toolScriptRunId = null,
         string? modelCallId = null,
-        string? scriptRootCallId = null
+        string? scriptRootCallId = null,
+        string? listener = null,
+        JsonObject? automation = null
     )
     {
         var previous = semanticCaller.Value;
@@ -28,7 +30,9 @@ internal sealed partial class SessionManager
                 sessionMessageDelivered,
                 toolScriptRunId,
                 modelCallId,
-                scriptRootCallId
+                scriptRootCallId,
+                listener,
+                automation
             );
         }
         finally
@@ -44,18 +48,31 @@ internal sealed partial class SessionManager
         Action<SessionDelivery>? sessionMessageDelivered,
         string? toolScriptRunId,
         string? modelCallId,
-        string? scriptRootCallId
+        string? scriptRootCallId,
+        string? listener,
+        JsonObject? automation
     )
     {
         try
         {
             if (args is null)
                 throw new InvalidDataException("Tool arguments must be an object.");
+            JsonObject? copiedRules = null;
+            var token = semanticCaller.Value ?? CancellationToken.None;
+            SkillSnapshot[]? copies = null;
+            if (name == "create_agent" && args.ContainsKey("copySkills"))
+            {
+                foreach (var skill in SkillNames(args))
+                    await AuthorizeToolAsync(source, LoadForCopy(skill), null, token);
+                copies = await ModelSkillCopiesAsync(source, args);
+            }
             await AuthorizeToolAsync(
                 source,
                 new(name, "builtin", name, args),
                 null,
-                semanticCaller.Value ?? CancellationToken.None
+                token,
+                observe: assessment => copiedRules = assessment.Request.CopiedRules,
+                paths: copies is null ? null : SkillCopyPaths(args, copies)
             );
             if (
                 name is "send_to_session" or "create_child_session"
@@ -99,15 +116,15 @@ internal sealed partial class SessionManager
                     return (Output("Agent unfrozen."), false);
                 }
                 case "move_session":
-                    return (
-                        await MoveIdentityAsync(
-                            source,
-                            args,
-                            semanticCaller.Value ?? default,
-                            modelCall: true
-                        ),
-                        false
-                    );
+                {
+                    var warnings = new List<string>();
+                    if (SessionCatalog.Flag(args["createAgent"]))
+                        AddGlobalRuleWarning(warnings, source.Agent);
+                    var moved = await MoveIdentityAsync(source, args, semanticCaller.Value ?? default, modelCall: true);
+                    if (warnings.Count > 0)
+                        moved["warnings"] = new JsonArray(warnings.Select(text => (JsonNode?)text).ToArray());
+                    return (moved, false);
+                }
                 case "delete_session":
                 {
                     Keys(args, ["sessionId"], ["sessionId"]);
@@ -129,11 +146,7 @@ internal sealed partial class SessionManager
                         throw new InvalidDataException(
                             "rules must be an array or a { script, data? } object."
                         );
-                    await SetAgentRulesAsync(
-                        RequiredString(args, "agentName"),
-                        args["rules"]!,
-                        source
-                    );
+                    await SetAgentRulesAsync(source, args);
                     return (Output("Agent rules replaced."), false);
                 }
                 case "create_agent":
@@ -147,6 +160,9 @@ internal sealed partial class SessionManager
                             "inheritMemory",
                             "sourceSessionId",
                             "convertSession",
+                            "copySkills",
+                            "temporary",
+                            "rulesFrom",
                             "rules",
                             "defaultNode",
                             "defaultCwd",
@@ -167,12 +183,34 @@ internal sealed partial class SessionManager
                             "rules must be an array or a { script, data? } object."
                         );
                     var localRules = args["rules"];
+                    var warnings = new List<string>();
+                    if (args.ContainsKey("rulesFrom"))
+                    {
+                        if (localRules is not null)
+                            throw new InvalidDataException("Supply either rules or rulesFrom.");
+                        var origin = RequiredString(args, "rulesFrom").Trim();
+                        AgentCatalog.ValidateName(origin);
+                        var snapshot = agents.MetadataSnapshot();
+                        var creators = agents.CreatorChainIn(source.Agent, snapshot);
+                        var ancestors = agents.CreatorChainIn(origin, snapshot)
+                            .Where(id => id != origin && !creators.Contains(id)
+                                && AgentRulePolicy.HasLocalLayer(snapshot[id]?["rules"]))
+                            .ToArray();
+                        if (ancestors.Length > 0)
+                            warnings.Add($"Local layers of {origin}'s creators were not copied: {string.Join(", ", ancestors)}.");
+                        localRules = copiedRules?["rules"]
+                            ?? throw new InvalidDataException("Missing authorized rule source.");
+                        if (origin != source.Agent)
+                            AddGlobalRuleWarning(warnings, origin);
+                    }
+                    AddGlobalRuleWarning(warnings, source.Agent);
                     _ = await AgentRulePolicy.ParseAsync(localRules ?? new JsonArray());
                     var defaultNode = OptionalString(args, "defaultNode");
                     if (defaultNode is not null)
                         Foxwarm.Nodes.NodeProviderRegistry.ValidateId(defaultNode);
                     var defaultCwd = OptionalString(args, "defaultCwd");
                     AgentCatalog.ValidateDefaultCwd(defaultCwd);
+                    var temporary = OptionalBool(args, "temporary") ?? false;
                     var createMain = OptionalBool(args, "createMainSession") ?? true;
                     var convert = OptionalBool(args, "convertSession") ?? false;
                     if (convert && !createMain)
@@ -217,6 +255,8 @@ internal sealed partial class SessionManager
                             IdentityMovePurpose.AgentConversion,
                             semanticCaller.Value ?? default,
                             initialRules: localRules,
+                            copySkills: copies,
+                            temporary: temporary,
                             defaultNode: defaultNode,
                             defaultCwd: defaultCwd,
                             creator: source
@@ -244,6 +284,8 @@ internal sealed partial class SessionManager
                             inheritMemory: copyMemory,
                             creator: source,
                             rules: localRules,
+                            copySkills: copies,
+                            temporary: temporary,
                             defaultNode: defaultNode,
                             defaultCwd: defaultCwd,
                             displayName: displayName,
@@ -258,19 +300,17 @@ internal sealed partial class SessionManager
                         using var use = await UseRequiredAsync(mainId);
                         await RefreshSnapshotAsync(use.Owner);
                     }
-                    return (
-                        Output(
-                            mainId is null
-                                ? $"Created Agent {nameValue} without a main Session."
-                                : $"Created Agent {nameValue} with main Session {mainId}."
-                        ),
-                        false
-                    );
+                    var receipt = mainId is null
+                        ? $"Created Agent {nameValue} without a main Session."
+                        : $"Created Agent {nameValue} with main Session {mainId}.";
+                    return (Output(string.Join("\n", new[] { receipt }.Concat(warnings))), false);
                 }
                 case "set_session_brief":
                     return (await SessionBriefAsync(source, args, semanticCaller.Value ?? default), false);
                 case "set_session_model":
                     return (await SessionModelAsync(source, args), false);
+                case "set_session_runtime":
+                    return (await SessionRuntimeAsync(source, args), false);
                 case "set_session_child_model":
                 case "set_session_compact_threshold":
                     return (await SessionSettingsAsync(source, name, args), false);
@@ -329,6 +369,7 @@ internal sealed partial class SessionManager
                             "displayName",
                             "parentSessionId",
                             "node",
+                            "cwd",
                             "runtime",
                             "forceModel",
                             "model",
@@ -376,7 +417,8 @@ internal sealed partial class SessionManager
                         inherited: modelPlan.Inherited,
                         selectedFiles: selection,
                         parentSessionId: OptionalString(args, "parentSessionId"),
-                        runtime: runtime
+                        runtime: runtime,
+                        initialCwd: CreationCwd(args)
                     );
                     var createdText = $"Created Session {created.Id} under Agent {created.Agent}.";
                     if (DescribeCreationModel(modelPlan, created) is { } modelText)
@@ -385,40 +427,13 @@ internal sealed partial class SessionManager
                 }
                 case "create_child_session":
                 {
-                    Keys(
-                        args,
-                        [
-                            "agentName",
-                            "suffix",
-                            "displayName",
-                            "message",
-                            "currentSessionTurnAction",
-                            "runtime",
-                            "forceModel",
-                            "model",
-                            "node",
-                            "fork",
-                            "taskId",
-                            .. RemovedHandoffFields,
-                        ],
-                        ["suffix"]
-                    );
-                    var forceModel = OptionalModelRequest(args, "forceModel");
-                    var suggestedModel = OptionalModelRequest(args, "model");
+                    var (forceModel, suggestedModel, after, taskId, initialMessage, initialNode, initialCwd, fork, runtime) =
+                        ChildArguments(args);
+                    var targetAgent = args.ContainsKey("newAgent")
+                        ? ToolApprovalScope.Current?.CreatedChildAgent
+                            ?? throw new InvalidDataException("Missing newly created Agent.")
+                        : OptionalString(args, "agentName");
                     CreationModelPlan? modelPlan = null;
-                    var after = CurrentSessionTurnAction(args);
-                    var taskId = OptionalString(args, "taskId");
-                    if (
-                        after == "wait"
-                        && taskId is null
-                        && string.IsNullOrWhiteSpace(OptionalString(args, "message"))
-                    )
-                        throw new InvalidDataException(
-                            "create_child_session with currentSessionTurnAction=wait requires a nonempty initial message."
-                        );
-                    var initialMessage = OptionalString(args, "message");
-                    var initialNode = CreationNode(args);
-                    var fork = OptionalBool(args, "fork") ?? false;
                     SessionOwner child;
                     var delivered = false;
                     var callVisible = false;
@@ -428,21 +443,20 @@ internal sealed partial class SessionManager
                         await CreateChildCoreAsync(
                             source,
                             RequiredString(args, "suffix"),
-                            OptionalString(args, "agentName"),
+                            targetAgent,
                             OptionalString(args, "displayName"),
                             initialMessage,
                             forceModel,
                             fork,
                             taskId,
                             initialNode,
-                            runtime: ExternalRuntimeState.ValidateSelection(
-                                args["runtime"],
-                                args.ContainsKey("runtime")
-                            ),
+                            runtime: runtime,
                             creatorCallId: modelCallId,
                             model: suggestedModel,
                             scriptRootCallId: scriptRootCallId,
-                            delivered: sessionMessageDelivered
+                            listener: listener,
+                            delivered: sessionMessageDelivered,
+                            initialCwd: initialCwd
                         );
                     if (taskId is null)
                     {
@@ -499,6 +513,8 @@ internal sealed partial class SessionManager
                         childOutput,
                         delivered && after == "wait" ? child.Id : null
                     );
+                    // The created ID as a native field, so a script needn't parse the receipt text.
+                    childResult["sessionId"] = child.Id;
                     childResult["sentNotifications"] = sentNotifications;
                     return (
                         childResult,
@@ -539,6 +555,7 @@ internal sealed partial class SessionManager
                         requested,
                         RequiredString(args, "message"),
                         toolScriptRunId: toolScriptRunId,
+                        automation: automation,
                         delivered: sessionMessageDelivered,
                         delivery: delivery,
                         deliveredNow: deliveredNow
@@ -618,12 +635,54 @@ internal sealed partial class SessionManager
         }
     }
 
+    private void AddGlobalRuleWarning(List<string> warnings, string agent)
+    {
+        var ids = GlobalRulesNaming(authorization.Load(), agent).ToArray();
+        if (ids.Length > 0)
+            warnings.Add($"Global rules naming {agent} ({string.Join(", ", ids)}) do not follow it to the new Agent. Put subtree restrictions in the creator's local rules.");
+    }
+
     private static JsonObject Output(string value, string? waitTarget = null)
     {
         var output = new JsonObject { ["output"] = value };
         if (waitTarget is not null)
             output["__waitTarget"] = waitTarget;
         return output;
+    }
+
+    private static (JsonObject? Force, JsonObject? Suggested, string After, string? TaskId,
+        string? Message, string? Node, string? Cwd, bool Fork, string Runtime) ChildArguments(JsonObject args)
+    {
+        Keys(args, ["agentName", "newAgent", "suffix", "displayName", "message", "currentSessionTurnAction",
+            "runtime", "forceModel", "model", "node", "cwd", "fork", "taskId", .. RemovedHandoffFields], ["suffix"]);
+        var after = CurrentSessionTurnAction(args);
+        var taskId = OptionalString(args, "taskId");
+        var message = OptionalString(args, "message");
+        if (after == "wait" && taskId is null && string.IsNullOrWhiteSpace(message))
+            throw new InvalidDataException(
+                "create_child_session with currentSessionTurnAction=wait requires a nonempty initial message."
+            );
+        var fork = OptionalBool(args, "fork") ?? false;
+        if (args.ContainsKey("newAgent") && (args.ContainsKey("agentName") || fork))
+            throw new InvalidDataException("newAgent cannot be combined with agentName or fork: true.");
+        return (OptionalModelRequest(args, "forceModel"), OptionalModelRequest(args, "model"), after,
+            taskId, message, CreationNode(args), CreationCwd(args), fork,
+            ExternalRuntimeState.ValidateSelection(args["runtime"], args.ContainsKey("runtime")));
+    }
+
+    internal async Task ValidateNewAgentChildAsync(SessionOwner source, JsonObject args)
+    {
+        var child = ChildArguments(args);
+        _ = OptionalString(args, "displayName");
+        RequireCreationRuntime(child.Runtime, child.Force);
+        var external = ExternalRuntimeState.IsExternalSelection(child.Runtime);
+        var plan = PlanCreationModel(source.Entry.Snapshot().AuthorityEnvelope, child.Force, child.Suggested, external);
+        if (!external)
+            _ = ValidateModelSettings(plan.Inherited, plan.Force);
+        if (child.Node is not null)
+            _ = StartingNode(child.Node, explicitPlacement: true);
+        if (child.TaskId is not null)
+            await Tasks.RequireAssignableAsync(child.TaskId, source.Id);
     }
 
     // Persisted ToolScripts, skills and models with older history still pass the removed handoff
@@ -667,6 +726,9 @@ internal sealed partial class SessionManager
             );
         return SessionCreationDefaults.ExplicitNode(node);
     }
+
+    private static string? CreationCwd(JsonObject args) =>
+        SessionCreationDefaults.InitialCwd(OptionalString(args, "cwd"));
 
     private static string CurrentSessionTurnAction(JsonObject args)
     {

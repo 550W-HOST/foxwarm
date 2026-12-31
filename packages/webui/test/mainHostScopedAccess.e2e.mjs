@@ -57,6 +57,7 @@ await mkdir(join(host.work, 'memory'), { recursive: true }); await writeFile(joi
 const png = await sharp({ create: { width: 3, height: 2, channels: 4, background: { r: 20, g: 110, b: 180, alpha: 1 } } }).png().toBuffer()
 await writeFile(join(host.work, 'reference.png'), png)
 const seed = await restoreStateSnapshot(stateSnapshot('continuous-history-unreferenced'), host.data)
+const seededImage = await readFile(join(host.data, 'state', 'image-blobs', seed.image.blobId.slice(0, 2), seed.image.blobId))
 const config = (token = aliceToken, extra = {}) => ({
   url: host.origin + '/nested/app', bot: { httpPort: host.port }, llm: { maxOutput: 713, compactKeepPercent: 0.3 }, channels: { webui: {} },
   access: { identities: { alice: { token, surfaces: { webui: { sessions: ['continuous-alias', 'chat'] }, mcp: {} } }, bob: { token: 'synthetic-bob', surfaces: { webui: { sessions: ['main/*'] } } }, ...extra } },
@@ -81,11 +82,12 @@ async function install(next) {
   return result
 }
 async function rotate() { aliceToken = 'synthetic-alice-' + (Number(aliceToken.split('-').at(-1)) + 1); await install(config()) }
-async function ws(token, id) {
+async function ws(token, id, projection) {
   const socket = new WebSocket(host.origin.replace('http:', 'ws:') + '/nested/app/api/webui/stream', { headers: { authorization: 'Bearer ' + token } })
   const result = { socket, frames: [], closed: false }; sockets.push(result)
   socket.on('message', raw => result.frames.push(JSON.parse(String(raw)))); socket.on('close', () => { result.closed = true }); socket.on('error', () => {})
-  await once(socket, 'open'); socket.send(JSON.stringify({ type: 'set-subscriptions', revision: 1, sessionListActive: false, sessionListIds: [], sessionIds: [id] }))
+  await once(socket, 'open'); socket.send(JSON.stringify({ type: 'set-subscriptions', revision: 1, sessionListActive: false, sessionListIds: [], sessionIds: projection ? [] : [id],
+    ...(projection ? { conversations: [{ sessionId: id, projection, expanded: false }] } : {}) }))
   return result
 }
 async function sse(token, id) {
@@ -143,13 +145,21 @@ try {
   assert.ok(requests.some(request => request.input.some(row => row.content?.some?.(part => part.text?.includes('channelType="webui" sender="alice"')))))
 
   // A real held input body, held multipart upload, WS and SSE are all in flight at rotation.
+  const projection = 'commentary=1&communications=all&usage=1'
+  const display = await ws(aliceToken, 'chat', projection)
+  await until(() => display.frames.some(frame => frame.type === 'conversation-start'), 'scoped Conversation state')
+  assert.doesNotMatch(JSON.stringify(display.frames), /PRIVATE-PROMPT-SNAPSHOT|parentSessionId/)
+  for (const rejected of [await ws(aliceToken, 'unshared', projection), await ws(aliceToken, 'chat', projection + '&aroundSeq=1')]) {
+    await until(() => rejected.closed, 'invalid Conversation subscription')
+    assert.ok(rejected.frames.every(frame => !frame.type.startsWith('conversation-')))
+  }
   const aliceWs = await ws(aliceToken, 'chat'), bobWs = await ws('synthetic-bob', 'chat')
   await until(() => aliceWs.frames.some(frame => frame.type === 'subscriptions-applied') && bobWs.frames.some(frame => frame.type === 'subscriptions-applied'), 'WS snapshots')
   const aliceSse = await sse(aliceToken, 'chat'), bobSse = await sse('synthetic-bob', 'chat')
   const heldInput = heldBody(route('chat') + '/message', aliceToken, 'application/json', '{"text":"NEVER-ADMITTED')
   const heldUpload = heldBody('/api/upload?sessionId=chat', aliceToken, 'multipart/form-data; boundary=held', '--held\r\nContent-Disposition: form-data; name="sessionId"\r\n\r\nchat\r\n--held\r\nContent-Disposition: form-data; name="file"; filename="held.txt"\r\nContent-Type: text/plain\r\n\r\npartial')
   const oldToken = aliceToken; await rotate()
-  await until(() => aliceWs.closed && aliceSse.closed && heldInput.closed && heldUpload.closed, 'selective transport and body revocation')
+  await until(() => display.closed && aliceWs.closed && aliceSse.closed && heldInput.closed && heldUpload.closed, 'selective transport and body revocation')
   assert(!bobWs.closed); assert(!bobSse.closed)
   bobWs.socket.send(JSON.stringify({ type: 'set-subscriptions', revision: 2, sessionListActive: false, sessionListIds: [], sessionIds: ['chat'] }))
   await until(() => bobWs.frames.some(frame => frame.type === 'subscriptions-applied' && frame.revision === 2), 'unrelated WS remains functional')
@@ -225,6 +235,7 @@ try {
     ['POST', '/api/sessions', { agentId: 'main' }], ['POST', '/api/sessions', { agentId: 'team', parentSessionId: 'chat' }],
     ['POST', route('chat') + '/name', { name: 'denied' }], ['POST', route('chat') + '/stop'], ['POST', route('chat') + '/fork', {}],
     ['POST', route('chat') + '/model', { model: 'local' }], ['POST', route(work) + '/move', {}], ['DELETE', route(work)],
+    ['POST', '/api/session-list/archive', { sessionIds: [work], archived: true }], ['POST', '/api/session-list/archive/preview', { sessionIds: [work] }],
     ['POST', route(work) + '/node', { nodeId: 'master' }], ['POST', route(work) + '/message', { text: '/session clear' }],
   ]) assert.equal((await worker(method, path, body)).status, 403, path)
   assert.equal((await worker('POST', '/api/sessions', { agentId: 'team', sessionId: 'chosen' })).status, 403)
@@ -258,7 +269,31 @@ try {
     assert.equal((await worker('POST', `/api/tasks/${task.body.task.id}/assign`, { ownerSessionId })).status, 403)
   }
   assert.equal((await worker('POST', `/api/tasks/${task.body.task.id}/assign`, { ownerSessionId: fork.body.newSessionId })).status, 200)
-  const memberWs = await ws(workerToken, 'future'); await until(() => memberWs.closed, 'private work refused')
+  // Completing and cancelling follow the same boundary as every other Task change.
+  for (const action of ['complete', 'cancel'])
+    assert.equal((await worker('POST', `/api/tasks/${hidden.body.task.id}/${action}`, {})).status, 403)
+  assert.equal((await admin('GET', `/api/tasks/${hidden.body.task.id}`)).body.task.status, 'active')
+  assert.equal((await worker('POST', `/api/tasks/${task.body.task.id}/complete`, { result: 'Finished' })).status, 200)
+  // A denied ID and an absent ID reveal exactly the same thing. A new
+  // revision on the same socket must not make the private work visible.
+  const memberWs = await ws(workerToken, 'future')
+  const refusedFrames = async (id, revision) => {
+    await until(() => memberWs.frames.some(f => f.type === 'subscriptions-applied' && f.revision === revision), 'unavailable binding settled')
+    assert.equal(memberWs.closed, false)
+    assert.deepEqual(memberWs.frames.splice(0).filter(f => f.type !== 'connected'), [
+      { type: 'subscriptions-accepted', revision, sessionResolutions: {}, sessionListResolutions: {} },
+      { type: 'session-deleted', sessionId: id },
+      { type: 'subscriptions-applied', revision },
+    ])
+  }
+  await refusedFrames('future', 1)
+  assert.equal((await admin('POST', route('future') + '/message', { text: 'Private activity after rejection' })).status, 202)
+  await complete('future', 'SCOPED-REPLY')
+  for (const [id, revision] of [['absent', 2], ['future', 3]]) {
+    memberWs.socket.send(JSON.stringify({ type: 'set-subscriptions', revision, sessionListActive: false, sessionListIds: [],
+      sessionIds: [], conversations: [{ sessionId: id, projection, expanded: false }] }))
+    await refusedFrames(id, revision)
+  }
   const workWs = await ws(workerToken, work), workSse = await sse(workerToken, work)
   await until(() => workWs.frames.some(frame => frame.type === 'subscriptions-applied'), 'work subscriptions')
   await install(config())
@@ -280,8 +315,8 @@ try {
   const grant = await alice('POST', route(moved) + '/blobs/' + seed.image.blobId + '/download', { archiveSeq: '150', filename: 'archive.png' }); assert.equal(grant.status, 200)
   const signed = new URL(grant.body.url, host.origin + '/nested/app' + route(moved) + '/blobs/').href
   await rotate()
-  const native = await fetch(signed); assert.equal(native.status, 200); assert.deepEqual(Buffer.from(await native.arrayBuffer()), png)
-  const head = await fetch(signed, { method: 'HEAD' }); assert.equal(head.status, 200); assert.equal(Number(head.headers.get('content-length')), png.length)
+  const native = await fetch(signed); assert.equal(native.status, 200); assert.deepEqual(Buffer.from(await native.arrayBuffer()), seededImage)
+  const head = await fetch(signed, { method: 'HEAD' }); assert.equal(head.status, 200); assert.equal(Number(head.headers.get('content-length')), seededImage.length)
   const wrongSession = signed.replace(encodeURIComponent(moved), 'chat'); assert.equal((await fetch(wrongSession)).status, 401)
   assert.equal((await alice('GET', route(moved) + '/blobs/' + seed.image.blobId + '?archiveSeq=150&signature=bad')).status, 200)
 
@@ -366,9 +401,9 @@ try {
   })
   await page.$eval('.foxwarm-image-item', element => element.click())
   await page.waitForSelector('[data-image-preview][open]')
-  await page.$eval('[data-image-preview] [title="Download"]', element => element.click())
+  await page.$eval('[data-image-preview] [data-preview-control="download"]', element => element.click())
   await until(() => exists(join(downloads, 'Image 1')), 'original scoped native cookie-less download').catch(async error => { throw new Error(error.message + ': ' + JSON.stringify({ nativeEvidence, files: await readdir(downloads), alerts: await page.evaluate(() => [...document.querySelectorAll('[role=alert]')].map(node => node.textContent)) })) })
-  assert.deepEqual(await readFile(join(downloads, 'Image 1')), png); assert(signedInApp && scopedNative)
+  assert.deepEqual(await readFile(join(downloads, 'Image 1')), seededImage); assert(signedInApp && scopedNative)
   await cdp.send('Fetch.disable')
   assert(!scopedRequests.some(path => /\/(?:models|commands|nodes|setup|code)(?:\/|$)/.test(path)), JSON.stringify(scopedRequests))
   // Proposals are the administrator's: no count, review status or review request from a scoped page.
@@ -410,6 +445,36 @@ try {
     await tab.goto(root + '#tab/' + encodeURIComponent('chat:' + sessionId))
     return tab
   }
+  // Move an open chat out of the member's scope. Hold the sidebar
+  // refresh so the socket settles the Chat before normal tab fallback.
+  const departing = (await worker('POST', '/api/sessions', { agentId: 'team' })).body.sessionId
+  assert.ok(departing.startsWith('team/'))
+  const reading = await openAs(workerToken, departing)
+  await reading.waitForFunction(id => document.querySelector(`[data-chat-session-id="${id}"] [data-composer-action]`)
+    && !document.querySelector('[data-chat-connection-status]') && !document.body.innerText.includes('Loading messages'), {}, departing)
+  await reading.evaluate(id => {
+    window.reopens = 0
+    window.denied = false
+    const realFetch = window.fetch
+    window.fetch = (input, ...rest) => /\/api\/(session-list\/|sessions\/.*\/history)/.test(String(input))
+      ? new Promise(() => {}) : realFetch(input, ...rest)
+    window.WebSocket = class extends WebSocket {
+      constructor(...args) {
+        super(...args)
+        window.reopens++
+        this.addEventListener('message', event => {
+          const frame = JSON.parse(event.data)
+          if (frame.type === 'session-deleted' && frame.sessionId === id) window.denied = true
+        })
+      }
+    }
+  }, departing)
+  assert.equal((await admin('POST', route(departing) + '/message', { text: '/session move --new-agent-name outside --create-agent --new-session-id private-moved' })).status, 200)
+  await reading.waitForFunction(() => window.denied && document.body.innerText.includes('Session not found'), { timeout: 10000 })
+  await new Promise(resolve => setTimeout(resolve, 1600))
+  assert.equal(await reading.evaluate(() => window.reopens), 1)
+  assert.doesNotMatch(await reading.evaluate(() => document.body.innerText), /Loading messages|Reconnecting|Disconnected|private-moved/)
+  await reading.browserContext().close()
   const member = await openAs(workerToken, 'future')
   const guest = await openAs(aliceToken, moved)
   const composer = '.foxwarm-chat-root [contenteditable="true"]'

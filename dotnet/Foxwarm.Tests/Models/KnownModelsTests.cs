@@ -295,7 +295,8 @@ public sealed class KnownModelsTests
     [Fact]
     public void ModelApiKeys_requires_key_follows_shipped_service_rows()
     {
-        foreach (var service in KnownModels.Default.Services)
+        // ChatGPT shares OpenAI's address, which by itself means the API with a key.
+        foreach (var service in KnownModels.Default.Services.Where(service => service.Id != "chatgpt"))
             Assert.Equal(service.RequiresKey, ModelApiKeys.RequiresKey(service.BaseUrl));
         Assert.False(ModelApiKeys.RequiresKey("https://custom-gateway.example/v1"));
         Assert.False(ModelApiKeys.RequiresKey("http://127.0.0.1:8080/v1"));

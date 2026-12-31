@@ -33,6 +33,12 @@ internal sealed record NodeAppDialog(
 
 internal static class NodeAppDialogs
 {
+    internal static NodeAppDialog Sharing(Foxwarm.DesktopControl.SharingPrompt prompt) => new(
+        "Foxwarm Node", prompt.Title, [prompt.Body],
+        [new(NodeAppDialogResult.Accept, prompt.Accept), new(NodeAppDialogResult.Cancel, prompt.Cancel)],
+        NodeAppDialogIcon.Information, NodeAppDialogResult.Cancel
+    );
+
     // The pairing confirmation (design 1.1 and 1.3): names the server and the Node, states the
     // access granted, warns about plain http, and names the connection to the same server it
     // replaces, or the connections to other servers that stay. Host is how the menu will name

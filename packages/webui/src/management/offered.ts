@@ -30,6 +30,7 @@ export type ManagementAvailability = ReturnType<typeof managementAvailability>
 export function useManagementOffers(enabled: boolean) {
   const [members, setMembers] = useState<boolean>()
   const [connections, setConnections] = useState<boolean>()
+  const [github, setGitHub] = useState(false)
   const [connectionsFailed, setConnectionsFailed] = useState(false)
   const [connectionsRevision, setConnectionsRevision] = useState(0)
   // Usage refreshes the same snapshot, so Models shows what Usage last read.
@@ -47,8 +48,15 @@ export function useManagementOffers(enabled: boolean) {
       if (methods === undefined) return setConnectionsFailed(true)
       // Only a Cloud space can offer connections, and only a top-level page can leave for one.
       if (!methods?.hosted || window.top !== window) return setConnections(false)
-      return fetch(CONNECTIONS_API, { cache: 'no-store', signal: controller.signal }).then(response => {
-        setConnections(response.status !== 404 && response.status !== 403)
+      return Promise.allSettled(['cloudflare', 'github'].map(provider =>
+        fetch(`${CONNECTIONS_API}/${provider}`, { cache: 'no-store', signal: controller.signal })
+      )).then(results => {
+        if (controller.signal.aborted) return
+        const offered = results.map(result => result.status === 'fulfilled' && ![403, 404].includes(result.value.status))
+        setGitHub(offered[1])
+        const failed = !offered.some(Boolean) && results.some(result => result.status === 'rejected')
+        setConnections(failed ? undefined : offered.some(Boolean))
+        setConnectionsFailed(failed)
       })
     }).catch(() => { if (!controller.signal.aborted) setConnectionsFailed(true) })
     return () => controller.abort()
@@ -62,7 +70,7 @@ export function useManagementOffers(enabled: boolean) {
     return () => { current = false }
   }, [enabled, revision])
   return {
-    members, connections, connectionsFailed, retryConnections: () => setConnectionsRevision(value => value + 1),
+    members, connections, github, connectionsFailed, retryConnections: () => setConnectionsRevision(value => value + 1),
     platform, platformFailed, refreshPlatform: () => setRevision(value => value + 1),
   }
 }

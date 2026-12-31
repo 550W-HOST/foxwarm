@@ -11,23 +11,19 @@ internal static class WebUiContinuousHistory
         IArchiveSession archive,
         SessionSnapshot snapshot,
         long? before,
-        long? after
+        long? after,
+        int count = 100
     )
     {
         var descending = after is null;
         var first = (after ?? 0) + 1;
         var last = Math.Min(snapshot.NextMessageSeq, before ?? snapshot.NextMessageSeq) - 1;
-        var prefix = AcpHistory
-            .Read(snapshot.AuthorityEnvelope)
-            .Page(archive, first, last, descending)
-            .Select(row => row.Message);
-        var active = (descending ? snapshot.History.Reverse() : snapshot.History)
-            .Where(row => row.Sequence >= first && row.Sequence <= last)
-            .Select(row => row.ToJson());
-        var page = (descending ? active.Concat(prefix) : prefix.Concat(active)).Take(101).ToList();
-        var more = page.Count > 100;
+        var page = new WebUiHistorySource(archive, snapshot)
+            .Rows(first, last, descending, CancellationToken.None)
+            .Take(count + 1).Select(row => row.Read()).ToList();
+        var more = page.Count > count;
         if (more)
-            page.RemoveAt(100);
+            page.RemoveAt(count);
         if (descending)
             page.Reverse();
         var result = new JsonObject

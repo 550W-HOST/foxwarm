@@ -24,6 +24,8 @@ Recursive deletion validates every selected authority, including archived and hi
 
 Completed deletion removes every resident identity-slot key for the exact deleted lifetime, including historical keys retained by real identity moves. While retirement or cleanup is still pending, those keys keep the same unavailable fence; a partial cleanup failure does not become not-found. After completion, ordinary live history/state and Session-message tools return not-found immediately through old, intermediate and current IDs. Archive records, alias reservations and the historical write/reuse prohibition remain intact.
 
+After a successful identity move the manager notifies [WebUI realtime](./dotnet-webui-realtime.md) subscribers of the previous canonical key before publishing state on the new one. Rebinding during rollback does not publish this event. An idle release retains the canonical key and needs no move notification.
+
 ### Agent conversion and compensation invariants
 
 - `MoveIdentityAsync` leaves cross-Agent moves to policy. Authorized `create_agent(convertSession=true)` uses the same private `RenameIdentityAsync` owner with conversion purpose. The purpose is not a tool argument.

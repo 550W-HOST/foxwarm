@@ -4,7 +4,7 @@ export default {
   'sessionRow.status': 'Status: {status}',
   'sessionRow.archived': 'Archived session',
   'sessionRow.archivedTag': '[Archived]',
-  'sessionRow.unread': 'Unread idle completion',
+  'sessionRow.newResult': 'New result',
   'sessionRow.activeDescendants': 'Active descendant sessions',
   'sessionRow.activeDescendantCount': { one: '{count} active descendant session', other: '{count} active descendant sessions' },
   'sessionRow.hideChildren': 'Hide children',

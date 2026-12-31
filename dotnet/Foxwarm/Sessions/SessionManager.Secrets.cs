@@ -149,7 +149,12 @@ internal sealed partial class SessionManager
         {
             foreach (var answer in entered)
             {
-                instance.Store.Create(answer.Name, answer.Value, answer.Description, owner.Agent);
+                instance.Store.Create(
+                    answer.Name,
+                    SecretStore.NormalizeValue(answer.Value),
+                    answer.Description,
+                    owner.Agent
+                );
                 stored.Add(answer.Name);
             }
         }
@@ -246,7 +251,7 @@ internal sealed partial class SessionManager
         if (sources[0] == "value")
             value =
                 args["value"] is JsonValue text && text.TryGetValue<string>(out var given)
-                    ? given
+                    ? SecretStore.NormalizeValue(given)
                     : throw new InvalidDataException("value must be text.");
         else
         {
@@ -341,12 +346,8 @@ internal sealed partial class SessionManager
         {
             throw new InvalidDataException("The file is not UTF-8 text.");
         }
-        // Files written by `echo` or an editor end with one line break that is not part of
-        // the value.
-        if (text.EndsWith("\r\n", StringComparison.Ordinal))
-            text = text[..^2];
-        else if (text.EndsWith('\n'))
-            text = text[..^1];
+        // The final line break of a file written by `echo` or an editor is not part of the value.
+        text = SecretStore.NormalizeValue(text);
         if (text.Length == 0)
             throw new InvalidDataException("The file is empty.");
         return text;

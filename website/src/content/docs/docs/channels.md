@@ -33,7 +33,7 @@ For channels that receive messages, enter platform user IDs under **Allowed user
 
 Use **Edit in config file** for advanced settings or to apply the YAML examples below. Put all instances under a single `channels` mapping. Each key is a Channel ID, and `type` selects the adapter. Save or discard any file edits before returning to the form.
 
-Saving changes, including **Enable** or **Disable**, restarts all enabled external channels. Disabling an instance keeps its settings. Check the save message and the status of each instance in **Channels**, or run:
+Saving changes, including **Enable** or **Disable**, reconnects only channels whose settings changed or that have an error; the others keep running. Disabling an instance keeps its settings. Check the save message and the status of each instance in **Channels**, or run:
 
 ```text
 /channel status
@@ -76,9 +76,9 @@ The access token and `botUserId` must belong to the same bot account. Use full M
 2. Scan the QR code with Weixin and confirm on your phone. If the code expires, choose **New code**.
 3. Select **Check sign-in**. If confirmation is still pending, check again after confirming on your phone.
 
-Once confirmed, Foxwarm saves the token as a secret, enables the instance, adds any user ID returned by Weixin to `allowedUsers` and restarts all enabled external channels. Signing in again replaces the token used by that instance. Review its allow list; `allowAllUsers: true` gives everyone who can reach the bot access.
+Once confirmed, Foxwarm saves the token as a secret, enables the instance, adds any user ID returned by Weixin to `allowedUsers` and reconnects this channel. Other channels keep running. Signing in again replaces the token used by that instance. Review its allow list; `allowAllUsers: true` gives everyone who can reach the bot access.
 
-After a restart, an incoming message may be needed before Foxwarm can send to that user again because the reply context is kept in memory.
+After a reconnect or restart, an incoming message may be needed before Foxwarm can send to that user again because the reply context is kept in memory.
 
 ## QQ Bot
 

@@ -131,8 +131,8 @@ try {
     assert.equal((await events()).filter(event => event.kind === 'effect' && event.tag === tag).length, 1)
   }
   assert.deepEqual((await alpha.client.listTools()).tools.map(tool => tool.name), INBOUND_TOOLS, 'malformed downstream output does not retire the initialized context')
-  const validProtocol = await concrete(alpha, 'mcp:peer/result', { rawResult: { content: [{ type: 'text', text: 'business extension', isError: 'business' }, { type: 'image', data: 'AA', mimeType: 'image/png' }, { type: 'resource_link', uri: 'ordinary-resource', name: 'resource', size: 'business' }], customTag: { retained: true } }, tag: 'valid-protocol-effect' })
-  assert.equal(validProtocol.content[1].data, 'AA'); assert.equal(validProtocol.customTag.retained, true)
+  const validProtocol = await concrete(alpha, 'mcp:peer/result', { rawResult: { content: [{ type: 'text', text: 'business extension', isError: 'business' }, { type: 'image', data: 'AA', mimeType: 'image/png' }, { type: 'resource_link', uri: 'ordinary-resource', name: 'resource', size: 128 }], customTag: { retained: true } }, tag: 'valid-protocol-effect' })
+  assert.equal(validProtocol.content[1].data, 'AA'); assert.equal(validProtocol.content[2].size, 128); assert.equal(validProtocol.customTag.retained, true)
   assert.equal((await events()).filter(event => event.kind === 'effect' && event.tag === 'valid-protocol-effect').length, 1)
   const secret = await concrete(alpha, 'mcp:peer/result', { kind: 'credential', tag: 'secret-effect' })
   assert(secret.isError); assert.match(rawText(secret), /withheld/); assert(!JSON.stringify(secret).includes('synthetic-known-outbound-credential'))

@@ -225,6 +225,7 @@ internal static partial class SqliteArchiveSequence
           'timing',json_extract(message_json,'$.__meta.llmRequestTiming'),
           'visible',json_extract(message_json,'$.modelVisible'),
           'notice',json_extract(message_json,'$.__meta.noticeType'),
+          'retryModel',json_extract(message_json,'$.__meta.retry.modelId'),
           'modelId',json_extract(message_json,'$.__meta.modelId'),
           'usage',json(CASE WHEN json_type(message_json,'$.__meta.usage')='object' THEN json_object(
             'cachedTokens',json_extract(message_json,'$.__meta.usage.cachedTokens'),
@@ -257,6 +258,9 @@ internal static partial class SqliteArchiveSequence
               'id',json_extract(message_json,{Part}||'.functionResponse.tool_use_id'),
               'name',json_extract(message_json,{Part}||'.functionResponse.name'),
               'timing',json_extract(message_json,{Part}||'.functionResponse.executionTiming'),
+              'approvalStart',json_extract(message_json,{Part}||'.functionResponse.__meta.approval.requestedAt'),
+              'approvalEnd',coalesce(json_extract(message_json,{Part}||'.functionResponse.__meta.approval.approvedAt'),
+                json_extract(message_json,{Part}||'.functionResponse.__meta.approval.decidedAt')),
               'error',CASE WHEN json_type(message_json,{Part}||'.functionResponse.response.error') IS NOT NULL
                 THEN coalesce(json_extract(message_json,{Part}||'.functionResponse.response.code'),
                   json_extract(message_json,{Part}||'.functionResponse.response.error.type')) END,

@@ -49,7 +49,7 @@ export default function NodeAddressNotice({ address, listener, editable, onUseAd
       {addresses.length ? <div className="mt-2 flex flex-wrap items-center gap-2 pl-6">
         <span className="text-xs text-fw-text-muted">{publicAddress ? t('nodeSetup.address.publicAddress') : t('nodeSetup.address.networkAddresses')}</span>
         {addresses.map(next => {
-          return <button key={next} type="button" data-node-network-address={next} aria-label={t('nodeSetup.address.use', { address: next })} title={t('nodeSetup.address.use', { address: next })} onClick={() => onUseAddress(next)} className="rounded-md border border-fw-border bg-fw-surface px-2 py-0.5 font-mono text-xs text-fw-text-strong hover:bg-fw-hover">{next}</button>
+          return <button key={next} type="button" data-node-network-address={next} aria-label={t('nodeSetup.address.use', { address: next })} data-tooltip={t('nodeSetup.address.use', { address: next })} onClick={() => onUseAddress(next)} className="rounded-md border border-fw-border bg-fw-surface px-2 py-0.5 font-mono text-xs text-fw-text-strong hover:bg-fw-hover">{next}</button>
         })}
       </div> : null}
     </div>

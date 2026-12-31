@@ -305,6 +305,66 @@ public sealed class SimpleModeTests
         );
     }
 
+    // File catalog only: its writer gate is a lock that list reads must not wait on.
+    [Fact]
+    public async Task Subtree_and_topic_reads_complete_while_a_catalog_writer_is_held()
+    {
+        await using var f = await ScriptFixture.Create();
+        var manager = f.Manager;
+        var topic = f.Owner;
+        var child = await manager.CreateUserChildAsync("main", "child", topic.Id);
+        var other = await manager.CreateNamedAsync("main", "other", null, null);
+        foreach (var owner in new[] { child, other })
+            owner.Registry.TriggerOverride = _ => Task.CompletedTask;
+        var question = await Ask(child, "Which colour?");
+
+        var catalog = manager.Catalog.File();
+        using var entered = new ManualResetEventSlim();
+        using var release = new ManualResetEventSlim();
+        catalog.BeforePresentationMutation = _ =>
+        {
+            entered.Set();
+            if (!release.Wait(TimeSpan.FromSeconds(30)))
+                throw new TimeoutException("Presentation writer was not released.");
+            return null!;
+        };
+        var writer = Task.Factory.StartNew(() => catalog.Pin(other.Id, true), TaskCreationOptions.LongRunning);
+        try
+        {
+            Assert.True(entered.Wait(TimeSpan.FromSeconds(5)));
+            var view = await Task.Run(() => manager.SubtreeViewAsync(topic.Id, 50))
+                .WaitAsync(TimeSpan.FromSeconds(5));
+            Assert.Equal(child.Id, Assert.Single(view["sessions"]!.AsArray())!["id"]!.GetValue<string>());
+            Assert.Equal(
+                question,
+                Assert.Single(Assert.Single(view["requests"]!.AsArray())!["questions"]!.AsArray())![
+                    "id"
+                ]!.GetValue<string>()
+            );
+            var topics = await Task.Run(() => manager.TopicRowsAsync(20)).WaitAsync(TimeSpan.FromSeconds(5));
+            Assert.Contains(topics, row => row["id"]!.GetValue<string>() == topic.Id);
+            // The descendants and archived list routes read the same way.
+            await Task.Run(async () =>
+            {
+                using var snapshot = await manager.OpenListSnapshotAsync();
+                var queries = new SessionListQueries(new SessionRuntime(manager), snapshot: snapshot);
+                Assert.Single((await queries.DescendantsAsync(topic.Id, 20))["sessions"]!.AsArray());
+                Assert.Empty((await queries.ArchivedAsync(null, null, 20, 0))["sessions"]!.AsArray());
+            }).WaitAsync(TimeSpan.FromSeconds(5));
+            // A client that has gone away starts no further work.
+            await Assert.ThrowsAnyAsync<OperationCanceledException>(
+                () => manager.SubtreeViewAsync(topic.Id, 50, token: new CancellationToken(canceled: true))
+            );
+            Assert.False(writer.IsCompleted);
+        }
+        finally
+        {
+            release.Set();
+            await writer;
+            catalog.BeforePresentationMutation = null;
+        }
+    }
+
     [Fact]
     public async Task A_pending_choice_creates_the_first_topic_without_a_models_save()
     {

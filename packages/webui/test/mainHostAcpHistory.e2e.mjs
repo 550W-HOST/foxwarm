@@ -76,7 +76,7 @@ test('ACP opens only nearby history, reveals older messages in every view and ho
       const url = new URL(request.url())
       if (url.pathname === route + '/history') requests.push(url.search)
       if (url.pathname === route + '/history/turns') turnRequests.push(url.search)
-      if (url.pathname === route + '/history/continuous') pages.push(url.search)
+      if (url.pathname === route + '/history/continuous' || url.pathname === route + '/history/conversation') pages.push(url.search)
     })
     const atTail = () => page.waitForFunction(() => document.querySelector('[data-chat-timeline=committed]')?.innerText.includes('entry-1260'))
     for (const view of ['conversation', 'grouped', 'detailed']) {
@@ -117,13 +117,14 @@ test('ACP opens only nearby history, reveals older messages in every view and ho
         assert.equal(await page.$('[data-system-message-kind="snapshot"]'), null)
       }
       if (view === 'conversation') {
+        assert.deepEqual(requests, [], 'Conversation never reads the active transcript')
         // Activate the same button repeatedly, without the driver's implicit scroll on every click.
         await page.$eval('.foxwarm-chat-messages', scroller => { scroller.scrollTop = scroller.scrollHeight })
-        for (let after = 141; after < 1260; after += 100) {
-          const expected = 'entry-' + String(Math.min(after + 100, 1260)).padStart(4, '0')
+        for (let after = 60; after < 1260; after += 40) {
+          const expected = 'entry-' + String(Math.min(after + 40, 1260)).padStart(4, '0')
           await page.$eval(newer, button => button.click())
           await until(() => mounted(expected), `newer page through ${expected}`, 5000)
-          assert.equal(pages.at(-1), `?afterSeq=${after}`)
+          assert.equal(new URLSearchParams(pages.at(-1)).get('after')?.split(':')[0], String(after))
         }
         assert.equal(await page.$(newer), null)
 
@@ -159,7 +160,7 @@ test('ACP opens only nearby history, reveals older messages in every view and ho
         await atTail()
       }
     }
-    assert.ok(requests.filter(query => query === '?tail=100').length >= 3)
+    assert.ok(requests.filter(query => query === '?tail=100').length >= 2)
     assert.ok(requests.every(query => query.includes('tail=') || query.includes('afterSeq=')), JSON.stringify(requests))
     await page.close()
     await host.stop()

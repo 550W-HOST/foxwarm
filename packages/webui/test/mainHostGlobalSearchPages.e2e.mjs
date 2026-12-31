@@ -239,7 +239,8 @@ test('the mobile Search page and Simple mode search list pages', async () => {
     // Not the setting's exact name: Settings follow the conversation search, which keeps Enter.
     await page.waitForSelector('[data-global-search-group="pages"] [data-page-key="anchor:management.anchor.theme"]')
     assert.equal((await highlighted(page)).kind, 'search-messages')
-    await page.click('[data-page-key="anchor:management.anchor.theme"]')
+    // Topic results arrive above this row and move it, so click the row itself, not its position.
+    await page.$eval('[data-page-key="anchor:management.anchor.theme"]', row => row.click())
     await closed(page)
     await focusedInView(page, '[data-simple-setup] [data-theme-color-mode][aria-pressed="true"]')
     assert.deepEqual(errors, [])
@@ -322,11 +323,16 @@ test('a jump from search keeps an unsaved Models draft', { timeout: 120_000 }, a
       await page.$eval('#mobile-panel-search [data-history-query-input]', input => { input.focus(); input.select() })
       await page.keyboard.type(query)
       await page.waitForSelector(`#mobile-panel-search [data-page-key="${key}"]`)
+      // Leaving Models raises the unsaved notice 150 ms later, and on a phone that moves the page down:
+      // a tap aimed before it has moved lands on something else.
+      await page.waitForFunction(() => document.querySelector('[data-models-draft-notice]') && parseFloat(document.documentElement.style.getPropertyValue('--foxwarm-notice-space')) > 0)
       await page.tap(`#mobile-panel-search [data-page-key="${key}"]`)
       if (query === 'language') await visible('[data-management-center="phone"][data-management-section="appearance"] [data-setup-section="appearance"]')
     }
     await visible('[data-management-center="phone"][data-management-section="models"] [data-setup-section="models"]')
     await kept()
+    // Back on Models the notice goes, and the page moves up again.
+    await page.waitForFunction(() => !(parseFloat(document.documentElement.style.getPropertyValue('--foxwarm-notice-space')) > 0))
     await page.click('[data-models-save-bar] [data-save-bar-cancel]')
     await page.waitForSelector(dirty, { hidden: true })
 

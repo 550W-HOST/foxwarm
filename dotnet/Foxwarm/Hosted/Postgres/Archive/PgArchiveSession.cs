@@ -219,7 +219,7 @@ internal sealed class PgArchiveSession(TenantDb database, string sessionId, Acti
     )
     {
         // Placeholder of the next parameter: $1 is the canonical identity, then this list.
-        var parameters = new List<object?> { Number(first), Number(last) };
+        var parameters = new List<object?> { LowerBound(first), UpperBound(last) };
         string Add(object? value)
         {
             parameters.Add(value);
@@ -248,7 +248,7 @@ internal sealed class PgArchiveSession(TenantDb database, string sessionId, Acti
         return Blocks(
             tx,
             canonical,
-            " AND ($2::float8 IS NULL OR id >= $2) AND ($3::float8 IS NULL OR id <= $3)" + timeFilter,
+            " AND id BETWEEN $2 AND $3" + timeFilter,
             "id " + (descending ? "DESC" : "ASC") + (limit is int bound ? " LIMIT " + bound.ToString(System.Globalization.CultureInfo.InvariantCulture) : ""),
             [.. parameters]
         );

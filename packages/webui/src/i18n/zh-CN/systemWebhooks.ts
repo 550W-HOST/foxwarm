@@ -6,6 +6,7 @@ const zh: Translation<typeof en> = {
   'systemWebhooks.summary': '{webhooks} · {attention}',
   'systemWebhooks.summary.webhooks': '{value} 个 Webhook',
   'systemWebhooks.summary.attention': '{value} 个需要处理',
+  'systemWebhooks.gone': '配置里已经没有这个 Webhook。',
   'systemWebhooks.empty': '还没有 Webhook。在管理 › 配置文件中添加一个带 {surface} 入口的身份，即可接收来自 GitHub、Cloudflare 或你自己的工具的事件。',
   'systemWebhooks.noDeliveries': '尚未收到投递',
   'systemWebhooks.sessionUnavailable': '会话不可用',

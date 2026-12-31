@@ -1,4 +1,4 @@
-import { forwardRef, useCallback, useContext, useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode, type RefObject } from 'react'
+import { forwardRef, useContext, useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode, type RefObject } from 'react'
 import { createPortal } from 'react-dom'
 import { TextQuote } from 'lucide-react'
 import { useI18n } from '../i18n/react'
@@ -29,7 +29,9 @@ export const SelectionActionBar = forwardRef<HTMLDivElement, { label: string; ac
   )
 })
 
-type Selected = { reference: QuoteReference; text: string; first: Range; last: Range; backward: boolean; touch: boolean }
+/** What the owner read from a selection, with its first and last pieces of text for placing the bar. */
+export type ReadSelection<T> = { value: T; first: Range; last: Range }
+type Selected<T> = ReadSelection<T> & { backward: boolean; touch: boolean }
 
 // A touch selection has no release event while its handles move; it counts once it rests.
 const TOUCH_SETTLE_MS = 250
@@ -41,20 +43,26 @@ const lineBox = (range: Range, edge: 'first' | 'last'): Box | null => {
 }
 
 /**
- * Watches the document's selection and offers the actions for one that lies in this Chat's
- * timeline. It never changes the selection. Escape, clearing the selection and `resetKey` take
- * the bar away; while the selection is scrolled out of view the bar isn't shown.
+ * Watches the document's selection and offers the actions for one that lies in `containerRef`.
+ * It never changes the selection. Escape, clearing the selection and `resetKey` take the bar
+ * away; while the selection is scrolled out of view the bar isn't shown.
  */
-export default function TimelineSelectionBar({ containerRef, composerRootRef, resetKey, onQuote }: {
+export function RangeSelectionBar<T>({ containerRef, bottomEdge, resetKey, read: readSelection, label, actions, className = 'z-40' }: {
   containerRef: RefObject<HTMLElement | null>
-  /** The Chat root; its composer overlays the end of the timeline. */
-  composerRootRef: RefObject<HTMLElement | null>
+  /** Where something overlays the end of the container, in viewport pixels. */
+  bottomEdge?: () => number
   resetKey: string
-  onQuote: (reference: QuoteReference, text: string) => void
+  read: (container: HTMLElement, range: Range) => ReadSelection<T> | null
+  label: string
+  actions: (value: T, range: Range) => readonly SelectionAction[]
+  className?: string
 }) {
-  const { t } = useI18n()
   const ownerVisible = useContext(OverlayOwnerVisible)
-  const [selected, setSelected] = useState<Selected | null>(null)
+  const [selected, setSelected] = useState<Selected<T> | null>(null)
+  const readRef = useRef(readSelection)
+  readRef.current = readSelection
+  const bottomRef = useRef(bottomEdge)
+  bottomRef.current = bottomEdge
   const barRef = useRef<HTMLDivElement>(null)
 
   useEffect(() => {
@@ -73,12 +81,10 @@ export default function TimelineSelectionBar({ containerRef, composerRootRef, re
       const tail = selection.getRangeAt(selection.rangeCount - 1)
       range.setEnd(tail.endContainer, tail.endOffset)
       if (!container.contains(range.startContainer) || !container.contains(range.endContainer)) { setSelected(null); return }
-      const excerpt = readTimelineRange(container, range)
-      const reference = combineQuoteSources(excerpt.sources)
-      const text = clipQuoteText(excerpt.text, QUOTE_SELECTION_LIMIT)
-      if (!reference || !text || !excerpt.first || !excerpt.last) { setSelected(null); return }
+      const found = readRef.current(container, range)
+      if (!found) { setSelected(null); return }
       const backward = selection.anchorNode === range.endContainer && selection.anchorOffset === range.endOffset
-      setSelected({ reference, text, first: excerpt.first, last: excerpt.last, backward, touch })
+      setSelected({ ...found, backward, touch })
     }
     const schedule = (delay: number) => {
       window.clearTimeout(timer)
@@ -140,14 +146,12 @@ export default function TimelineSelectionBar({ containerRef, composerRootRef, re
       const start = lineBox(selected.first, 'first')
       const end = lineBox(selected.last, 'last')
       const view = container.getBoundingClientRect()
-      const composer = composerRootRef.current?.querySelector<HTMLElement>('.foxwarm-chat-composer')
-      const composerTop = composer ? composer.getBoundingClientRect().top + (parseFloat(getComputedStyle(composer).paddingTop) || 0) : Infinity
       const position = start && end ? placeSelectionBar({
         start, end, backward: selected.backward, touch: selected.touch,
         region: {
           left: Math.max(0, view.left), right: Math.min(window.innerWidth, view.right),
           top: view.top + (parseFloat(getComputedStyle(container).scrollPaddingTop) || 0),
-          bottom: Math.min(view.bottom, composerTop),
+          bottom: Math.min(view.bottom, window.innerHeight, bottomRef.current?.() ?? Infinity),
         },
         width: bar.offsetWidth, height: bar.offsetHeight,
       }) : null
@@ -160,7 +164,7 @@ export default function TimelineSelectionBar({ containerRef, composerRootRef, re
     }
     place()
     return () => cancelAnimationFrame(frame)
-  }, [composerRootRef, containerRef, selected])
+  }, [containerRef, selected])
 
   useEffect(() => {
     if (!selected) return
@@ -179,16 +183,33 @@ export default function TimelineSelectionBar({ containerRef, composerRootRef, re
     return () => document.removeEventListener('keydown', onKeyDown, true)
   }, [containerRef, selected])
 
-  const quote = useCallback(() => {
-    if (!selected) return
-    setSelected(null)
-    onQuote(selected.reference, selected.text)
-  }, [onQuote, selected])
-
   if (!selected) return null
   return createPortal(
-    <SelectionActionBar ref={barRef} label={t('timeline.quote.selection')} className="fixed z-40" style={{ left: 0, top: 0, visibility: 'hidden' }}
-      actions={[{ id: 'quote', label: t('timeline.quote.action'), icon: <TextQuote size={14} aria-hidden="true" />, run: quote }]} />,
+    <SelectionActionBar ref={barRef} label={label} className={`fixed ${className}`} style={{ left: 0, top: 0, visibility: 'hidden' }}
+      actions={actions(selected.value, selected.first).map(action => ({ ...action, run: () => { setSelected(null); action.run() } }))} />,
     document.body,
   )
+}
+
+/** Offers Quote for text selected in this Chat's timeline. */
+export default function TimelineSelectionBar({ containerRef, composerRootRef, resetKey, onQuote }: {
+  containerRef: RefObject<HTMLElement | null>
+  /** The Chat root; its composer overlays the end of the timeline. */
+  composerRootRef: RefObject<HTMLElement | null>
+  resetKey: string
+  onQuote: (reference: QuoteReference, text: string) => void
+}) {
+  const { t } = useI18n()
+  const read = (container: HTMLElement, range: Range): ReadSelection<{ reference: QuoteReference; text: string }> | null => {
+    const excerpt = readTimelineRange(container, range)
+    const reference = combineQuoteSources(excerpt.sources)
+    const text = clipQuoteText(excerpt.text, QUOTE_SELECTION_LIMIT)
+    return reference && text && excerpt.first && excerpt.last ? { value: { reference, text }, first: excerpt.first, last: excerpt.last } : null
+  }
+  const composerTop = () => {
+    const composer = composerRootRef.current?.querySelector<HTMLElement>('.foxwarm-chat-composer')
+    return composer ? composer.getBoundingClientRect().top + (parseFloat(getComputedStyle(composer).paddingTop) || 0) : Infinity
+  }
+  return <RangeSelectionBar containerRef={containerRef} bottomEdge={composerTop} resetKey={resetKey} read={read} label={t('timeline.quote.selection')}
+    actions={({ reference, text }) => [{ id: 'quote', label: t('timeline.quote.action'), icon: <TextQuote size={14} aria-hidden="true" />, run: () => onQuote(reference, text) }]} />
 }

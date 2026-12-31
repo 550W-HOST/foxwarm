@@ -1,14 +1,14 @@
 // CodeMirror state model for the composer.
 //
 // The document text is the canonical serialized draft (`serializeComposerDraft`).
-// Pasted-text, quote and attachment segments are chips: ranges in `composerChipField` that own
+// Pasted-text, quote, reference and attachment segments are chips: ranges in `composerChipField` that own
 // the exact wrapper/marker text and carry the segment metadata. Only ranges in
 // the field are chips, so hand-typed or pasted wrapper syntax stays ordinary
 // text. A change never edits inside a chip: it is widened to the whole chip,
 // and a chip whose text is touched no longer exists. History restores removed
 // chips and metadata through inverted effects.
 import { EditorSelection, EditorState, StateEffect, StateField, Transaction, type Extension, type TransactionSpec } from '@codemirror/state'
-import { invertedEffects } from '@codemirror/commands'
+import { invertedEffects, isolateHistory } from '@codemirror/commands'
 import {
   makeComposerDraft,
   serializeComposerDraft,
@@ -17,9 +17,10 @@ import {
   type ComposerDraftSegment,
   type ComposerPastedTextSegment,
   type ComposerQuoteSegment,
+  type ComposerReferenceSegment,
 } from './composerDraft'
 
-export type ComposerChipSegment = ComposerAttachmentSegment | ComposerPastedTextSegment | ComposerQuoteSegment
+export type ComposerChipSegment = ComposerAttachmentSegment | ComposerPastedTextSegment | ComposerQuoteSegment | ComposerReferenceSegment
 export type ComposerChip = { from: number; to: number; segment: ComposerChipSegment; revision: number }
 type ChipUpdate = { from: number; segment: ComposerChipSegment; previous: ComposerChipSegment }
 
@@ -53,8 +54,9 @@ export const composerChipField = StateField.define<readonly ComposerChip[]>({
         .map(chip => ({ ...chip, from: tr.changes.mapPos(chip.from, 1), to: tr.changes.mapPos(chip.to, -1) }))
     }
     for (const effect of tr.effects) {
-      if (effect.is(addComposerChips)) {
-        const added = effect.value.filter(chip => chip.to <= tr.state.doc.length
+      if (effect.is(addComposerChips) || effect.is(restoreChips)) {
+        const chips = effect.is(addComposerChips) ? effect.value : restoredChips(tr, effect.value.removed)
+        const added = chips.filter(chip => chip.to <= tr.state.doc.length
           && tr.state.doc.sliceString(chip.from, chip.to) === serializeComposerSegment(chip.segment))
         next = [...next.filter(existing => !added.some(chip => chip.from < existing.to && chip.to > existing.from)), ...added]
       } else if (effect.is(updateComposerChip)) {
@@ -74,6 +76,18 @@ export function getComposerChips(state: EditorState): readonly ComposerChip[] {
 
 export function findChipAt(state: EditorState, pos: number): ComposerChip | null {
   return getComposerChips(state).find(chip => pos > chip.from && pos < chip.to) || null
+}
+
+/**
+ * The text an @ mention could be written in: from the start of the caret's line, or the end of the
+ * last chip on it, to the caret. Null with a selection.
+ */
+export function textBeforeCaret(state: EditorState): { from: number; text: string } | null {
+  const { empty, head } = state.selection.main
+  if (!empty || state.selection.ranges.length > 1) return null
+  const line = state.doc.lineAt(head).from
+  const from = getComposerChips(state).reduce((start, chip) => chip.to <= head && chip.to > start ? chip.to : start, line)
+  return { from, text: state.doc.sliceString(from, head) }
 }
 
 /** Moves a position that falls inside a chip to the nearer chip edge. */
@@ -125,16 +139,43 @@ const keepChipsAtomic = EditorState.transactionFilter.of(tr => {
   return spec
 })
 
+// Store offsets in the removed text only. IME updates can extend the history
+// event and dictation can move it. The actual undo owns the final positions.
+const restoreChips = StateEffect.define<{ removed: ComposerChip[] }>()
+
+function removedChips(tr: Transaction): ComposerChip[] {
+  const removed: ComposerChip[] = []
+  const before = getComposerChips(tr.startState)
+  let offset = 0
+  tr.changes.iterChangedRanges((from, to) => {
+    for (const chip of before) {
+      if (chip.from >= from && chip.to <= to) {
+        removed.push({ ...chip, from: offset + chip.from - from, to: offset + chip.to - from })
+      }
+    }
+    offset += to - from
+  })
+  return removed
+}
+
+function restoredChips(tr: Transaction, chips: ComposerChip[]): ComposerChip[] {
+  const restored: ComposerChip[] = []
+  let offset = 0
+  tr.changes.iterChangedRanges((_from, _to, start, end) => {
+    for (const chip of chips) {
+      if (chip.from >= offset && chip.to <= offset + end - start) {
+        restored.push({ ...chip, from: start + chip.from - offset, to: start + chip.to - offset })
+      }
+    }
+    offset += end - start
+  })
+  return restored
+}
+
 const chipHistory = invertedEffects.of(tr => {
   const inverted: StateEffect<unknown>[] = []
-  if (tr.docChanged) {
-    const restored: ComposerChip[] = []
-    const before = getComposerChips(tr.startState)
-    tr.changes.iterChangedRanges((fromA, toA) => {
-      for (const chip of before) if (chip.from >= fromA && chip.to <= toA && chip.from < chip.to) restored.push(chip)
-    })
-    if (restored.length) inverted.push(addComposerChips.of(restored))
-  }
+  const restored = removedChips(tr)
+  if (restored.length) inverted.push(restoreChips.of({ removed: restored }))
   for (const effect of tr.effects) {
     if (effect.is(updateComposerChip)) inverted.push(updateComposerChip.of({ from: effect.value.from, segment: effect.value.previous, previous: effect.value.segment }))
   }
@@ -147,6 +188,8 @@ export const composerChipExtensions: Extension = [
   EditorState.lineSeparator.of('\n'),
   composerChipField,
   keepChipsAtomic,
+  // A chip removal owns its inverse; adjacent typing must not join that event.
+  EditorState.transactionExtender.of(tr => removedChips(tr).length ? { annotations: isolateHistory.of('full') } : null),
   chipHistory,
 ]
 
@@ -180,15 +223,15 @@ export function createComposerState(draft: ComposerDraft, extensions: Extension)
   return chips.length === 0 ? initial : initial.update({ effects: addComposerChips.of(chips), annotations: Transaction.addToHistory.of(false) }).state
 }
 
-/** Transaction spec replacing `from..to` with chips for `segments`, caret after them. */
-export function insertChipsSpec(state: EditorState, segments: ComposerChipSegment[], from: number, to: number): TransactionSpec {
+/** Transaction spec replacing `from..to` with `segments`, those other than text as chips, caret after them. */
+export function insertChipsSpec(state: EditorState, segments: ComposerDraftSegment[], from: number, to: number): TransactionSpec {
   const start = snapOutsideChips(state, Math.min(from, to))
   const end = snapOutsideChips(state, Math.max(from, to))
   let text = ''
   const chips: ComposerChip[] = []
   for (const segment of segments) {
     const piece = serializeComposerSegment(segment)
-    chips.push({ from: start + text.length, to: start + text.length + piece.length, segment: { ...segment }, revision: 0 })
+    if (segment.type !== 'text') chips.push({ from: start + text.length, to: start + text.length + piece.length, segment: { ...segment }, revision: 0 })
     text += piece
   }
   return {

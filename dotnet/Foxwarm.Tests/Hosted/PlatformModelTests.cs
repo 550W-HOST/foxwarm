@@ -364,9 +364,23 @@ public sealed class PlatformModelTests
         var owner = TestModelOwners.Create(http, new(new Uri("http://localhost"), "", "", "", "", 100), new ModelRouting(),
             delay: (_, _) => Task.CompletedTask);
         var retries = new List<ModelRetryEvent>();
-        Task<ChatResult> Request() => owner.RequestAsync("a", catalog, "pool", null, "a", "turn", [],
-            (_, _) => Task.FromResult(""), value => { retries.Add(value); return Task.FromResult(true); },
-            null, null, null, default);
+        Task<ChatResult> Request() => owner.RequestAsync(
+            new(
+                "a",
+                owner.Capture(catalog, "pool", null),
+                "a",
+                "turn",
+                RequestHistory.FromMutable([]),
+                (_, _) => Task.FromResult(""),
+                ModelRequestScope.LowLevel,
+                "low-level"
+            ),
+            new()
+            {
+                Retry = value => { retries.Add(value); return Task.FromResult(true); },
+            },
+            default
+        );
         await Request();
         Assert.Equal(["chat", "private"], sent);
         Assert.Equal(.01m, (decimal)catalog.PlatformBudget.Status()["spentUsd"]!);
@@ -398,14 +412,70 @@ public sealed class PlatformModelTests
         catalog.PlatformBudget = new(now, 1m, now, 0, (_, _, _) => Task.CompletedTask, TimeProvider.System);
         using var http = new HttpClient(new PricingUpstream([]));
         var owner = TestModelOwners.Create(http, new(new Uri("http://localhost"), "", "", "", "", 100), new ModelRouting());
-        var result = await owner.RequestAsync("s", catalog, "shared/chat", null, "cache", "turn", [],
-            (_, _) => Task.FromResult(""), null, null, null, null, default,
-            scope: ModelRequestScope.CompactPrewarm, journalPurpose: "compact-prewarm");
+        var result = await owner.RequestAsync(
+            new(
+                "s",
+                owner.Capture(catalog, "shared/chat", null),
+                "cache",
+                "turn",
+                RequestHistory.FromMutable([]),
+                (_, _) => Task.FromResult(""),
+                ModelRequestScope.CompactPrewarm,
+                "compact-prewarm"
+            ),
+            new(),
+            default
+        );
         Assert.Null(result.AssistantMessage);
         Assert.Equal(.000248m, (decimal)catalog.PlatformBudget.Status()["spentUsd"]!);
     }
 
-    private sealed class PricingUpstream(List<string> sent) : HttpMessageHandler
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Cancellation_after_terminal_usage_keeps_one_debit_and_no_retry(bool prewarm)
+    {
+        using var temp = new TempDirectory();
+        var key = Path.Combine(temp.Path, "platform-key");
+        File.WriteAllText(key, "upstream-key");
+        var platform = DeploymentConfiguration.Parse(Definition(key)).Platform!;
+        var catalog = HostModels.Parse(new JsonObject { ["providers"] = new JsonObject() }, new(), platform: platform);
+        var now = DateTimeOffset.UtcNow;
+        catalog.PlatformBudget = new(now, 1m, now, 0, (_, _, _) => Task.CompletedTask, TimeProvider.System);
+        using var stop = new CancellationTokenSource();
+        var sent = new List<string>();
+        using var http = new HttpClient(new PricingUpstream(sent, stop));
+        var owner = TestModelOwners.Create(http, new(new Uri("http://localhost"), "", "", "", "", 100), new());
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => owner.RequestAsync(
+            new(
+                "s",
+                owner.Capture(catalog, "shared/chat", null),
+                "cache",
+                "turn",
+                RequestHistory.FromMutable([]),
+                (_, _) => Task.FromResult(""),
+                prewarm ? ModelRequestScope.CompactPrewarm : ModelRequestScope.Canonical,
+                prewarm ? "compact-prewarm" : "normal-turn"
+            ),
+            new(),
+            stop.Token
+        ));
+        Assert.True(stop.IsCancellationRequested);
+        Assert.Equal(["chat"], sent);
+        Assert.Equal(.000248m, (decimal)catalog.PlatformBudget.Status()["spentUsd"]!);
+    }
+
+    // At this boundary the SSE terminal has been read, but the owner hasn't accepted the reply.
+    private sealed class CancelOnDispose(CancellationTokenSource stop) : HttpResponseMessage
+    {
+        protected override void Dispose(bool disposing)
+        {
+            if (disposing) stop.Cancel();
+            base.Dispose(disposing);
+        }
+    }
+
+    private sealed class PricingUpstream(List<string> sent, CancellationTokenSource? stop = null) : HttpMessageHandler
     {
         protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken token)
         {
@@ -414,10 +484,14 @@ public sealed class PlatformModelTests
             sent.Add(model);
             var response = (int?)body["max_output_tokens"] == 16
                 ? """{"type":"response.incomplete","response":{"incomplete_details":{"reason":"max_output_tokens"},"usage":{"input_tokens":100,"output_tokens":16}}}"""
+                : stop is not null
+                ? """{"type":"response.completed","response":{"usage":{"input_tokens":100,"output_tokens":16},"output":[{"type":"message","role":"assistant","content":[{"type":"output_text","text":"done"}]}]}}"""
                 : model == "chat"
                 ? """{"type":"response.failed","response":{"tool_usage":{"web_search":{"num_requests":1}},"error":{"message":"fixture failure"}}}"""
                 : """{"type":"response.completed","response":{"usage":{"input_tokens":100,"output_tokens":1},"output":[]}}""";
-            return new(System.Net.HttpStatusCode.OK) { Content = new StringContent("data: " + response + "\n\n", Encoding.UTF8, "text/event-stream") };
+            HttpResponseMessage reply = stop is null ? new HttpResponseMessage() : new CancelOnDispose(stop);
+            reply.Content = new StringContent("data: " + response + "\n\n", Encoding.UTF8, "text/event-stream");
+            return reply;
         }
     }
 

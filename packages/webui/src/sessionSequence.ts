@@ -10,6 +10,8 @@ export interface SequenceSession {
   busy?: boolean
   queueLength?: number
   runtimeState?: SessionRuntimeState
+  /** Everything the Session has used, not only the loaded rows. */
+  tokenUsage?: { cachedTokens?: number; inputTokens?: number; outputTokens?: number; cost?: number }
   lastMessageTime?: number
   parentSessionId?: string
   firstSeq?: number
@@ -51,6 +53,10 @@ export interface SequenceEvent {
   /** Text committed while its request goes on; a later event of that request has its usage. */
   partial?: boolean
   subCalls?: SequenceSubCall[]
+  /** When a tool call was held for its approval, before its own time. */
+  approval?: { start: number; end: number }
+  /** Client-only: a live call that waits for approval and hasn't started. */
+  awaitingApproval?: boolean
   /** Client-only: work still running, ending at the current time. */
   live?: boolean
 }
@@ -179,14 +185,53 @@ export function mergeSequenceData(base: SequenceData, delta: SequenceData): Sequ
   }
 }
 
+/** The immutable notice marks the first failure. Resolve its neighbour after paging and live merges. */
+export function sequenceCalls(data: SequenceData): SequenceEvent[] {
+  const failures = data.events.filter(event => event.kind === 'llm' && event.status === 'error')
+  if (!failures.length) return data.events
+  type Point = { seq: number; at: number; answered?: boolean }
+  const lanes = new Map(failures.map(event => [event.sessionId, [] as Point[]]))
+  for (const event of data.events) {
+    lanes.get(event.sessionId)?.push({ seq: event.seq, at: event.start, answered: event.kind === 'llm' && event.status !== 'error' })
+  }
+  for (const { to, consumedAt } of data.links) {
+    const at = consumedAt ?? to.at
+    if (to.sessionId && to.seq !== undefined && at !== undefined) lanes.get(to.sessionId)?.push({ seq: to.seq, at })
+  }
+  const following = new Map<string, Map<number, Point>>()
+  for (const [id, points] of lanes) {
+    points.sort((a, b) => a.seq - b.seq || a.at - b.at)
+    const next = new Map<number, Point>()
+    for (let i = 1; i < points.length; i++) if (points[i].seq !== points[i - 1].seq) next.set(points[i - 1].seq, points[i])
+    following.set(id, next)
+  }
+  const failed = new Set(data.sessions.filter(session => session.runtimeState?.state === 'llm-failed').map(session => session.id))
+  return data.events.map(event => {
+    if (event.kind !== 'llm' || event.status !== 'error') return event
+    const next = following.get(event.sessionId)?.get(event.seq)
+    // A later manual continuation is indistinguishable from a retry in the archive.
+    const recovered = next?.answered && next.at - event.start <= 10 * 60_000
+    const error = recovered ? t('sequence.retrySucceeded') : !next && failed.has(event.sessionId)
+      ? t('system.sessions.state.llmFailed') : t('sequence.requestHadFailure')
+    return { ...event, end: recovered ? Math.max(event.start, next.at) : event.start, error }
+  })
+}
+
 /** Work in progress from the runtime state, drawn until the current time. */
 export function liveSequenceEvents(sessions: SequenceSession[], now: number): SequenceEvent[] {
   const result: SequenceEvent[] = []
   for (const session of sessions) {
     const state = session.runtimeState
     if (!state?.busy && !session.busy) continue
-    if (state?.state === 'running-tool' && state.tool?.startedAt) {
-      result.push({ sessionId: session.id, seq: (session.maxSeq ?? 0) + 1, kind: 'tool', name: state.tool.name, start: state.tool.startedAt, end: Math.max(now, state.tool.startedAt), status: 'ok', live: true, preview: state.tool.argsPreview })
+    if (state?.awaitingApproval) {
+      // A batch that settles its approvals may name no call.
+      const start = state.tool?.approval?.since ?? state.approvalWaits?.find(wait => wait.end === undefined)?.start ?? state.tool?.startedAt ?? state.since
+      if (start) result.push({ sessionId: session.id, seq: (session.maxSeq ?? 0) + 1, kind: 'tool', name: state.tool?.name, start, end: Math.max(now, start), live: true, preview: state.tool?.argsPreview, awaitingApproval: true })
+    } else if (state?.state === 'running-tool' && state.tool?.startedAt) {
+      // Like a recorded call, a script's own time leaves out the approvals it waited for.
+      const startedAt = state.tool.startedAt
+      const held = state.tool.heldMs ?? 0
+      result.push({ sessionId: session.id, seq: (session.maxSeq ?? 0) + 1, kind: 'tool', name: state.tool.name, start: startedAt + held, end: Math.max(now, startedAt + held), status: 'ok', live: true, preview: state.tool.argsPreview })
     } else if (state?.state === 'requesting-model' && state.since) {
       result.push({ sessionId: session.id, seq: (session.maxSeq ?? 0) + 1, kind: 'llm', start: state.since, end: Math.max(now, state.since), live: true, modelId: state.active?.modelKey })
     }
@@ -210,7 +255,7 @@ export interface SequenceColumn {
 
 export function sequenceColumnState(session: SequenceSession): SequenceColumnState {
   const state = session.runtimeState
-  if (state?.state === 'waiting') return 'waiting'
+  if (state?.state === 'waiting' || state?.awaitingApproval) return 'waiting'
   if (state?.state === 'requesting-model' || state?.state === 'running-tool' || (state?.busy ?? session.busy)) return 'running'
   return 'idle'
 }
@@ -298,9 +343,10 @@ export function sequenceColumnItems(data: SequenceData, now: number): Map<string
       add({ type: 'card', key: `in|${link.key}`, sessionId: to.sessionId, time: link.consumedAt === undefined ? sentAt(link) : readAt(link), seq: to.seq, link, direction: 'received', created })
     }
   }
-  for (const event of data.events) {
+  for (const event of sequenceCalls(data)) {
     if (event.kind === 'llm') {
-      if (event.preview) add({ type: 'text', key: `text|${event.sessionId}|${event.seq}`, sessionId: event.sessionId, time: event.end, seq: event.seq, text: event.preview, commentary: event.phase ? event.phase === 'commentary' : (event.calls ?? 0) > 0 })
+      const preview = event.error || event.preview
+      if (preview) add({ type: 'text', key: `text|${event.sessionId}|${event.seq}`, sessionId: event.sessionId, time: event.end, seq: event.seq, text: preview, commentary: event.phase ? event.phase === 'commentary' : (event.calls ?? 0) > 0 })
       continue
     }
     if (event.callSeq !== undefined && delivered.has(`${event.sessionId}|${event.callSeq}|${event.call ?? 1}`) && event.status === 'ok') continue
@@ -367,6 +413,7 @@ const TASK_EVENTS = {
   released: 'sequence.task.released',
   note: 'timeline.task.note',
   completed: 'timeline.task.completed',
+  cancelled: 'timeline.task.cancelled',
 } as const
 
 export function sequenceLinkTitle(link: SequenceLink): string {

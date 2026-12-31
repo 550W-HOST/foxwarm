@@ -42,8 +42,14 @@ export interface SessionRuntimeState {
   compaction?: SessionRuntimeCompactionDetails
   queueLength: number
   busy: boolean
+  /** The turn's foreground tool work is held for an approval decision: the Session is waiting, not running. */
+  awaitingApproval?: true
+  /** When every running call of this turn waited for an approval; a pending wait has no end. */
+  approvalWaits?: Array<{ start: number; end?: number }>
   /** The latest reasoning heading and tool summary since the latest input; the owner omits it when unknown. */
   activity?: SessionRuntimeActivity
+  /** Running calls of a parallel batch besides the one the status names. */
+  moreRunning?: number
   active?: {
     iteration?: number
     phase?: 'normal-turn' | 'compaction' | 'external-runtime' | 'managed-step' | 'unknown'
@@ -63,7 +69,9 @@ export interface SessionRuntimeState {
     executionNode?: string
     argsPreview?: string
     /** Set while the call waits for a tool approval decision. */
-    approval?: { id: string; status: 'pending' }
+    approval?: { id: string; status: 'pending'; since?: number }
+    /** How long the script was held for the approvals already decided. */
+    heldMs?: number
     startedAt: number
   }
   waiting?: {
@@ -89,6 +97,8 @@ export interface SessionRuntimeActivity {
 }
 
 export interface RuntimeStateSessionLike {
+  lastMessageTime?: number
+  questions?: { open?: number } | null
   busy?: boolean
   runtimeState?: SessionRuntimeState
 }
@@ -98,22 +108,46 @@ export function isRuntimeStateInactiveName(state: string | undefined): boolean {
   return state === 'idle' || state === 'llm-failed'
 }
 
-export function isRuntimeStateActive(runtimeState?: SessionRuntimeState | null): boolean {
-  return runtimeState?.state === 'requesting-model' || runtimeState?.state === 'running-tool'
+/**
+ * Whether a turn occupies the Session: it can be stopped, and its end is a completion. A turn held
+ * for an approval still does; use `isSessionRuntimeActive` for what the user reads as running.
+ */
+export function isSessionTurnActive(session: RuntimeStateSessionLike): boolean {
+  const state = session.runtimeState?.state
+  return session.runtimeState ? state === 'requesting-model' || state === 'running-tool' : !!session.busy
 }
 
+/** Whether the Session counts and shows as running. One held for an approval is waiting instead. */
 export function isSessionRuntimeActive(session: RuntimeStateSessionLike): boolean {
-  if (session.runtimeState) {
-    return isRuntimeStateActive(session.runtimeState)
-  }
-  return !!session.busy
+  return isSessionTurnActive(session) && !session.runtimeState?.awaitingApproval
 }
 
+/** The state every surface shows and counts. A turn held for an approval is waiting. */
 export function getSessionRuntimeStateName(session: RuntimeStateSessionLike): SessionRuntimeStateName {
+  if (session.runtimeState?.awaitingApproval) return 'waiting'
   if (session.runtimeState?.state) {
     return session.runtimeState.state
   }
   return session.busy ? 'requesting-model' : 'idle'
+}
+
+const WAITING_COUNT_WINDOW_MS = 3 * 24 * 60 * 60 * 1000
+
+/**
+ * Whether waiting counts and filters include the Session, by the server's `AttentionWindow` rule:
+ * a wait counts until three days after the last message, or while it will resume by itself (a wake
+ * time ahead, a background command or script). A request to the user counts however old it is.
+ * A Session's own row keeps showing its wait.
+ */
+export function countsAsWaiting(session: RuntimeStateSessionLike, now = Date.now()): boolean {
+  if (getSessionRuntimeStateName(session) !== 'waiting') return false
+  const wait = session.runtimeState?.waiting
+  return !!session.runtimeState?.awaitingApproval
+    || (session.questions?.open ?? 0) > 0
+    || session.lastMessageTime === undefined
+    || session.lastMessageTime >= now - WAITING_COUNT_WINDOW_MS
+    || !!wait?.waitExecIds?.length
+    || (wait?.timeoutAt ?? 0) >= now
 }
 
 const RUNTIME_STATE_LABELS = {

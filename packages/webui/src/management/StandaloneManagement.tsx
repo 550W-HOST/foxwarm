@@ -5,6 +5,8 @@ import { normalizeWebUiBranding, type WebUiBranding } from '../webUiBranding'
 import { useMobileChatViewport } from '../chatPreferences'
 import ManagementCenter from '../components/ManagementCenter'
 import type { SetupViewProps } from '../components/SetupView'
+import type { TimelineScope } from '../components/SessionTimeline'
+import type { SystemViewProps } from '../components/SystemView'
 import { ManagementRuntimeProvider, useManagementNavigator } from './ManagementRuntime'
 import { managementAvailability, type ManagementAvailability } from './offered'
 import { SIMPLE_SECTION_IDS, type ManagementSection } from './sections'
@@ -30,18 +32,24 @@ function NavigationRequests({ request, navigate }: { request?: ManagementNavigat
  * Popups and the embedded System can open Sessions. Embedded Setup stays in settings; simple mode's
  * Settings (`simple`) offer only its whitelist, even to a link inside a section.
  */
-export default function StandaloneManagement({ initialSection, initialFocus, navigationRequest, onSelectSession, simple = false, footer, ...setup }: {
+export default function StandaloneManagement({ initialSection, initialFocus, navigationRequest, agentRequest, onSelectSession, simple = false, footer, ...setup }: {
   initialSection: ManagementSection
   /** A setting in the initial section to scroll to (a search result). */
   initialFocus?: ManagementFocusTarget
   /** Later sections to show while open (search results), without remounting. */
   navigationRequest?: ManagementNavigationRequest | null
+  /** Shows an Agent's page in the Agents section; a new nonce repeats the request. */
+  agentRequest?: SystemViewProps['agentRequest']
   onSelectSession?: (id: string) => void
   simple?: boolean
   footer?: ReactNode
 } & Pick<SetupViewProps, 'focusModelsRequest' | 'onFocusModelsRequestHandled' | 'webUiSettings' | 'onBrandingSaved'>) {
   const [section, setShownSection] = useState<ManagementSection | null>(initialSection)
-  const setSection = useCallback((next: ManagementSection | null) => {
+  const [timelineScope, setTimelineScope] = useState<TimelineScope>({ connectedOnly: false })
+  const [usageRequest, setUsageRequest] = useState<SystemViewProps['usageRequest']>(null)
+  const [activityRequest, setActivityRequest] = useState<SystemViewProps['activityRequest']>(null)
+  const setSection = useCallback((next: ManagementSection | null, scope?: TimelineScope) => {
+    if (next === 'timeline') setTimelineScope(scope ?? { connectedOnly: false })
     if (!simple || next === null || (SIMPLE_SECTION_IDS as readonly ManagementSection[]).includes(next)) setShownSection(next)
   }, [simple])
   const [availability, setAvailability] = useState<ManagementAvailability>()
@@ -51,6 +59,9 @@ export default function StandaloneManagement({ initialSection, initialFocus, nav
   useEffect(() => {
     if (setup.focusModelsRequest) setSection('models')
   }, [setup.focusModelsRequest])
+  useEffect(() => {
+    if (agentRequest) setSection('agents')
+  }, [agentRequest])
   useEffect(() => {
     if (!phone && !section) setSection(initialSection)
   }, [phone, section, initialSection])
@@ -74,7 +85,11 @@ export default function StandaloneManagement({ initialSection, initialFocus, nav
       }).catch(() => {})
     return () => controller.abort()
   }, [loaded, setup.onBrandingSaved])
-  return <ManagementRuntimeProvider navigate={setSection} system={onSelectSession ? { onSelectSession } : undefined} initialFocus={initialFocus}
+  return <ManagementRuntimeProvider navigate={setSection} system={onSelectSession ? { onSelectSession, agentRequest, timelineScope, setTimelineScope, activityRequest, setActivityRequest,
+    usageRequest, onOpenUsage: period => {
+      setUsageRequest(current => ({ period, nonce: (current?.nonce ?? 0) + 1 }))
+      setSection('usage')
+    }, } : undefined} initialFocus={initialFocus}
     setup={{
       webUiSettings: loaded ? settings : undefined,
       onBrandingSaved: setSettings,

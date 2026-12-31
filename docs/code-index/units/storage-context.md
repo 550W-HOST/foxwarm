@@ -63,7 +63,7 @@ File members that exist only for inspection, fixtures and test hooks (the SQLite
 
 ### ToolScript run records
 
-`IToolScriptRunStore` covers the per-run lane, existence, read, owner listing and atomic replace of run records under the run's data budget. `ToolScriptRunStore` (`state/toolscript-runs/<runId>.json`) implements it in file mode; `PgToolScriptRunStore` implements it in [hosted mode](./hosted-tasks-and-toolscript.md#toolscript-run-records). `MainToolScript` receives the store from the context ([ToolScript](./toolscript.md)). The record path and the write-stage hook stay on the file class for tests.
+`IToolScriptRunStore` covers the per-run lane, existence, read, owner listing, atomic replace and [retention sweeps](./toolscript-retention.md) of run records under the run's data budget. `ToolScriptRunStore` (`state/toolscript-runs/<runId>.json`) implements it in file mode; `PgToolScriptRunStore` implements it in [hosted mode](./hosted-tasks-and-toolscript.md#toolscript-run-records). `MainToolScript` receives the store from the context ([ToolScript](./toolscript.md)). The record path and the write-stage hook stay on the file class for tests.
 
 ### State documents
 
@@ -75,6 +75,7 @@ File members that exist only for inspection, fixtures and test hooks (the SQLite
 | `RunningExec` | `state/running-exec.json` | `LocalExecManager` | missing path reads as absent ([local exec](./tools-local-io.md)) |
 | `Channels` | `state/channels.json` | `SessionDeletionChannels` | missing path reads as absent ([deletion storage](./session-deletion-storage.md)) |
 | `Nodes` | `state/nodes.json` | `ApprovedNodeRegistry` | owner-only, three rotated backups plus the legacy `.bak`, fallback reads ([external Nodes](./external-nodes.md)) |
+| `ChatGptAccount` | `state/chatgpt-account.json` | `ChatGptAccount` | owner-only ([ChatGPT plan](./chatgpt-plan.md)) |
 | `McpOAuth` | `state/mcp-oauth.json` | `McpOAuthService` | owner-only ([MCP OAuth](./dotnet-mcp-oauth.md)) |
 | `Agents`, `Installation` | `state/agents.json`, `state/installation.json` | `AgentCatalog` | reader-level fence unchanged ([Session domain](./session-domain.md), [isolation migration](./isolation-migration.md)) |
 | `Secrets`, `SecretExposures` | `state/secrets.json`, `state/secret-exposures.json` | `SecretStore`, `SecretExposures` | owner-only ([secrets](./dotnet-secrets.md)) |
@@ -89,7 +90,7 @@ The Node registry's write-stage hook is the registry's `WriteStage` test propert
 
 ### Configuration documents
 
-- `IConfigDocumentStore` (`Storage/ConfigDocuments.cs`) holds the documents Setup and `set_config` install: `Config`, `Models`, `ToolAuthorization`, `Mcp` and `WebUi` (closed `ConfigDocumentName` set). A document is verbatim bytes; owners keep their own parsing, validation and decoding (`ConfigDocumentText.Decode` decodes like `File.ReadAllText` with UTF-8). Operations: `Exists`, `Read`, `ReadBounded` (the policy read), `ReplaceAsync` (atomic; `AuthorityCommittedException` when only final durability failed), `TryCreateAsync` (create unless present), `Locator`/`PhysicalPath` and `DirectEdits`.
+- `IConfigDocumentStore` (`Storage/ConfigDocuments.cs`) holds the documents Setup and `set_config` install: `Config`, `Models`, `ToolAuthorization`, `Mcp`, `WebUi` and the administrator-only `ApprovalRules` (closed `ConfigDocumentName` set). A document is verbatim bytes; owners keep their own parsing, validation and decoding (`ConfigDocumentText.Decode` decodes like `File.ReadAllText` with UTF-8). Operations: `Exists`, `Read`, `ReadBounded` (the policy read), `ReplaceAsync` (atomic; `AuthorityCommittedException` when only final durability failed), `TryCreateAsync` (create unless present), `Locator`/`PhysicalPath` and `DirectEdits`.
 - `FileConfigDocuments` is today's files: `state/config.yaml` (or the captured `HostPaths.ConfigPath`), `state/models.yaml`, `state/tool-authorization.yaml`, `state/webui.json` and the configured MCP path. They are owner-only except the WebUI settings. `ReadBounded` keeps the policy file checks: a regular file that is absent only when missing, a regular-file handle and the byte limit while reading.
 - **Callers.** `ModelConfiguration.Documents` serves the app and models documents (startup read, `Capture`, Setup diagnostics and first run, installation, first-run seed, secret sources). `SessionManager.ConfigDocuments` serves `ToolAuthorizationAuthority`, `McpConfiguration` and the WebUI settings: it is the configuration owner's store when that isn't the file store, otherwise the manager's own data-root files, as before. `ActivePath`, `AppPath`, `McpConfiguration.FilePath` and `ToolAuthorizationAuthority.PolicyLocator` are locators. `PolicyPath` is the physical policy file, null when the policy isn't a file; only then does the `policy-read` operation rule have nothing to protect.
 - **Freshness.** `ToolAuthorizationAuthority` re-reads a policy that allows direct edits after 10 s; without direct edits the cached policy holds until the installation's invalidation.
@@ -123,6 +124,10 @@ The write half (`WriteAsync` with a generation check, `DeleteAsync`, `RenameAsyn
 `StateDocumentName.TerminalOwners` (`state/terminal-owners.json`, owner-only file; `terminal-owners` in PostgreSQL) preserves [remote member terminal ownership](./terminal.md#browser-ownership) across a Main restart. Hosted import and export copy the document.
 
 `StateDocumentName.Previews` (`state/previews.json`, owner-only file; `previews` in PostgreSQL) holds the [Node HTTP previews](./node-previews.md#identity-persistence-and-hostnames) catalog; hosted import copies it.
+
+`StateDocumentName.SessionSeen` (`state/session-seen.json`, owner-only file; `session-seen` in PostgreSQL) holds the [results each viewer has seen](./session-new-results.md#d-session-new-result). Hosted import and export copy it.
+
+`StateDocumentName.WebPush` (`state/web-push.bin`, owner-only; `web-push` in PostgreSQL) is a tenant-local [encrypted device document](./webui-session-idle-notifications.md#push-devices). It stays with its installation, outside Agent and configuration exports.
 
 ## D-session-authority-representations
 

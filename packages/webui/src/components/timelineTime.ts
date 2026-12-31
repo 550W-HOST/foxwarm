@@ -3,6 +3,7 @@ import type { Message } from './chatShared'
 
 export interface TimelineTimeMarker {
   timestamp: number
+  dateOnly?: boolean
 }
 
 const validTimestamp = (value: unknown): number | null => (
@@ -14,11 +15,14 @@ const sameLocalDay = (left: number, right: number): boolean => {
   return a.getFullYear() === b.getFullYear() && a.getMonth() === b.getMonth() && a.getDate() === b.getDate()
 }
 
-/** Existing minute/date comparison, also used by a presentation-only live request surface. */
+/**
+ * Minute/date comparison, also used by a presentation-only live request surface. Only time going
+ * on shows a clock: a slow or retried request can have started before the row above it ended.
+ */
 export const selectTimelineTimeMarker = (current: number, previous: number | null): TimelineTimeMarker | null => {
   if (previous === null) return { timestamp: current }
   const gap = current - previous
-  return Math.abs(gap) >= 60_000 || gap !== 0 && !sameLocalDay(current, previous) ? { timestamp: current } : null
+  return gap >= 60_000 || gap > 0 && !sameLocalDay(current, previous) ? { timestamp: current } : null
 }
 
 /** Compare the next request start with the preceding persisted end; grouped rows have no separate time line. */
@@ -61,7 +65,8 @@ export const formatTimelineTimeMarker = (marker: TimelineTimeMarker, now = Date.
     ...(today ? {} : { month: 'short', day: 'numeric', ...(!sameYear ? { year: 'numeric' } : {}) }),
     hour: '2-digit', minute: '2-digit', hourCycle: 'h23',
   }
-  const clock = formatDateTime(date, options)
+  const clock = formatDateTime(date, marker.dateOnly
+    ? { month: 'short', day: 'numeric', ...(!sameYear ? { year: 'numeric' } : {}) } : options)
   const title = formatDateTime(date, {
     year: 'numeric', month: 'long', day: 'numeric', hour: '2-digit', minute: '2-digit', second: '2-digit',
     hourCycle: 'h23', timeZoneName: 'shortOffset',

@@ -117,7 +117,7 @@ async function screenshot(page, name, selector) {
   if (tall) await handle.evaluate(element => element.scrollIntoView({ block: 'start', behavior: 'instant' }))
   await sleep(200)
   const box = await handle.boundingBox()
-  await page.screenshot({ path: join(shots, name + '.png'), clip: { x: Math.max(0, box.x - 8), y: Math.max(0, box.y - 8), width: box.width + 16, height: box.height + 16 } })
+  await page.screenshot({ path: join(shots, name + '.png'), clip: { x: Math.max(0, box.x - 8), y: Math.max(0, box.y - 8), width: box.width + 16, height: box.height + 16 }, captureBeyondViewport: false })
   if (tall) { await page.setViewport({ width: 1100, height: 900 }); await sleep(300) }
 }
 
@@ -126,6 +126,18 @@ async function open(page, sessionId, view, mode) {
   await page.reload({ waitUntil: 'domcontentloaded' }); await waitForWebUiReady(page)
   await page.evaluate(id => window.foxwarmTest.switchToSession(id), sessionId)
   assert.equal(await page.evaluate(() => document.documentElement.classList.contains('dark')), mode === 'dark')
+}
+
+// The context card is the oldest one, and a view opens with its newest rows only. An answer that
+// gets its own turn before the next prompt adds a reply, which can leave the card above them.
+// After a reload the card shows the call at once and its status when the records arrive.
+async function scrollToCard(page, status, label) {
+  await page.mouse.move(700, 400)
+  return until(async () => {
+    const seen = await card(page)
+    if (!seen) await page.mouse.wheel({ deltaY: -400 })
+    return seen?.context && seen.status === status
+  }, label)
 }
 
 let failed = false
@@ -160,7 +172,7 @@ try {
 
   // Pending after a reload, dark.
   await open(page, sessionId, 'detailed', 'dark')
-  await until(async () => (await card(page))?.context, 'reloaded pending context')
+  await scrollToCard(page, 'open', 'reloaded pending context')
   assertContext(await card(page), 'open', 'pending reload')
   await page.waitForSelector('[data-question-dock] [data-question-form]')
   assert.equal(await page.$('[data-question-dock] [data-question-context]'), null)
@@ -310,15 +322,15 @@ try {
 
   // Answered after a reload, light; then Conversation's question row.
   await open(page, sessionId, 'detailed', 'light')
-  await until(async () => (await card(page))?.status === 'answered', 'reloaded answered card')
+  await scrollToCard(page, 'answered', 'reloaded answered card')
   assertContext(await card(page), 'answered', 'answered reload')
   await screenshot(page, 'answered-light', CARD)
   await open(page, sessionId, 'conversation', 'light')
-  await until(async () => (await card(page))?.context, 'conversation context')
+  await scrollToCard(page, 'answered', 'conversation context')
   assertContext(await card(page), 'answered', 'conversation')
   await screenshot(page, 'answered-conversation-light', CARD)
 
-  // (Last, so the context card above stays within the mounted rows.) A submitted set that leaves a choice question unanswered says so under its options.
+  // A submitted set that leaves a choice question unanswered says so under its options.
   const partialId = await ask('PARTIAL-ASK', 'PARTIAL-DONE', OUTCOME_QUESTIONS[0].question)
   await resolve(partialId, { answers: [{}, { selected: ['Errors'] }] })
   const partial = await until(async () => { const value = await outcome(partialId, 'answered'); return value?.rows.length && value }, 'expanded partial card')

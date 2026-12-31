@@ -64,18 +64,18 @@ internal sealed partial class SessionManager
         }
         else if (!string.IsNullOrEmpty(agent))
         {
-            var moved = HistoricalIdentities();
-            options = new(
-                Agent: agent,
-                AgentSessionIds: moved
-                    .Where(entry => AgentOf(entry.Id) != agent && AgentOf(entry.Canonical) == agent)
-                    .Select(entry => entry.Id)
-                    .ToArray(),
-                ExcludedSessionIds: moved
-                    .Where(entry => AgentOf(entry.Id) == agent && AgentOf(entry.Canonical) != agent)
-                    .Select(entry => entry.Id)
-                    .ToArray()
-            );
+            // A rebuilt row may carry the current ID but the archived message's original Agent.
+            var included = new List<string>();
+            var excluded = new List<string>();
+            foreach (var chain in HistoricalIdentities().GroupBy(entry => entry.Canonical))
+            {
+                var current = AgentOf(chain.Key);
+                if (current == agent && chain.Any(entry => AgentOf(entry.Id) != agent))
+                    included.AddRange(chain.Select(entry => entry.Id).Append(chain.Key));
+                else if (current != agent && chain.Any(entry => AgentOf(entry.Id) == agent))
+                    excluded.AddRange(chain.Select(entry => entry.Id).Append(chain.Key));
+            }
+            options = new(Agent: agent, AgentSessionIds: [.. included], ExcludedSessionIds: [.. excluded]);
         }
         else
             options = new();

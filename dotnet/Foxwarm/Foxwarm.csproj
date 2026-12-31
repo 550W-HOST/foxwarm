@@ -16,6 +16,7 @@
     <EmbeddedResource Include="Code/workbench.html" />
     <EmbeddedResource Include="Code/workbenchFrame.js" />
     <EmbeddedResource Include="McpInboundTools.json" />
+    <EmbeddedResource Include="../../packages/shared/src/modelFields.json" LogicalName="Foxwarm.Models.modelFields.json" />
     <EmbeddedResource Include="Models/KnownModels/known-models.json" />
     <EmbeddedResource Include="Models/KnownModels/known-models.overlay.json" />
     <EmbeddedResource Include="Tools/Ctl/CtlCommands.json" />
@@ -59,7 +60,10 @@
       CopyToPublishDirectory="PreserveNewest"
     />
     <PackageReference Include="Microsoft.Data.Sqlite" Version="10.0.12" />
-    <PackageReference Include="YamlDotNet" Version="18.1.0" />
+    <PackageReference Include="YamlDotNet" Version="18.1.2" />
+    <PackageReference Include="Lib.Net.Http.WebPush" Version="[3.3.1]" />
+    <PackageReference Include="Lib.Net.Http.EncryptedContentEncoding" Version="[2.1.1]" />
+    <Content Include="Licenses/WebPush-LICENSE.txt" Link="WebPush-LICENSE.txt" CopyToPublishDirectory="PreserveNewest" />
     <Content
       Include="Timers/THIRD-PARTY-NOTICES.md"
       CopyToOutputDirectory="PreserveNewest"

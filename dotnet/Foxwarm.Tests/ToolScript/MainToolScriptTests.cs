@@ -17,11 +17,16 @@ public sealed partial class MainToolScriptTests
         await using var f = await Fixture.Create();
         await File.WriteAllTextAsync(Path.Combine(f.Work, "input.txt"), "hello 🦊\n");
         var script =
-            "data = call_tool('read', {'filePath': 'input.txt'})\ncall_tool('write', {'filePath': 'effect.txt', 'content': data['content']})\nprint('before')\nanswer = ask_agent('Next?')\nprint('after')\nreturn {'false': False, 'zero': 0, 'nothing': None, 'answer': answer}\n";
+            "data = call_tool('read', {'filePath': 'input.txt'})\ncall_tool('write', {'filePath': 'effect.txt', 'content': data['content']})\nprint('before')\nsaved = args['id'] - 1\nanswer = ask_agent('Next?')\nprint('after')\nreturn {'false': False, 'zero': 0, 'nothing': None, 'answer': answer, 'id': saved}\n";
         await File.WriteAllTextAsync(Path.Combine(f.Work, "program.py"), script);
         var waiting = await f.Call(
             "run_script",
-            new JsonObject { ["filePath"] = "program.py", ["mode"] = "background" }
+            new JsonObject
+            {
+                ["filePath"] = "program.py",
+                ["mode"] = "background",
+                ["args"] = JsonNode.Parse("{\"id\":-123456789012345678901234567890}"),
+            }
         );
         Assert.Null(waiting["error"]);
         Assert.Equal("waiting", waiting["status"]!.GetValue<string>());
@@ -61,6 +66,7 @@ public sealed partial class MainToolScriptTests
         Assert.True(result.ContainsKey("nothing"));
         Assert.Null(result["nothing"]);
         Assert.Equal("yes", result["answer"]!.GetValue<string>());
+        Assert.Equal("-123456789012345678901234567891", result["id"]!.ToJsonString());
         var inspected = await restarted.ExecuteAsync(
             "get_toolscript_run",
             new JsonObject { ["runId"] = id },
@@ -69,6 +75,49 @@ public sealed partial class MainToolScriptTests
         );
         Assert.Equal("before\nafter\n", inspected["stdout"]!.GetValue<string>());
         Assert.Equal(2, inspected["executedTools"]!.AsArray().Count);
+    }
+
+    [Fact]
+    public async Task Script_floats_keep_double_precision_and_nonfinite_values_become_null()
+    {
+        await using var f = await Fixture.Create();
+        var calls = new List<JsonObject>();
+        f.Registry.Register(
+            new JsonObject { ["name"] = "number_fixture", ["parameters"] = new JsonObject() },
+            "builtin",
+            false,
+            (_, args, _) =>
+            {
+                calls.Add(args);
+                return Task.FromResult(JsonNode.Parse("{\"x\":0.1}")!.AsObject());
+            }
+        );
+        var run = await f.Call("run_script", new JsonObject
+        {
+            ["args"] = JsonNode.Parse("{\"x\":0.1}"),
+            ["code"] = """
+                try:
+                    call_tool('number_fixture', {'id': 10 ** 400})
+                except RuntimeError as error:
+                    print(str(error))
+                values = [float('nan'), float('inf'), -float('inf')]
+                reply = call_tool('number_fixture', {'values': values})
+                return [args['x'] == 0.1, reply['x'] == 0.1, values]
+                """,
+        });
+        Assert.Equal("completed", run["status"]!.GetValue<string>());
+        Assert.Contains("Use a string", run["stdout"]!.GetValue<string>());
+        Assert.Equal("[null,null,null]", Assert.Single(calls)["values"]!.ToJsonString());
+        Assert.Equal("[true,true,[null,null,null]]", run["result"]!.ToJsonString());
+    }
+
+    [Fact]
+    public async Task A_script_integer_past_the_Archive_range_reports_the_limit()
+    {
+        await using var f = await Fixture.Create();
+        var run = await f.Call("run_script", new JsonObject { ["code"] = "return 10 ** 400" });
+        Assert.Contains("Use a string", run["error"]!.ToString());
+        Assert.Null(run["result"]);
     }
 
     [Fact]

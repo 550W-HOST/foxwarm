@@ -1,6 +1,6 @@
 # Unit: Session wait and queue admission save operations
 
-Files: `dotnet/Foxwarm/Sessions/Turns/SessionSaveLane.Wait.cs`
+Files: `dotnet/Foxwarm/Sessions/Turns/SessionSaveLane.Wait.cs`, `dotnet/Foxwarm/Sessions/Turns/SessionSaveLane.WebSend.cs`, `dotnet/Foxwarm/Sessions/Turns/SessionSaveLane.Script.cs`
 
 ## Purpose
 
@@ -26,7 +26,15 @@ Stop is intentionally different from queue admission. `SessionControl.StopAsync`
 
 A committed wait survives restart through active JSON; transient requesting-model/running-tool phases do not become persisted waits. Persisted/internal `waitAll.sessions` accepts a nonempty single-target list, matching Source's existing wait writer and transition contract. Normal hydration, save and reopen preserve the original wait and absent `declarationVersion`; they do not convert it to wait-any or enroll it in current declaration/quiescence semantics. New model-facing wait-all declarations still require at least two distinct accessible non-self targets through `SessionManager.ValidateWait`, separately from persisted-state validation.
 
+`BindScriptAsync` stores active listener IDs and their child bindings in parent metadata. `ExpectScriptReportAsync` reopens a child's report marker before another parent message or Task assignment. `ReserveForScript` marks a trusted child event in the strict admission save. The queue item is passive, wait-neutral, visible in previews and excluded from delivery, steering, Stop, Run queued, history clearing and compaction checks. `SettleScriptAsync` removes acknowledged IDs and, on close, restores the original trigger and delivery modes through the wait transition. Script-only stop diagnostics have no ordinary delivery. See [listening runs](./toolscript-receive.md).
+
 ## Design decisions
+
+### D-webui-send-receipt
+
+[2026-12-29, user decision] A lost response must allow safe retry of [ordinary WebUI input](./dotnet-webui-core.md#retryable-ordinary-input). `WebSendInstanceAsync` assigns one persistent random `meta.webSendInstance` per Session, retained through a rename and independent on fork or recreation. `AdmitWithReceiptAsync` strictly commits the queue, wait/question effects and `meta.webSendReceipts` together before triggering work. Replays skip those effects, including after queue removal, history compaction or restart. `AuthorityCommittedException` indicates the write already took effect: publish and perform the normal runnable check immediately, even if the browser never reconnects.
+
+`CloseWebSendAsync` uses the same lane so a delayed request cannot slip past a negative answer. Each logical ID and authenticated sender has one value: zero for terminal acceptance or the highest closed attempt. Later attempts keep the ID's original time. The server rejects IDs seven days old or over five minutes ahead and prunes expired rows when staging a new receipt. See `SendDeliveryTests.WebSend.cs` for failure boundaries.
 
 ### D-session-wait-transition
 

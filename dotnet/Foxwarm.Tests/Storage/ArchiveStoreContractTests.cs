@@ -13,7 +13,7 @@ namespace Foxwarm.Tests;
 /// the committed identity boundary, read purity, sequence paging and direct effect records.
 /// SQLite schema validation and migration stay in the file-mode test classes.
 /// </summary>
-public abstract class ArchiveStoreContractTests
+public abstract partial class ArchiveStoreContractTests
 {
     private protected abstract Task<ArchiveUnderTest> CreateAsync();
 
@@ -214,6 +214,25 @@ public abstract class ArchiveStoreContractTests
         await Task.WhenAll(callers).WaitAsync(TimeSpan.FromSeconds(60));
         for (var index = 0; index < callers.Length; index++)
             Assert.Equal(16, archive.Store.ForSession($"session-{index}").ReadMessages().Count);
+    }
+
+    [Fact]
+    public async Task Single_sequence_recheck_preserves_inherited_and_duplicate_rows()
+    {
+        await using var archive = await CreateAsync();
+        var parent = archive.Session("parent");
+        parent.EnsureBranch();
+        parent.WriteMessages([Raw("parent", 1, "inherited"), Raw("parent", 2, "overlap"), Raw("parent", 3, "late")]);
+        var child = archive.Session("child");
+        child.EnsureBranch("parent", 2, 0);
+        child.WriteMessages([Raw("child", 2, "overlap"), Raw("child", 3, "local")]);
+        var all = child.ReadEffectiveMessagesRange(1, 9007199254740991);
+        Assert.Equal([1L, 2L, 2L, 3L], all.Select(row => row.Seq));
+        for (var seq = 1; seq <= 3; seq++)
+            Assert.Equal(
+                all.Where(row => row.Seq == seq).Select(row => (row.SessionId, row.MessageJson)),
+                child.ReadEffectiveMessagesRange(seq, seq).Select(row => (row.SessionId, row.MessageJson))
+            );
     }
 
     [Fact]

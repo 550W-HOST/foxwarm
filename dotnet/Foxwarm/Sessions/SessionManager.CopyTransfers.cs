@@ -152,7 +152,10 @@ internal sealed partial class SessionManager
         TransferSource? source = null;
         TransferStartStream? start = null;
         Task<(string Path, string Sha256)>? writing = null;
-        using var approval = ToolApprovalScope.Enter(transfer.Approval);
+        using var approval = ToolApprovalScope.Enter(
+            transfer.Approval
+                ?? new ToolApprovalScope(owner) { Placement = (transfer.CurrentNode, transfer.CurrentCwd) }
+        );
         try
         {
             using (BeginOwnerMutation(owner))
@@ -315,7 +318,8 @@ internal sealed partial class SessionManager
         string id,
         string message,
         string? eventId = null,
-        JsonArray? sessionMessages = null
+        JsonArray? sessionMessages = null,
+        string? purpose = null
     )
     {
         try
@@ -335,7 +339,8 @@ internal sealed partial class SessionManager
                             id,
                             message,
                             eventId,
-                            sessionMessages
+                            sessionMessages,
+                            purpose
                         );
                     if (admitted)
                         WakeNodeEventOwner(owner);

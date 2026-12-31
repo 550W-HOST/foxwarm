@@ -29,8 +29,7 @@ internal sealed record NodeAppOptions(
 
     internal NodeAppUpdateFeed? Updates { get; init; }
 
-    // The platform's desktop driver; adds the desktop_* tools and the menu's Allow desktop
-    // control toggle. Null on hosts without one.
+    // The platform's desktop driver adds the desktop_* tools and sharing menu.
     internal IDesktopDriver? Desktop { get; init; }
 
     // Start reads a credential up to three times this far apart before it shows the
@@ -86,22 +85,15 @@ internal sealed class NodeAppController : IAsyncDisposable
     internal NodeAppOptions Options => options;
     internal NodeAppLog Log => options.Log;
 
-    // The desktop_* tools, when this host has a desktop driver. Connections use scopes of it.
-    internal DesktopTools? Desktop => desktop;
-
-    // Allow desktop control: whether the desktop_* tools work. Null without a desktop driver.
-    internal bool? DesktopControl => desktop?.Enabled;
-
-    // The menu's toggle, for every connection. Turning it off stops a running desktop action;
-    // other tools and the connections are unaffected. Persisted across restarts.
-    internal void SetDesktopControl(bool enabled)
+    internal void SaveDesktopAccess(NodeAppConnection connection, DesktopAccess access)
     {
-        if (desktop is null)
-            return;
-        desktop.Enabled = enabled;
         lock (Gate)
-            SaveSettings(settings with { DesktopControl = enabled });
-        options.Log.Write("desktop_control", enabled ? "on" : "off");
+        {
+            if (!connections.Contains(connection) || settings.Connection(connection.Id) is not { } entry)
+                return;
+            if (entry.Access.Mode != access.Mode || !entry.Access.Apps.SequenceEqual(access.Apps))
+                SaveSettings(settings.With(entry with { Access = access with { Windows = [] } }));
+        }
         OnChanged();
     }
 
@@ -199,11 +191,10 @@ internal sealed class NodeAppController : IAsyncDisposable
         var list = Connections;
         var states = Named(list);
         return NodeAppMenu.Build(
-            list.Select((connection, index) => new NodeAppMenuConnection(connection.Id, states[index], connection.Activity())).ToArray(),
+            list.Select((connection, index) => new NodeAppMenuConnection(connection.Id, states[index], connection.Activity(), connection.Desktop)).ToArray(),
             new NodeAppMenuOptions(NodeAppVersion.Current.Version)
             {
                 StartAtLogin = LoginStartEnabled(),
-                DesktopControl = DesktopControl,
                 UpdateVersion = Update?.Version,
                 MoreSubmenu = options.Platform == NodeAppPlatform.MacOS,
             },
@@ -235,12 +226,10 @@ internal sealed class NodeAppController : IAsyncDisposable
             options.Log.Write("app_started", "version=" + NodeAppVersion.Current.LaunchVersion);
             var loaded = NodeAppSettings.Load(options.Paths.Settings);
             settings = loaded;
-            if (desktop is not null)
-                desktop.Enabled = settings.DesktopControl;
             var entries = settings.Connections.ToList();
             // A root credential without its entry (settings unreadable or lost) is still paired.
             if (entries.All(entry => !entry.Root))
-                entries.Insert(0, new NodeAppConnectionSettings("", "") { Id = NodeAppConnectionSettings.RootId });
+                entries.Insert(0, new NodeAppConnectionSettings("", "") { Access = new(settings.DesktopControl ? DesktopMode.All : DesktopMode.Off) });
             var started = new List<(NodeAppConnection Connection, NodeCredential? Credential, bool Paused)>();
             var kept = new List<NodeAppConnectionSettings>();
             foreach (var entry in entries)
@@ -260,7 +249,7 @@ internal sealed class NodeAppController : IAsyncDisposable
                     if (missing || entry.BaseUrl.Length == 0 || kept.Any(other => NodeAppConnections.SameServer(other.BaseUrl, entry.BaseUrl)))
                         continue;
                     kept.Add(entry);
-                    started.Add((new NodeAppConnection(this, entry, desktop?.Scope(), NodeAppStatus.Unreadable), null, entry.Paused));
+                    started.Add((new NodeAppConnection(this, entry, desktop, NodeAppStatus.Unreadable), null, entry.Paused));
                     continue;
                 }
                 // One server has one connection.
@@ -269,9 +258,10 @@ internal sealed class NodeAppController : IAsyncDisposable
                 // The credential decides: settings of another connection are replaced.
                 var current = entry.Matches(baseUrl, credential.NodeId)
                     ? entry
-                    : entry with { BaseUrl = baseUrl, NodeId = credential.NodeId, Paused = false };
+                    : entry with { BaseUrl = baseUrl, NodeId = credential.NodeId, Paused = false,
+                        Access = entry.BaseUrl.Length == 0 ? entry.Access : settings.NewAccess };
                 kept.Add(current);
-                var connection = new NodeAppConnection(this, current, desktop?.Scope()) { StoredToken = credential.AuthToken };
+                var connection = new NodeAppConnection(this, current, desktop) { StoredToken = credential.AuthToken };
                 started.Add((connection, credential, current.Paused));
             }
             if (!kept.SequenceEqual(settings.Connections))
@@ -394,6 +384,7 @@ internal sealed class NodeAppController : IAsyncDisposable
                                 ),
                             }
                             : new NodeAppConnectionSettings(pairing.BaseUrl, pairing.NodeId);
+                        entry = entry with { Access = settings.NewAccess };
                     }
                     // The entry first: a further connection is found only through it.
                     bool saved;
@@ -401,7 +392,7 @@ internal sealed class NodeAppController : IAsyncDisposable
                         saved = SaveSettings(settings.With(entry), required: true);
                     if (!saved)
                         return new(false, NodeAppDialogs.PairingNotSaved(Strings));
-                    connection = new NodeAppConnection(this, entry, desktop?.Scope());
+                    connection = new NodeAppConnection(this, entry, desktop);
                     if (!await SaveCredential(connection, credential))
                     {
                         lock (Gate)
@@ -563,8 +554,12 @@ internal sealed class NodeAppController : IAsyncDisposable
             {
                 var paused = entry.Matches(baseUrl, credential.NodeId) && entry.Paused;
                 if (!entry.Matches(baseUrl, credential.NodeId))
+                {
+                    var access = settings.NewAccess;
+                    connection.Desktop?.ChangeAccess(_ => access);
                     lock (Gate)
-                        SaveSettings(settings.With(entry with { BaseUrl = baseUrl, NodeId = credential.NodeId, Paused = false }));
+                        SaveSettings(settings.With(entry with { BaseUrl = baseUrl, NodeId = credential.NodeId, Paused = false, Access = access }));
+                }
                 connection.StoredToken = credential.AuthToken;
                 connection.Log("credential_read");
                 connection.SetState(NodeAppState.For(paused ? NodeAppStatus.Paused : NodeAppStatus.Connecting, baseUrl, credential.NodeId));
@@ -859,7 +854,8 @@ internal sealed class NodeAppController : IAsyncDisposable
 
     // The settings entry of a connection paired again in place: the same ID and folder.
     private NodeAppConnectionSettings Entry(NodeAppConnection connection, NodePairing pairing) =>
-        new(pairing.BaseUrl, pairing.NodeId) { Id = connection.Id, Folder = connection.Folder };
+        new(pairing.BaseUrl, pairing.NodeId) { Id = connection.Id, Folder = connection.Folder,
+            Access = settings.Connection(connection.Id)?.Access ?? settings.NewAccess };
 
     private void SavePaused(NodeAppConnection connection, bool paused)
     {

@@ -10,7 +10,7 @@ import { catalog } from './i18nCatalog.mjs'
 import { answerConfirm } from './confirmDialogDriver.mjs'
 import { functionCall, responsesHistory } from './ctlModelCalls.mjs'
 import { chooseManagementSection, createHostFixture, until } from './mainHostFixture.mjs'
-import { closeMultiSelect, toggleMultiSelectOption } from './selectDriver.mjs'
+import { chooseSelectOption, closeMultiSelect, toggleMultiSelectOption } from './selectDriver.mjs'
 import { screenshotDir } from './screenshots.mjs'
 import { waitForWebUiReady } from './webuiReadiness.mjs'
 
@@ -79,6 +79,31 @@ function hold(name) {
   cloud.held[name] = new Promise(done => { release = () => { delete cloud.held[name]; done() } })
   return release
 }
+const owners = [
+  { id: '23', accountId: '9', login: 'tidepool-labs', type: 'Organization' },
+  { id: '24', accountId: '10', login: 'alice', type: 'User' },
+]
+const repos = [{ id: '31', fullName: 'tidepool-labs/field-notes' }, { id: '32', fullName: 'tidepool-labs/docs' }]
+function githubApi(request, action) {
+  if (!cloud.github) return json(request, 404, {})
+  if (!action) return json(request, 200, { canConnect: cloud.canConnect, agents: cloud.agents, connections: cloud.github })
+  const body = JSON.parse(request.postData())
+  cloud.requests.push([action, body])
+  const failure = cloud.refuse[action]
+  if (failure) { delete cloud.refuse[action]; return json(request, failure[0], { code: failure[1] }) }
+  if (action === 'authorize') {
+    cloud.replaces = body.id ?? null
+    return json(request, 200, { url: `${APEX}/connections/github/start#ticket=start` })
+  }
+  if (action === 'complete' || action === 'installations') return json(request, 200, {
+    candidate: uuid(89), replaces: cloud.replaces, login: 'alice', installUrl: 'https://github.com/apps/example/installations/new', installations: cloud.pending ? [] : owners,
+  })
+  if (action === 'repositories') return json(request, 200, { repositories: body.installationId === '23' ? cloud.repositories ?? repos : [{ id: '33', fullName: 'alice/notes' }] })
+  if (action === 'confirm') cloud.github.push({ id: uuid(90), version: uuid(91), provider: 'github', createdBy: ALICE, status: 'active',
+    installation: owners.find(owner => owner.id === body.installationId), agents: body.agents, repositories: repos.filter(repo => body.repositoryIds.includes(repo.id)) })
+  if (action === 'disconnect') cloud.github = []
+  return json(request, 200, {})
+}
 async function intercept(request) {
   const url = new URL(request.url())
   const route = url.origin === APEX ? 'start' : url.pathname.startsWith('/api/setup/connections/cloudflare') ? url.pathname.split('/')[5] ?? 'list' : ''
@@ -86,6 +111,7 @@ async function intercept(request) {
   if (cloud.held[route]) await cloud.held[route]
   if (url.origin === APEX) {
     // Consent and callback in one step: the account origin sends the browser back to the space.
+    if (url.pathname === '/connections/github/start') return request.respond({ status: 200, contentType: 'text/html', body: `<script>location.replace('${host.origin}/#github-connection=github-ticket')</script>` })
     if (url.pathname !== '/connections/cloudflare/start') return request.respond({ status: 200, contentType: 'text/html', body: '<title>Account</title>' })
     const target = `${host.origin}/#connection=ticket-${++cloud.ticket}`
     return request.respond({ status: 200, contentType: 'text/html', body: `<title>Consent</title><script>location.replace(${JSON.stringify(target)})</script>` })
@@ -94,20 +120,32 @@ async function intercept(request) {
   if (cloud.result && /^\/api\/sessions\/[^/]+\/history/.test(url.pathname)) {
     const answer = await fetch(url, { headers: { authorization: `Bearer ${host.token}` } })
     const history = await answer.json()
-    for (const message of history.messages ?? []) for (const { functionResponse } of message.parts ?? [])
+    if (url.pathname.endsWith('/history/conversation')) {
+      // The real file-mode result is a refusal. Inject the hosted receipt in its owning row,
+      // where the Conversation projection would put an actual Cloudflare response.
+      const result = (await (await fetch(url.origin + url.pathname.slice(0, -'/conversation'.length), { headers: { authorization: `Bearer ${host.token}` } })).json()).messages
+        .find(message => message.parts.some(part => part.functionResponse?.tool_use_id?.startsWith('publish-')))
+      const owner = result && history.rows?.find(row => row.kind === 'activity' && row.seq <= result.__meta.seq && row.lastSeq >= result.__meta.seq)
+      if (owner) owner.attachments = [result]
+    }
+    for (const message of history.messages ?? history.rows?.flatMap(row => row.attachments ?? []) ?? []) for (const { functionResponse } of message.parts ?? [])
       if (functionResponse?.tool_use_id?.startsWith('publish-')) Object.assign(functionResponse, { name: 'code' in cloud.result ? 'exec' : 'ctl', response: cloud.result })
     return json(request, answer.status, history)
   }
   if (url.pathname === '/api/auth/session' && cloud.member) return json(request, 200, { role: 'member', accountId: BOB, account: { id: BOB, displayName: 'Bob Chen', identities: [] }, agents: ['main'], sessions: [], agentNames: { main: 'main' }, personalAgent: 'main' })
   if (url.pathname === '/api/auth/methods') return json(request, 200, { hosted: true, accountsUrl: APEX, tenant: 'tidepool', providers: ['github'] })
   if (url.pathname === '/api/setup/members') return json(request, 200, { invites: [], availableAgents: [], members: [{ account: { id: BOB, displayName: 'Bob Chen' }, role: 'admin', sessions: [], addedAt: SOON }] })
+  const github = /^\/api\/setup\/connections\/github(?:\/(\w+))?$/.exec(url.pathname)
+  if (github) return githubApi(request, github[1])
   const match = /^\/api\/setup\/connections\/cloudflare(?:\/(\w+))?$/.exec(url.pathname)
   return match ? api(request, match[1]) : request.continue()
 }
 
 let signedIn, provider, replies = 0, reply = Promise.resolve()
 const PUBLISH = 'Publish the documentation site to Cloudflare.'
+const prompt = () => cloud.result?.provider === 'github' ? 'Open a pull request for the documentation changes in tidepool-labs/field-notes.' : PUBLISH
 const REPLY = 'The site is built and ready. It isn’t published yet: Cloudflare has to be connected first. Use the card below, then tell me to continue.'
+const answer = () => cloud.result?.provider === 'github' ? 'I need access to the repository. Use the card below to connect GitHub, then tell me to continue.' : REPLY
 /** Asked to publish, it looks for a connection and stops; it answers anything else. */
 async function startProvider() {
   provider = createServer(async (request, response) => {
@@ -117,7 +155,7 @@ async function startProvider() {
     const listed = history.slice(history.indexOf(asked)).some(item => item.type === 'function_call_output')
     if (listed) await reply
     const say = text => [{ type: 'message', role: 'assistant', content: [{ type: 'output_text', text }] }]
-    const output = JSON.stringify(asked).includes(PUBLISH) ? listed ? say(REPLY) : [functionCall('publish-1', 'ctl', { command: 'connection list' })] : say('On it.')
+    const output = JSON.stringify(asked).includes(prompt()) ? listed ? say(answer()) : [functionCall('publish-1', 'ctl', { command: cloud.result?.provider === 'github' ? 'connection list --provider github' : 'connection list' })] : say('On it.')
     response.writeHead(200, { 'content-type': 'text/event-stream' })
     response.end('data: ' + JSON.stringify({ type: 'response.completed', response: { id: `reply-${++replies}`, output, usage: { input_tokens: 40, output_tokens: 4 } } }) + '\n\n')
   }).listen(0, '127.0.0.1')
@@ -130,8 +168,8 @@ async function publishing({ name = 'Documentation site', working = false } = {})
   const created = await host.api('POST', '/api/sessions', { agentId: 'main' })
   const id = created.body.sessionId ?? created.body.session?.id ?? created.body.id
   await host.api('POST', `/api/sessions/${encodeURIComponent(id)}/name`, { name })
-  await host.api('POST', `/api/sessions/${encodeURIComponent(id)}/message`, { text: PUBLISH })
-  await until(async () => (await history(id)).some(row => row.parts?.some(part => working ? part.functionResponse : part.text === REPLY)), 'the Agent looked for a connection')
+  await host.api('POST', `/api/sessions/${encodeURIComponent(id)}/message`, { text: prompt() })
+  await until(async () => (await history(id)).some(row => row.parts?.some(part => working ? part.functionResponse : part.text === answer())), 'the Agent looked for a connection')
   return id
 }
 before(async () => {
@@ -425,9 +463,13 @@ test('a failed check for connections can be retried', async () => {
   const page = await open()
   try {
     await waitText(page, '[data-setup-load-error]', en.text('connections.loadFailed'))
-    await click(page, '[data-setup-load-retry]')
-    await page.waitForSelector('[data-setup-loading]', { hidden: true })
-    await page.waitForSelector('[data-setup-load-error]')
+    // The previous error can still be visible before the retry starts.
+    const [retry] = await Promise.all([
+      page.waitForRequest(request => request.method() === 'GET' && request.url().endsWith('/connections/cloudflare')),
+      click(page, '[data-setup-load-retry]'),
+    ])
+    await until(() => retry.failure(), 'the offline connection check fails again')
+    await waitText(page, '[data-setup-load-error]', en.text('connections.loadFailed'))
     cloud.offline = false
     await click(page, '[data-setup-load-retry]')
     await page.waitForSelector(`[data-connection="${uuid(10)}"]`)
@@ -525,6 +567,130 @@ const CARD = '[data-connection-card]'
 const card = state => `[data-connection-card="${state}"]`
 const listed = page => page.sent.filter(value => value.includes('/api/setup/connections/cloudflare')).length
 const chat = id => `/#session/${encodeURIComponent(id)}`
+
+test('GitHub installation, pending approval and repository selection on desktop and phone', async () => {
+  for (const locale of ['en', 'zh-CN']) for (const mobile of [false, true]) {
+    reset({ github: [], offered: !mobile, pending: true })
+    const page = await open({ locale, mobile })
+    const variant = `${mobile ? 'phone' : 'desktop'}-${locale}`
+    const repositories = '[data-github-repositories] button[aria-haspopup]'
+    const owner = '[data-github-owner]'
+    const choose = async value => mobile ? page.select(owner, value) : chooseSelectOption(page, owner, value)
+    try {
+      await click(page, `${SECTION} [data-connection-connect]`)
+      if (!mobile) await click(page, '[data-context-menu-key="github"]')
+      await waitText(page, RETURN, messages[locale].text('connections.github.first'))
+      assert.equal(await page.$(`${RETURN} [data-form-dialog-submit]`), null)
+      assert.ok(await page.$(`${RETURN} a[data-autofocus]:focus`))
+      assert.equal(await page.$(`${RETURN} p[role="status"]`), null)
+      await shot(page, `github-install-${variant}`)
+      await click(page, '[data-github-recheck]')
+      await waitText(page, RETURN, messages[locale].text('connections.github.pending'))
+      assert.ok(await page.$('[data-github-recheck]:focus'))
+      await shot(page, `github-pending-${variant}`)
+      cloud.pending = false
+      await click(page, '[data-github-recheck]')
+      await page.waitForSelector(`${owner}:focus`)
+      await choose('23')
+      await toggleMultiSelectOption(page, repositories, '31')
+      await closeMultiSelect(page, repositories)
+      await choose('24')
+      await page.waitForSelector(repositories)
+      assert.equal(await page.$('[data-github-repositories] [data-multi-select-remove]'), null)
+      await choose('23')
+      await toggleMultiSelectOption(page, repositories, '32')
+      await closeMultiSelect(page, repositories)
+      await toggleMultiSelectOption(page, AGENTS, 'docs')
+      await closeMultiSelect(page, AGENTS)
+      await page.waitForSelector(`${RETURN} [data-form-dialog-submit]:not(:disabled)`)
+      assert.ok(await fits(page))
+      await shot(page, `github-finish-${variant}`)
+      await click(page, `${RETURN} [data-form-dialog-submit]`)
+      await waitText(page, '[data-github-scope]', repos[1].fullName)
+      assert.deepEqual(posts('confirm'), [{ candidate: uuid(89), installationId: '23', repositoryIds: ['32'], agents: ['docs'] }])
+      assert.equal(await page.evaluate(() => window.seen.some(url => url.includes('github-ticket'))), false)
+      await shot(page, `github-connected-${variant}`)
+    } finally { await page.close() }
+  }
+})
+
+test('GitHub reconnect preselects the same owner and repositories after an App reinstall', async () => {
+  reset({ github: [{ id: uuid(10), version: uuid(11), provider: 'github', createdBy: ALICE, status: 'reconnect',
+    installation: { ...owners[0], id: '17' }, agents: [], repositories: [repos[1]] }] })
+  const page = await open()
+  try {
+    await click(page, '[data-connection-reconnect]')
+    await waitText(page, '[data-github-repositories]', repos[1].fullName)
+    assert.equal(await page.$('[data-removed-repos]'), null)
+    await click(page, `${RETURN} [data-form-dialog-submit]`)
+    await page.waitForSelector(RETURN, { hidden: true })
+    assert.deepEqual(posts('confirm'), [{ candidate: uuid(89), installationId: owners[0].id, repositoryIds: ['32'], agents: [] }])
+  } finally { await page.close() }
+})
+
+test('GitHub reconnect keeps available choices across retries and reports removed repositories', async () => {
+  const old = [...repos, ...Array.from({ length: 4 }, (_, i) => ({ id: String(40 + i), fullName: `tidepool-labs/project-${i}` }))]
+  reset({ github: [{ id: uuid(10), version: uuid(11), provider: 'github', createdBy: ALICE, status: 'reconnect', installation: owners[0], agents: [], repositories: old }] })
+  const page = await open()
+  const field = '[data-github-repositories]'
+  const checked = () => page.$$eval(`${field} [data-multi-select-remove]`, items => items.length)
+  try {
+    await page.waitForSelector('[data-github-scope] button')
+    assert.ok(!(await text(page, '[data-github-scope]')).includes(old[5].fullName))
+    await click(page, '[data-github-scope] button')
+    await waitText(page, '[data-github-scope]', old[5].fullName)
+    await click(page, '[data-connection-reconnect]')
+    await page.waitForSelector('[data-github-owner]:focus')
+    await waitText(page, '[data-removed-repos]', old[5].fullName)
+    assert.equal(await checked(), 2)
+    cloud.refuse.installations = [502, 'github_unavailable']
+    await click(page, '[data-github-recheck]')
+    await page.waitForSelector(`${RETURN} [role="alert"]`)
+    assert.ok(await page.$('[data-github-recheck]:focus'))
+    assert.equal(await checked(), 2)
+    cloud.refuse.repositories = [502, 'github_unavailable']
+    await click(page, '[data-github-recheck]')
+    await page.waitForSelector('[data-retry-repos]')
+    assert.equal(await checked(), 2)
+    cloud.repositories = [repos[0]]
+    await click(page, '[data-retry-repos]')
+    await waitText(page, '[data-removed-repos]', repos[1].fullName)
+    assert.equal(await checked(), 1)
+    assert.equal(posts('installations').length, 2)
+    assert.equal(posts('repositories').length, 3)
+    await click(page, '[data-github-recheck]')
+    await page.waitForSelector('[data-github-recheck]:focus:not(:disabled)')
+    assert.equal(await checked(), 1)
+    cloud.refuse.confirm = [502, 'github_unavailable']
+    await click(page, `${RETURN} [data-form-dialog-submit]`)
+    await page.waitForSelector(`${RETURN} [role="alert"]`)
+    await page.waitForSelector(`${RETURN} [data-form-dialog-submit]:focus`)
+    await click(page, `${RETURN} [data-form-dialog-submit]`)
+    await page.waitForSelector(RETURN, { hidden: true })
+    assert.deepEqual(posts('confirm').at(-1), { candidate: uuid(89), installationId: '23', repositoryIds: ['31'], agents: [] })
+  } finally { await page.close() }
+})
+
+test('GitHub conversation only continues with the requested repository', async () => {
+  reset({ github: [], result: { provider: 'github', reason: 'none', connections: [] } })
+  const id = await publishing({ name: 'Documentation pull request' })
+  const page = await open({ path: chat(id) })
+  try {
+    await page.waitForSelector(`${CARD} [data-connection-connect]`)
+    await shot(page, 'github-card')
+    await click(page, `${CARD} [data-connection-connect]`)
+    await chooseSelectOption(page, '[data-github-owner]', '23')
+    const repos = '[data-github-repositories] button[aria-haspopup]'
+    await toggleMultiSelectOption(page, repos, '31')
+    await closeMultiSelect(page, repos)
+    await click(page, `${RETURN} [data-form-dialog-submit]`)
+    await page.waitForSelector(`${card('connected')} [data-connection-continue]`)
+    cloud.result = { provider: 'github', code: 'connection_unavailable', reason: 'paused', repositoryId: '32' }
+    await page.reload()
+    await page.waitForSelector(`${card('none')} [data-connection-connect]`)
+    assert.equal(await page.$('[data-connection-continue]'), null)
+  } finally { await page.close() }
+})
 
 test('a conversation that needs Cloudflare connects from its card, returns to it and continues once', async () => {
   reset({ accounts: [team] })

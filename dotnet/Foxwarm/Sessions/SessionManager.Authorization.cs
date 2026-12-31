@@ -11,6 +11,7 @@ internal sealed partial class SessionManager
     private readonly string toolWorkspace;
     internal ToolAuthorizationAuthority Authorization => authorization;
     internal string ToolWorkspace => toolWorkspace;
+    internal string StateDirectory => Path.Combine(root, "state");
 
     // The retained legacy isolation fields. Since R2 they are a downgrade fence and the
     // migration input only; nothing enforces them as authority.
@@ -91,7 +92,10 @@ internal sealed partial class SessionManager
             NodeTargets: targets,
             CurrentNode: CurrentNode(owner),
             NodeForest: targets is { Count: > 0 } ? Nodes.Registry.Forest() : null
-        );
+        )
+        {
+            StateDirectory = StateDirectory,
+        };
     }
 
     private ToolAuthorizationRequest PopulateAuthorizationTargets(
@@ -179,7 +183,9 @@ internal sealed partial class SessionManager
         IReadOnlyList<string>? nodeEffects = null,
         Action<AuthorizationAssessment>? observe = null,
         IReadOnlyList<string>? secrets = null,
-        IReadOnlyList<AuthorizationOperation>? operations = null
+        IReadOnlyList<AuthorizationOperation>? operations = null,
+        ToolAuthorizationPolicy? replacement = null,
+        IReadOnlyList<AuthorizationPath>? paths = null
     )
     {
         var assessment = await AssessToolAsync(
@@ -190,14 +196,18 @@ internal sealed partial class SessionManager
             concreteTarget,
             nodeEffects,
             secrets: secrets,
-            operations: operations
+            operations: operations,
+            replacement: replacement,
+            paths: paths
         );
         observe?.Invoke(assessment);
         if (assessment.Denied is not null)
             throw Denial(owner, resolved, assessment);
         // Deny is final above: the current policy is always evaluated first. An ask outcome
         // passes only when a grant of this invocation covers this exact request.
-        if (assessment.Effect == ToolAuthorizationEffect.Ask)
+        if (assessment.Effect == ToolAuthorizationEffect.Ask
+            || resolved is { Source: "builtin", Name: "set_agent_rules" }
+                && ToolApprovalScope.Current?.Grant is not null)
         {
             var fingerprint = await ApprovalFingerprintAsync(owner, resolved, assessment.Request);
             if (ToolApprovalScope.Current?.Covers(owner, fingerprint) != true)
@@ -207,6 +217,8 @@ internal sealed partial class SessionManager
             throw new InvalidOperationException(
                 "Tool source is no longer the current Session owner."
             );
+        if (ToolApprovalScope.Current is { } admitting && ReferenceEquals(admitting.Owner, owner))
+            admitting.Admit(assessment.Request, assessment.RemoteCwd);
     }
 
     // The denial of a request: the existing message, then which rule denied which obligation of
@@ -219,6 +231,8 @@ internal sealed partial class SessionManager
     )
     {
         var denied = assessment.Denied!;
+        if (assessment.DenialHint is { } hint)
+            return new ToolAuthorizationDeniedException(hint);
         if (denied.Decision.Unresolved is { } unresolved)
             return new ToolAuthorizationUnresolvedException(
                 OperationAttribution.Unresolved(
@@ -248,7 +262,7 @@ internal sealed partial class SessionManager
                     denied,
                     assessment.Request.Secrets
                 )
-            )
+            ) + string.Concat(assessment.DirectoryProblems.Select(problem => " " + problem))
         );
     }
 
@@ -327,7 +341,9 @@ internal sealed partial class SessionManager
         ToolAuthorizationPolicy? global = null,
         IReadOnlyList<string>? secrets = null,
         IReadOnlyList<AuthorizationPath>? paths = null,
-        IReadOnlyList<AuthorizationOperation>? operations = null
+        IReadOnlyList<AuthorizationOperation>? operations = null,
+        ToolAuthorizationPolicy? replacement = null,
+        bool approvalRules = false
     )
     {
         owner.Entry.RequireIdentityAuthority();
@@ -361,7 +377,9 @@ internal sealed partial class SessionManager
         // Given path facts (explain's reuse of facts a probe already established) replace the
         // computed ones.
         paths ??=
-            resolved is { Source: "builtin", Name: "export_agent" } ? ExportPaths(resolved.Args)
+            resolved is { Source: "builtin", Name: "create_agent" } && resolved.Args.ContainsKey("copySkills")
+                ? SkillCopyPaths(resolved.Args, await ModelSkillCopiesAsync(owner, resolved.Args))
+            : resolved is { Source: "builtin", Name: "export_agent" } ? ExportPaths(resolved.Args)
             : resolved.Source == "builtin" && resolved.Name == "copy_between_nodes"
                 ? CopyAuthorizationPaths(owner, resolved.Args, files)
             : remote ? RemoteAuthorizationPaths(resolved)
@@ -505,10 +523,31 @@ internal sealed partial class SessionManager
         )
             request = await Catalog.QueryAsync(() => PopulateSessionTargets(request, owner, policies, concreteTarget));
         request = await PopulateTaskTargetAsync(request, policies);
+        // Directory rules over paths on other Nodes, relative to the working directory the effect
+        // will use. An exec that names no directory has one only operation rules can see.
+        var placement =
+            ToolApprovalScope.Current is { Placement: { } captured } running && ReferenceEquals(running.Owner, owner)
+                ? captured
+                : ExecutionPlacement(owner);
+        AuthorizationPath? remoteCwd =
+            hasOperationRules
+            && resolved is { Source: "node", Name: "exec" }
+            && RemotePaths.IsRemote(resolved.ExecutionNode)
+            && request.Paths.Count == 0
+                ? new("cwd", "", null, resolved.ExecutionNode)
+                : null;
+        (request, remoteCwd) = await RemotePaths.ResolveAsync(
+            Nodes,
+            policies,
+            request,
+            node => node == placement.Node ? placement.Cwd : null,
+            token,
+            remoteCwd
+        );
         if (operations is not null)
             request = request with { Operations = operations };
         else if (hasOperationRules)
-            request = request with { Operations = await AuthorizationOperationsAsync(owner, resolved, request, files, policy) };
+            request = request with { Operations = await AuthorizationOperationsAsync(owner, resolved, request, files, policy, remoteCwd) };
         var assessment = new AuthorizationAssessment(
             request,
             layers
@@ -521,7 +560,16 @@ internal sealed partial class SessionManager
         )
         {
             SecretsUnknown = secretsUnknown,
+            RemoteCwd = remoteCwd,
         };
+        if (assessment.Denied is null && resolved is { Source: "builtin", Name: "create_agent" }
+            && AgentCatalog.InheritName(SessionWait.Text(resolved.Args["rulesFrom"])) is { } origin)
+        {
+            var copy = new JsonObject { ["rules"] = agents.MetadataSnapshot()[origin]?["rules"]?.DeepClone() ?? new JsonArray() };
+            assessment = assessment with { Request = request with { CopiedRules = copy } };
+        }
+        if (assessment.Denied is null && resolved is { Source: "builtin", Name: "set_agent_rules" })
+            return await AssessRuleReplacementAsync(owner, assessment, replacement, token);
         if (assessment.Denied is null && resolved is { Source: "node", Name: "exec" }
             && resolved.Args.ContainsKey("connection"))
         {
@@ -532,6 +580,34 @@ internal sealed partial class SessionManager
             await NodeProviders.AdmitExecAsync(resolved.ExecutionNode, token, environment: true);
             var facts = ConnectionTools.Approval(connections, resolved.Args, owner.Agent);
             assessment = assessment with { Request = request with { Connection = facts } };
+        }
+        if (approvalRules && ApprovalRuleOffer.For(assessment) is { } offer)
+        {
+            var rules = authorization.ApprovalRules;
+            if (await rules.MatchAsync(offer, token) is { } id)
+                return assessment with { ApprovalRuleId = id };
+            if (request is { NodePaths: null, Paths: [{ Arg: "filePath", Resolved: null } file] }
+                && RemotePaths.IsRemote(file.Node))
+            {
+                var cwd = file.Node == placement.Node ? placement.Cwd : null;
+                async Task<AuthorizationAssessment> Resolve(CancellationToken ct)
+                {
+                    var answer = await Nodes.ResolvePathsAsync(file.Node, request.Agent, cwd, [(false, file.Raw)], [], ct);
+                    return assessment with { Request = request with
+                    {
+                        Paths = [file with { Resolved = answer.Paths[0] }], NodePaths = [answer.Facts],
+                    } };
+                }
+                // Only a matching saved path exception adds a dispatch-time path guard. A miss
+                // keeps the original approval fingerprint, including across Node reconnects.
+                if (await rules.NeedsPathAsync(offer, token))
+                {
+                    var resolvedPath = await Resolve(token);
+                    if (await rules.MatchAsync(ApprovalRuleOffer.For(resolvedPath)!, token) is { } matched)
+                        return resolvedPath with { ApprovalRuleId = matched };
+                }
+                return assessment with { ResolveRulePath = Resolve };
+            }
         }
         return assessment;
     }
@@ -643,7 +719,7 @@ internal sealed partial class SessionManager
         var global = await authorization.LoadAsync(token);
         var request = new ToolAuthorizationRequest("node", "exec", null, new JsonObject(), [],
             agent, id, node, toolWorkspace, agents.AuthorizationAgentRoot(agent), agents.AuthorizationMemoryRoot(agent),
-            NodeTargets: [node], CurrentNode: node, NodeForest: forest);
+            NodeTargets: [node], CurrentNode: node, NodeForest: forest) { StateDirectory = StateDirectory };
         return EffectivePolicies(agent, global).All(policy => ToolAuthorizationEvaluation.AllowsFreeExec(policy, request));
     }
 
@@ -656,7 +732,7 @@ internal sealed partial class SessionManager
         {
             var request = new ToolAuthorizationRequest("node", "exec", null, new JsonObject(), [],
                 agent, SessionIdentity.Build(agent, "main"), "master", toolWorkspace, agents.AuthorizationAgentRoot(agent),
-                agents.AuthorizationMemoryRoot(agent), CurrentNode: agents.EffectiveDefaultNode(agent) ?? "master");
+                agents.AuthorizationMemoryRoot(agent), CurrentNode: agents.EffectiveDefaultNode(agent) ?? "master") { StateDirectory = StateDirectory };
             var policies = EffectivePolicies(agent, global);
             var unrestricted = Capabilities.MasterNode && policies.All(policy =>
                 ToolAuthorizationEvaluation.EvaluateUnrestrictedMasterExec(policy, request).Effect == ToolAuthorizationEffect.Allow);
@@ -846,28 +922,77 @@ internal sealed partial class SessionManager
         RequireCreationParent(callerAgent, parent);
     }
 
-    internal Task SetAgentRulesAsync(string agent, JsonArray rules, SessionOwner? caller = null) =>
-        SetAgentRulesAsync(agent, (JsonNode)rules, caller);
+    private AuthorizationOperation GlobalRuleReadOperation() =>
+        new("env.read", new()
+        {
+            ["node"] = Capabilities.MasterNode ? "master" : AgentStorePaths.Endpoint,
+            ["path"] = null,
+        }, []);
 
-    internal Task SetAgentRulesAsync(string agent, JsonNode rules, SessionOwner? caller = null) =>
+    // Shared by dispatch, explain and the check under the catalog mutation gate. At mutation
+    // use the exact expansion about to be published and the caller's freshly loaded layer.
+    private async Task<AuthorizationAssessment> AssessRuleReplacementAsync(
+        SessionOwner owner,
+        AuthorizationAssessment primary,
+        ToolAuthorizationPolicy? replacement,
+        CancellationToken token
+    )
+    {
+        var request = primary.Request;
+        var target = RequiredString(request.Args, "agentName");
+        if (agents.StrictCreatorAncestor(owner.Agent, target))
+            return primary;
+        if (owner.Agent == target)
+        {
+            var current = primary.Layers.Single(layer => layer.Layer == target).Policy;
+            if (current.Value["rules"] is JsonArray { Count: 0 })
+                return primary;
+            replacement ??= await AgentRulePolicy.ParseAsync(request.Args["rules"], token);
+            if (AgentRulePolicy.RestrictsSelf(current, replacement))
+                return primary;
+        }
+
+        // Evaluate set_config selectors separately from set_agent_rules. Bind the additional
+        // operation to the approval so a grant for ordinary self restriction cannot cover it.
+        var expanded = request with
+        {
+            Operations = [
+                OperationEvaluation.Operations(request).Single(),
+                ToolAuthorizationEvaluation.GlobalRuleOperation(),
+                GlobalRuleReadOperation(),
+            ],
+        };
+        var result = primary with
+        {
+            Request = expanded,
+            Layers = primary.Layers.Select(layer => layer with
+            {
+                Decision = ToolAuthorizationEvaluation.RequireGlobalRuleWrite(layer.Policy, expanded, layer.Decision),
+            }).ToArray(),
+        };
+        // A grant to replace a layer is for the rules that the approver saw. Bind the
+        // snapshot even when a policy change has removed the ask since that grant.
+        if (result.Effect == ToolAuthorizationEffect.Ask || ToolApprovalScope.Current?.Grant is not null)
+            result = result with { Request = expanded with { ReplacedRules = agents.ReplacementFacts(target) } };
+        return result;
+    }
+
+    internal Task SetAgentRulesAsync(string agent, JsonArray rules) => agents.SetRulesAsync(agent, rules);
+
+    internal Task SetAgentRulesAsync(string agent, JsonNode rules, JsonNode? expected = null) =>
+        agents.SetRulesAsync(agent, rules, expected: expected);
+
+    private Task SetAgentRulesAsync(SessionOwner caller, JsonObject args) =>
         agents.SetRulesAsync(
-            agent,
-            rules,
-            caller is null ? null : () => caller.Agent,
-            caller is null
-                ? null
-                : () =>
-                    AuthorizeToolAsync(
-                        caller,
-                        new(
-                            "set_agent_rules",
-                            "builtin",
-                            "set_agent_rules",
-                            new JsonObject { ["agentName"] = agent, ["rules"] = rules.DeepClone() }
-                        ),
-                        null,
-                        semanticCaller.Value ?? CancellationToken.None
-                    )
+            RequiredString(args, "agentName"),
+            args["rules"]!,
+            parsed => AuthorizeToolAsync(
+                caller,
+                new("set_agent_rules", "builtin", "set_agent_rules", args),
+                null,
+                semanticCaller.Value ?? CancellationToken.None,
+                replacement: parsed
+            )
         );
 
     internal int AgentRuleCount(string agent) => agents.ExpandedRuleCount(agent);
@@ -938,13 +1063,15 @@ internal sealed partial class SessionManager
 
     // BTW captures these policy-visible candidates before its detached retry loop.
     // Model-dependent capabilities are decided only after routing selects an attempt.
-    private RegisteredTool[] CaptureModelTools(SessionOwner owner)
+    private RegisteredTool[] CaptureModelTools(SessionOwner owner, bool returningToNative = false)
     {
         if (!IsCurrentOwner(owner))
             throw new InvalidOperationException(
                 "Model request source is no longer the current Session owner."
             );
-        var visibility = VisibilityFor(owner);
+        var visibility = returningToNative
+            ? new ToolVisibilityContext(this, owner.Agent, owner.Id, CurrentNode(owner), externalRuntime: false)
+            : VisibilityFor(owner);
         // Default Node declarations describe the framework interface, not the selected
         // environment's capabilities or permission grant. Concrete dispatch checks both.
         return tools
@@ -958,7 +1085,7 @@ internal sealed partial class SessionManager
             .ToArray();
     }
 
-    private static JsonArray ModelDefinitions(RegisteredTool[] visible, ConcreteHostModel model)
+    private JsonArray ModelDefinitions(RegisteredTool[] visible, ConcreteHostModel model)
     {
         var separateImages = ImageGenerationRequests.UsesSeparateRequest(model);
         return new JsonArray(
@@ -966,7 +1093,7 @@ internal sealed partial class SessionManager
                 .Where(entry =>
                     separateImages || SessionWait.Text(entry.Definition["name"]) != "generate_image"
                 )
-                .Select(entry => (JsonNode?)ToolCallControls.ForModel(entry.Definition))
+                .Select(entry => (JsonNode?)ToolCallControls.ForModel(entry.Definition, ToolCallConfirmation))
                 .ToArray()
         );
     }
@@ -1001,7 +1128,7 @@ internal sealed partial class SessionManager
                 paths.Add(
                     new(
                         key,
-                        resolved.Name is "run_script" or "start_toolscript_run"
+                        resolved.Name is "run_script" or "start_toolscript_run" or "send_file"
                             ? SessionGoal.Trim(raw)
                             : raw,
                         null,

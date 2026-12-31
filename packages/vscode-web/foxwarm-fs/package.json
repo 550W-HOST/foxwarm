@@ -42,6 +42,11 @@
         "command": "foxwarm-fs.addFolderToWorkspace",
         "title": "Add Folder to Workspace",
         "category": "Foxwarm"
+      },
+      {
+        "command": "foxwarm-fs.openInViewer",
+        "title": "Open in Viewer",
+        "category": "Foxwarm"
       }
     ],
     "menus": {
@@ -64,6 +69,10 @@
         {
           "command": "foxwarm-fs.openDataFolder",
           "when": "!foxwarm-fs.noManagedRoots"
+        },
+        {
+          "command": "foxwarm-fs.openInViewer",
+          "when": "false"
         }
       ],
       "explorer/context": [
@@ -71,6 +80,18 @@
           "command": "foxwarm-fs.addFolderToWorkspace",
           "when": "resourceScheme == foxwarm && explorerResourceIsFolder",
           "group": "navigation@20"
+        },
+        {
+          "command": "foxwarm-fs.openInViewer",
+          "when": "resourceScheme == foxwarm && foxwarm-fs.viewer && resourceExtname =~ /^\\.(md|markdown|mdx|txt|csv|json|html?|svg|png|jpe?g|gif|webp|pdf|mp4|webm|mov|mp3|m4a|wav)$/i && !explorerResourceIsFolder",
+          "group": "navigation@30"
+        }
+      ],
+      "editor/title/context": [
+        {
+          "command": "foxwarm-fs.openInViewer",
+          "when": "resourceScheme == foxwarm && foxwarm-fs.viewer && resourceExtname =~ /^\\.(md|markdown|mdx|txt|csv|json|html?|svg|png|jpe?g|gif|webp|pdf|mp4|webm|mov|mp3|m4a|wav)$/i",
+          "group": "1_open@90"
         }
       ]
     },

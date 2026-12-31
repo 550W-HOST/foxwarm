@@ -11,11 +11,11 @@ description: 关于 Foxwarm 是什么、安装与登录、模型、对话、节�
 
 ### 收费吗？
 
-Foxwarm 免费开源，采用 MIT 协议。你只需要为模型服务商的 token 用量付费；如果用本地模型，则完全不用付费。给模型配置 [pricing](/zh/docs/model-options/#单模型设置) 后，可以看到每条回复的估算费用。
+Foxwarm 免费开源，采用 MIT 协议。使用 API 密钥时，你为模型服务商的 token 用量付费；登录 ChatGPT 使用套餐时，消耗套餐里的用量或点数，定时器和后台任务也一样；用本地模型则完全不用付费。给模型配置 [pricing](/zh/docs/model-options/#单模型设置) 后，可以看到每条回复的估算费用。
 
 ### 能用哪些模型？
 
-任何兼容 OpenAI Chat Completions、OpenAI Responses 或 Anthropic Messages 格式的端点都可以，包括本地服务和网关。可以配置多个服务商，并按会话切换。见[配置第一个模型](/zh/docs/model-setup/)和[模型选项与路由](/zh/docs/model-options/)。
+任何兼容 OpenAI Chat Completions、OpenAI Responses 或 Anthropic Messages 格式的端点都可以，包括本地服务和网关。也可以登录 ChatGPT，[使用你的套餐](/zh/docs/model-setup/#使用-chatgpt-套餐)。可以配置多个服务商，并按会话切换。见[配置第一个模型](/zh/docs/model-setup/)和[模型选项与路由](/zh/docs/model-options/)。
 
 ### 和终端或编辑器里的编程 Agent 有什么不同？
 
@@ -59,7 +59,7 @@ Foxwarm 当前使用的数据目录里还没有 `state/models.yaml`。在[首次
 
 ### 对话特别长时会怎样？
 
-Foxwarm 会压缩它：较早的部分被总结成块，原始消息保存在归档里，Agent 可以随时回溯。详细视图和分组视图会在时间线顶部显示这些块，可以展开阅读。你也可以手动运行 `/compact`。见[长对话与历史检索](/zh/docs/history-search/)（英文）。
+Foxwarm 会压缩它：较早的部分被总结成块，原始消息保存在归档里，Agent 可以随时回溯。详细视图和分组视图会在时间线顶部显示这些块，可以展开阅读。你也可以手动运行 `/compact`。见[长对话与历史检索](/zh/docs/history-search/)。
 
 ### 重启后工作还在吗？
 
@@ -81,7 +81,7 @@ Foxwarm 会压缩它：较早的部分被总结成块，原始消息保存在归
 
 ### 节点是沙箱吗？
 
-不是。节点上的命令以运行节点客户端的用户身份执行，那个用户能做的它都能做。需要更强的隔离时，请使用容器或专用的用户和机器，并用[工具规则](/zh/docs/access-control/)（英文）决定哪些 Agent 可以使用哪个节点。
+不是。节点上的命令以运行节点客户端的用户身份执行，那个用户能做的它都能做。需要更强的隔离时，请使用容器或专用的用户和机器，并用[工具规则](/zh/docs/access-control/)决定哪些 Agent 可以使用哪个节点。
 
 ### 需要在节点上放 API Key 吗？
 
@@ -110,6 +110,16 @@ QQ 机器人在群里默认需要 @ 才会回复，设置 `requireMention: false
 在**管理 › 配置文件**里保存后，渠道、访问身份和 `sessionAutoTitle` 的修改会立即生效。HTTP 端口、节点 Provider、语义检索等启动设置需要重启。在**管理 › 模型**里修改模型永远不需要重启。
 
 使用 Docker 时，修改端口还需要同步修改端口映射（使用 Compose 时还有健康检查），见 [Docker](/zh/docs/installing/#docker)。
+
+### 怎么检查 Foxwarm 是否一切正常？
+
+在完整模式或简洁模式里，对 `main` Agent 说“检查一下 Foxwarm”。它会看这几方面：
+
+- **记忆**：过时的、重复的，或者应该放到别的 Agent 里的内容。
+- **运行情况**：版本、失败的定时器和模型请求、渠道错误、离线的节点、磁盘空间，以及有没有备份。
+- **权限**：别人也能与之对话的 Agent，能做哪些事。
+
+它先列出要处理的问题，最严重的排在前面，也会说明哪些没能查到。然后问你要改哪几项，你同意之前不会改动。想每周收到一份报告，也可以直接告诉它。使用 Foxwarm Cloud 时，服务器由运营方照看。
 
 ### 怎么升级？
 

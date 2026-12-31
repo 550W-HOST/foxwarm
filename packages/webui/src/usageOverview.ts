@@ -227,13 +227,15 @@ export const usageMetricValue = (usage: UsageTotals, metric: UsageMetric) => met
 
 export type UsageSeries = { id: string; label: string; values: number[] }
 
+export const usageSeriesId = (group: Pick<UsageGroup, 'kind' | 'key'>) => `${group.kind}:${group.key ?? ''}`
+
 /** Chart series: the groups that carry buckets, plus the remainder of each bucket as Other. */
 export function usageSeries(report: UsageReport, metric: UsageMetric): UsageSeries[] {
   const totals = report.buckets.map(bucket => usageMetricValue(bucket, metric))
   if (!report.groups?.length) return [{ id: 'total', label: t('systemUsage.series.total'), values: totals }]
   // Groups with nothing to draw for this measure (an unpriced group on the cost chart) stay out of the legend.
   const series = report.groups.filter(group => group.buckets).map(group => ({
-    id: `${group.kind}:${group.key ?? ''}`,
+    id: usageSeriesId(group),
     label: usageGroupLabel(group),
     values: group.buckets!.map(bucket => usageMetricValue(bucket, metric)),
   })).filter(item => item.values.some(value => value > 0))
@@ -242,6 +244,19 @@ export function usageSeries(report: UsageReport, metric: UsageMetric): UsageSeri
   const threshold = metric === 'cost' ? 1e-9 : 0
   if (other.some(value => value > threshold)) series.push({ id: 'other', label: t('systemUsage.series.other'), values: other.map(value => value > threshold ? value : 0) })
   return series
+}
+
+/** One color per chart series: eight hues around the theme accent's hue, plus the muted Other series. */
+export const USAGE_SERIES_COLOR_COUNT = 9
+const USAGE_SERIES_LIGHTNESS = { light: '0.57', dark: '0.76' } as const
+const USAGE_SERIES_CHROMA = '0.13'
+// Step through all eight slots in jumps of three so neighbours differ by 135°.
+const USAGE_SERIES_HUE_STEP = 135
+
+export function usageSeriesColors(mode: 'light' | 'dark'): string[] {
+  const series = Array.from({ length: USAGE_SERIES_COLOR_COUNT - 1 }, (_, index) =>
+    `oklch(from var(--foxwarm-color-accent) ${USAGE_SERIES_LIGHTNESS[mode]} ${USAGE_SERIES_CHROMA} calc(h + ${index * USAGE_SERIES_HUE_STEP}))`)
+  return [...series, 'var(--foxwarm-color-text-subtle)']
 }
 
 export function usageBucketLabel(start: number, unit: UsageRange['unit']): string {

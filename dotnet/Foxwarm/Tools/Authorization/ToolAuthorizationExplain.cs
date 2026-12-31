@@ -48,6 +48,10 @@ internal static class ToolAuthorizationExplain
             ["allowed"] = !variant.PolicyDenied && !variant.Asked,
             ["deniedBy"] = variant.PolicyDenied ? "policy" : null,
         };
+        if (assessment.ApprovalRuleId is { } approvalRule)
+            result["approvalRuleId"] = approvalRule;
+        if (assessment.DenialHint is { } hint)
+            result["reason"] = hint;
         if (variant.Asked)
         {
             result["askedBy"] = "policy";
@@ -73,6 +77,10 @@ internal static class ToolAuthorizationExplain
             result["precheck"] = variant.Precheck;
             return result;
         }
+        if (assessment.ApprovalRuleId is { } approvalRule)
+            result["approvalRuleId"] = approvalRule;
+        if (assessment.DenialHint is { } hint)
+            result["reason"] = hint;
         if (assessment.Self is not null)
             result["self"] = true;
         var rules = new JsonArray();

@@ -70,7 +70,7 @@ internal readonly record struct DesktopInput(DesktopInputKind Kind)
 }
 
 // A captured, scaled and encoded screenshot.
-internal sealed record DesktopImage(byte[] Data, string MimeType, int Width, int Height);
+internal sealed record DesktopImage(byte[] Data, string MimeType, int Width, int Height, bool Foreground = false);
 
 // The platform half of the desktop tools: OS state, displays, capture and input injection.
 // The shared DesktopTools owns validation, frames, serialization and cancellation, and calls
@@ -86,6 +86,21 @@ internal interface IDesktopDriver
     DesktopUnavailable Check();
 
     IReadOnlyList<DesktopMonitor> Monitors();
+
+    Task<IReadOnlyList<DesktopWindow>> Windows();
+
+    // A temporarily hidden or untitled window can still own a local grant.
+    bool IsOpen(DesktopWindow window);
+
+    bool BlockedByDialog(DesktopWindow window) => false;
+
+    Task<DesktopImage> CaptureWindow(DesktopWindow window, int width, int height, int maxBytes, CancellationToken token);
+
+    // Ask the OS to bring the target to the front. Verify the actual result independently,
+    // including before each input and at the pointer's destination for mouse input.
+    Task Activate(DesktopWindow window, CancellationToken token);
+
+    bool IsForeground(DesktopWindow window, (int X, int Y)? point);
 
     // The cursor in screen coordinates, if known.
     (int X, int Y)? Cursor();

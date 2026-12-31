@@ -161,6 +161,8 @@ public sealed record ChatResult(
     internal bool ProviderContinuationPending { get; init; }
     internal bool Suspended { get; init; }
     internal bool ContextCompacted { get; init; }
+    // First canonical append not counted by this response's provider usage.
+    internal long? UnmeasuredFrom { get; init; }
     internal string? TruncatedStopReason { get; init; }
 
     // Normalized only from an observed provider termination or tool call.
@@ -171,6 +173,8 @@ public sealed record ChatResult(
     // The pre-restoration assistant for Live answers and authorized tool captions.
     // Never fall back to restored text on a redacting route.
     internal JsonObject? WireAssistant { get; init; }
+    // Only the originating provider attempt can authorize a retry's substitutions.
+    internal IReadOnlyDictionary<string, string>? WireArgumentValues { get; init; }
 
     // The provider-form result for explicitly traced content on a redacting leaf. Never persisted.
     internal ChatResult? TraceWireResult { get; init; }

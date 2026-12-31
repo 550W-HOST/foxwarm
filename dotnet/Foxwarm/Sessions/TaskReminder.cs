@@ -44,6 +44,18 @@ internal static class TaskReminder
     }
 
     /// <summary>
+    /// Node overload: the flag cheaply rejects ordinary messages before converting a flagged row.
+    /// The canonical row shape itself lives only in the element overload.
+    /// </summary>
+    internal static bool IsRow(JsonObject message) =>
+        SessionWait.Text(message["role"]) == "user"
+        && message["__meta"] is JsonObject meta
+        && meta[MetaKey] is JsonValue flag
+        && flag.TryGetValue<bool>(out var marked)
+        && marked
+        && IsRow(JsonData.SerializeToElement(message));
+
+    /// <summary>
     /// Recognizes only the generated row: a flagged user message whose single part is the
     /// task-reminder wrapper. Authored text or additional content is ordinary input.
     /// </summary>

@@ -424,6 +424,21 @@ internal sealed partial class SessionSequenceProjection
                     ArgsPreview(name, args)
                 );
         }
+        if (Str(row.Data["notice"]) == "llm-retry")
+        {
+            // Only the first failure is archived. Subsequent attempts update the active notice in place.
+            lane.Events.Add(new JsonObject
+            {
+                ["sessionId"] = lane.Id,
+                ["seq"] = row.Seq,
+                ["kind"] = "llm",
+                ["status"] = "error",
+                ["modelId"] = Str(row.Data["retryModel"]),
+                ["start"] = row.Timestamp,
+                ["end"] = row.Timestamp,
+            });
+            return;
+        }
         var text = Preview(Str(row.Data["text"]));
         // Rows without request timing (for example external runtime output) still show for their
         // text or recorded usage.
@@ -572,6 +587,13 @@ internal sealed partial class SessionSequenceProjection
                 item["error"] = errorType;
             if (projected.Count > 0)
                 item["subCalls"] = projected;
+            // The call's own time leaves out the wait for its approval, which came before it.
+            if (
+                Num(response["approvalStart"]) is { } asked
+                && Num(response["approvalEnd"]) is { } decided
+                && decided > asked
+            )
+                item["approval"] = new JsonObject { ["start"] = asked, ["end"] = decided };
             lane.Events.Add(item);
             foreach (
                 var delivery in (response["deliveries"] as JsonArray)?.OfType<JsonObject>() ?? []

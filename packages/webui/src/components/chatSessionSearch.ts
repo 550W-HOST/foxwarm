@@ -1,4 +1,5 @@
 import { getImageGenerationNotice, getSessionNotice } from '../sessionNotices'
+import { formatRuntimeSwitchLine, getRuntimeSwitchInfo } from '../runtimeSwitch'
 import type { TimelineView } from '../chatPreferences'
 import type { Message } from './chatShared'
 import { formatStructuredSystemText, isInternalTimelineMessage, getLlmErrorMessageDetails, getSystemMessagePreviewDescriptor, isSystemLikeText, renderAssistantMarkdownSegments, renderMarkdownSegments } from './chatShared'
@@ -6,8 +7,10 @@ import { isCommittedHistoryMessage } from '../chatHistoryState'
 import { getContextBlockMetaFromMessage, getContextBlockSummaryText } from './ContextBlockCard'
 import { getGroupedToolEntries, getToolCallSearchText, getToolResponseSearchText } from './ToolTimelineItems'
 import { buildTimelineRows } from './timelineRows'
+import { literalOccurrences } from './renderedMatches'
 import { splitCommitMarkers } from '../commitMarker'
 import { parseUserTextSegments } from '../messageQuote'
+import { referenceName } from '../messageReference'
 import { qqGroupContextText } from './userMessageSource'
 import { findAttachmentCorrelations, getConversationUserPartText, getPartDisplayText, stripGeneratedDescriptorLines } from './ChatTimeline'
 import { getReasoningText, isReasoningPart } from './reasoningParts'
@@ -49,14 +52,8 @@ const assistantText = (text: string): string => splitCommitMarkers(text).map(seg
 
 // RegExp match.index stays in the original string's UTF-16 offsets even when
 // lowercasing an earlier character would have changed its length.
-const literalOccurrences = (text: string, query: string): Array<{ offset: number; length: number }> => {
-  if (!query) return []
-  const pattern = new RegExp(query.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'gi')
-  return [...text.matchAll(pattern)].map(match => ({ offset: match.index, length: match[0].length }))
-}
-
 /** Only called while Search is open; recompute on committed history changes, not on each keystroke. */
-export function projectSessionSearchFields(messages: Message[], timelineView: TimelineView, currentHistoryMessages: readonly Message[] = messages, display: { showInterAgentMessages?: boolean; showCommentary?: boolean } = {}): SearchField[] {
+export function projectSessionSearchFields(messages: Message[], timelineView: TimelineView, display: { showInterAgentMessages?: boolean; showCommentary?: boolean } = {}): SearchField[] {
   const committed: Message[] = []
   const sourceIndices = new Map<Message, number>()
   messages.forEach((message, index) => {
@@ -64,7 +61,7 @@ export function projectSessionSearchFields(messages: Message[], timelineView: Ti
     committed.push(message)
     sourceIndices.set(message, index)
   })
-  const input = { ...display, messages: committed, isMobile: false, timelineView, showUsageBadge: false, showTimeDividers: false, nestedDepth: 0, historyMessages: messages, currentHistoryMessages, expandedGroupKeys: new Set<string>() }
+  const input = { ...display, messages: committed, isMobile: false, timelineView, showUsageBadge: false, showTimeDividers: false, nestedDepth: 0, historyMessages: messages, expandedGroupKeys: new Set<string>() }
   const initial = buildTimelineRows(input, null)
   // The normal collapsed render omits whole Event/Goal/Task reminder rows inside groups.
   // Reuse the same row builder in data-only expanded mode so their own row/group keys survive.
@@ -80,8 +77,7 @@ export function projectSessionSearchFields(messages: Message[], timelineView: Ti
   for (const row of rows) {
     if (row.activity?.preview) {
       const preview = row.activity.preview
-      const source = row.activity.sources?.find(message => message.__meta === preview.message.__meta)
-      fields.push({ rowKey: row.key, sourceIndex: sourceIndices.get(source || preview.message) ?? sourceIndices.get(row.msg)!, surface: 'model', partIndex: preview.partIndex, text: assistantText(preview.message.parts[preview.partIndex].text || '') })
+      fields.push({ rowKey: row.key, sourceIndex: sourceIndices.get(row.msg)!, surface: 'model', partIndex: preview.partIndex, text: assistantText(preview.message.parts[preview.partIndex].text || '') })
     }
     if (row.activity || timelineView === 'conversation' && getLlmErrorMessageDetails(row.msg) && !getSessionNotice(row.msg)) continue
     const { msg, key: rowKey } = row
@@ -93,6 +89,8 @@ export function projectSessionSearchFields(messages: Message[], timelineView: Ti
     if (row.communication) { add('communication', 0, markdownText(row.communication.message, true, false)); continue }
     const notice = getSessionNotice(msg)
     if (notice) { add('system', 0, [notice.title, notice.summary, notice.details || ''].join('\u0000')); continue }
+    const runtimeSwitch = getRuntimeSwitchInfo(msg)
+    if (runtimeSwitch) { add('system', 0, formatRuntimeSwitchLine(runtimeSwitch)); continue }
     if (row.systemLikeMessage) {
       const descriptor = getSystemMessagePreviewDescriptor(msg)
       const body = descriptor.bodyText || msg.parts.map(part => part.system ? formatStructuredSystemText(part.system) : part.text || '').filter(Boolean).join('\n')
@@ -113,7 +111,7 @@ export function projectSessionSearchFields(messages: Message[], timelineView: Ti
         add('user', index, segments.map(segment => segment.kind === 'text'
           ? segment.text.replace(/<attachment-ref\s+ref="(attachment[1-9]\d*)"\s*\/>/g, (tag, ref: string) => attachmentCorrelations.has(ref) ? '\u0000' : tag)
           // A quote's excerpt is on screen at its place in the message.
-          : segment.kind === 'quote' ? segment.text : '\u0000').join('\u0000'))
+          : segment.kind === 'quote' ? segment.text : segment.kind === 'reference' ? referenceName(segment.reference) : '\u0000').join('\u0000'))
         let pastedIndex = 0
         for (const segment of segments) {
           if (segment.kind === 'pasted-text') add('pasted', index, segment.text, undefined, undefined, pastedIndex++)
@@ -165,38 +163,6 @@ export function findSessionSearchMatches(fields: readonly SearchField[], query: 
     })
   })
   return matches
-}
-
-/** A DOM Range across syntax/Markdown spans, without changing any React-managed text nodes. */
-export function findRenderedMatchRange(surface: Element, query: string, ordinal: number): Range | null {
-  const walker = document.createTreeWalker(surface, NodeFilter.SHOW_TEXT)
-  const nodes: Text[] = []
-  let joined = ''
-  let node: Node | null
-  while ((node = walker.nextNode())) {
-    if (node.parentElement?.closest('[data-search-exclude]')) continue
-    nodes.push(node as Text)
-    joined += node.textContent || ''
-  }
-  const match = literalOccurrences(joined, query)[ordinal]
-  if (!match) return null
-  const locate = (position: number, edge: 'start' | 'end'): [Text, number] | null => {
-    for (const current of nodes) {
-      const length = current.length
-      // A start exactly at the boundary belongs to the following included
-      // node; otherwise its Range would span excluded DOM between the nodes.
-      if (position < length || (edge === 'end' && position === length)) return [current, position]
-      position -= length
-    }
-    return null
-  }
-  const start = locate(match.offset, 'start')
-  const end = locate(match.offset + match.length, 'end')
-  if (!start || !end) return null
-  const range = document.createRange()
-  range.setStart(...start)
-  range.setEnd(...end)
-  return range
 }
 
 export function findSearchSurface(timeline: Element, match: SessionSearchMatch): Element | null {

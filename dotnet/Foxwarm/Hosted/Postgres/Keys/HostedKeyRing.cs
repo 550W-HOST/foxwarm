@@ -155,7 +155,7 @@ internal sealed partial class HostedKeyRing(
             {
                 using var command = tx.Command(
                     "SELECT k.key_id, k.kek_id, k.nonce, k.wrapped, e.encrypted"
-                        + " FROM (SELECT foxwarm_tenant_has_encrypted_data() OR EXISTS(SELECT 1 FROM state_documents WHERE name='mcp-oauth' AND text LIKE 'foxwarm/oauth/v1:%') OR EXISTS(SELECT 1 FROM text_redaction_meta WHERE key='redaction-continuity-v1') AS encrypted) e"
+                        + " FROM (SELECT foxwarm_tenant_has_encrypted_data() OR EXISTS(SELECT 1 FROM state_documents WHERE name='web-push' OR (name='mcp-oauth' AND text LIKE 'foxwarm/oauth/v1:%')) OR EXISTS(SELECT 1 FROM text_redaction_meta WHERE key='redaction-continuity-v1') AS encrypted) e"
                         + " LEFT JOIN tenant_keys k ON true"
                 );
                 using var reader = command.ExecuteReader();

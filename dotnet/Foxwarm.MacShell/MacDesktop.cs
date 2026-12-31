@@ -12,7 +12,7 @@ namespace Foxwarm.MacShell;
 
 // Both AppKit hosts use global Quartz points for display bounds, the cursor and CGEvent.
 // ScreenCaptureKit scales the source display (including Retina) to the requested image size.
-internal sealed class MacDesktop : IDesktopDriver
+internal sealed partial class MacDesktop : IDesktopDriver
 {
     private const string Graphics = "/System/Library/Frameworks/CoreGraphics.framework/CoreGraphics";
     private readonly MacInput input = new();

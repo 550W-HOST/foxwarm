@@ -1,3 +1,4 @@
+import type { AgentRuleLayer } from './agentPermissions'
 import { t } from './i18n/core'
 
 /** Persisted model loop of a Session. An `acp` Session also reports its `runtimeName`: `claude-code` or a configured ACP runtime. */
@@ -10,10 +11,10 @@ export type RuntimeChoice = { value: SessionRuntimeSelection; label: string; ava
 
 export const isExternalRuntime = (runtime: string | null | undefined) => runtime === 'acp'
 
-/** External runtimes offered by `/api/setup/status`, Claude Code first. */
+/** External runtimes offered by `/api/setup/status`, Claude Code first when it is configured or installed. */
 export function runtimeChoices(capabilities: unknown): RuntimeChoice[] {
   const source = capabilities && typeof capabilities === 'object' ? capabilities as Record<string, unknown> : {}
-  const claude = source.claudeCode as { available?: unknown } | undefined
+  const claude = source.claudeCode as { available?: unknown } | null | undefined
   const choices: RuntimeChoice[] = claude ? [{ value: 'claude-code', label: 'Claude Code', available: claude.available === true }] : []
   for (const entry of Array.isArray(source.acpRuntimes) ? source.acpRuntimes : []) {
     const runtime = entry as { name?: unknown; label?: unknown; available?: unknown }
@@ -78,6 +79,17 @@ export type AgentSummary = {
   startingNode?: string | null
   /** Frozen for an Agent transfer: its Sessions don't start new work until it is unfrozen. */
   frozenForTransfer?: boolean
+  /** Created for delegated work; `archived` once that work has ended. */
+  temporary?: boolean
+  archived?: boolean
+  sessionCount?: number
+  /** Root-first creator ancestry ending with this Agent; null when it can't be resolved. */
+  creatorChain?: string[] | null
+  /** This Agent's own rule layer, and the rule list it expands to. */
+  rules?: AgentRuleLayer
+  expandedRules?: unknown[]
+  /** Why the stored layer can't be used. */
+  rulesError?: string
 }
 
 /** Mutable Agent settings as sent to the Agent API; null clears a setting. */
@@ -104,13 +116,37 @@ export function agentDisplayNames(agents: readonly AgentSummary[] | undefined): 
   return names
 }
 
+/** A skill to copy into a new Agent: its name as `agent` finds it. */
+export type SkillCopy = { agent: string; name: string }
+
+/** Everything New agent submits. */
+export type AgentCreationRequest = {
+  agentId: string
+  settings: AgentSettingsChanges
+  copyMemoryFrom?: string
+  /** The new Agent's own memory, instead of a copy. */
+  initialMemory?: string
+  /** A repeating message to its main Session, created after the Agent. */
+  timer?: { cron: string; message: string }
+  /** Put in the main Session's composer for the user to send. */
+  firstMessage?: string
+  copySkills?: SkillCopy[]
+  rules?: AgentRuleLayer
+  /** Show the new Agent's Rules tab instead of its main Session. */
+  editRules?: boolean
+}
+
 /** Creation sends only the settings that were chosen. */
-export function buildAgentCreationBody(agentId: string, settings?: Partial<AgentSettingsChanges>): { agentId: string } & Partial<Record<keyof AgentSettingsChanges, string>> {
-  const body: { agentId: string } & Partial<Record<keyof AgentSettingsChanges, string>> = { agentId: agentId.trim() }
+export function buildAgentCreationBody({ agentId, settings, copyMemoryFrom, initialMemory, copySkills, rules }: AgentCreationRequest): Record<string, unknown> {
+  const body: Record<string, unknown> = { agentId: agentId.trim() }
   for (const key of ['displayName', 'description', 'inheritAgent', 'defaultNode', 'defaultCwd'] as const) {
-    const value = settings?.[key]?.trim()
+    const value = settings[key]?.trim()
     if (value) body[key] = value
   }
+  if (copyMemoryFrom) body.copyMemoryFrom = copyMemoryFrom
+  if (initialMemory) body.initialMemory = initialMemory
+  if (copySkills?.length) body.copySkills = copySkills
+  if (rules && (!Array.isArray(rules) || rules.length)) body.rules = rules
   return body
 }
 

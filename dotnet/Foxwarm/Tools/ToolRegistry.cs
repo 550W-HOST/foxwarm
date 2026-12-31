@@ -62,6 +62,7 @@ internal sealed class ToolRegistry(
     // RuntimeCapabilities.MasterNode: without it, a call whose effect would land on master is
     // refused at resolution, before authorization or any effect.
     internal bool MasterNode { get; init; } = true;
+    internal ConnectionServices Services { get; init; }
 
     // Central known-secret masking for every dispatched result (builtin, MCP, Node,
     // Provider and ToolScript-nested), before the output guard saves or returns it.
@@ -170,11 +171,11 @@ internal sealed class ToolRegistry(
         }
     }
 
-    internal JsonArray ModelDefinitions() =>
+    internal JsonArray ModelDefinitions(bool confirm = false) =>
         new(
             entries
                 .Values.Where(entry => entry.DefaultInject)
-                .Select(entry => (JsonNode?)ToolCallControls.ForModel(entry.Definition))
+                .Select(entry => (JsonNode?)ToolCallControls.ForModel(entry.Definition, confirm))
                 .ToArray()
         );
 
@@ -621,6 +622,14 @@ internal sealed class ToolRegistry(
     /// </summary>
     internal void RequireAvailable(ResolvedTool resolved, string currentNode, string invocation, JsonObject args)
     {
+        // Check only the declared shape. Looking up a Session or invoking a handler
+        // here would cross the policy boundary. Optional targets keep their defaults.
+        if (resolved.Source == "builtin"
+            && ToolAuthorizationPolicy.TargetResolvers.TryGetValue(resolved.Name, out var target)
+            && entries[resolved.Name].Definition["parameters"]?["required"] is JsonArray required
+            && required.Any(key => SessionWait.Text(key) == target.Argument)
+            && string.IsNullOrWhiteSpace(SessionWait.Text(resolved.Args[target.Argument])))
+            throw new InvalidDataException($"{target.Argument} must be a non-empty string.");
         if (MasterNode)
             return;
         var (expanded, expandedArgs, _) = Unwrap(invocation, args);

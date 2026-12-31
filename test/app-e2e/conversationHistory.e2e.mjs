@@ -41,6 +41,21 @@ test('Conversation honors real delete and clear commands across paging, remount 
       await page.type('[role="textbox"][aria-label="Message"]', text)
       await page.click('[aria-label="Send message"]')
     }
+    // Wheel input can advance one display page at a time. Keep reading until the
+    // surviving first message is mounted, checking for progress at every step.
+    const readTo = async seq => {
+      const first = () => page.$eval('[data-chat-message-anchor-key^="seq-local-"]', element => Number(element.dataset.chatMessageAnchorKey.split('-').at(-1)))
+      for (let oldest = await first(); oldest > seq; oldest = await first()) {
+        await page.evaluate(() => {
+          const container = document.querySelector('.foxwarm-chat-messages')
+          container.dispatchEvent(new WheelEvent('wheel', { deltaY: -300, bubbles: true }))
+          container.scrollTop = 5
+          container.dispatchEvent(new Event('scroll'))
+        })
+        await page.waitForFunction(before => Number(document.querySelector('[data-chat-message-anchor-key^="seq-local-"]')?.dataset.chatMessageAnchorKey.split('-').at(-1)) < before, {}, oldest)
+      }
+      await page.waitForSelector(`[data-chat-message-anchor-key="seq-local-${seq}"]`)
+    }
     const rows = () => page.$$eval('[data-chat-message-anchor-key]', elements => elements.map(element => element.getAttribute('data-chat-message-anchor-key')))
     await open()
     await page.waitForSelector('[data-chat-message-anchor-key="seq-local-140"]')
@@ -54,14 +69,10 @@ test('Conversation honors real delete and clear commands across paging, remount 
 
     // Exercise an actual older page, then reconcile/remount the same session.
     await page.waitForFunction(() => document.querySelector('[data-continuous-history] button') && !document.querySelector('[data-continuous-history] button').disabled)
-    await page.evaluate(() => {
-      const container = document.querySelector('.foxwarm-chat-messages')
-      container.dispatchEvent(new WheelEvent('wheel', { deltaY: -300, bubbles: true }))
-      container.scrollTop = 5
-      container.dispatchEvent(new Event('scroll'))
-    })
-    await page.waitForSelector('[data-chat-message-anchor-key="seq-local-1"]')
+    await readTo(1)
     assert.equal((await rows()).includes('seq-local-140'), false)
+    await page.click('[data-chat-scroll-button="bottom"]')
+    await page.waitForSelector('[data-chat-message-anchor-key="seq-local-139"]')
     await page.evaluate(() => window.foxwarmTest.switchToSession('main'))
     await page.waitForFunction(() => document.querySelector('.foxwarm-chat-root')?.dataset.chatSessionId === 'main')
     await open()
@@ -77,13 +88,7 @@ test('Conversation honors real delete and clear commands across paging, remount 
     await page.waitForFunction(() => document.body.textContent.includes('Remaining: 138'))
     assert.equal((await api('/history')).messages[0].__meta.seq, 2)
     await page.waitForFunction(() => document.querySelector('[data-continuous-history] button') && !document.querySelector('[data-continuous-history] button').disabled)
-    await page.evaluate(() => {
-      const container = document.querySelector('.foxwarm-chat-messages')
-      container.dispatchEvent(new WheelEvent('wheel', { deltaY: -300, bubbles: true }))
-      container.scrollTop = 5
-      container.dispatchEvent(new Event('scroll'))
-    })
-    await page.waitForSelector('[data-chat-message-anchor-key="seq-local-2"]')
+    await readTo(2)
     await page.waitForFunction(() => !document.querySelector('[data-chat-message-anchor-key="seq-local-1"]'))
     assert.equal((await rows()).includes('seq-local-1'), false, 'oldest deletion is not a new Archive boundary')
 

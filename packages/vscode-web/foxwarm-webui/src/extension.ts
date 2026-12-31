@@ -24,10 +24,14 @@ export type FoxwarmEditorTarget = { kind: 'session'; sessionId: string; title?: 
 type ActiveTarget = { kind: 'session'; sessionId: string } | { kind: 'agents' } | { kind: 'setup' };
 type EmbedTarget = { kind: 'sidebar' } | { kind: 'chat'; sessionId: string; title?: string } | { kind: 'agents' } | { kind: 'setup' };
 
+/** An Agent's page in Management, for the Agents editor to show. */
+type AgentPage = { agent: string; tab: 'overview' | 'rules' };
+
 type HostMessage =
   | { type: 'sidebar-ready' }
   | { type: 'open-session'; sessionId: string; title?: string }
-  | { type: 'open-agents' }
+  | { type: 'open-agents'; page?: AgentPage }
+  | { type: 'agents-ready' }
   | { type: 'open-setup'; focus?: 'models' }
   | { type: 'setup-ready' }
   | { type: 'open-terminal' }
@@ -163,7 +167,9 @@ window.addEventListener('message', event => {
     } else if (data.type === 'open-session') {
       vscode.postMessage({ type: 'open-session', sessionId: data.sessionId, title: data.title });
     } else if (data.type === 'open-agents') {
-      vscode.postMessage({ type: 'open-agents' });
+      vscode.postMessage({ type: 'open-agents', agent: data.agent, tab: data.tab });
+    } else if (data.type === 'agents-ready') {
+      vscode.postMessage({ type: 'agents-ready' });
     } else if (data.type === 'open-setup') {
       vscode.postMessage({ type: 'open-setup', ...(data.focus === 'models' ? { focus: 'models' } : {}) });
     } else if (data.type === 'setup-ready') {
@@ -175,7 +181,7 @@ window.addEventListener('message', event => {
     }
     return;
   }
-  if (!data || data.channel !== '${FOXWARM_EMBED_HOST_CHANNEL}' || data.version !== ${FOXWARM_EMBED_VERSION} || data.nonce !== bridgeNonce || (data.type !== 'active-target' && data.type !== 'focus-models')) return;
+  if (!data || data.channel !== '${FOXWARM_EMBED_HOST_CHANNEL}' || data.version !== ${FOXWARM_EMBED_VERSION} || data.nonce !== bridgeNonce || (data.type !== 'active-target' && data.type !== 'focus-models' && data.type !== 'show-agent')) return;
   frame.contentWindow.postMessage(data, ${JSON.stringify(frameOrigin)});
 });
 </script></body></html>`;
@@ -185,7 +191,12 @@ function normalizeHostMessage(value: unknown): HostMessage | null {
   if (!value || typeof value !== 'object') return null;
   const type = (value as { type?: unknown }).type;
   if (type === 'sidebar-ready') return { type };
-  if (type === 'open-agents') return { type };
+  if (type === 'open-agents') {
+    const { agent, tab } = value as { agent?: unknown; tab?: unknown };
+    const name = normalizeText(agent, 200);
+    return { type, ...(name ? { page: { agent: name, tab: tab === 'rules' ? 'rules' as const : 'overview' as const } } : {}) };
+  }
+  if (type === 'agents-ready') return { type };
   if (type === 'open-setup') return { type, ...((value as { focus?: unknown }).focus === 'models' ? { focus: 'models' as const } : {}) };
   if (type === 'setup-ready') return { type };
   if (type === 'open-terminal') return { type };
@@ -215,6 +226,8 @@ export class FoxwarmWebUiController implements vscode.WebviewViewProvider, vscod
   private sidebarBridge: { webview: vscode.Webview; nonce: string } | null = null;
   private setupBridge: { webview: vscode.Webview; nonce: string; ready: boolean } | null = null;
   private pendingModelsFocus = false;
+  private agentsBridge: { webview: vscode.Webview; nonce: string; ready: boolean } | null = null;
+  private pendingAgentPage: AgentPage | null = null;
 
   constructor(private readonly context: vscode.ExtensionContext) {
     this.webUiBaseUrl = deriveWebUiBaseUrl(context.extensionUri);
@@ -289,6 +302,20 @@ export class FoxwarmWebUiController implements vscode.WebviewViewProvider, vscod
     });
   }
 
+  private publishAgentPage(): void {
+    const bridge = this.agentsBridge;
+    const page = this.pendingAgentPage;
+    if (!page || !bridge?.ready) return;
+    this.pendingAgentPage = null;
+    void bridge.webview.postMessage({
+      channel: FOXWARM_EMBED_HOST_CHANNEL,
+      version: FOXWARM_EMBED_VERSION,
+      nonce: bridge.nonce,
+      type: 'show-agent',
+      ...page,
+    });
+  }
+
   async handleHostMessage(value: unknown, sourceWebview?: vscode.Webview): Promise<void> {
     const message = normalizeHostMessage(value);
     if (!message) return;
@@ -296,6 +323,13 @@ export class FoxwarmWebUiController implements vscode.WebviewViewProvider, vscod
       if (this.setupBridge?.webview === sourceWebview) {
         this.setupBridge.ready = true;
         this.publishModelsFocus();
+      }
+      return;
+    }
+    if (message.type === 'agents-ready') {
+      if (this.agentsBridge?.webview === sourceWebview) {
+        this.agentsBridge.ready = true;
+        this.publishAgentPage();
       }
       return;
     }
@@ -308,7 +342,9 @@ export class FoxwarmWebUiController implements vscode.WebviewViewProvider, vscod
       return;
     }
     if (message.type === 'open-agents') {
+      this.pendingAgentPage = message.page ?? null;
       await this.openTarget({ kind: 'agents' });
+      this.publishAgentPage();
       return;
     }
     if (message.type === 'open-setup') {
@@ -393,6 +429,12 @@ export class FoxwarmWebUiController implements vscode.WebviewViewProvider, vscod
       this.setupBridge = { webview: panel.webview, nonce, ready: false };
       this.context.subscriptions.push(panel.onDidDispose(() => {
         if (this.setupBridge?.webview === panel.webview) this.setupBridge = null;
+      }));
+    }
+    if (target.kind === 'agents') {
+      this.agentsBridge = { webview: panel.webview, nonce, ready: false };
+      this.context.subscriptions.push(panel.onDidDispose(() => {
+        if (this.agentsBridge?.webview === panel.webview) this.agentsBridge = null;
       }));
     }
     this.context.subscriptions.push(panel.webview.onDidReceiveMessage(message => { void this.handleHostMessage(message, panel.webview); }));

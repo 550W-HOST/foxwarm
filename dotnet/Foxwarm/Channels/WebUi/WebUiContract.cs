@@ -27,7 +27,7 @@ internal static partial class WebUiContract
         var allowed = model?.AllowedEfforts ?? HostModels.Efforts;
         var defaultEffort = model is null ? "high" : model.DefaultEffort;
         var effectiveEffort = model is null ? defaultEffort : models.EffectiveEffort(model, rawEffort);
-        var queueLength = snapshot.Queue.Count(SessionCompactor.Ordinary);
+        var queueLength = snapshot.Queue.Count(item => item.Type != QueueItemType.CompactCommit);
         var runtime = SessionRuntimeState.Build(
             snapshot.Busy,
             snapshot.Stopping,
@@ -43,8 +43,6 @@ internal static partial class WebUiContract
             ["id"] = snapshot.Id,
             ["agent"] =
                 snapshot.AuthorityEnvelope["agent"]?.DeepClone() ?? JsonValue.Create("main"),
-            ["parentSessionId"] = snapshot.AuthorityEnvelope["parentSessionId"]?.DeepClone(),
-            ["displayName"] = snapshot.AuthorityEnvelope["displayName"]?.DeepClone(),
             ["currentNode"] =
                 executionNode ?? SessionManager.ResolveExecutionNode(snapshot.AuthorityEnvelope),
             ["cwd"] = snapshot.AuthorityEnvelope["cwd"]?.DeepClone(),
@@ -58,15 +56,17 @@ internal static partial class WebUiContract
             ["modelKey"] =
                 rawModel is not null && models.Contains(rawModel) ? rawModel : models.DefaultKey,
             ["defaultModelKey"] = models.DefaultKey,
-            ["effort"] = rawEffort,
             ["effectiveEffort"] = effectiveEffort,
             ["effortAllowed"] = new JsonArray(
                 allowed.Select(v => (JsonNode?)JsonValue.Create(v)).ToArray()
             ),
             ["effortDefault"] = defaultEffort,
         };
+        SessionDisplayFields.WriteSnapshot(snapshot, result);
         if (SessionQuestions.Projection(snapshot.Meta) is { } questions)
             result["questions"] = questions;
+        if (NotifiedSessions.Undelivered(snapshot.Meta) is { } undelivered)
+            result["notifyDeliveries"] = undelivered;
         foreach (
             var (key, value) in SessionModelSettings.Presentation(
                 snapshot.AuthorityEnvelope,
@@ -118,6 +118,8 @@ internal static partial class WebUiContract
                 .Where(message => message.Sequence is long actual && actual > seq)
                 .ToArray();
         var preview = QueuedPreview(snapshot);
+        var pruning = snapshot.AuthorityEnvelope["pruningEstimate"] as JsonObject;
+        var boundary = SessionWait.Number(pruning?["seq"]);
         var result = new JsonObject
         {
             ["session"] = Session(
@@ -133,6 +135,9 @@ internal static partial class WebUiContract
                     .Select(message =>
                     {
                         var projected = message.ToJson();
+                        // Only the browser copy carries the estimate, on the last row covered by it.
+                        if (boundary.HasValue && message.Sequence == boundary && projected["__meta"] is JsonObject meta)
+                            meta["pruningEstimate"] = pruning!.DeepClone();
                         WebUiMessageTransport.ProjectMessage(projected);
                         return (JsonNode?)projected;
                     })
@@ -148,7 +153,7 @@ internal static partial class WebUiContract
                 )
                 .ToJson(),
             ["queuedMessages"] = preview,
-            ["queueLength"] = snapshot.Queue.Count(SessionCompactor.Ordinary),
+            ["queueLength"] = snapshot.Queue.Count(item => item.Type != QueueItemType.CompactCommit),
             ["latestSeq"] = snapshot.NextMessageSeq - 1,
             ["nextMessageSeq"] = snapshot.NextMessageSeq,
             ["historyVersion"] = snapshot.HistoryVersion,
@@ -157,7 +162,7 @@ internal static partial class WebUiContract
             ["queuedPreviewLimit"] = 20,
             ["queuedPreviewOmittedCount"] = Math.Max(
                 0,
-                snapshot.Queue.Count(SessionCompactor.Ordinary) - preview.Count
+                snapshot.Queue.Count(item => item.Type != QueueItemType.CompactCommit) - preview.Count
             ),
         };
         if (ExternalRuntimeState.IsExternal(snapshot.AuthorityEnvelope))
@@ -203,8 +208,14 @@ internal static partial class WebUiContract
             meta["queuedPreview"] = true;
             meta["queueIndex"] = i;
             meta["queueType"] = type;
+            if (item.QueuedAt > 0)
+                meta["queuedAt"] = item.QueuedAt;
+            if (item.Purpose is not null)
+                meta[InputSender.QueuedPurpose] = item.Purpose;
             if (item.SentToModel)
                 meta["sentToModel"] = true;
+            if (item.ScriptRunId is not null)
+                meta["scriptRunId"] = item.ScriptRunId;
             message["__meta"] = meta;
             preview.Add(message);
         }
@@ -249,7 +260,7 @@ internal static partial class WebUiContract
         if (tag >= 0 && text.IndexOf('>', tag) >= cut && PreviewTag().IsMatch(text, tag))
             cut = tag;
         var result = text[..cut];
-        foreach (var (open, close) in new[] { ("<pasted-text>", "</pasted-text>"), ("<quote ", "</quote>") })
+        foreach (var (open, close) in new[] { ("<pasted-text>", "</pasted-text>"), ("<quote ", "</quote>"), ("<ref session=", "</ref>") })
             if (result.LastIndexOf(open, StringComparison.Ordinal) > result.LastIndexOf(close, StringComparison.Ordinal))
                 result += close;
         // Only references outside pasted blocks name attachments.
@@ -269,7 +280,7 @@ internal static partial class WebUiContract
         return result;
     }
 
-    [GeneratedRegex(@"\G</?(?:pasted-text|quote|attachment-ref|foxwarm-[a-z]+)\b")]
+    [GeneratedRegex(@"\G</?(?:pasted-text|quote|ref|attachment-ref|foxwarm-[a-z]+)\b")]
     private static partial Regex PreviewTag();
 
     [GeneratedRegex("<pasted-text>.*?</pasted-text>", RegexOptions.Singleline)]
@@ -284,7 +295,7 @@ internal static partial class WebUiContract
             entry.Snapshot
             ?? throw new InvalidOperationException("Queue append snapshot is missing.");
         var preview = QueuedPreview(snapshot);
-        var queueLength = snapshot.Queue.Count(SessionCompactor.Ordinary);
+        var queueLength = snapshot.Queue.Count(item => item.Type != QueueItemType.CompactCommit);
         var messages = entry.Data?.DeepClone();
         WebUiMessageTransport.ProjectMessages(messages);
         return new JsonObject

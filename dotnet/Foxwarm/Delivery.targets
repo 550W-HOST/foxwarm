@@ -228,6 +228,16 @@
       <Content Include="$(HttpAssetOutput)" Link="foxwarm.assets" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
     </ItemGroup>
   </Target>
+  <!-- Hosted Main has no Node.js at runtime. Generate the fixed Provider contract at build time. -->
+  <Target Name="BrowserToolContract" BeforeTargets="AssignTargetPaths"
+          Inputs="../../packages/browser-host/scripts/write-contract.js;../../packages/browser-host/src/profile.js;../../packages/browser-node/background/contract.js"
+          Outputs="$(IntermediateOutputPath)browser-tools.json">
+    <Exec Command="node ../../packages/browser-host/scripts/write-contract.js &quot;$(IntermediateOutputPath)browser-tools.json&quot;" />
+    <ItemGroup>
+      <EmbeddedResource Include="$(IntermediateOutputPath)browser-tools.json" LogicalName="Foxwarm.Tools.browser-tools.json" />
+    </ItemGroup>
+  </Target>
+
   <Target Name="CollectArtifactRuntime" BeforeTargets="AssignTargetPaths">
     <Exec Command="node &quot;$(MSBuildProjectDirectory)/../../scripts/collect-artifact-runtime.mjs&quot; &quot;$(ArtifactRuntimeOutput)&quot; &quot;$(ArtifactTargetRid)&quot; --allow-missing" />
     <ItemGroup>
@@ -290,7 +300,7 @@
     DependsOnTargets="CollectArtifactRuntime"
   >
     <Error
-      Condition="!Exists('$(ArtifactRuntimeOutput)/node_modules/esbuild/lib/main.js') or !Exists('$(ArtifactRuntimeOutput)/node_modules/sharp/lib/index.js') or !Exists('$(ArtifactRuntimeOutput)/packages/webui/node_modules/react-dom/client.js')"
+      Condition="!Exists('$(ArtifactRuntimeOutput)/node_modules/esbuild/lib/main.js') or !Exists('$(ArtifactRuntimeOutput)/node_modules/sharp/dist/index.cjs') or !Exists('$(ArtifactRuntimeOutput)/packages/webui/node_modules/react-dom/client.js')"
       Text="Artifact runtime for $(ArtifactTargetRid) is incomplete. Prepare the installed target-native esbuild/sharp dependencies and fixed WebUI React runtime before complete delivery."
     />
     <ItemGroup>

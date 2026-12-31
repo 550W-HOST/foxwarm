@@ -19,7 +19,7 @@ const PlainActivitySteps = memo(function PlainActivitySteps({ steps }: { steps: 
       {steps.map(step => {
         const { Icon, tone, key, note } = STATE[step.state]
         return (
-          <li key={step.key} data-plain-step={step.state} className="flex min-w-0 items-start gap-2 text-sm leading-5 text-fw-text">
+          <li key={step.key} data-plain-step={step.state} data-detail-seq={step.seq} className="flex min-w-0 items-start gap-2 text-sm leading-5 text-fw-text">
             <Icon aria-hidden="true" className={`mt-0.5 h-3.5 w-3.5 shrink-0 ${tone} ${step.state === 'running' ? 'motion-safe:animate-spin' : ''}`} />
             <span className="min-w-0 break-words">
               {step.text}

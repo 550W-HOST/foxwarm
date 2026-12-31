@@ -10,7 +10,7 @@ Agents use tools and `ctl` commands. Run `ctl help` or `ctl <noun> --help` for t
 | --- | --- |
 | `ctl agent create` (`create_agent`) | Create an Agent, optionally with a display name, a description, initial local rules and placement defaults |
 | `ctl agent update` (`update_agent`) | Change an Agent's display name or description; an empty string clears a field |
-| `ctl agent set-rules` (`set_agent_rules`) | Replace the local rules of an Agent created from yours |
+| `ctl agent set-rules` (`set_agent_rules`) | Restrict your own Agent or replace a descendant's rules; global rule managers can replace any Agent's rules |
 | `ctl agent inherit` (`set_agent_inherit`) | Set or clear memory inheritance |
 | `ctl session create` (`create_session`) | Create a Session under an existing Agent |
 | `create_child_session` | Create a child Session, also in another Agent, optionally assigned a Task (`taskId`) and placed on a Node (`node`) |
@@ -72,21 +72,31 @@ A `memory/00_SYSTEM.md` inside an ordinary Agent has no special effect. Use `MEM
 | `sourceSessionId` | Session whose model settings provide defaults; defaults to the caller. It transfers no history unless `convertSession` is set |
 | `convertSession` | Turn the source Session into the new Agent's main Session |
 | `rules` | Initial [local rule layer](#restrict-an-agent) |
+| `rulesFrom` | Instead of `rules`, copy another Agent's own local layer once (`ctl agent create helper --rules-from worker`). Later changes are independent. Check the result for omitted ancestor layers and global rules naming the source or caller. |
 | `defaultNode`, `defaultCwd` | [Placement](#placement) defaults for new Sessions |
 
 Session names use ASCII letters, digits, `_` and `-`. Display names are separate.
 
 **Creator authority.** An Agent created by a model records the calling Session's Agent as its creator; one created by an administrator is top-level. The creator chain is fixed and independent of memory inheritance and Session parents. It has these consequences:
 
-- Only a model in an Agent strictly above it on the chain can replace its rules with `set_agent_rules`, and that caller's own authority is rechecked. No Agent can change its own or an ancestor's rules. Administrators can change any layer (`PUT /api/agents/<agent>` with `rules`).
+- `set_agent_rules` accepts a complete replacement for any creator descendant. For your own Agent, you can set any initial rules when the expanded list is empty. Otherwise, prepend `deny` rules with explicit IDs and include the entire old list unchanged and in order. Scripts are compared after expansion and normalization.
+- Permission to write global tool rules (`set_config` targeting `tool-rules` and a possible candidate read), including by default, allows full replacement or clearing of **any** Agent's rules, including your own. An `ask` on either step requires approval when you need that authority. The `set_agent_rules` call itself must also pass. Administrators can change any layer (`PUT /api/agents/<agent>` with `rules`).
 - It may inherit memory only from Agents above it on the chain.
 - Models in an Agent that has a creator may create Sessions, timers and parent links only in their own Agent or Agents created from it. They may convert only such Sessions; `inheritMemory` may also copy from ancestors.
 - `agentTree.maxDepth` (default 16) and `agentTree.maxChildren` (default 128 direct children) limit the tree. Lowering a limit does not disable existing Agents.
 - An Agent cannot be deleted while Agents created from it exist.
 
-There is no tool to write another Agent's memory. After creating an Agent, write its memory files with ordinary file tools if your permissions allow, or ask the user. Agent folders are siblings, so the new Agent's memory is `<parent of your agent_folder>/<agent>/memory/MEMORY.md`. Use that absolute path, because a relative path resolves against your own Session or Agent directory, and read the file back once.
+After creating an Agent, use `ctl memory write --agent <name>` (`agentName` in a memory tool call) to write its memory if your permissions allow.
+
+## Temporary Agents
+
+For a child that needs a separate memory or permission boundary, pass `newAgent` to `create_child_session` instead of `agentName` or `fork`. For example, `newAgent: {rulesFrom: "worker", copySkills: ["project-checks"]}` creates a temporary Agent named from the child suffix (or set `name`), with no main Session. A number is added if the Agent name is taken. If only the Agent was created, reuse it by `agentName` when retrying.
+
+You can also use `ctl agent create helper --temporary --no-create-main-session`. Repeat `--copy-skill <name>` to snapshot local or inherited skills. Shared and built-in skills are already available. When all its Sessions are idle and every Task they own has ended, the Sessions are archived. With no Tasks, archive them manually. A new Session makes the Agent active again. Only the user can remove it.
 
 ## Restrict an Agent
+
+To restrict an Agent and its descendants, put the restrictions in its local layer. Global rules naming it apply only to the matching caller. See `ctl skill load access-control references/tool-policy.md`.
 
 Restriction has two independent parts:
 
@@ -100,7 +110,7 @@ ctl agent create worker --no-create-main-session --rules @rules
   values: { "rules": <contents of restricted-worker.rules.json> }
 ```
 
-Then write the matching memory template to the worker Agent's `memory/MEMORY.md` by its absolute path, as described above. The rules in the templates were reviewed for these hazards; keep them when adapting:
+Then use `ctl memory write --agent worker` to write the matching template to `MEMORY.md`. The rules in the templates were reviewed for these hazards; keep them when adapting:
 
 - **Scope environment allowances with `tool: {source: node}`.** A top-level `node` selector also matches the `node` tool's select, inspect and destroy targets and file-transfer endpoints. Without the tool scope, a worker could inspect or destroy its own environment.
 <foxwarm-if master-node="true">

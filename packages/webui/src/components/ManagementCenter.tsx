@@ -1,7 +1,7 @@
 import { useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type ReactNode } from 'react'
-import { ArrowLeft, ChevronDown, ChevronRight, Columns2, LayoutDashboard, PanelLeftClose, PanelLeftOpen, Search, SquareArrowOutUpRight, Undo2, X } from 'lucide-react'
+import { ArrowLeft, ChevronDown, ChevronRight, Columns2, LayoutDashboard, PanelLeftClose, PanelLeftOpen, Search, SquareArrowOutUpRight, Undo2, X, type LucideIcon } from 'lucide-react'
 import { SECTION_ICONS } from '../management/icons'
-import { WorkbenchHeaderDragArea, WorkbenchPaneControls, WorkbenchTabClose, WorkbenchTabIcon } from './WorkbenchTabHeader'
+import { useBelowTabStrip } from './WorkbenchPaneContext'
 import { useWorkbenchContentActivation } from './WorkbenchContentHost'
 import MobilePageHeader from './MobilePageHeader'
 import { useI18n } from '../i18n/react'
@@ -70,7 +70,7 @@ function SearchField({ value, onChange, onKeyDown, inputRef, autoFocus, phone }:
     <input ref={inputRef} data-management-search data-bare-field autoFocus={autoFocus} value={value} onChange={event => onChange(event.target.value)} onKeyDown={onKeyDown}
       placeholder={t('management.search')} aria-label={t('management.search')}
       className="min-w-0 flex-1 bg-transparent text-fw-text-strong outline-none placeholder:text-fw-text-muted" />
-    {value ? <button type="button" aria-label={t('management.search.clear')} onClick={() => onChange('')} className="text-fw-text-muted hover:text-fw-text"><X className="h-3.5 w-3.5" /></button>
+    {value ? <button type="button" aria-label={t('management.search.clear')} data-tooltip onClick={() => onChange('')} className="text-fw-text-muted hover:text-fw-text"><X className="h-3.5 w-3.5" /></button>
       : <kbd className="rounded border border-fw-border px-1 text-[10px]" aria-hidden="true">/</kbd>}
   </label>
 }
@@ -181,6 +181,7 @@ export default function ManagementCenter({
   visible = true, simple = false, footer,
 }: ManagementCenterProps) {
   const { t } = useI18n()
+  const belowTabStrip = useBelowTabStrip()
   const phone = variant === 'phone'
   const sections = useOfferedSections(section, availability, settingsOnly, simple)
   const title = t(simple ? 'simple.settings.title' : 'management.title')
@@ -246,7 +247,7 @@ export default function ManagementCenter({
     writeStored(COLLAPSED_GROUPS_KEY, JSON.stringify([...next]))
     return next
   })
-  const { platform, platformFailed } = useContext(ManagementOffers)
+  const { platform, platformFailed, github } = useContext(ManagementOffers)
   const rows = useNavSearch(query, sections, availability, !!platform, simple)
   // No own catalog is needed where the platform supplies a usable model budget.
   const modelsAttention = availability?.ownModels ? availability.placeholderKeys
@@ -324,8 +325,9 @@ export default function ManagementCenter({
     </div>
   }
 
-  const tabClose = <WorkbenchTabClose className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-md text-fw-text-muted hover:bg-fw-hover hover:text-fw-text" iconClassName="h-4 w-4" />
-  const tabIcon = (icon: ReactNode) => <WorkbenchTabIcon className="flex h-7 w-7 shrink-0 items-center justify-center rounded-md bg-fw-text-strong text-fw-surface">{icon}</WorkbenchTabIcon>
+  // Below a tab strip the tab shows the icon, and the row matches the other tabs' headers.
+  const headerRow = `flex shrink-0 items-center ${belowTabStrip ? 'box-content h-10 border-b border-fw-border bg-fw-workbench-header-surface' : 'h-12'}`
+  const headerIcon = (Icon: LucideIcon) => <div className="flex h-7 w-7 shrink-0 items-center justify-center rounded-md bg-fw-text-strong text-fw-surface"><Icon className="h-4 w-4" /></div>
   const SectionIcon = section ? SECTION_ICONS[section] : LayoutDashboard
   const switcher = <div ref={switcherRef} className="relative min-w-0">
     <button type="button" data-management-switcher aria-expanded={switcherOpen} aria-haspopup="dialog" aria-label={t('management.switchSection')}
@@ -351,14 +353,13 @@ export default function ManagementCenter({
   return <div ref={rootRef} data-management-center={variant} data-management-section={section || undefined} data-management-nav-visible={navVisible || undefined}
     className="flex h-full min-h-0 min-w-0 bg-fw-canvas">
     {navVisible && <nav aria-label={t('management.navigation')} className="flex w-[212px] shrink-0 flex-col border-r border-fw-border-muted bg-fw-canvas">
-      <WorkbenchHeaderDragArea className="flex h-12 shrink-0 items-center gap-1.5 px-2.5">
-        {workbench && tabClose}
-        {tabIcon(<LayoutDashboard className="h-4 w-4" />)}
+      <div className={`${headerRow} gap-1.5 px-2.5 ${belowTabStrip ? 'mb-2' : ''}`}>
+        {!belowTabStrip && headerIcon(LayoutDashboard)}
         {/* The 212px column fits one line; English uses a shorter name than the tab title. */}
-        <span data-workbench-pane-drag-blank data-management-column-title className="min-w-0 flex-1 truncate text-[13px] font-semibold leading-4 text-fw-text-strong" title={title}>{simple ? title : t('management.columnTitle')}</span>
-        <button type="button" title={t('management.collapseNavigation')} aria-label={t('management.collapseNavigation')} onClick={() => { setNavHidden(true); writeStored(NAV_HIDDEN_KEY, '1') }}
+        <span data-management-column-title className="min-w-0 flex-1 truncate text-[13px] font-semibold leading-4 text-fw-text-strong" title={title}>{simple ? title : t('management.columnTitle')}</span>
+        <button type="button" data-tooltip aria-label={t('management.collapseNavigation')} onClick={() => { setNavHidden(true); writeStored(NAV_HIDDEN_KEY, '1') }}
           className="inline-flex h-7 w-7 items-center justify-center rounded-md text-fw-text-muted hover:bg-fw-hover hover:text-fw-text"><PanelLeftClose className="h-4 w-4" /></button>
-      </WorkbenchHeaderDragArea>
+      </div>
       <div className="px-2.5 pb-2"><SearchField value={query} onChange={setQuery} onKeyDown={onSearchKey} inputRef={searchRef} /></div>
       <div className="min-h-0 flex-1 overflow-y-auto px-2 pb-3">
         <NavList section={section} sections={sections} rows={rows} highlighted={highlighted} onSelect={select} badges={badges} elsewhere={elsewhere} variant="column" collapsedGroups={collapsedGroups} onToggleGroup={toggleGroup} simple={simple} />
@@ -366,29 +367,26 @@ export default function ManagementCenter({
       {footer && <div data-management-footer className="shrink-0 border-t border-fw-border-muted px-2 py-2">{footer}</div>}
     </nav>}
     <div className="flex min-h-0 min-w-0 flex-1 flex-col">
-      <WorkbenchHeaderDragArea data-management-header className="flex h-12 shrink-0 items-center gap-2 border-b border-fw-border-muted px-3 md:px-4">
+      <div data-management-header className={`${headerRow} gap-2 px-3 md:px-4 ${belowTabStrip ? '' : 'border-b border-fw-border-muted'}`}>
         {variant === 'detached' ? <>
-          {tabClose}
-          {tabIcon(<SectionIcon className="h-4 w-4" />)}
+          {!belowTabStrip && headerIcon(SectionIcon)}
           {width >= 600 && onMoveBack && section && <><button type="button" onClick={() => onMoveBack(section)} className="shrink-0 rounded px-1 text-[13px] text-fw-text-muted hover:text-fw-accent">{t('management.title')}</button>
             <ChevronRight className="h-3.5 w-3.5 shrink-0 text-fw-text-muted" aria-hidden="true" /></>}
           <h1 className="min-w-0 truncate text-[15px] font-semibold text-fw-text-strong">{label}</h1>
         </> : navVisible ? <>
           <h1 className="shrink-0 text-[15px] font-semibold text-fw-text-strong">{label}</h1>
-          {section && <span data-workbench-pane-drag-blank className="hidden min-w-0 truncate text-[13px] text-fw-text-muted lg:block">{t(sectionText(section, simple).description)}</span>}
+          {section && <span className="hidden min-w-0 truncate text-fw-control text-fw-text-muted lg:block">{t(section === 'connections' && github ? 'connections.servicesHint' : sectionText(section, simple).description)}</span>}
         </> : <>
-          {workbench && tabClose}
-          {workbench && tabIcon(<LayoutDashboard className="h-4 w-4" />)}
+          {workbench && !belowTabStrip && headerIcon(LayoutDashboard)}
           {switcher}
         </>}
-        <div data-workbench-pane-drag-blank className="min-w-2 flex-1 self-stretch" />
+        <div className="min-w-2 flex-1" />
         <div ref={setActions} data-management-actions className="flex shrink-0 items-center gap-2" />
-        {variant === 'center' && onOpenBeside && section && sections.includes(section) && <button type="button" data-management-open-beside title={t('management.openBesideTitle')} aria-label={t('management.openBeside')}
+        {variant === 'center' && onOpenBeside && section && sections.includes(section) && <button type="button" data-management-open-beside data-tooltip aria-label={t('management.openBeside')}
           onClick={() => onOpenBeside(section)} className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-md border border-fw-border text-fw-text-muted hover:bg-fw-hover hover:text-fw-text"><Columns2 className="h-4 w-4" /></button>}
-        {variant === 'detached' && onMoveBack && section && <button type="button" data-management-move-back title={t('management.moveBack')} aria-label={t('management.moveBack')}
+        {variant === 'detached' && onMoveBack && section && <button type="button" data-management-move-back data-tooltip aria-label={t('management.moveBack')}
           onClick={() => onMoveBack(section)} className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-md border border-fw-border text-fw-text-muted hover:bg-fw-hover hover:text-fw-text"><Undo2 className="h-4 w-4" /></button>}
-        {workbench && <WorkbenchPaneControls />}
-      </WorkbenchHeaderDragArea>
+      </div>
       {body}
     </div>
   </div>

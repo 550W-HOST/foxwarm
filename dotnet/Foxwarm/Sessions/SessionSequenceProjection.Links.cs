@@ -355,6 +355,7 @@ internal sealed partial class SessionSequenceProjection
                         "busy",
                         "queueLength",
                         "runtimeState",
+                        "tokenUsage",
                         "lastMessageTime",
                         "archived",
                         "runtime",

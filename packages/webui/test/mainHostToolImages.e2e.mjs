@@ -134,6 +134,17 @@ async function checkCards(page, mode) {
   assert.equal(scriptCard.indicator, null)
   assert(await (await cardHandle(page, 'run_script', SCRIPT)).$('.foxwarm-tool-expanded-content [data-tool-tag-tone]'), 'expanded ToolScript card lists its sub-calls')
   await screenshot(page, `run_script-expanded-${mode}`, [['run_script', SCRIPT]])
+  if (mode.startsWith('conversation')) {
+    // The gallery includes the next tool's image even with that card still folded.
+    await page.$eval('[data-activity-details] .foxwarm-image-item img', image => image.click())
+    await page.waitForSelector('[data-image-preview-position]')
+    assert.equal(await page.$eval('[data-image-preview-position]', el => el.textContent), '1 / 3')
+    await page.keyboard.press('ArrowRight')
+    await page.keyboard.press('ArrowRight')
+    await page.waitForFunction(() => document.querySelector('[data-image-preview-position]')?.textContent === '3 / 3')
+    await page.keyboard.press('Escape')
+    await page.waitForSelector('[data-image-preview]', { hidden: true })
+  }
   await clickHeader(page, 'run_script', SCRIPT)
   await until(async () => !find(await cards(page), 'run_script', SCRIPT).expanded, mode + ' ToolScript collapse'); await settle()
   // Expanded read card: its image.

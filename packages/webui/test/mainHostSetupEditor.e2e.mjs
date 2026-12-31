@@ -185,6 +185,8 @@ test('Setup YAML editors: schema and local assistance through the YAML language 
     const crlf = configFile.replace(/\n/g, '\r\n')
     await writeFile(configPath, crlf)
     await page.click('[data-setup-refresh]')
+    await page.waitForSelector('[data-confirm-dialog-confirm]', { visible: true })
+    await page.click('[data-confirm-dialog-confirm]')
     await until(async () => (await editorText(page, 'config')) === configFile, 'CRLF file shown as its lines')
     await page.focus(textbox('config'))
     await page.keyboard.down('Control'); await page.keyboard.press('End'); await page.keyboard.up('Control')

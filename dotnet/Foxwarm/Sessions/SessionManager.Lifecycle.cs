@@ -19,6 +19,7 @@ internal sealed partial class SessionManager
         using var mutation = BeginOwnerMutation(owner);
         if (!owner.Entry.TryBeginHistoryMutation(out var busy, out var captured))
             throw new InvalidOperationException("Session history change is already in progress.");
+        captured = captured.Where(item => item.ScriptRunId is null).ToArray();
         try
         {
             if (busy)
@@ -113,7 +114,9 @@ internal sealed partial class SessionManager
         bool instructed = false,
         JsonObject? suggestedModel = null,
         // The model call whose script created this fork, when a script did (D-lifecycle-fork-dual-return).
-        string? scriptRootCallId = null
+        string? scriptRootCallId = null,
+        // As in CreateNamedLockedAsync, a chosen directory replaces the Agent's default.
+        string? initialCwd = null
     )
     {
         ExternalRuntimeState.RequireFoxwarm(parent, "Fork");
@@ -176,6 +179,7 @@ internal sealed partial class SessionManager
                     var field in new[]
                     {
                         "systemPromptFiles",
+                        "pruningEstimate",
                         "verbose",
                         "currentNode",
                         AgentMemory.ProfileKey,
@@ -191,6 +195,8 @@ internal sealed partial class SessionManager
                     { } defaultCwd
                 )
                     envelope["cwd"] = defaultCwd;
+                if (initialCwd is not null)
+                    envelope["cwd"] = initialCwd;
                 if (displayName is not null)
                     envelope["displayName"] = displayName;
                 // The child reads its instruction from the copied call instead of a delivered
@@ -378,7 +384,7 @@ internal sealed partial class SessionManager
     {
         using var parentUse = await UseRequiredAsync(parentSessionId);
         var parent = parentUse.Owner;
-        var child = await CreateNamedAsync(
+        return await CreateNamedAsync(
             agentName,
             sessionName,
             null,
@@ -392,35 +398,27 @@ internal sealed partial class SessionManager
             parentSessionId: parentSessionId,
             runtime: runtime,
             beforeCreation: beforeCreation,
-            initialCwd: initialCwd
+            initialCwd: initialCwd,
+            userChild: true
         );
-        try
-        {
-            await AppendOwnedRowsAsync(
-                child,
-                [
-                    SystemRow(
-                        SessionBoundary.UserChildCreated(
-                            parentSessionId,
-                            child.Id,
-                            child.Entry.WithState(SessionBoundary.Placement),
-                            Clock.Zone
-                        )
-                    ),
-                    SystemRow(SessionBoundary.UserChildNotice(parentSessionId)),
-                ]
-            );
-        }
-        catch (Exception error)
-        {
-            throw new CommittedSessionCreationException(
-                child.Id,
-                $"Child Session '{child.Id}' was committed but its boundary message failed: {error.Message}",
-                error
-            );
-        }
-        return child;
     }
+
+    // Commit the opening as the first save, before publication can retire a cold child.
+    private Task AppendUserChildOpeningAsync(SessionOwner child, string parentId) =>
+        AppendOwnedRowsAsync(
+            child,
+            [
+                SystemRow(
+                    SessionBoundary.UserChildCreated(
+                        parentId,
+                        child.Id,
+                        child.Entry.WithState(SessionBoundary.Placement),
+                        Clock.Zone
+                    )
+                ),
+                SystemRow(SessionBoundary.UserChildNotice(parentId)),
+            ]
+        );
 
     private static JsonObject SystemRow(string text) =>
         new()

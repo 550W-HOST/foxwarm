@@ -20,6 +20,8 @@ internal sealed partial class SessionManager
         internal readonly SessionOwner Owner = owner;
         internal string? Creator;
         internal JsonNode? InitialRules;
+        internal bool Temporary;
+        internal SkillSnapshot[]? CopySkills;
         internal string? DefaultNode;
         internal string? DefaultCwd;
         internal SessionIdentityMoveRecord Record = record;
@@ -28,6 +30,8 @@ internal sealed partial class SessionManager
             TaskCreationOptions.RunContinuationsAsynchronously
         );
     }
+
+    internal event Action<string>? IdentityMoved;
 
     private readonly SemaphoreSlim identityMoveGate = new(1, 1);
     private readonly SemaphoreSlim identityStartupGate = new(1, 1);
@@ -139,6 +143,7 @@ internal sealed partial class SessionManager
         }
         // The old ID's Overview row leaves; the new one is marked by the owner's next change.
         Overview.SessionChanged(previous);
+        Seen.Rename(previous, id);
     }
 
     internal Task<JsonObject> MoveIdentityAsync(
@@ -161,6 +166,8 @@ internal sealed partial class SessionManager
         IdentityMovePurpose purpose,
         CancellationToken token = default,
         JsonNode? initialRules = null,
+        bool temporary = false,
+        SkillSnapshot[]? copySkills = null,
         string? defaultNode = null,
         string? defaultCwd = null,
         SessionOwner? creator = null
@@ -356,6 +363,8 @@ internal sealed partial class SessionManager
             {
                 Creator = creator?.Agent,
                 InitialRules = initialRules,
+                Temporary = temporary,
+                CopySkills = copySkills,
                 DefaultNode = defaultNode,
                 DefaultCwd = defaultCwd,
             };
@@ -375,6 +384,7 @@ internal sealed partial class SessionManager
                 foreach (var id in claims)
                     identityMoveClaims[id] = operation;
             }
+            await RemoveSessionApprovalRulesAsync(owner.Id);
             mcp.InvalidateOwner(owner);
             var prior = owningIdentityMove.Value;
             owningIdentityMove.Value = operation;
@@ -403,6 +413,10 @@ internal sealed partial class SessionManager
                 ownedAgentCreation!.Release();
             identityMoveGate.Release();
         }
+        // Run ownership is literal. Release reservations on the moved parent promptly.
+        if (owner.Entry.Snapshot().Meta[SessionSaveLane.Listeners] is JsonObject listening)
+            foreach (var (id, _) in listening)
+                SignalListener(id);
         if (briefFiles.TryRemove(old, out var previousBrief)
             && SessionWait.Text(Catalog.Get(owner.Id)?["briefPath"]) is { } briefPath)
         {
@@ -451,6 +465,7 @@ internal sealed partial class SessionManager
         var owner = operation.Owner;
         var record = operation.Record;
         var binding = owner.Entry.WithState(state => state.AuthorityEnvelope["acpBinding"]?.DeepClone());
+        var recipients = owner.Entry.WithState(state => state.Meta[SessionTurnResult.Recipients]?.DeepClone());
         var aliases = record
             .OldAliases.Concat([record.OldId, input])
             .Where(id => id != record.NewId)
@@ -483,6 +498,7 @@ internal sealed partial class SessionManager
                     record.OwnedAgent!,
                     createdBy: operation.Creator,
                     rules: operation.InitialRules,
+                    temporary: operation.Temporary,
                     defaultNode: operation.DefaultNode,
                     defaultCwd: operation.DefaultCwd,
                     preparationName: record.OwnedAgentPreparation,
@@ -494,6 +510,7 @@ internal sealed partial class SessionManager
                 );
                 if (copyMemory)
                     await agents.CopyIdentityMemoryAsync(record.OldAgent, record.OwnedAgent!);
+                await CopyAgentSkillsAsync(record.OwnedAgent!, operation.CopySkills);
                 await IdentityStageAsync(operation, "after-agent-copy");
             }
             await owner.Entry.SaveLane.MutateIdentityAsync(async () =>
@@ -519,7 +536,10 @@ internal sealed partial class SessionManager
                 owner.Entry.WithState(state =>
                 {
                     if (record.OldAgent != record.TargetAgent)
+                    {
                         state.AuthorityEnvelope.Remove("acpBinding");
+                        state.Meta.Remove(SessionTurnResult.Recipients);
+                    }
                     state.AuthorityEnvelope["aliases"] = new JsonArray(
                         aliases.Select(id => (JsonNode?)JsonValue.Create(id)).ToArray()
                     );
@@ -642,6 +662,8 @@ internal sealed partial class SessionManager
                         {
                             if (binding is not null)
                                 state.AuthorityEnvelope["acpBinding"] = binding;
+                            if (recipients is not null)
+                                state.Meta[SessionTurnResult.Recipients] = recipients;
                             state.AuthorityEnvelope["aliases"] = new JsonArray(
                                 record
                                     .OldAliases.Select(id => (JsonNode?)JsonValue.Create(id))
@@ -754,6 +776,7 @@ internal sealed partial class SessionManager
         );
         try
         {
+            IdentityMoved?.Invoke(record.OldId);
             Catalog.NotifyIdentityChanged();
             await PendingBindingChecks().ConfigureAwait(false);
             owner.PublishStateChanged();

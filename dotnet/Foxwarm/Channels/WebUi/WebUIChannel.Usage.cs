@@ -82,6 +82,7 @@ internal sealed partial class WebUIChannel
                 {
                     return UsageError(error.Message);
                 }
+                using var timing = HttpRequestTrace.Measure("usage");
                 var result = await sessions.Usage.QueryAsync(
                     boundaries,
                     groupBy,
@@ -89,7 +90,7 @@ internal sealed partial class WebUIChannel
                     limit,
                     request.HttpContext.RequestAborted
                 );
-                return Results.Json(result);
+                return HttpRequestTrace.Json(Results.Json(result));
             }
         );
     }

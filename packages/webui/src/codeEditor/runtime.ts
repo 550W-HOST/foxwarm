@@ -1,8 +1,10 @@
 // The code editor behind SimpleCodeEditor: CodeMirror with the WebUI theme, phrases and editing
 // defaults. Loaded on first editor use (loader.ts); YAML language-server support is a separate
 // module (yamlLanguageSupport.ts) passed in as an extension.
-import { Annotation, Compartment, EditorSelection, EditorState, type Extension } from '@codemirror/state'
+import { Annotation, Compartment, EditorSelection, EditorState, StateEffect, StateField, type Extension } from '@codemirror/state'
 import {
+  Decoration,
+  type DecorationSet,
   drawSelection,
   dropCursor,
   EditorView,
@@ -160,6 +162,22 @@ export type CodeEditorOptions = {
   onDiagnosticCount: (count: number) => void
 }
 
+const setNotedLines = StateEffect.define<ReadonlyArray<{ start: number; end: number }>>()
+const notedLine = Decoration.line({ class: 'cm-fw-note' })
+const notedLines = StateField.define<DecorationSet>({
+  create: () => Decoration.none,
+  update(value, transaction) {
+    let next = value.map(transaction.changes)
+    for (const effect of transaction.effects) if (effect.is(setNotedLines)) {
+      const { doc } = transaction.state
+      const lines = new Set(effect.value.flatMap(({ start, end }) => Array.from({ length: Math.max(0, Math.min(end, doc.lines) - start + 1) }, (_, index) => start + index)))
+      next = Decoration.set([...lines].sort((a, b) => a - b).map(line => notedLine.range(doc.line(line).from)))
+    }
+    return next
+  },
+  provide: field => EditorView.decorations.from(field),
+})
+
 export type CodeEditorHandle = ReturnType<typeof createCodeEditor>
 
 /** Diagnostics in the editor. The lint state stores a multi-line or overlapped diagnostic as several ranges. */
@@ -213,6 +231,7 @@ export function createCodeEditor(options: CodeEditorOptions) {
         wrapping.of(options.wordWrap ? EditorView.lineWrapping : []),
         language.of(options.language ?? []),
         options.extensions ?? [],
+        notedLines,
         EditorView.updateListener.of((update) => {
           if (update.docChanged && !update.transactions.some((transaction) => transaction.annotation(controlledValue))) {
             options.onChange(update.state.doc.sliceString(0, update.state.doc.length, lineBreak))
@@ -270,6 +289,18 @@ export function createCodeEditor(options: CodeEditorOptions) {
     },
     focus() {
       view.focus()
+    },
+    /** The selected text with its one-based lines; without a selection, the cursor's line. */
+    selection() {
+      const { from, to, empty } = view.state.selection.main
+      const first = view.state.doc.lineAt(from), last = view.state.doc.lineAt(to)
+      // A selection that ends at the start of a line doesn't include it.
+      const end = !empty && to === last.from && last.number > first.number ? last.number - 1 : last.number
+      return { text: empty ? first.text : view.state.sliceDoc(from, to), start: first.number, end, empty, box: view.coordsAtPos(to) }
+    },
+    /** Marks the lines that have notes. */
+    setNotedLines(lines: ReadonlyArray<{ start: number; end: number }>) {
+      view.dispatch({ effects: setNotedLines.of(lines) })
     },
     /** Puts the cursor at a one-based line and column, scrolled into view, and focuses the editor. */
     revealPosition(lineNumber: number, column: number) {

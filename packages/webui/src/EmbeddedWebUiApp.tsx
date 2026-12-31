@@ -9,8 +9,10 @@ import GlobalUiSettingsMenu from './components/GlobalUiSettingsMenu'
 import CreateTabButton from './components/CreateTabButton'
 import { API_BASE_PATH } from './config'
 import { useI18n } from './i18n/react'
-import { buildAgentCreationBody, buildSessionCreationBody, type AgentSettingsChanges, type AgentSummary, type SessionRuntimeSelection } from './agentCreation'
-import { postFoxwarmEmbedHostMessage, readEmbeddedSessionLink, readFoxwarmActiveTargetMessage, readFoxwarmFocusModelsMessage, readFoxwarmVisibleSessionIdsMessage, type FoxwarmActiveTarget, type FoxwarmEmbeddedTarget } from './embeddedWebUi'
+import { createAgent as postAgent } from './createAgent'
+import { buildSessionCreationBody, type AgentCreationRequest, type AgentSummary, type SessionRuntimeSelection } from './agentCreation'
+import { postFoxwarmEmbedHostMessage, readEmbeddedSessionLink, readFoxwarmActiveTargetMessage, readFoxwarmFocusModelsMessage, readFoxwarmShowAgentMessage, readFoxwarmVisibleSessionIdsMessage, type FoxwarmAgentPage, type FoxwarmActiveTarget, type FoxwarmEmbeddedTarget } from './embeddedWebUi'
+import { useNewResults } from './sessionSeen'
 import { useSessionIdleNotifications } from './sessionIdleNotifications'
 import { useBoundedSessionList } from './boundedSessionList'
 import { useTheme } from './theme/useTheme'
@@ -59,10 +61,11 @@ export function EmbeddedSidebarApp({ target }: { target: Extract<FoxwarmEmbedded
   }, [])
 
   const notificationOpenSessionRef = useRef<((sessionId: string) => void) | null>(null)
-  const { idleNotificationModes, toggleIdleNotificationMode, unreadSessionIds } = useSessionIdleNotifications(sessions, {
+  const { idleNotificationModes, toggleIdleNotificationMode, closeNotification } = useSessionIdleNotifications(sessions, {
     visibleSessionIds,
     onOpenSession: (sessionId) => notificationOpenSessionRef.current?.(sessionId),
   })
+  const newResultIds = useNewResults(sessions, { visibleSessionIds, onSeen: closeNotification })
 
   // Unfreeze, a refused creation or send, and the frozen recheck ask Agent lists to read again.
   useEffect(() => {
@@ -96,9 +99,9 @@ export function EmbeddedSidebarApp({ target }: { target: Extract<FoxwarmEmbedded
   }
   notificationOpenSessionRef.current = openSession
 
-  const openAgents = () => {
+  const openAgents = (page?: FoxwarmAgentPage) => {
     setActiveTarget({ kind: 'agents' })
-    postFoxwarmEmbedHostMessage(target.nonce, { type: 'open-agents' })
+    postFoxwarmEmbedHostMessage(target.nonce, { type: 'open-agents', ...page })
   }
 
   const openSetup = () => {
@@ -106,14 +109,12 @@ export function EmbeddedSidebarApp({ target }: { target: Extract<FoxwarmEmbedded
     postFoxwarmEmbedHostMessage(target.nonce, { type: 'open-setup' })
   }
 
-  const createAgent = async (agentId: string, settings: AgentSettingsChanges) => {
-    const response = await fetch(`${API_BASE_PATH}/agents`, {
-      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(buildAgentCreationBody(agentId, settings)),
-    })
-    const data = await response.json().catch(() => ({}))
-    if (!response.ok || typeof data.sessionId !== 'string') throw new Error(data.error || t('agentCreation.error.createAgent'))
-    await Promise.all([fetchSessions(), fetchAgents()])
-    openSession(data.sessionId)
+  const createAgent = async (request: AgentCreationRequest) => {
+    const refresh = () => Promise.all([fetchSessions(), fetchAgents()])
+    let sessionId: string
+    try { sessionId = await postAgent(request) } catch (error) { await refresh(); throw error }
+    await refresh()
+    if (!request.editRules) openSession(sessionId)
   }
 
   const createSession = async (agentId: string, sessionId?: string, runtime: SessionRuntimeSelection = 'foxwarm', parentSessionId?: string, cwd?: string) => {
@@ -156,15 +157,14 @@ export function EmbeddedSidebarApp({ target }: { target: Extract<FoxwarmEmbedded
           <div className="mt-3 flex items-stretch gap-1">
             <button
               type="button"
-              onClick={openAgents}
+              onClick={() => openAgents()}
               className={`inline-flex min-w-0 flex-1 items-center justify-center gap-2 rounded-lg px-3 py-2 text-sm font-medium transition-colors ${agentsActive ? 'bg-fw-accent-surface text-fw-accent dark:bg-fw-accent-surface-strong/40 dark:text-fw-accent' : 'bg-fw-neutral-surface text-fw-text hover:bg-fw-hover dark:bg-fw-surface-raised/60 dark:text-fw-text-strong dark:hover:bg-fw-hover'}`}
-              title={t('sidebar.nav.managementTitle')}
               aria-pressed={agentsActive}
             >
               <LayoutDashboard className="h-4 w-4" />
               <span>{t('sidebar.nav.management')}</span>
             </button>
-            <AgentCreationMenu agents={agents} currentAgent={currentRecord?.agent} compact onCreateAgent={createAgent} onCreateSession={createSession} creationRequest={creationRequest} onCreationRequestHandled={() => setCreationRequest(null)} />
+            <AgentCreationMenu agents={agents} currentAgent={currentRecord?.agent} compact onCreateAgent={createAgent} onShowAgent={(agent, tab = 'overview') => openAgents({ agent, tab })} onCreateSession={createSession} creationRequest={creationRequest} onCreationRequestHandled={() => setCreationRequest(null)} />
           </div>
           {nodeTargets.some(node => node.id === terminalNodeId && getNodeTargetAvailability(node, 'vscode-pty').available) && <div className="mt-2">
             <CreateTabButton
@@ -175,7 +175,7 @@ export function EmbeddedSidebarApp({ target }: { target: Extract<FoxwarmEmbedded
           </div>}
         </div>
         <div className="min-h-0 flex-1 border-t border-fw-border">
-          <SessionListCore sessions={sidebarSessions} agents={agents} currentSession={currentSession} onSelectSession={openSession} onKeepSession={openSession} toolbarContainerClassName="p-2 pb-1" listContainerClassName="p-2 pt-1" dragEnabled={false} idleNotificationModes={idleNotificationModes} unreadSessionIds={unreadSessionIds} onToggleIdleNotificationMode={toggleIdleNotificationMode} bounded={boundedPresentation} onRequestSession={setCreationRequest} />
+          <SessionListCore sessions={sidebarSessions} agents={agents} currentSession={currentSession} onSelectSession={openSession} onKeepSession={openSession} toolbarContainerClassName="p-2 pb-1" listContainerClassName="p-2 pt-1" dragEnabled={false} idleNotificationModes={idleNotificationModes} newResultIds={newResultIds} onToggleIdleNotificationMode={toggleIdleNotificationMode} bounded={boundedPresentation} onRequestSession={setCreationRequest} />
         </div>
       </div>
     </DndContext>
@@ -191,10 +191,21 @@ export function EmbeddedAgentsApp({ target }: { target: Extract<FoxwarmEmbeddedT
   const openSession = (sessionId: string) => {
     postFoxwarmEmbedHostMessage(target.nonce, { type: 'open-session', sessionId, title: sessionId })
   }
+  const [agentRequest, setAgentRequest] = useState<(FoxwarmAgentPage & { nonce: number }) | null>(null)
+  useEffect(() => {
+    const handleHostMessage = (event: MessageEvent) => {
+      if (event.source !== window.parent) return
+      const page = readFoxwarmShowAgentMessage(event.data, target.nonce)
+      if (page) setAgentRequest(current => ({ ...page, nonce: (current?.nonce || 0) + 1 }))
+    }
+    window.addEventListener('message', handleHostMessage)
+    postFoxwarmEmbedHostMessage(target.nonce, { type: 'agents-ready' })
+    return () => window.removeEventListener('message', handleHostMessage)
+  }, [target.nonce])
   return (
     <div className="foxwarm-fixed-viewport-shell h-full min-h-0 overflow-hidden bg-fw-canvas">
       <Suspense fallback={<EmbeddedLeafFallback label="Agents" />}>
-        <StandaloneManagement initialSection="overview" onSelectSession={openSession} />
+        <StandaloneManagement initialSection="overview" agentRequest={agentRequest} onSelectSession={openSession} />
       </Suspense>
     </div>
   )

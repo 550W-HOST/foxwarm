@@ -8,9 +8,10 @@ const { outputFiles } = await build({
       export * from './src/messageQuote.ts'
       export * from './src/composerDraft.ts'
       export * from './src/composerEditorModel.ts'
-      export { getTurnPreview } from './src/conversationTurns.ts'
+      export { getTurnPreview, mergeTurnPages } from './src/conversationTurns.ts'
       export { combineQuoteSources, placeSelectionBar } from './src/components/timelineSelection.ts'
-      export { undo, history } from '@codemirror/commands'`,
+      export { Transaction } from '@codemirror/state'
+      export { undo, redo, history } from '@codemirror/commands'`,
     resolveDir: new URL('..', import.meta.url).pathname, loader: 'ts',
   },
   bundle: true, platform: 'node', format: 'esm', write: false, jsx: 'automatic', logLevel: 'silent',
@@ -93,6 +94,26 @@ test('the bar sits past the released end, within the visible timeline, and leave
   assert.equal(place(line(50, 600), line(50, 700)), null)
 })
 
+test('a saved block survives dictation and undo/redo in the shifted document', () => {
+  const block = { type: 'pasted-text', id: 'p', text: 'original long text' }
+  const saved = { ...block, text: 'short' }
+  let state = quote.createComposerState(quote.makeComposerDraft([block]), [quote.composerChipExtensions, quote.history()])
+  state = state.update(quote.insertChipsSpec(state, [saved], 0, state.doc.length)).state
+  const dictate = (from, insert) => {
+    state = state.update({ changes: { from, insert }, annotations: quote.Transaction.addToHistory.of(false) }).state
+  }
+  dictate(state.doc.length, 'after')
+  dictate(0, 'before')
+  const dispatch = transaction => { state = transaction.state }
+  quote.undo({ state, dispatch })
+  const prefix = { type: 'text', text: 'before' }
+  const suffix = { type: 'text', text: 'after' }
+  assert.deepEqual(quote.documentToDraft(state).segments, [prefix, block, suffix])
+  dictate(0, 'more ')
+  quote.redo({ state, dispatch })
+  assert.deepEqual(quote.documentToDraft(state).segments, [{ ...prefix, text: 'more before' }, saved, suffix])
+})
+
 test('quotes persist, restore after a failed send and undo as whole chips', () => {
   const segments = [{ type: 'text', text: 'see ' }, { type: 'quote', id: 'q1', reference: 'B#3', text: 'has </quote> in it' }, { type: 'text', text: ' ok' }]
   const draft = quote.makeComposerDraft(segments)
@@ -108,4 +129,13 @@ test('quotes persist, restore after a failed send and undo as whole chips', () =
   assert.equal(state.doc.toString(), 'see  ok')
   quote.undo({ state, dispatch: transaction => { state = transaction.state } })
   assert.deepEqual(quote.documentToDraft(state), draft)
+})
+
+test('a newer page of turns joins the loaded ones only when nothing can be missing between them', () => {
+  const page = (seqs, hasEarlier) => ({ turns: seqs.map(seq => ({ seq, timestamp: seq, kind: 'user', preview: '' })), latestSeq: seqs.at(-1) ?? 0, hasEarlier })
+  const merged = (...pages) => { const { turns, hasEarlier } = quote.mergeTurnPages(...pages); return [turns.map(turn => turn.seq), hasEarlier] }
+  assert.deepEqual(merged(page([1, 5, 9], false), page([5, 9, 13], true)), [[1, 5, 9, 13], false])
+  assert.deepEqual(merged(page([5, 9], true), page([9, 13], true)), [[5, 9, 13], true])
+  assert.deepEqual(merged(page([1, 5], false), page([21, 25], true)), [[21, 25], true], 'the turns between are loaded on request')
+  assert.deepEqual(merged(page([1, 5], false), page([1, 5, 9], false)), [[1, 5, 9], false])
 })

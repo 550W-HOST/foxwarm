@@ -56,6 +56,115 @@ public sealed partial class CloudConnectionTests
         runtime.Manager.DecideToolApprovalAsync(runtime.Owner, (string)record["id"]!, approve, null, new() { ["kind"] = "administrator" });
 
     [Fact]
+    public async Task GitHubOnlyDiscoverySkipsStoredCloudflareGrants()
+    {
+        if (!OperatingSystem.IsLinux()) return;
+        using var target = new TempDirectory();
+        await using var f = await Fixture.OpenAsync(github: true);
+        await f.Confirm(await f.Candidate());
+        await f.TakeOverAsync("github-only", cloudflare: false);
+        await using var runtime = await Start(f, target.Path);
+        var listed = await runtime.Ctl("connection list");
+        Assert.Equal("github", (string?)listed["provider"]);
+        Assert.Empty(listed["connections"]!.AsArray());
+        Assert.NotNull((await runtime.Ctl("connection list --provider cloudflare")).FailureMessage());
+    }
+
+    [Fact]
+    public async Task GitHubRulesRequireTheExactRepositoryAndAccessAndMaskAfterDisconnect()
+    {
+        if (!OperatingSystem.IsLinux()) return;
+        using var target = new TempDirectory();
+        await using var f = await Fixture.OpenAsync(github: true);
+        var choice = await GitHubChoice(f);
+        f.GitHub!.ExtraRepositories = 1;
+        choice["repositoryIds"]!.AsArray().Add("10001");
+        var saved = await f.Call("confirm", choice, provider: "github");
+        JsonObject Request(string access, string repository = "9201", string command = "echo $GIT_AUTHOR_NAME:$GH_TOKEN") => new()
+        {
+            ["summary"] = "Use the selected repository", ["command"] = command,
+            ["connection"] = new JsonObject { ["id"] = saved.Id.ToString(), ["repositoryId"] = repository, ["access"] = access },
+        };
+        await using (var runtime = await Start(f, target.Path))
+        {
+            var listed = await runtime.Ctl("connection list --provider github");
+            Assert.Contains("octo-org/notes", listed.ToJsonString());
+            Assert.DoesNotContain("octo-org", (await runtime.Ctl("connection list")).ToJsonString());
+            var mixed = Request("read");
+            mixed["connection"]!["project"] = "other";
+            Assert.NotNull((await runtime.Call("exec", mixed)).FailureMessage());
+            foreach (var access in new[] { "read", "push_pr" })
+            {
+                var run = runtime.Call("exec", Request(access));
+                var pending = Assert.Single(await Pending(runtime, run));
+                Assert.Contains("octo-org/notes", pending.ToJsonString());
+                var rule = new JsonObject { ["kind"] = "repository", ["scope"] = "agent", ["duration"] = "always" };
+                var decision = await runtime.Manager.DecideToolApprovalAsync(runtime.Owner, (string)pending["id"]!, true,
+                    null, new() { ["kind"] = "administrator" }, ruleChoice: rule);
+                Assert.True((bool)decision["ruleSaved"]!);
+                var result = (await run).ToJsonString();
+                Assert.Contains("test-app[bot]", result);
+                GitHubMock.Safe(result);
+                var other = await runtime.Call("exec", Request(access, command: "echo $FOXWARM_GITHUB_REPOSITORY")).WaitAsync(TimeSpan.FromSeconds(10));
+                Assert.Contains("octo-org/notes", other.ToJsonString());
+            }
+            foreach (var request in new[] { Request("read", "10001"), Request("push"), Request("pr") })
+            {
+                var run = runtime.Call("exec", request);
+                await Decide(runtime, Assert.Single(await Pending(runtime, run)), false);
+                await run;
+            }
+            Assert.Equal(8, f.GitHub.TokenRequests.Count);
+            GitHubMock.Safe(new JsonArray(Records(runtime)).ToJsonString());
+            await f.Call("disconnect", saved.Reference, provider: "github");
+        }
+        await f.TakeOverAsync("replacement");
+        await using var next = await Start(f, target.Path);
+        Assert.True(next.Manager.Secrets!.Redactor.IsKnownValue(GitHubMock.Access + "2"));
+        Assert.False(next.Manager.Secrets.Redactor.IsKnownValue(GitHubMock.Access + "1"));
+    }
+
+    [Fact]
+    public async Task Project_rule_allows_different_commands_only_for_the_same_live_authorization()
+    {
+        if (!OperatingSystem.IsLinux()) return;
+        using var target = new TempDirectory();
+        await using var f = await Fixture.OpenAsync();
+        f.Peer.Expires = 3600;
+        var saved = await f.Confirm(await f.Candidate());
+        await using var runtime = await Start(f, target.Path);
+        var run = runtime.Call("exec", Publish(saved));
+        var pending = Assert.Single(await Pending(runtime, run));
+        var rule = new JsonObject { ["kind"] = "project", ["scope"] = "agent", ["duration"] = "always" };
+        var decision = await runtime.Manager.DecideToolApprovalAsync(runtime.Owner, (string)pending["id"]!, true,
+            null, new() { ["kind"] = "administrator" }, ruleChoice: rule);
+        Assert.True((bool)decision["ruleSaved"]!);
+        Assert.Contains("published:" + Target, (await run).ToJsonString());
+        var next = Publish(saved);
+        next["command"] = "echo next:$CLOUDFLARE_ACCOUNT_ID";
+        Assert.Contains("next:" + Target, (await runtime.Call("exec", next).WaitAsync(TimeSpan.FromSeconds(10))).ToJsonString());
+        var different = Publish(saved);
+        different["connection"]!["project"] = "other";
+        var asks = runtime.Call("exec", different);
+        await Decide(runtime, Assert.Single(await Pending(runtime, asks)), false);
+        await asks;
+        var pause = saved.Reference;
+        pause["paused"] = true;
+        var paused = await f.Call("update", pause);
+        var resume = paused.Reference;
+        resume["paused"] = false;
+        var resumed = await f.Call("update", resume);
+        var asksAgain = runtime.Call("exec", Publish(resumed));
+        await Decide(runtime, Assert.Single(await Pending(runtime, asksAgain)), false);
+        await asksAgain;
+        await f.Call("disconnect", resumed.Reference);
+        var list = await runtime.Manager.ApprovalRuleListAsync(default);
+        Assert.Equal("inactive", (string?)list["rules"]![0]!["status"]);
+        Assert.Equal("connectionChanged", (string?)list["rules"]![0]!["inactiveReason"]);
+        Assert.Equal("connection_unavailable", (string?)(await runtime.Call("exec", Publish(resumed)))["code"]);
+    }
+
+    [Fact]
     public async Task DiscoveryOnlyListsAuthorizedAccountsAndExplainsEmptyResults()
     {
         await using var f = await Fixture.OpenAsync();

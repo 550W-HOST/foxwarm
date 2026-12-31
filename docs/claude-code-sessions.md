@@ -16,7 +16,7 @@ claudeCode:
   credentialLifetimeSeconds: 3600
 ```
 
-The new-Session dialog shows Claude Code as unavailable when the Main server cannot find or execute the adapter, lacks `setsid`, or cannot host the runtime. Omitting `claudeCode` uses `claude-agent-acp` on the Main server's PATH. This local check does not run the adapter or verify its release, login, subscription or model access. Restart the Main server after changing startup configuration, then reopen the dialog to check again.
+Omitting `claudeCode` uses `claude-agent-acp` on the Main server's PATH. Claude Code then appears as a runtime once the adapter is installed there. With a `claudeCode` block it always appears, and the new-Session dialog shows it as unavailable when the Main server cannot find or execute the adapter. The same applies when the Main server lacks `setsid` or cannot host the runtime. This local check does not run the adapter or verify its release, login, subscription or model access. Reopen the dialog to check again after installing the adapter. Restart the Main server after changing startup configuration.
 
 Each run checks the adapter release. Another release stops the run before Claude Code starts, names the install command, and keeps the input for Continue. Upgrading the adapter therefore waits for a Foxwarm release that qualifies the new version.
 
@@ -27,7 +27,7 @@ create_child_session({"suffix":"cli", "runtime":"claude-code",
   "message":"List the files in the current workspace."})
 ```
 
-Supply the handoff fields required by your tool schema when confirmation is enabled. Runtime is chosen only at creation; omission selects Foxwarm, including for children of Claude Code Sessions.
+Supply the handoff fields required by your tool schema when confirmation is enabled. Omitting `runtime` selects Foxwarm, including for children of Claude Code Sessions.
 
 ## Restrict Agent and Node access
 

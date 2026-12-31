@@ -63,9 +63,30 @@ before(async () => {
       ]),
       row('model', [{ text: 'Found the description; changing it next.' }]),
     ]
+    // Static prepared Conversation rows and the activity's technical details.
+    const conversationRows = [
+      { key: '1:0:user:0', kind: 'user', seq: 1, lastSeq: 1, literalUserText: true, message: messages[0] },
+      { key: '2:0:activity:0', kind: 'activity', seq: 2, lastSeq: 3, partIndex: 0, role: 'model', timestamp: messages[1].__meta.timestamp,
+        activity: { detailCount: 2, called: 8, created: 0, sent: 0, received: 0, requestFailed: false, pendingRequests: 0, missingRequests: 0 } },
+      { key: '4:0:text:0', kind: 'text', seq: 4, lastSeq: 4, partIndex: 0,
+        message: { role: 'model', __meta: { seq: 4, timestamp: messages[3].__meta.timestamp }, parts: [{ text: messages[3].parts[0].text }] } },
+    ]
+    const conversationDetails = {
+      '2:0:activity:0': { historyVersion: 1, latestSeq: 4, row: '2:0:activity:0', throughSeq: 3, hasEarlier: false, hasLater: false,
+        messages: [messages[1], messages[2]] },
+    }
     const session = { id: 'fixture/titles', busy: false, runtimeState: { state: 'idle', busy: false, queueLength: 0 }, queueLength: 0, messageCount: messages.length, historyVersion: 1 }
+    const conversationTail = { session, queueLength: 0, queuedMessages: [],
+      controls: { isEmpty: false, turnIncomplete: false, latestUserInputAt: [...messages].reverse().find(message => message.role === 'user')?.__meta?.timestamp ?? null },
+      confirmedIds: [] }
+    const conversationResponse = (url, page) => Response.json(new URL(url, location.href).searchParams.get('tail') === '1' ? { ...page, tail: conversationTail } : page)
     window.fetch = async input => {
       const url = String(input)
+      if (url.includes('/history/conversation/details')) {
+        const row = new URL(url, location.href).searchParams.get('row')
+        return conversationDetails[row] ? Response.json(conversationDetails[row]) : Response.json({ error: 'Missing activity' }, { status: 404 })
+      }
+      if (url.includes('/history/conversation')) return conversationResponse(url, { historyVersion: 1, latestSeq: 4, hasEarlier: false, hasLater: false, rows: conversationRows })
       return Response.json(url.includes('/history') ? { session, messages, queuedMessages: [], queueLength: 0, historyVersion: 1 }
         : url.includes('/models') ? { models: [] }
         : url.includes('/asr/status') ? { configured: false, available: false } : {})
@@ -82,7 +103,7 @@ before(async () => {
     }
     window.WebSocket = Socket
     setLocalePreference(params.get('lang') || 'en').then(() => createRoot(document.getElementById('root')).render(
-      <Chat historyMode="active" sessionId="fixture/titles" canonicalSessionId="fixture/titles" sessionDisplayName="Tool card titles" timelineView={params.get('view') || 'detailed'} />))
+      <Chat sessionId="fixture/titles" canonicalSessionId="fixture/titles" sessionDisplayName="Tool card titles" timelineView={params.get('view') || 'detailed'} />))
   `
   const bundle = await build({ stdin: { contents: source, resolveDir: webui, sourcefile: 'chat-tool-card-titles-fixture.tsx', loader: 'tsx' }, bundle: true, format: 'iife', platform: 'browser', target: 'chrome120', write: false, define: { 'process.env.NODE_ENV': JSON.stringify('test') }, logLevel: 'silent' })
   server = createServer((_request, response) => {

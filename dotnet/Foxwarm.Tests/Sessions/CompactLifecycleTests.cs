@@ -15,6 +15,7 @@ public sealed partial class CompactLifecycleTests
         private readonly SessionManager authorization;
         internal readonly PersistentSessionAuthorityStore Store;
         internal readonly SessionOwner Owner;
+        internal readonly HostModels Models;
         internal readonly PlannerProbe Planner = new();
         internal AtomicJsonWriteStage? FailingStage;
         internal bool FailNextBusyCommit;
@@ -53,7 +54,7 @@ public sealed partial class CompactLifecycleTests
                     """{"default":"a","providers":{"a":{"providerType":"openai-responses","baseUrl":"http://localhost","models":["wire"],"contextLimit":20000,"asyncCompact":false}}}"""
                 )!
                 .AsObject();
-            var models = catalog ?? HostModels.Parse(configuration, new JsonObject());
+            var models = Models = catalog ?? HostModels.Parse(configuration, new JsonObject());
             var skillsPath = Path.Combine(temp.Path, "skills");
             var agents = new AgentCatalog(data, work);
             var memory = new AgentMemory(agents, new Skills(agents, skillsPath));

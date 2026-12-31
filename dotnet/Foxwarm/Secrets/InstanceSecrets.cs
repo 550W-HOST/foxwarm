@@ -131,6 +131,13 @@ internal sealed partial class InstanceSecrets : IDisposable
         }
     }
 
+    /// <summary>A key derived for one purpose, with the ID of the instance key behind it.</summary>
+    internal (byte[] Key, string KeyId) DeriveKey(string purpose)
+    {
+        var opened = OpenKeys();
+        return (opened.Derive(purpose), opened.KeyId);
+    }
+
     private InstanceKeys OpenKeys()
     {
         lock (keyGate)

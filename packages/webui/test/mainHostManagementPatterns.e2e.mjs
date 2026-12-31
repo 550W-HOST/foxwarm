@@ -34,15 +34,32 @@ test('Management patterns: Timers empty state and delete confirmation, Nodes hea
     const shot = async name => { if (shots) await page.screenshot({ path: join(shots, `${name}.png`), captureBeyondViewport: false }) }
     await page.click('[data-sidebar-nav="management"]')
 
-    // Timers without any: one empty state that offers to set one up in main, and no detail pane.
+    const composerText = () => page.evaluate(() => [...document.querySelectorAll('.foxwarm-chat-composer-form .cm-content')].find(editor => editor.getClientRects().length)?.textContent ?? '')
+    // Timers without any: examples that start in main's composer, and no detail pane.
     await chooseManagementSection(page, 'timers')
-    await visible('[data-empty-state="section"] [data-system-timers-create]')
+    await visible('[data-empty-state="section"]')
+    assert.equal((await page.$$('[data-system-timer-example]')).length, 4)
     assert.equal(await page.$('[data-system-split-detail]'), null)
     assert.equal(await page.$('[data-system-summary="timers"]'), null, 'no filters for an empty list')
     await shot('timers-empty')
     await page.click('[data-system-timers-create]')
     await page.waitForFunction(() => [...document.querySelectorAll('.foxwarm-chat-composer-form .cm-content')]
       .some(editor => editor.getClientRects().length && editor.textContent.startsWith('/timer')))
+
+    // With timers too, New timer in the header starts from an example without sending it.
+    const messages = async () => (await fixture.api('GET', '/api/sessions/main/history')).body
+    const before = JSON.stringify(await messages())
+    await page.click('[data-sidebar-nav="management"]')
+    await chooseManagementSection(page, 'timers')
+    await page.click('[data-management-actions] [data-system-timers-new]')
+    await visible('[role="menu"]')
+    await shot('timers-new-menu')
+    await page.evaluate(() => [...document.querySelectorAll('[role="menuitem"]')].find(item => item.textContent.startsWith('Disks and backups')).click())
+    await page.waitForFunction(() => [...document.querySelectorAll('.foxwarm-chat-composer-form .cm-content')]
+      .some(editor => editor.getClientRects().length && editor.textContent.startsWith('Check disks and backups')))
+    assert.match(await composerText(), /\/timer/, 'the earlier draft is kept after it')
+    assert.equal(JSON.stringify(await messages()), before, 'nothing is sent')
+    await shot('timers-example-composer')
 
     // Deleting a timer asks in the page: Cancel has focus, Escape keeps the timer, Delete removes it.
     assert.equal((await fixture.api('POST', '/api/sessions/main/message', { text: '/timer create --at 2099-01-01T09:00 Check the project digest' })).status, 200)
@@ -220,7 +237,8 @@ test('Management patterns: add and delete dialogs, the authorization template an
     await visible('[data-system-timer-delete]')
     await page.click('[data-system-timer-delete]')
     await page.click('[data-confirm-dialog-confirm]')
-    await visible('[data-empty-state="section"] [data-system-timers-create]')
+    await visible('[data-system-timers-create]')
+    await shot('timers-empty-phone')
     assert.equal(await page.$eval(back, button => button.getAttribute('aria-label')), 'Back to Management')
   } finally {
     await fixture.cleanup()

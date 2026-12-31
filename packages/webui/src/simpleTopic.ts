@@ -84,7 +84,7 @@ export function progressState(session: SubtreeSession): ProgressState {
   const runtime = session.runtimeState
   const state = getSessionRuntimeStateName(session)
   if (state === 'llm-failed' || runtime?.retry?.final) return 'failed'
-  if ((session.questions?.open ?? 0) > 0 || runtime?.tool?.approval?.status === 'pending' || (state === 'waiting' && runtime?.waiting?.waitingFor === 'question')) return 'waiting'
+  if ((session.questions?.open ?? 0) > 0 || runtime?.awaitingApproval || (state === 'waiting' && runtime?.waiting?.waitingFor === 'question')) return 'waiting'
   if (state !== 'idle' || session.busy || (runtime?.queueLength ?? session.queueLength ?? 0) > 0 || runtime?.processing || runtime?.compaction) return 'running'
   if (!session.task) return 'done'
   return session.task.status === 'completed' ? 'done' : 'stopped'
@@ -169,6 +169,15 @@ export function parseTopicSubtree(value: unknown): TopicSubtree {
     truncated: raw.truncated === true,
     requests,
   }
+}
+
+/**
+ * The Sessions whose list notices concern a subtree, one ID per line. The descendants are sorted:
+ * their order follows their activity, and only membership changes the key.
+ */
+export function subtreeWatchKey(sessionId: string | null, subtree: Pick<TopicSubtree, 'sessionId' | 'sessions'> | null): string {
+  if (!sessionId) return ''
+  return [sessionId, ...(subtree?.sessionId === sessionId ? subtree.sessions.map(session => session.id).sort() : [])].join('\n')
 }
 
 /** A Session's subtree: its newest descendants, or with `offset` the window after that many. */

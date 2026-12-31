@@ -1,0 +1,38 @@
+import type en from '../en/notes'
+import type { Translation } from '../types'
+
+const zh: Translation<typeof en> = {
+  'notes.write': '写意见',
+  'notes.count': '{count} 条意见',
+  'notes.pick.text': '选中文字，或点一下要说的那段',
+  'notes.pick.touch': '点一下要说的那段',
+  'notes.pick.image': '点一处，或拖出一块区域',
+  'notes.placeholder': '想怎么改？',
+  'notes.add': '添加',
+  'notes.save': '保存',
+  'notes.edit': '修改意见',
+  'notes.delete': '删除意见',
+  'notes.clear': '删除全部意见',
+  'notes.clearTitle': '删除全部意见？',
+  'notes.clearBody': '这些意见还没有发送。',
+  'notes.sendTo': '发给',
+  'notes.changeSession': '发给其他会话',
+  'notes.chooseSession': '选择会话',
+  'notes.send': '发送',
+  'notes.sendFailed': '发送失败，意见还在这里',
+  'notes.changedMeanwhile': '意见有变化，请确认后再发送。',
+  'notes.readFailed': '无法核对文件，请重新发送。',
+  'notes.full': '每个会话最多存 {count} 条未发送的意见，请先发送或删除一些',
+  'notes.storeFailed': '意见没能存进这个浏览器',
+  'notes.newVersion': '文件有更新',
+  'notes.showNew': '查看新版本',
+  'notes.line': '第 {line} 行',
+  'notes.lines': '第 {start}–{end} 行',
+  'notes.place': '标出的位置',
+  'notes.whole': '整个文件',
+  'notes.changed': '原文已改',
+  'notes.brief': '简报',
+  'notes.open': '打开文档',
+  'notes.marker': '第 {number} 条意见',
+}
+export default zh

@@ -615,6 +615,9 @@ internal sealed partial class KnownModels
         KnownServiceRow? fallback = null;
         foreach (var service in Services)
         {
+            // ChatGPT shares OpenAI's address: only `service: chatgpt` selects it.
+            if (service.Id == Foxwarm.ChatGpt.ChatGptAccount.ServiceId)
+                continue;
             if (!service.MatchesEndpoint(candidate, out var exactPort))
                 continue;
             if (exactPort)
@@ -773,12 +776,17 @@ internal sealed partial class KnownModels
         return host.Length == 0 ? null : host;
     }
 
-    internal JsonObject ServicesPayload() =>
+    internal JsonObject ServicesPayload(bool chatGpt = true) =>
         new()
         {
             ["version"] = Version,
             ["asOf"] = AsOf,
-            ["services"] = new JsonArray(Services.Select(s => (JsonNode?)s.ToJson()).ToArray()),
+            ["services"] = new JsonArray(
+                Services
+                    .Where(s => chatGpt || s.Id != Foxwarm.ChatGpt.ChatGptAccount.ServiceId)
+                    .Select(s => (JsonNode?)s.ToJson())
+                    .ToArray()
+            ),
             ["models"] = new JsonArray(Models.Select(m => (JsonNode?)m.ToJson()).ToArray()),
         };
 

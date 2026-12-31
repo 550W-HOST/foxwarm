@@ -3,7 +3,6 @@ import type { Translation } from '../types'
 
 const zh: Translation<typeof en> = {
   'globalSearch.field': '搜索',
-  'globalSearch.fieldTitle': '搜索（{shortcut}）',
   'globalSearch.placeholder': '搜索会话和消息',
   'globalSearch.placeholderPages': '搜索会话、消息和页面',
   'globalSearch.close': '关闭搜索',

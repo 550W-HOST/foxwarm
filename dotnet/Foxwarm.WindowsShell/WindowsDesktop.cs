@@ -8,7 +8,7 @@ namespace Foxwarm.WindowsShell;
 // WIC scaling and encoding, and SendInput. The app is PerMonitorV2-aware (app.manifest), so
 // monitor rectangles, the cursor and absolute input are all physical pixels of the virtual
 // screen, including negative origins.
-internal sealed unsafe class WindowsDesktop(Action<Action> post) : IDesktopDriver
+internal sealed unsafe partial class WindowsDesktop(Action<Action> post) : IDesktopDriver
 {
     private const int WTSSessionInfoEx = 25;
     private const uint WtsCurrentSession = 0xFFFFFFFF;

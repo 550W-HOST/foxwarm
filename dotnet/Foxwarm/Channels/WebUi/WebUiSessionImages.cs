@@ -112,28 +112,31 @@ internal static class WebUiSessionImages
     internal static void Project(JsonObject page, string sessionId, bool archive)
     {
         var messages = (page["messages"] as JsonArray ?? []).Concat(page["queuedMessages"] as JsonArray ?? []);
-        foreach (var message in messages.OfType<JsonObject>().ToArray())
-        {
-            if (message["parts"] is not JsonArray parts)
-                continue;
-            foreach (var part in parts.OfType<JsonObject>())
-                if (
-                    (part["inlineDataRef"] ?? part["audioRef"]) is JsonObject reference
-                    && SessionWait.Text(reference["blobId"]) is { } blobId
-                )
-                    reference["apiPath"] =
-                        "/sessions/"
-                        + Uri.EscapeDataString(sessionId)
-                        + "/blobs/"
-                        + Uri.EscapeDataString(blobId)
-                        + (
-                            archive && SessionWait.Number(message["__meta"]?["seq"]) is { } seq
-                                ? "?archiveSeq="
-                                    + seq.ToString(
-                                        System.Globalization.CultureInfo.InvariantCulture
-                                    )
-                                : ""
-                        );
-        }
+        foreach (var message in messages.OfType<JsonObject>())
+            ProjectMessage(message, sessionId, archive);
+    }
+
+    internal static void ProjectMessage(JsonObject message, string sessionId, bool archive)
+    {
+        if (message["parts"] is not JsonArray parts)
+            return;
+        foreach (var part in parts.OfType<JsonObject>())
+            if (
+                (part["inlineDataRef"] ?? part["audioRef"]) is JsonObject reference
+                && SessionWait.Text(reference["blobId"]) is { } blobId
+            )
+                reference["apiPath"] =
+                    "/sessions/"
+                    + Uri.EscapeDataString(sessionId)
+                    + "/blobs/"
+                    + Uri.EscapeDataString(blobId)
+                    + (
+                        archive && SessionWait.Number(message["__meta"]?["seq"]) is { } seq
+                            ? "?archiveSeq="
+                                + seq.ToString(
+                                    System.Globalization.CultureInfo.InvariantCulture
+                                )
+                            : ""
+                    );
     }
 }

@@ -182,7 +182,7 @@ try {
     }
   })
 
-  await step('desktop tools: status, a screenshot, marks, a validated move and the Allow desktop control toggle', async () => {
+  await step('desktop tools: status, a screenshot, marks, a validated move and desktop sharing modes', async () => {
     const status = await peer.tool('desktop_status', {}, { programmatic: true })
     assert.equal(status.type, 'tool_call_response', JSON.stringify(status))
     evidence.desktopStatus = status.result
@@ -208,12 +208,19 @@ try {
     } else {
       assert(['no_interactive_desktop', 'disconnected', 'locked', 'secure_desktop'].includes(reason), JSON.stringify(status.result))
     }
-    await driver.menuCommand('Allow desktop control')
+    await driver.menuCommand('Desktop control>Off')
     await until(async () => (await peer.tool('desktop_status', {})).result?.reason === 'off', 'desktop control off')
     assert.equal(errorOf(await peer.tool('desktop_screenshot', {})).code, 'desktop_off')
     assert.equal(errorOf(await peer.tool('desktop_annotate', { marks: [] })).code, 'desktop_off')
-    await driver.menuCommand('Allow desktop control')
-    await until(async () => (await peer.tool('desktop_status', {})).result?.enabled, 'desktop control on')
+    await driver.menuCommand('Desktop control>Selected windows')
+    await driver.dialog()
+    await driver.press('Continue')
+    await until(async () => (await peer.tool('desktop_status', {})).result?.mode === 'selected', 'selected windows only')
+    assert.equal(errorOf(await peer.tool('desktop_annotate', { marks: [] })).code, 'window_required')
+    await driver.menuCommand('Desktop control>Entire desktop')
+    await driver.dialog()
+    await driver.press('Share')
+    await until(async () => (await peer.tool('desktop_status', {})).result?.mode === 'all', 'entire desktop')
   })
 
   await step('Pause: foreground exec moves to the background, the connection closes, new work waits', async () => {

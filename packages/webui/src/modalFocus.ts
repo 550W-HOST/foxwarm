@@ -29,7 +29,8 @@ export function installModalFocusTrap(win: Window = window): void {
     if (!items.length) return
     const first = items[0]
     const last = items[items.length - 1]
-    const inside = active instanceof Node && modal.contains(active)
+    // The dialog itself holding focus counts as outside its controls: Shift+Tab goes to the last one.
+    const inside = active instanceof Node && active !== modal && modal.contains(active)
     const next = !inside ? (event.shiftKey ? last : first)
       : event.shiftKey && active === first ? last
       : !event.shiftKey && active === last ? first

@@ -15,6 +15,9 @@ internal enum ConfigDocumentName
     /// <summary>The tool authorization policy (<c>state/tool-authorization.yaml</c>).</summary>
     ToolAuthorization,
 
+    /// <summary>Administrator-created exceptions to approval requests.</summary>
+    ApprovalRules,
+
     /// <summary>The outbound MCP servers (<c>state/mcp.json</c>, or the configured path).</summary>
     Mcp,
 
@@ -134,6 +137,7 @@ internal sealed class FileConfigDocuments : IConfigDocumentStore
                 "state",
                 "tool-authorization.yaml"
             ),
+            ConfigDocumentName.ApprovalRules => Path.Combine(root, "state", "approval-rules.json"),
             ConfigDocumentName.Mcp => mcpPath,
             ConfigDocumentName.WebUi => Path.Combine(root, "state", "webui.json"),
             _ => throw new ArgumentOutOfRangeException(nameof(name)),

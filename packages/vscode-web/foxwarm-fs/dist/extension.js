@@ -510,6 +510,105 @@ var FoxwarmFileSystemProvider = class _FoxwarmFileSystemProvider {
 // src/configSchemas.ts
 var vscode2 = __toESM(require("vscode"));
 
+// ../../shared/src/modelFields.json
+var modelFields_default = {
+  inputs: {
+    contextLimit: {
+      scope: "app",
+      standard: 2e5,
+      builtin: true,
+      fingerprint: true,
+      schema: { type: "integer", minimum: 1, description: "Context limit in tokens. Known models default to built-in values." }
+    },
+    maxOutput: {
+      scope: "app",
+      standard: 32768,
+      builtin: true,
+      fingerprint: true,
+      schema: { type: "integer", minimum: 1, description: "Maximum output tokens requested from the provider. Known models default to built-in values. Provider-specific extraFields may override this value." }
+    },
+    providerImageOutputFormat: {
+      scope: "app",
+      standard: "webp",
+      builtin: false,
+      fingerprint: true,
+      schema: { enum: ["webp", "jpeg"], description: "Format used for optimized input images: webp, or jpeg with PNG for transparent images." }
+    },
+    maxRequestImageBytes: {
+      scope: "defaults",
+      standard: 25165824,
+      builtin: false,
+      fingerprint: true,
+      schema: { type: "integer", minimum: 1, maximum: 2147483647, description: "Budget in base64 bytes for images in Session history sent to Responses or Chat Completions. Older images become labels in batches. Native generated-image replay takes priority." }
+    },
+    maxRequestImages: {
+      scope: "defaults",
+      standard: 600,
+      builtin: false,
+      fingerprint: true,
+      schema: { type: "integer", minimum: 1, maximum: 2147483647, description: "Maximum number of distinct input images from Session history in a Responses or Chat Completions request." }
+    },
+    imageInput: {
+      scope: "defaults",
+      standard: true,
+      builtin: true,
+      fingerprint: true,
+      schema: { type: "boolean", default: true, description: "Whether the model accepts image input. Known models default to built-in values. When false, images stay in the Session but each request to this model sends a short text placeholder instead." }
+    },
+    audioInput: {
+      scope: "defaults",
+      standard: false,
+      builtin: true,
+      fingerprint: true,
+      schema: { type: "boolean", default: false, description: "Whether the model accepts audio input. Known models on supporting official services default to built-in values. When false, audio stays in the Session but each request to this model sends a short text placeholder instead. Only OpenAI Responses providers send audio." }
+    }
+  },
+  behavior: {
+    asyncCompact: {
+      scope: "provider",
+      standard: true,
+      builtin: false,
+      fingerprint: true,
+      schema: { type: "boolean", description: "Whether background compaction may use this provider or model. Model entries override the provider default." }
+    },
+    compactPrewarm: {
+      scope: "provider",
+      standard: "off",
+      builtin: false,
+      fingerprint: true,
+      schema: { enum: ["off", "busy", "always"], description: "Warm the provider cache with the new history prefix after compaction. off (default) disables it; busy warms only while a turn is running; always also warms after idle compaction. Not allowed in defaults or on virtual routes; model entries override the provider default." }
+    },
+    idleCompactMinutes: {
+      scope: "defaults",
+      standard: 0,
+      builtin: false,
+      fingerprint: false,
+      schema: { type: "number", minimum: 0, description: "Compact idle Sessions after this many minutes from their last provider request, before the provider prompt cache expires. Zero or omitted disables idle compaction. Model overrides provider, then defaults." }
+    },
+    idleCompactMinContextPercent: {
+      scope: "defaults",
+      standard: 0.5,
+      builtin: false,
+      fingerprint: false,
+      schema: { type: "number", exclusiveMinimum: 0, maximum: 1, description: "Minimum fraction of the context window the last request must exceed for idle compaction; default 0.5. Model overrides provider, then defaults." }
+    },
+    idleCompactSessions: {
+      scope: "defaults",
+      standard: ["*"],
+      builtin: false,
+      fingerprint: false,
+      schema: { type: "array", items: { type: "string", pattern: "^(?:\\*(?:/main)?|[a-zA-Z0-9_-]+/\\*|(?=\\s*\\S)(?:[a-zA-Z0-9_-]+/)?[^/*\\u0000]+)$" }, description: 'Allow idle compaction for any matching Session ID. Use exact IDs, "agent/*" for one Agent, "*/main" for every main Session, or "*" for all. The main Agent uses bare IDs. Each list replaces the inherited list (model, provider, defaults). Default: all Sessions. Use [] for none.' }
+    },
+    disallowEmptyResponse: {
+      scope: "provider",
+      standard: false,
+      builtin: false,
+      fingerprint: true,
+      schema: { type: "boolean", description: "Treat a completed response with no content and no tool calls as a retryable failure. Default false accepts it as a normal turn end. Model entries override the provider default." }
+    }
+  }
+};
+
 // ../../shared/src/toolAuthorizationPolicySchema.ts
 var TOOL_AUTHORIZATION_OPERATIONS = [
   "env.read",
@@ -612,7 +711,7 @@ var secretsMatcher = {
 var policyPath = {
   type: "string",
   minLength: 1,
-  pattern: "^(?:[^$]|\\$(?!\\{[^}]+\\})|\\$\\{(?:agent\\.dir|agent\\.memoryDir|workspace)\\})*$"
+  pattern: "^(?:[^$]|\\$(?!\\{[^}]+\\})|\\$\\{(?:agent\\.dir|agent\\.memoryDir|workspace|stateDir)\\})*$"
 };
 var pathMatcher = {
   type: "object",
@@ -1175,24 +1274,23 @@ var wsConnectionProperties = {
   wsMaxAgeMs: { type: "integer", minimum: 1, maximum: 2147483647, default: 36e5, description: "Maximum age in milliseconds for reusing an openai-ws connection. OpenAI closes connections after 60 minutes." },
   wsMaxIdleConnections: { type: "integer", minimum: 0, maximum: 2147483647, default: 5, description: "Maximum idle openai-ws connections to keep per concrete model. The least recently used are closed first. Set to 0 to disable reuse." }
 };
+var behavior = Object.entries(modelFields_default.behavior);
+var behaviorDefaults = Object.fromEntries(behavior.filter(([, f]) => f.scope !== "provider").map(([key, f]) => [key, f.schema]));
+var behaviorOverrides = Object.fromEntries(behavior.filter(([, f]) => f.scope === "provider").map(([key, f]) => [key, f.schema]));
+var { disallowEmptyResponse, ...providerBehavior } = behaviorOverrides;
+var inputs = modelFields_default.inputs;
 var modelDefaultProperties = {
   ...wsConnectionProperties,
   retryIntervalsMs: { type: "array", minItems: 1, items: { type: "integer", minimum: 0, maximum: 2147483647 }, default: [2e3, 5e3, 1e4, 2e4, 4e4, 6e4], description: "Delays in milliseconds for successive LLM retries; later retries reuse the last entry. Model overrides provider, then defaults. Virtual providers use only their own value or defaults; an alias uses those of its model. Saves apply to the next retry wait; an active wait keeps its deadline." },
   textRedaction,
-  contextLimit: { ...positiveInteger, description: "Context limit in tokens. Known models default to built-in values." },
-  idleCompactMinutes: { type: "number", minimum: 0, description: "Compact idle Sessions after this many minutes from their last provider request, before the provider prompt cache expires. Zero or omitted disables idle compaction. Model overrides provider, then defaults." },
-  idleCompactMinContextPercent: { type: "number", exclusiveMinimum: 0, maximum: 1, description: "Minimum fraction of the context window the last request must exceed for idle compaction; default 0.5. Model overrides provider, then defaults." },
-  idleCompactSessions: {
-    type: "array",
-    items: { type: "string", pattern: "^(?:\\*(?:/main)?|[a-zA-Z0-9_-]+/\\*|(?=\\s*\\S)(?:[a-zA-Z0-9_-]+/)?[^/*\\u0000]+)$" },
-    description: 'Allow idle compaction for any matching Session ID. Use exact IDs, "agent/*" for one Agent, "*/main" for every main Session, or "*" for all. The main Agent uses bare IDs. Each list replaces the inherited list (model, provider, defaults). Default: all Sessions. Use [] for none.'
-  },
-  maxOutput: { ...positiveInteger, description: "Maximum output tokens requested from the provider. Known models default to built-in values. Provider-specific extraFields may override this value." },
-  providerImageOutputFormat: { enum: ["webp", "jpeg"], description: "Format used for optimized input images: webp, or jpeg with PNG for transparent images." },
-  maxRequestImageBytes: { type: "integer", minimum: 1, maximum: 2147483647, description: "Budget in base64 bytes for images in Session history sent to Responses or Chat Completions. Older images become labels in batches. Native generated-image replay takes priority." },
-  maxRequestImages: { type: "integer", minimum: 1, maximum: 2147483647, description: "Maximum number of distinct input images from Session history in a Responses or Chat Completions request." },
-  imageInput: { type: "boolean", default: true, description: "Whether the model accepts image input. Known models default to built-in values. When false, images stay in the Session but each request to this model sends a short text placeholder instead." },
-  audioInput: { type: "boolean", default: false, description: "Whether the model accepts audio input. Known models on supporting official services default to built-in values. When false, audio stays in the Session but each request to this model sends a short text placeholder instead. Only OpenAI Responses providers send audio." }
+  contextLimit: inputs.contextLimit.schema,
+  ...behaviorDefaults,
+  maxOutput: inputs.maxOutput.schema,
+  providerImageOutputFormat: inputs.providerImageOutputFormat.schema,
+  maxRequestImageBytes: inputs.maxRequestImageBytes.schema,
+  maxRequestImages: inputs.maxRequestImages.schema,
+  imageInput: inputs.imageInput.schema,
+  audioInput: inputs.audioInput.schema
 };
 var tokenRates = {
   cached: { type: "number", minimum: 0, description: "USD per million cached input tokens." },
@@ -1249,9 +1347,7 @@ var listPrices = {
 var modelOverrideProperties = {
   ...modelDefaultProperties,
   pricing,
-  asyncCompact: { type: "boolean", description: "Whether background compaction may use this provider or model. Model entries override the provider default." },
-  compactPrewarm: { enum: ["off", "busy", "always"], description: "Warm the provider cache with the new history prefix after compaction. off (default) disables it; busy warms only while a turn is running; always also warms after idle compaction. Not allowed in defaults or on virtual routes; model entries override the provider default." },
-  disallowEmptyResponse: { type: "boolean", description: "Treat a completed response with no content and no tool calls as a retryable failure. Default false accepts it as a normal turn end. Model entries override the provider default." },
+  ...behaviorOverrides,
   streamContentInactivityTimeoutMs: { type: "integer", minimum: 1, maximum: 2147483647, default: 6e4, description: "Streaming output inactivity timeout in milliseconds. Model overrides provider; default 60000. First-output timeout and explicit caller deadline remain independent. Safety buffering uses at least 600000." },
   effort: modelEffortConfig,
   historyReasoningField: {
@@ -1320,6 +1416,30 @@ var serviceProtocolRules = SERVICE_PROTOCOL_GROUPS.map(({ services, protocols })
     }
   };
 });
+var concreteOnly = [
+  "models",
+  "model",
+  "service",
+  "listPrices",
+  "knownAs",
+  "baseUrl",
+  "apiKey",
+  "requestCompression",
+  "extraFields",
+  "extraHeaders",
+  "webSearch",
+  "imageGeneration",
+  ...Object.keys(inputs),
+  "textRedaction",
+  "pricing",
+  "streamContentInactivityTimeoutMs",
+  "effort",
+  "historyReasoningField",
+  ...Object.keys(modelFields_default.behavior),
+  "keepReasoningOnError",
+  "perMessageEffort",
+  "sameProviderAs"
+];
 var providerObjectEntry = {
   type: "object",
   additionalProperties: true,
@@ -1346,12 +1466,9 @@ var providerObjectEntry = {
     streamContentInactivityTimeoutMs: modelOverrideProperties.streamContentInactivityTimeoutMs,
     effort: modelEffortConfig,
     historyReasoningField: modelOverrideProperties.historyReasoningField,
-    asyncCompact: modelOverrideProperties.asyncCompact,
-    compactPrewarm: modelOverrideProperties.compactPrewarm,
-    idleCompactMinutes: modelOverrideProperties.idleCompactMinutes,
-    idleCompactMinContextPercent: modelOverrideProperties.idleCompactMinContextPercent,
+    ...providerBehavior,
     requestCompression: { enum: ["gzip", "br"], description: "Optional request-body compression." },
-    disallowEmptyResponse: modelOverrideProperties.disallowEmptyResponse,
+    disallowEmptyResponse,
     messageThreads: modelOverrideProperties.messageThreads,
     perMessageEffort: modelOverrideProperties.perMessageEffort,
     keepReasoningOnError: { type: "boolean", default: false, description: "Provider default for retaining completed encrypted reasoning after a failed normal Responses stream. Model entries may override it; this does not resume provider execution." },
@@ -1374,7 +1491,7 @@ var providerObjectEntry = {
       then: {
         required: ["targets"],
         properties: { targets: { minItems: 1 } },
-        not: { anyOf: ["models", "model", "service", "listPrices", "knownAs", "baseUrl", "apiKey", "requestCompression", "extraFields", "extraHeaders", "webSearch", "imageGeneration", "contextLimit", "maxOutput", "providerImageOutputFormat", "maxRequestImageBytes", "maxRequestImages", "imageInput", "audioInput", "textRedaction", "pricing", "streamContentInactivityTimeoutMs", "effort", "historyReasoningField", "asyncCompact", "compactPrewarm", "idleCompactMinutes", "idleCompactMinContextPercent", "idleCompactSessions", "disallowEmptyResponse", "keepReasoningOnError", "perMessageEffort", "sameProviderAs", "failureThreshold", "cooldownMs"].map((field) => ({ required: [field] })) }
+        not: { anyOf: [...concreteOnly, "failureThreshold", "cooldownMs"].map((field) => ({ required: [field] })) }
       }
     },
     {
@@ -1382,7 +1499,7 @@ var providerObjectEntry = {
       then: {
         required: ["targets"],
         properties: { targets: { minItems: 2 } },
-        not: { anyOf: ["models", "model", "service", "listPrices", "knownAs", "baseUrl", "apiKey", "requestCompression", "extraFields", "extraHeaders", "webSearch", "imageGeneration", "contextLimit", "maxOutput", "providerImageOutputFormat", "maxRequestImageBytes", "maxRequestImages", "imageInput", "audioInput", "textRedaction", "pricing", "streamContentInactivityTimeoutMs", "effort", "historyReasoningField", "asyncCompact", "compactPrewarm", "idleCompactMinutes", "idleCompactMinContextPercent", "idleCompactSessions", "disallowEmptyResponse", "keepReasoningOnError", "perMessageEffort", "sameProviderAs"].map((field) => ({ required: [field] })) }
+        not: { anyOf: concreteOnly.map((field) => ({ required: [field] })) }
       }
     },
     {
@@ -1669,8 +1786,9 @@ var APP_CONFIG_SCHEMA = {
                     properties: {
                       grantId: { type: "string", pattern: "^[A-Za-z0-9_-]{1,128}$" },
                       agents: { type: "array", minItems: 1, maxItems: 256, uniqueItems: true, items: { type: "string", pattern: "^[A-Za-z0-9_-]{1,128}$" } },
-                      modelSelection: { const: false },
-                      usage: { const: false }
+                      device: { type: "string", minLength: 1, maxLength: 80 },
+                      modelSelection: { type: "boolean" },
+                      usage: { type: "boolean" }
                     }
                   },
                   webhook: {
@@ -1843,6 +1961,11 @@ var APP_CONFIG_SCHEMA = {
           }
         }
       }
+    },
+    toolCallConfirmation: {
+      type: "boolean",
+      default: false,
+      description: 'Require the model to end tool calls that can have side effects with "__confirm": true. External runtimes that reorder arguments may have every such call rejected. Takes effect on restart.'
     },
     sessionAutoTitle: {
       type: "boolean",
@@ -2115,6 +2238,13 @@ async function addExplorerFolderToWorkspace(uri) {
   if ((stat.type & vscode3.FileType.Directory) === 0) throw new Error(`${target.realPath} is not a directory.`);
   await addFoxwarmFolder({ kind: "addFolder", ...target, path: target.realPath });
 }
+async function openInViewer(uri) {
+  const file = uri ?? vscode3.window.activeTextEditor?.document.uri;
+  if (!file) return;
+  const target = fileTarget(file);
+  const shown = await vscode3.commands.executeCommand("foxwarm.routeCodeRequest", { kind: "openInViewer", nodeId: "agentFiles" in target && target.agentFiles ? AGENT_FILES_WORKSPACE : target.nodeId, path: target.realPath });
+  if (!shown) void vscode3.window.showInformationMessage("Open Code inside Foxwarm to use the viewer.");
+}
 async function revealFoxwarmDirectory(request) {
   const uri = vscode3.Uri.parse(codeFileUri(request));
   const covered = (await loadedWorkspaceFolders()).some((folder) => {
@@ -2197,12 +2327,14 @@ async function activate(context) {
     vscode3.commands.registerCommand("foxwarm-fs.openAppFolder", () => openManagedWorkspaceRoot("app", provider)),
     vscode3.commands.registerCommand("foxwarm-fs.openDataFolder", () => openManagedWorkspaceRoot("data", provider)),
     vscode3.commands.registerCommand("foxwarm-fs.addFolderToWorkspace", addExplorerFolderToWorkspace),
+    vscode3.commands.registerCommand("foxwarm-fs.openInViewer", openInViewer),
     vscode3.commands.registerCommand("foxwarm-fs.handleOpenRequest", (request) => handleOpenRequest(request, provider))
   );
   if (work2) {
     await vscode3.commands.executeCommand("setContext", "foxwarm-fs.noManagedRoots", true);
     return;
   }
+  await vscode3.commands.executeCommand("setContext", "foxwarm-fs.viewer", true);
   void provider.getWorkspaceRoots().then((roots) => {
     if (!roots) void vscode3.commands.executeCommand("setContext", "foxwarm-fs.noManagedRoots", true);
   }).catch(() => void 0);

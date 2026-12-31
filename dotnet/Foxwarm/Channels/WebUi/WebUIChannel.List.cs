@@ -5,9 +5,9 @@ namespace Foxwarm.Channels.WebUi;
 
 internal sealed partial class WebUIChannel
 {
-    private async Task<SessionListQueries> ListViewAsync(HttpRequest request)
+    private async Task<SessionListQueries> ListViewAsync(HttpRequest request, SessionListSnapshot? snapshot = null)
     {
-        var view = new SessionListQueries(runtime);
+        var view = new SessionListQueries(runtime, snapshot: snapshot);
         if (WebUiAccess.Request(request) is not { } member) return view;
         var chat = await runtime.Catalog.QueryAsync(() => member.Principal.Sessions
             .Where(binding => AccessConfiguration.ScopeAgent(binding) is null)
@@ -49,7 +49,8 @@ internal sealed partial class WebUIChannel
                             "SESSION_LIST_FOCUS_INVALID",
                             "focusSessionId accepts at most 8 bounded values."
                         );
-                    var view = await ListViewAsync(request);
+                    using var snapshot = await sessions.OpenListSnapshotAsync();
+                    var view = await ListViewAsync(request, snapshot);
                     // A grouped Sidebar pages the pinned section here and each group separately.
                     var result = await view.PageAsync(
                         mode,
@@ -135,6 +136,44 @@ internal sealed partial class WebUIChannel
                     return result;
                 })
         );
+        // Which results this viewer has seen, and seeing one.
+        app.MapGet(
+            "/api/session-list/seen",
+            (HttpRequest request) =>
+                request.HttpContext.Features.Get<BrowserPrincipal>()?.Viewer is { } viewer
+                    ? Results.Ok(sessions.Seen.Read(viewer, id => WebUiAccess.Request(request)?.Allows(id) != false))
+                    : Results.StatusCode(403)
+        );
+        app.MapPost(
+            "/api/session-list/seen",
+            async (HttpRequest request) =>
+                await ListBody(
+                    request,
+                    async body =>
+                    {
+                        SessionListQueries.Keys(body.Select(pair => pair.Key), "sessionId", "resultAt");
+                        var id = SessionCatalog.Text(sessions.Catalog.Resolve(BodyText(body, "sessionId") ?? "")["sessionId"]);
+                        // Only a result the Session has can be seen, so a wrong clock never hides a later one.
+                        if (
+                            request.HttpContext.Features.Get<BrowserPrincipal>()?.Viewer is { } viewer
+                            && id is not null
+                            && WebUiAccess.Request(request)?.Allows(id) != false
+                            && SessionCatalog.Number(body["resultAt"]) is { } result
+                        )
+                        {
+                            JsonObject[] rows;
+                            using (var snapshot = await sessions.OpenListSnapshotAsync())
+                                rows = await sessions.CatalogPresentationsAsync([id], false, snapshot);
+                            if (
+                                rows.FirstOrDefault()?[SessionTurnResult.Field] is { } latest
+                                && result <= SessionCatalog.Number(latest)
+                            )
+                                sessions.Seen.Mark(viewer, id, (long)result);
+                        }
+                        return new JsonObject { ["ok"] = true };
+                    }
+                )
+        );
         app.MapPost(
             "/api/session-list/by-id",
             async (HttpRequest request) =>
@@ -162,7 +201,8 @@ internal sealed partial class WebUIChannel
                             );
                         var grouping = SessionListQueries.Grouping(BodyText(body, "group"));
                         var mode = SessionListQueries.Mode(BodyText(body, "mode"));
-                        var view = await ListViewAsync(request);
+                        using var snapshot = await sessions.OpenListSnapshotAsync();
+                        var view = await ListViewAsync(request, snapshot);
                         var result = await view.ExactAsync(
                             SessionListQueries.Ids(body["ids"]),
                             body["includePaths"]?.GetValue<bool>() == true
@@ -268,7 +308,8 @@ internal sealed partial class WebUIChannel
                             )
                                 recent.Add(id);
                         }
-                        var view = await ListViewAsync(request);
+                        using var snapshot = await sessions.OpenListSnapshotAsync();
+                        var view = await ListViewAsync(request, snapshot);
                         var pages = await view.ChildPagesAsync(
                             requests.ToArray(),
                             mode,
@@ -362,7 +403,8 @@ internal sealed partial class WebUIChannel
                             )
                                 windowed.Add(key);
                         }
-                        var view = await ListViewAsync(request);
+                        using var snapshot = await sessions.OpenListSnapshotAsync();
+                        var view = await ListViewAsync(request, snapshot);
                         var result = await view.GroupPagesAsync(
                             requests.ToArray(),
                             grouping,
@@ -414,7 +456,8 @@ internal sealed partial class WebUIChannel
                     {
                         SessionListQueries.Keys(body.Select(pair => pair.Key), "ids");
                         var ids = SessionListQueries.Ids(body["ids"]);
-                        var view = await ListViewAsync(request);
+                        using var snapshot = await sessions.OpenListSnapshotAsync();
+                        var view = await ListViewAsync(request, snapshot);
                         var activity = await view.DescendantActivityAsync(ids);
                         return new JsonObject
                         {
@@ -467,12 +510,34 @@ internal sealed partial class WebUIChannel
                             "SESSION_LIST_SEARCH_INVALID",
                             "scope must be topics."
                         );
-                    return await (await ListViewAsync(request)).SearchAsync(
+                    using var snapshot = await sessions.OpenListSnapshotAsync();
+                    return await (await ListViewAsync(request, snapshot)).SearchAsync(
                         query,
                         SessionListQueries.Limit(Query(request.Query, "limit"), 50, 100),
                         SessionListQueries.Offset(Query(request.Query, "offset")),
                         agent,
                         scope == "topics"
+                    );
+                })
+        );
+        app.MapGet(
+            "/api/session-list/archived",
+            (HttpRequest request) =>
+                ListResult(async () =>
+                {
+                    SessionListQueries.Keys(request.Query.Keys, "q", "agent", "limit", "offset");
+                    var query = SessionCatalog.Trim(Query(request.Query, "q") ?? "");
+                    if (query.Length > 256)
+                        throw new SessionListQueryException(
+                            "SESSION_LIST_SEARCH_INVALID",
+                            "q must contain at most 256 characters."
+                        );
+                    using var snapshot = await sessions.OpenListSnapshotAsync();
+                    return await (await ListViewAsync(request, snapshot)).ArchivedAsync(
+                        query.Length == 0 ? null : query,
+                        Query(request.Query, "agent"),
+                        SessionListQueries.Limit(Query(request.Query, "limit"), 50, 100),
+                        SessionListQueries.Offset(Query(request.Query, "offset"))
                     );
                 })
         );
@@ -488,7 +553,8 @@ internal sealed partial class WebUIChannel
                         "childLimit",
                         "cursor"
                     );
-                    var view = await ListViewAsync(request);
+                    using var snapshot = await sessions.OpenListSnapshotAsync();
+                    var view = await ListViewAsync(request, snapshot);
                     var agent = Query(request.Query, "agent");
                     var roots = await view.PageAsync(
                         "time",
@@ -520,6 +586,7 @@ internal sealed partial class WebUIChannel
                         ["summary"] = await view.GlobalSummaryAsync(),
                         ["agentCounts"] = await view.AgentCountsAsync(),
                         ["nodeCounts"] = nodeCounts,
+                        ["statusCounts"] = await view.StatusCountsAsync(agent),
                         ["agent"] = agent,
                         ["roots"] = roots,
                         ["children"] = new JsonArray(
@@ -540,7 +607,8 @@ internal sealed partial class WebUIChannel
                         .Split('/')
                         .Last();
                     var canonical = Uri.UnescapeDataString(raw ?? id);
-                    return await (await ListViewAsync(request)).DescendantsAsync(
+                    using var snapshot = await sessions.OpenListSnapshotAsync();
+                    return await (await ListViewAsync(request, snapshot)).DescendantsAsync(
                         canonical,
                         SessionListQueries.Limit(Query(request.Query, "limit"), 20, 100)
                     );
@@ -598,7 +666,8 @@ internal sealed partial class WebUIChannel
     {
         try
         {
-            return Results.Ok(JsonData.WebNode(await build()));
+            using var timing = HttpRequestTrace.Measure("list");
+            return HttpRequestTrace.Json(Results.Ok(JsonData.WebNode(await build())));
         }
         catch (SessionListQueryException error)
         {

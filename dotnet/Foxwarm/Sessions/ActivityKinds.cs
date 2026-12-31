@@ -102,7 +102,7 @@ internal static class ActivityKinds
                 "apply_patch_memory",
             ]
         ),
-        new("communicate", null, ["send_to_session", "send_to_channel", "send_file", "ask_user"]),
+        new("communicate", null, ["send_to_session", "send_to_channel", "send_file", "ask_user", "desktop_request_access"]),
         new(
             "sessions",
             null,
@@ -132,6 +132,7 @@ internal static class ActivityKinds
                 "update_agent",
                 "mcp_config",
                 "set_session_model",
+                "set_session_runtime",
                 "set_session_child_model",
                 "set_session_brief",
                 "set_session_compact_threshold",

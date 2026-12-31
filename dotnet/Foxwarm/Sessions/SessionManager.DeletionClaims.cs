@@ -75,7 +75,7 @@ internal sealed partial class SessionManager
     private readonly AsyncLocal<MutationAdmission?> mutationContext = new();
     internal Func<string, string, Task>? BeforeDeleteStage { get; set; }
 
-    private bool IsRetiring(string id)
+    internal bool IsRetiring(string id)
     {
         lock (lifecycle)
             return identities.TryGetValue(id, out var slot) && slot.Retiring;

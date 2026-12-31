@@ -28,6 +28,7 @@ new term appears and note where it came from. "Website" means the existing Chine
 | Go to (a search result group) / Recent / Match (count) | 转到 / 最近 / 匹配 | Accepted, 2026-12-15 (global search) |
 | Message reference (`msg#N`) | 引用 | Accepted, 2026-12-15 (global search; as in `historySearch`) |
 | Quote (a message or selected text) | 引用 | User, 2026-12-22 |
+| Mention (the composer's @ menu) | 提及 | Proposed, 2026-12-30 |
 | Open at message | 在消息处打开 | Accepted, 2026-12-15 (Search tab) |
 | Topic / Conversation (Simple mode search) | 话题 / 对话 | Accepted, 2026-12-15 (global search; 话题 as in `simple`) |
 | Pages (global search group: Management sections, their settings, workbench pages) | 页面 | Proposed, 2026-12-20 (global search) |
@@ -76,6 +77,7 @@ new term appears and note where it came from. "Website" means the existing Chine
 | Session tree | 会话树 | Proposed |
 | Placement (Session inspector) | 位置 | Proposed |
 | Runtime (state) / runtime (Foxwarm or Claude Code) | 运行状态 / 运行时 | Proposed |
+| Session runtime switching: Switch runtime / Runtime: A → B | 切换运行方式 / 运行方式：A → B | User wording, 2026-12-30; scoped to runtime switching |
 | Scheduled / not scheduled (Timer) | 已计划 / 未计划 | Coordinator decision |
 | Reject (an approval request) / rejected | 驳回 / 已驳回 | Coordinator decision |
 | Deny (by a rule) / denied | 拒绝 / 已拒绝 | Coordinator decision |
@@ -96,6 +98,8 @@ new term appears and note where it came from. "Website" means the existing Chine
 | Agent family (Agents linked by inheritance) | Agent 家族 | Proposed |
 | Evidence (of a proposal) | 依据 | Proposed |
 | Computer (the one a Node runs on) | 电脑 | Proposed |
+| Desktop control: Off / Selected windows / Entire desktop | 桌面控制：关闭 / 仅选中的窗口 / 整个桌面 | Coordinator decision, 2026-12-29 (as in the app's menu) |
+| Share / Stop sharing (a window) / All windows of X | 共享 / 停止共享 / X 的所有窗口 | Coordinator decision, 2026-12-29 (as in the app's menu) |
 | Platform (New nodes) | 平台 | Proposed |
 | Setup method / Other methods (New nodes) | 连接方式 / 其他方式 | Proposed; matches the existing "连接方式" intro |
 | Recommended | 推荐 | Proposed |
@@ -155,7 +159,10 @@ new term appears and note where it came from. "Website" means the existing Chine
 | Transport (an MCP server's) | 传输方式 | Proposed |
 | Header (HTTP request) / Bearer token | 请求头 / Bearer 令牌 | Proposed |
 | Policy (tool authorization) / expanded rules | 策略 / 展开后的规则 | Proposed |
+| Management Agent (may change configuration, models and tool authorization) | 管理 Agent | Proposed (tool authorization) |
 | Detected values / Dismiss (a detection) | 检测到的值 / 忽略 | Proposed |
+| Server / This browser (log sources) | 服务器 / 此浏览器 | Task wording, 2026-12-24 |
+| Browser log | 浏览器日志 | Task wording, 2026-12-24 |
 | Older / Newer / Latest · Live (Logs) | 较早 / 较新 / 最新 · 实时 | Proposed |
 | Ready / Exited (a terminal) | 就绪 / 已退出 | Proposed |
 | Web keyboard / Native keyboard (terminal) | 网页键盘 / 系统键盘 | Proposed |

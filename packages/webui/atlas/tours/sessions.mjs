@@ -23,8 +23,19 @@ export default async function sessions(t) {
         const add = await page.$('[role="dialog"] button[aria-label="New agent"]')
         if (add) {
           await add.click()
-          await settle(page, 700)
-          await shot(page, { journey: 'J08', step: 'create-agent', caption: 'Creating an Agent from the new Session dialog' })
+          await settle(page, 900)
+          await page.waitForSelector('[data-agent-template-chooser]', { visible: true, timeout: 10000 })
+          await shot(page, { journey: 'J08', step: 'create-agent', caption: 'Creating an Agent starts from a purpose template: what it does, a sample, its permissions and first steps' })
+          await page.click('[data-agent-template="project-lead"]')
+          await settle(page, 500)
+          await page.click('[data-agent-template-use]')
+          await page.waitForSelector('[data-agent-template-answer]', { visible: true, timeout: 10000 })
+          await settle(page, 600)
+          await shot(page, { journey: 'J08', step: 'agent-template-form', caption: 'A template fills in the Agent\'s form: its project question, memory and permissions' })
+          await page.keyboard.press('Escape')
+          await settle(page, 400)
+          const discard = await page.$('[data-confirm-dialog-confirm]')
+          if (discard) { await discard.click(); await settle(page, 400) }
         }
       }
       await page.keyboard.press('Escape')

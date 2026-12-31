@@ -11,7 +11,7 @@ A new installation trusts its agents: they can use every tool on every Node you 
 | Which tools may this Agent use, with which arguments, on which Node? | [Instance rules](#instance-wide-rules) and [rules for each Agent](#rules-for-each-agent) |
 | What can a permitted command actually reach? | The Node's operating-system user, files and network |
 
-Tool rules are not a sandbox. A permitted shell command can do whatever the Node's user can do. Choose Nodes, OS users and network access to match the work.
+Tool rules are not a sandbox. A permitted shell command can do whatever the Node's user can do. Choose Nodes, OS users and network access to match the work. [What Foxwarm enforces](/docs/what-is-enforced/) lists what holds and what a command can get around.
 
 ## Instance-wide rules
 
@@ -31,9 +31,12 @@ rules:
 
 - Rules are checked in order and the **first matching rule wins**. An early allow is not overridden by a later deny.
 - Within a rule, all conditions must match. `agent` and `session` select the **calling** Agent or Session; `tool` selects the concrete tool (`source: builtin`, `node` or `mcp`); `node` selects where it runs; `args` and `path` match arguments and file paths.
+- An absolute directory in `path` applies on every Node the rule matches, and means that Node's own directory. To cover `master` alone, add `node: { exact: master }`. When a file is copied between Nodes, both the source and the destination are checked. If a file's real location can't be determined, for example because the Node client is too old, directory conditions match deny and ask rules but not allow rules.
 - A call that matches no rule gets `defaultAction`. Calls from external MCP clients that match no rule are always denied.
 
-In the WebUI, edit these rules in **Management › Tool authorization**. Without any rules, the editor starts with three commented examples: keep a Node read-only, ask before any command, and ask before writing to a folder on `master`. Remove the `#` from `rules:` and from an example's lines to use it. **Permissions…** in a Node's row menu (**…**) in **Management › Nodes** opens the editor for that Node. If the file has a mistake, the error names its line, column and field.
+In the WebUI, edit these rules in **Management › Tool authorization**. Before there is a policy, you can choose **Choose management Agents…** to draft one that lets only the Agents you pick use tools to change configuration, models and tool authorization. Review the draft and choose **Save policy** to apply it. It limits only the configuration tools: other Agents that can run commands or write files on `master` may still edit the configuration files directly, so add rules for them too.
+
+To write your own, the editor starts with three commented examples: keep a Node read-only, ask before any command, and ask before writing to a folder on `master`. Remove the `#` from `rules:` and from an example's lines to use it. **Insert example** adds one of them to rules you already have, also on an Agent's **Rules** tab; it stays a draft until you save. **Permissions…** in a Node's row menu (**…**) in **Management › Nodes** opens the editor for that Node. If the file has a mistake, the error names its line, column and field.
 
 To restrict one Agent, list what it may do and finish with a deny for that Agent, as above. Ask the agent to load the `access-control` Skill for the complete matcher reference and safe update steps.
 
@@ -56,15 +59,25 @@ rules:
       approvers: [alex]
 ```
 
-A matching call waits until someone approves or rejects it. The request appears above the message box in the WebUI with the tool, its arguments and targets, and the rule's reason. You can add a note for the agent either way. The call runs only after approval; a rejected or expired request returns an error to the agent, and Stop cancels a waiting call.
+A matching call waits until someone approves or rejects it. The request appears above the message box in the WebUI with the tool, its arguments and targets, and the rule's reason. For file changes it shows the new text or a diff. You can add a note for the agent either way. The call runs only after approval; a rejected or expired request returns an error to the agent, and Stop cancels a waiting call.
 
 - You can always decide as administrator. A [scoped identity](#scoped-webui-access) can decide only when it can see the Session and every rule that asked names it in `approvers`. Anyone who can open the Session can see the request and its arguments; `approvers` only limits who decides.
 - Without `timeoutSeconds`, a call waits until someone decides or the turn is stopped. Scheduled scripts and webhook handlers give up after an hour unless the rule sets a deadline.
 - A request still waiting when Foxwarm restarts is dropped. The call does not run later.
-- Each approval covers one call. Repeating the call asks again.
+- **Approve once** covers only this call. Foxwarm asks again the next time.
 - Rules in every layer still apply: a deny anywhere wins, and the call waits only when no layer denies it. `defaultAction: ask` and Agent rule lists can ask too.
 - External MCP clients cannot wait, so for them a rule that asks counts as a deny.
 - Other Channels receive a notice that a call is waiting; decisions are made in the WebUI. QQ Bot is the exception: when the notice has **Approve** and **Reject** buttons, users allowed on that Channel can decide right in the chat. They decide as an administrator would, regardless of `approvers`, so list only people you trust in `allowedUsers`; with `allowAllUsers: true`, anyone who can reach the bot can decide.
+
+### Skip repeated approvals
+
+Suppose an Agent needs to run `npm run build` several times. On the approval card in the WebUI, choose **Add rule…**, check the command and Node, keep **This session** and **1 hour**, then choose **Approve and add rule**. For the next hour, the same Session can run that exact command on that Node without this approval. The command can run in different directories. An Agent that can edit the build script can change what the command does.
+
+Only WebUI administrators can add rules. You can extend the rule to this Agent or, for requests from the global policy, all Agents. You can also choose **End of day** or **Always**. The rule applies even when a timer, a Channel message or another Session wakes the original Session. Children and forks have their own identities and do not inherit a Session rule.
+
+For writes, you can allow the same tool to write one file, a directory and its subdirectories, or any file. When `edit` uses `apply_patch`, the only option is any file. That rule covers both patch and ordinary edits. Patches can also create and delete files. Nodes that cannot check paths also offer only the any-file option. For a Cloudflare connection you can allow the same command or any command declaring the same project name. The name only matches the rule. A command can still change or delete other Workers in the authorized accounts. Pausing, disconnecting or reauthorizing the connection ends the rule.
+
+New rules apply to future calls. Approve or reject each request already waiting for a decision separately. Denials and other approval requirements still apply. When several rules require approval for the same call, you can only approve it once. To see the source and expiration of a rule or revoke it, open **Management › Tool authorization › Approval rules**. After revoking it, you can choose a new duration at the next approval.
 
 ### Confirm every command
 
@@ -97,7 +110,30 @@ For each tool call, Foxwarm checks the instance rules first, then the rule list 
 - action: deny
 ```
 
-Agents get their rules when they are created (`create_agent` with `rules` and an optional `defaultNode`) and can have them replaced with `set_agent_rules`. Only an Agent's creators, or you as administrator, can change its rules, and a creator's own rules still apply on top. So an agent can set up a helper with less access than itself, but never more. See [Agents that create Agents](/docs/agents-sessions-memory/#agents-that-create-agents).
+Agents get their rules when they are created (`create_agent` with `rules` and an optional `defaultNode`) and can have them replaced by a complete new list with `set_agent_rules`. Agents that can call this tool can change rules as follows:
+
+- **An Agent that can change the instance rules** can replace any Agent's rules, including its own and its creators'. **By default, every internal Agent can do this.**
+- **A creator** can replace the rules of Agents it created, directly or indirectly. See [Agents that create Agents](/docs/agents-sessions-memory/#agents-that-create-agents).
+- **Any other Agent** can only restrict itself: it can set initial rules while its list is empty, and after that only add `deny` rules at the top, leaving the existing rules and their order unchanged.
+
+As administrator, you can change any Agent's rules.
+
+### Keep a restricted Agent restricted
+
+An Agent with just a few `deny` rules and no final `- action: deny` can still change the instance rules by default, so it can clear its own rules and its creators'. To keep restrictions in place, do one of the following:
+
+- **Make its rules an allow list:** list the operations it needs, end with `- action: deny`, and check that no earlier rule allows `set_agent_rules` or `set_config`.
+- **Deny rule changes in the instance rules**, above any allow. `agent` in an instance rule doesn't include Agents created by that Agent, so list those too:
+
+```yaml
+- agent: [guest-bot, guest-helper]
+  tool: { source: builtin, name: set_agent_rules }
+  action: deny
+- agent: [guest-bot, guest-helper]
+  tool: { source: builtin, name: set_config }
+  args: { target: tool-rules }
+  action: deny
+```
 
 ## Node trees
 

@@ -116,6 +116,7 @@ public sealed partial class SessionSaveLane
             meta["messageCount"] = 0;
             meta["lastMessageTime"] = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
             meta.Remove("wait");
+            meta.Remove(SessionTurnResult.Recipients);
             meta.Remove("runQueuedAfterStop");
             meta.Remove("llmFailed");
             // A new external context starts from its own currentNode tag, like a new Session.
@@ -123,6 +124,7 @@ public sealed partial class SessionSaveLane
             meta.Remove("lastRuntimeCwd");
             // Its opening tag names the cwd; the native baseline adopts it as an unknown one.
             (meta["lastEffectiveRequest"] as JsonObject)?.Remove("cwd");
+            (meta["lastEffectiveRequest"] as JsonObject)?.Remove("editorDirectories");
             var staged = snapshot with
             {
                 History = SessionHistory.Empty,
@@ -158,11 +160,13 @@ public sealed partial class SessionSaveLane
                     ]!.DeepClone();
                 state.Meta["lastMessageTime"] = meta["lastMessageTime"]!.DeepClone();
                 state.Meta.Remove("wait");
+                state.Meta.Remove(SessionTurnResult.Recipients);
                 state.Meta.Remove("runQueuedAfterStop");
                 state.Meta.Remove("llmFailed");
                 state.Meta.Remove("lastRuntimeNode");
                 state.Meta.Remove("lastRuntimeCwd");
                 (state.Meta["lastEffectiveRequest"] as JsonObject)?.Remove("cwd");
+                (state.Meta["lastEffectiveRequest"] as JsonObject)?.Remove("editorDirectories");
             }
             try
             {

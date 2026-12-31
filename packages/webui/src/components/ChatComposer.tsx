@@ -1,13 +1,16 @@
 import { isMember } from '../memberAccess'
 import { useLiveEntry } from './LiveCalls'
 import { isExternalRuntime, type ExternalRuntime, type SessionRuntimeKind } from '../agentCreation'
+import ComposerVoiceButton from './ComposerVoiceButton'
 import AcpModelPicker, { type ChangeAcpSelection } from './AcpModelPicker'
 import { BEFORE_UPDATE_RELOAD } from '../updateReload'
 import { useMobileChatViewport } from '../chatPreferences'
-import { memo, useCallback, useEffect, useImperativeHandle, useMemo, useRef, useState } from 'react'
+import { memo, useCallback, useEffect, useImperativeHandle, useMemo, useRef, useState, useSyncExternalStore } from 'react'
 import type { ReactNode, Ref } from 'react'
 import type { QuoteReference } from '../messageQuote'
-import { ArrowUp, BellOff, ChevronUp, Hourglass, Mic, Paperclip, Phone, Plus, Square } from 'lucide-react'
+import { noteText, readNotes, removeNotes, serializeNotes, useNotes } from '../docNotes'
+import ComposerNotes from './ComposerNotes'
+import { ArrowUp, BellOff, ChevronUp, Hourglass, Paperclip, Plus, Square } from 'lucide-react'
 import { API_BASE_PATH } from '../config'
 import { loadPageOnce } from '../modelOptionsLoader'
 import {
@@ -19,7 +22,9 @@ import {
 } from '../messageAttachmentDrafts'
 import { sendFailureText, type SendResult } from '../sendFailure'
 import { isKnownCommand } from '../commandIngress'
-import { beginSubmission, finishSubmission, getSessionSendState, newClientMessageId, noteDraftChange, registerLiveComposer, releaseConfirmedFiles, restoreSubmittedFiles, restoreToStoredDraft, useSessionSendState } from '../composerSubmissions'
+import { pendingQueue, type ComposerMessage } from '../pendingQueue'
+import PendingMessages from './PendingMessages'
+import { beginSubmission, finishSubmission, getSessionSendState, noteDraftChange, registerLiveComposer, releaseConfirmedFiles, restoreSubmittedFiles, restoreToEmptyStoredDraft, restoreToStoredDraft, useSessionSendState } from '../composerSubmissions'
 import {
   applySlashCommandSuggestion,
   defaultSlashSuggestionIndex,
@@ -31,6 +36,10 @@ import {
 } from './chatShared'
 import { ModelSelector, type ModelOption, type ModelDefaults } from './ModelPicker'
 import type { ChildPolicyChainEntry } from './childModelState'
+import ComposerMentionMenu, { MENTION_LIST_ID, mentionRowId } from './ComposerMentionMenu'
+import ComposerMenu from './ComposerMenu'
+import { useComposerMentions, type MentionFiles } from './useComposerMentions'
+import type { MentionTrigger } from '../composerMentions'
 import InlineComposerEditor, { type DraftEdit, type InlineComposerEditorHandle } from './InlineComposerEditor'
 import NodePicker from './NodePicker'
 import ComposerAttachmentGrid from './ComposerAttachmentGrid'
@@ -43,8 +52,11 @@ import FrozenAgentLine from './FrozenAgentLine'
 import { useAgentFrozen, useFrozenRecheck } from '../agentTransfers'
 import {
   getPlainComposerDraftText,
+  isEmptyDraft,
   loadComposerDraft,
+  makeComposerDraft,
   makePlainComposerDraft,
+  notifiedSessions,
   persistComposerDraft,
   prependSubmittedDraft,
   removeSubmittedDraft,
@@ -54,6 +66,7 @@ import {
 } from '../composerDraft'
 import { useI18n } from '../i18n/react'
 import { loadCommandCopy, localizeCommands, type CommandCopy } from '../i18n/commandCopy'
+import { tooltip } from '../tooltip'
 
 export type InsertQuote = (reference: QuoteReference, text: string) => void
 
@@ -75,7 +88,7 @@ interface ChatComposerProps {
   sessionMissing: boolean
   /** The Agent that owns the Session now (it can differ from an old link's ID after a move); null until known. */
   ownerAgent?: string | null
-  loading: boolean
+  hasMessage: (id: string) => boolean
   stopPending?: boolean
   sessionRunning?: boolean
   onStop?: () => void
@@ -112,9 +125,13 @@ interface ChatComposerProps {
   aboveInput?: ReactNode
   /** The Session is waiting on a question, so a sent message answers it. */
   answersQuestion?: boolean
-  onSend: (payload: { text: string; attachments: Array<{ ref: string; file: File }>; delivery?: SendDelivery; clientMessageId?: string }) => Promise<SendResult>
+  onSend: (payload: ComposerMessage) => Promise<SendResult>
   /** Receives the function that puts a quote at the draft's caret and moves the focus there. */
   insertQuoteRef?: Ref<InsertQuote>
+  /** Opens the Node choices from the phone's Session menu. */
+  openNodePickerRef?: Ref<() => void>
+  /** Where the @ menu lists files; null when this viewer or Session has none. */
+  mentionFiles?: MentionFiles | null
   /** Shows the message or summary a quote in the draft came from. */
   onOpenQuote?: (reference: QuoteReference) => void
   /** Offers the delivery choices (without waking, when idle) beside Send. */
@@ -147,7 +164,7 @@ const ChatComposer = memo(function ChatComposer({
   onChangeNode,
   sessionMissing,
   ownerAgent,
-  loading,
+  hasMessage,
   stopPending = false,
   sessionRunning = false,
   onStop,
@@ -184,6 +201,8 @@ const ChatComposer = memo(function ChatComposer({
   answersQuestion = false,
   onSend,
   insertQuoteRef,
+  openNodePickerRef,
+  mentionFiles = null,
   onOpenQuote,
   sendDeliveryChoices = false,
   onCreateStreamingTranscriber,
@@ -194,7 +213,18 @@ const ChatComposer = memo(function ChatComposer({
   const agentFrozen = useAgentFrozen(sessionMissing ? null : agent)
   // Simple mode's paused notice reads again on its own.
   useFrozenRecheck(agentFrozen && !simple)
-  const unavailable = sessionMissing || agentFrozen
+  const queue = pendingQueue(sessionId)
+  const pending = useSyncExternalStore(queue.subscribe, queue.snapshot)
+  // Comments written on documents go with the next message (webui-document-notes).
+  const notes = useNotes(sessionId)
+  const unavailable = sessionMissing || agentFrozen || pending.denied
+  const sendState = useSessionSendState(sessionId)
+  const loading = sendState.sending
+  const submit = useMemo(() => ({ current: onSend }), [queue])
+  submit.current = onSend
+  useEffect(() => {
+    if (!sessionMissing) return queue.attach(message => submit.current(message))
+  }, [queue, sessionMissing, submit])
   const loadedDraft = useMemo(() => {
     const draft = loadComposerDraft(sessionId)
     // Chips of the saved draft can come back by undo after they are removed: their refs stay taken.
@@ -501,13 +531,30 @@ const ChatComposer = memo(function ChatComposer({
     setDismissedSlashQuery(null)
   }, [commitDraft, slashCompletion])
 
+  // The @ menu; a draft that is a slash command keeps its own.
+  const [mention, setMention] = useState<MentionTrigger | null>(null)
+  const mentionMenu = useComposerMentions({
+    mention, sessionId, simple, models: modelOptions, files: mentionFiles,
+    enabled: !webUiIdentityMode && slashCompletion === null,
+    onQuery: useCallback(query => editorRef.current?.replaceMentionQuery(query), []),
+    onPick: useCallback((reference, shown) => editorRef.current?.insertReference(reference, shown), []),
+  })
+  const mentionIndex = mentionMenu.open && mentionMenu.rows.length ? mentionMenu.index : -1
+  useEffect(() => {
+    const editor = rootRef.current?.querySelector('.foxwarm-chat-composer-form .foxwarm-chat-composer-textarea')
+    if (!editor || mentionIndex < 0) return
+    editor.setAttribute('aria-controls', MENTION_LIST_ID)
+    editor.setAttribute('aria-activedescendant', mentionRowId(mentionIndex))
+    return () => { editor.removeAttribute('aria-controls'); editor.removeAttribute('aria-activedescendant') }
+  }, [mentionIndex])
+
   const attachmentSegments = useMemo(
     () => draft.segments.filter((segment): segment is ComposerAttachmentSegment => segment.type === 'attachment'),
     [draft],
   )
   const mobileUi = useMobileChatViewport()
   const [pendingCompositionText, setPendingCompositionText] = useState(false)
-  const showStop = !pendingCompositionText && !!onStop && (sessionRunning || stopPending) && !input.trim() && attachmentSegments.length === 0
+  const showStop = !pendingCompositionText && !!onStop && (sessionRunning || stopPending) && !input.trim() && attachmentSegments.length === 0 && !notes.length
   // With a draft the send position holds Send; Stop stays reachable as a small button beside it.
   const showSideStop = !showStop && !!onStop && (sessionRunning || stopPending)
 
@@ -528,9 +575,7 @@ const ChatComposer = memo(function ChatComposer({
   const showAudioInputHint = !isExternalRuntime(sessionRuntime)
     && shouldShowAudioInputHint(modelOptions, currentModelKey || defaultModelKey, attachmentSegments)
 
-  // A Session's sends live outside this instance (composerSubmissions): a send in flight keeps Send
-  // disabled across remounts, and its answer edits whichever composer shows the Session then.
-  const sendState = useSessionSendState(sessionId)
+  // Commands and recovery of messages from older pages still use the draft restoration path.
   const visibleSendFailure = sendState.failure
 
   // The mounted composer of a Session takes failed sends back and drops ones that arrived after
@@ -551,6 +596,9 @@ const ChatComposer = memo(function ChatComposer({
       const { draft, offset } = prependSubmittedDraft(content.draft, current)
       return { draft, caretShift: offset }
     }, () => { restoreSubmittedFiles(sessionId, content); done() }, () => { restoreToStoredDraft(sessionId, content); done() }),
+    restoreIfEmpty: (content, take, done) => editWhenIdle(sessionId, current => isEmptyDraft(current) && take()
+      ? { draft: content.draft, caretShift: serializeComposerDraft(content.draft).length } : null,
+    () => { restoreSubmittedFiles(sessionId, content); done() }, () => restoreToEmptyStoredDraft(sessionId, content, take, done)),
     removeConfirmed: content => {
       let remainder: ComposerDraft | null = null
       editWhenIdle(sessionId, current => {
@@ -570,7 +618,7 @@ const ChatComposer = memo(function ChatComposer({
     if (unavailable || loading || recordingLockRef.current || submitInFlightRef.current || getSessionSendState(sessionId).sending) return
     const submittedDraft = editorRef.current?.flushForSubmit() || draftRef.current
     const submittedInput = serializeComposerDraft(submittedDraft)
-    if (!submittedInput.trim() && attachmentSegments.length === 0) return
+    if (!submittedInput.trim() && attachmentSegments.length === 0 && !notes.length) return
     if (hasMissingAttachments) {
       setDraftPersistenceError(t('composer.draft.reattach'))
       return
@@ -578,31 +626,48 @@ const ChatComposer = memo(function ChatComposer({
 
     const targetSessionId = sessionId
     const attachments = availableAttachments
-    // Known commands carry no client ID; other sends are saved with theirs while in flight.
-    const clientMessageId = isKnownCommand(submittedInput.trim()) ? undefined : newClientMessageId()
-    const submission = beginSubmission(targetSessionId, { draft: submittedDraft, files: attachments }, clientMessageId)
-    if (!submission) return
-    // The submitted content leaves the draft now; a failure puts it back.
-    const focused = !!rootRef.current?.contains(document.activeElement)
-    for (const { ref } of attachments) removeMessageAttachmentDraft(targetSessionId, ref)
-    const empty = makePlainComposerDraft()
-    editorRef.current?.replaceDraft(empty, focused)
-    commitDraft(empty, targetSessionId)
-    setDismissedSlashQuery(null)
+    const command = isKnownCommand(submittedInput.trim())
+    if (command && notifiedSessions(submittedDraft).length) {
+      setDraftPersistenceError(t('composer.mention.notifyCommand'))
+      return
+    }
+    if (command && queue.snapshot().rows.length) {
+      setDismissedSlashQuery(submittedInput)
+      return
+    }
+    // As stored now, whatever another tab did. Nothing waits for the documents to be read again.
+    const noted = command ? [] : readNotes(sessionId).filter(noteText)
+    if (!submittedInput.trim() && !attachments.length && !noted.length) return
+    const content = { draft: noted.length ? makeComposerDraft([{ type: 'text', text: serializeNotes(noted, true) + (submittedInput.trim() || attachments.length ? '\n\n' : '') }, ...submittedDraft.segments]) : submittedDraft, files: attachments }
     const origin = (e?.nativeEvent as SubmitEvent | undefined)?.submitter || document.activeElement
     const focusRequest = origin && rootRef.current?.contains(origin) ? { origin, accepted: false } : null
     sendFocusRef.current = focusRequest
+    const submission = command ? beginSubmission(targetSessionId, content) : null
+    if (!command && !queue.append(content, delivery)) return
+    if (noted.length) removeNotes(targetSessionId, new Set(noted.map(note => note.id)))
+    const focused = sendFocusRef.current === focusRequest && !!focusRequest
+    for (const { ref } of attachments) removeMessageAttachmentDraft(targetSessionId, ref)
+    const empty = makePlainComposerDraft()
+    if (activeSessionIdRef.current === targetSessionId) {
+      editorRef.current?.replaceDraft(empty, focused)
+      setDismissedSlashQuery(null)
+    }
+    commitDraft(empty, targetSessionId)
+    if (!submission) {
+      if (focusRequest) focusRequest.accepted = true
+      return
+    }
     submitInFlightRef.current = true
     let result: SendResult = { accepted: false }
     try {
-      result = await onSend({ text: submittedInput.trim(), attachments, ...(clientMessageId ? { clientMessageId } : {}), ...(delivery === 'now' ? {} : { delivery }) })
+      result = await onSend({ text: submittedInput.trim(), attachments, ...(delivery === 'now' ? {} : { delivery }) })
     } finally {
       submitInFlightRef.current = false
       if (!result.accepted && sendFocusRef.current === focusRequest) sendFocusRef.current = null
       finishSubmission(targetSessionId, submission, result)
     }
     if (result.accepted && focusRequest) focusRequest.accepted = true
-  }, [attachmentSegments.length, availableAttachments, commitDraft, hasMissingAttachments, loading, onSend, sessionId, unavailable])
+  }, [attachmentSegments.length, availableAttachments, commitDraft, hasMissingAttachments, loading, notes, onSend, queue, sessionId, unavailable])
 
   const [sendMenuAnchor, setSendMenuAnchor] = useState<HTMLElement | null>(null)
   const sendMenuEntries = useMemo((): ContextMenuEntry[] => {
@@ -629,6 +694,8 @@ const ChatComposer = memo(function ChatComposer({
     if (isImeComposing(e)) {
       return false
     }
+
+    if (mentionMenu.handleKeyDown(e)) return true
 
     if (showSlashCommandMenu) {
       if (e.key === 'ArrowDown') {
@@ -685,7 +752,7 @@ const ChatComposer = memo(function ChatComposer({
       return true
     }
     return false
-  }, [applySlashCommand, enterRunsCommand, handleSubmit, highlightSuggestion, highlightedCommandIndex, input, sendDeliveryChoices, sendKeyMode, showSlashCommandMenu, slashCommandSuggestions])
+  }, [applySlashCommand, enterRunsCommand, handleSubmit, highlightSuggestion, highlightedCommandIndex, input, mentionMenu, sendDeliveryChoices, sendKeyMode, showSlashCommandMenu, slashCommandSuggestions])
   commandKeyDownRef.current = handleCommandKeyDown
   const handleCommandKeyDownBridge = useCallback((event: KeyboardEvent) => commandKeyDownRef.current(event), [])
 
@@ -696,7 +763,10 @@ const ChatComposer = memo(function ChatComposer({
     const chat = rootRef.current?.closest<HTMLElement>('.foxwarm-chat-root')
     if (!chat || unavailable) return
     let timer = 0
+    // The Session panel shows other Sessions too, so it takes no files for this one. A key file
+    // dropped on a question for a secret must not become an attachment; the page ignores it.
     const files = (event: DragEvent) => !!event.dataTransfer?.types.includes('Files')
+      && !(event.target instanceof Element && event.target.closest('[data-session-panel-frame], [data-question-secret]'))
     const over = (event: DragEvent) => {
       if (!files(event) || recordingLockRef.current) return
       event.preventDefault()
@@ -999,7 +1069,7 @@ const ChatComposer = memo(function ChatComposer({
       className="foxwarm-chat-composer foxwarm-content-gutter pointer-events-none absolute inset-x-0 bottom-0 z-20 pt-10"
     >
       {isDragging && (
-        <div className="absolute inset-0 flex items-center justify-center bg-fw-accent-surface/80 dark:bg-fw-accent-surface-strong/40 pointer-events-none">
+        <div data-composer-drop-hint className="absolute inset-0 flex items-center justify-center bg-fw-accent-surface/80 dark:bg-fw-accent-surface-strong/40 pointer-events-none">
           <div className="inline-flex items-center gap-2 rounded-lg border border-fw-accent-border dark:border-fw-accent-border bg-fw-surface/90 dark:bg-fw-canvas/80 px-4 py-3 text-fw-accent dark:text-fw-accent text-base font-semibold shadow-sm">
             <Paperclip size={18} />
             <span>{t('composer.dropFiles')}</span>
@@ -1026,6 +1096,7 @@ const ChatComposer = memo(function ChatComposer({
         )}
 
         {aboveInput}
+        {!sessionMissing && <PendingMessages key={sessionId} queue={queue} view={pending} hasMessage={hasMessage} />}
         {visibleSendFailure && (
           <div role="alert" data-composer-send-failure={visibleSendFailure.kind} className="mb-3 rounded-lg border border-fw-danger-border bg-fw-danger-surface px-3 py-2 text-sm text-fw-danger dark:bg-fw-danger-surface-strong/20">
             {sendFailureText(visibleSendFailure)}
@@ -1039,11 +1110,8 @@ const ChatComposer = memo(function ChatComposer({
         )}
         <div className="foxwarm-chat-composer-form-anchor relative">
           {showSlashCommandMenu && (
-            <div className="absolute inset-x-0 bottom-[calc(100%+0.5rem)] z-10 flex max-h-[min(20rem,calc(100vh-1rem))] flex-col overflow-hidden rounded-lg border border-fw-border bg-fw-surface shadow-lg dark:border-fw-border dark:bg-fw-canvas" data-slash-command-overlay="true">
-            <div className="flex items-center justify-between gap-2 border-b border-fw-border px-3 py-2 text-xs font-medium text-fw-text-muted dark:border-fw-border dark:text-fw-text-muted">
-              <span>{t('composer.commands.title')}</span>
-              <span className="text-fw-caption" data-slash-command-keys={enterRunsCommand ? 'run' : 'apply'}>{t(enterRunsCommand ? 'composer.commands.keysRun' : 'composer.commands.keys')}</span>
-            </div>
+            <ComposerMenu data-slash-command-overlay="true" title={<span>{t('composer.commands.title')}</span>}
+              keys={<span className="text-fw-caption" data-slash-command-keys={enterRunsCommand ? 'run' : 'apply'}>{t(enterRunsCommand ? 'composer.commands.keysRun' : 'composer.commands.keys')}</span>}>
             <div ref={slashMenuRef} className="min-h-0 flex-1 overflow-y-auto">
               {commandsLoading && (
                 <div className="px-3 py-2 text-sm text-fw-text-muted">{t('composer.commands.loading')}</div>
@@ -1096,12 +1164,13 @@ const ChatComposer = memo(function ChatComposer({
                 </div>
               ))}
             </div>
-            </div>
+            </ComposerMenu>
           )}
+          {mentionMenu.open && <ComposerMentionMenu menu={mentionMenu} />}
 
           <form
             onSubmit={handleSubmit}
-            aria-busy={sendState.sending || undefined}
+            aria-busy={loading || undefined}
             className={`foxwarm-chat-composer-form rounded-[30px] border border-fw-border/90 bg-fw-surface-sunken/75 shadow-[var(--foxwarm-panel-shadow)] backdrop-blur-[5px] transition focus-within:border-fw-border-strong focus-within:bg-fw-surface/92 dark:border-fw-border/90 dark:bg-fw-surface/70 dark:focus-within:border-fw-border-strong dark:focus-within:bg-fw-surface/92 ${
               isDragging ? 'border-fw-accent-border dark:border-fw-accent-border' : ''
             }`}
@@ -1128,12 +1197,12 @@ const ChatComposer = memo(function ChatComposer({
           onOpen={ref => editorRef.current?.openAttachment(ref)}
           onRemove={ref => editorRef.current?.removeAttachment(ref)}
         />
+        <ComposerNotes session={sessionId} notes={notes} />
         <InlineComposerEditor
           ref={editorRef}
           draftId={sessionId}
+          sessionId={sessionId}
           value={draft}
-          // Editing continues while a send is in flight; only Send waits for it, and the
-          // accepted send takes just its own content out of the draft.
           disabled={unavailable || recordingLocked}
           placeholder={sessionMissing
             ? t('composer.placeholder.missing')
@@ -1157,9 +1226,11 @@ const ChatComposer = memo(function ChatComposer({
           onReattachFile={reattachFile}
           onOpenQuote={onOpenQuote}
           onCompositionPresenceChange={setPendingCompositionText}
+          onMentionChange={setMention}
           onCommandKeyDown={handleCommandKeyDownBridge}
         />
         {draftPersistenceError && <div className="px-3 pb-1 text-xs text-fw-danger" role="alert">{draftPersistenceError}</div>}
+        {!!pending.rows.length && isKnownCommand(input.trim()) && <div className="px-3 pb-1 text-fw-small text-fw-warning" role="alert">{t('composer.pending.command')}</div>}
         {showImageInputHint && <div className="px-3 pb-1 text-xs text-fw-warning" role="status" data-image-input-hint="true">{t('composer.imageUnsupported')}</div>}
         {showAudioInputHint && <div className="px-3 pb-1 text-xs text-fw-warning" role="status" data-audio-input-hint="true">{t('composer.audioUnsupported')}</div>}
         <div className="flex items-center justify-between gap-2 px-2 pb-1">
@@ -1169,34 +1240,25 @@ const ChatComposer = memo(function ChatComposer({
                 type="button"
                 onClick={() => { if (!recordingLockRef.current) fileInputRef.current?.click() }}
                 disabled={recordingLocked}
-                className="foxwarm-touch-target foxwarm-touch-target-32 inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-full text-fw-text-muted transition hover:bg-fw-hover hover:text-fw-text disabled:pointer-events-none disabled:opacity-50 dark:hover:bg-fw-hover dark:hover:text-fw-text-inverse"
-                title={t('composer.attachFiles')}
+                className="foxwarm-touch-target foxwarm-touch-target-32 inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-full text-fw-text-muted transition hover:bg-fw-hover hover:text-fw-text disabled:cursor-not-allowed disabled:opacity-50 disabled:hover:bg-transparent dark:hover:bg-fw-hover dark:hover:text-fw-text-inverse"
+                data-tooltip
                 aria-label={t('composer.attachFiles')}
               >
                 <Plus size={18} aria-hidden="true" />
               </button>
-              {asrAvailable && (
-                <button
-                  type="button"
-                  onClick={() => void handleRecordToggle()}
-                  disabled={transcribingAudio || live?.active}
-                  className={`foxwarm-touch-target foxwarm-touch-target-32 inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-full transition disabled:cursor-not-allowed ${isRecordingAudio ? 'bg-fw-danger-surface text-fw-danger hover:bg-fw-danger-surface-strong dark:bg-fw-danger-surface-strong/40 dark:text-fw-danger dark:hover:bg-fw-danger-surface-strong/60' : 'text-fw-text hover:bg-fw-hover hover:text-fw-text-strong dark:hover:bg-fw-hover dark:hover:text-fw-text-inverse'} ${transcribingAudio ? 'bg-fw-accent-surface text-fw-accent dark:bg-fw-accent-surface-strong/40 dark:text-fw-accent' : ''}`}
-                  title={transcribingAudio ? t('composer.recording.finalizing') : isRecordingAudio ? t('composer.recording.stop') : t('composer.recording.start')}
-                  aria-label={transcribingAudio ? t('composer.recording.finalizing') : isRecordingAudio ? t('composer.recording.stop') : t('composer.recording.start')}
-                >
-                  {isRecordingAudio ? <Square size={13} className="shrink-0" /> : <Mic size={13} className="shrink-0" />}
-                </button>
-              )}
-              {live?.status?.enabled && !webUiIdentityMode && !isExternalRuntime(sessionRuntime) && !live.active && (
-                <button type="button" data-live-dial disabled={unavailable || live.recording || recordingLocked}
-                  onClick={() => live.request(sessionId)} title={t('composer.live.dial')} aria-label={t('composer.live.dial')}
-                  className="foxwarm-touch-target foxwarm-touch-target-32 inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-full text-fw-text-muted hover:bg-fw-hover hover:text-fw-text disabled:opacity-50">
-                  <Phone size={16} />
-                </button>
-              )}
+              <ComposerVoiceButton
+                inCall={!!live?.active}
+                dictation={asrAvailable ? { recording: isRecordingAudio, finalizing: transcribingAudio, toggle: () => void handleRecordToggle() } : undefined}
+                call={live?.status?.enabled && !webUiIdentityMode && !isExternalRuntime(sessionRuntime)
+                  ? { blocked: live.recording || recordingLocked, dial: () => live.request(sessionId) } : undefined}
+                // On a phone a long press or the Session menu switches; simple mode has no such menu.
+                arrow={!mobileUi || simple}
+                disabled={unavailable}
+              />
             </div>
             {!webUiIdentityMode && !simple && isExternalRuntime(sessionRuntime) && <AcpModelPicker
-              key={sessionId}
+              // Not the bare ID: NodePicker beside it has that key, and a duplicate leaves this one behind when the runtime changes.
+              key={`acp:${sessionId}`}
               name={externalRuntimeLabel || 'ACP'}
               runtime={externalRuntime}
               disabled={unavailable}
@@ -1237,6 +1299,8 @@ const ChatComposer = memo(function ChatComposer({
               currentNode={currentNode}
               disabled={sessionMissing}
               compact={compactNodePicker}
+              phone={mobileUi}
+              openRef={openNodePickerRef}
               onChangeNode={onChangeNode}
             />}
           </div>
@@ -1247,19 +1311,19 @@ const ChatComposer = memo(function ChatComposer({
             disabled={sessionMissing || recordingLocked || stopPending}
             className="foxwarm-touch-target foxwarm-touch-target-32 inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-full border border-fw-border-strong bg-fw-surface text-fw-text transition-colors duration-fw hover:bg-fw-hover hover:text-fw-text-strong disabled:cursor-not-allowed disabled:opacity-40 disabled:hover:bg-fw-surface"
             aria-label={t('composer.stop')}
-            title={t('composer.stopShort')}
+            data-tooltip={t('composer.stopShort')}
           >
             <Square size={11} fill="currentColor" />
           </button>}
           {sendDeliveryChoices && !showStop && <button
             type="button"
-            disabled={unavailable || recordingLocked || loading || sendState.sending || (!input.trim() && attachmentSegments.length === 0 && !pendingCompositionText)}
+            disabled={unavailable || recordingLocked || loading || (!input.trim() && attachmentSegments.length === 0 && !notes.length && !pendingCompositionText)}
             onClick={(event) => setSendMenuAnchor(sendMenuAnchor ? null : event.currentTarget)}
             className="foxwarm-composer-send-options foxwarm-touch-target foxwarm-touch-target-28 -mr-1 inline-flex h-8 w-7 shrink-0 items-center justify-center rounded-full text-fw-text-muted transition hover:bg-fw-hover hover:text-fw-text-strong disabled:cursor-not-allowed disabled:opacity-40 disabled:hover:bg-transparent"
             aria-haspopup="menu"
             aria-expanded={!!sendMenuAnchor}
             aria-label={t('composer.delivery.options')}
-            title={t('composer.delivery.options')}
+            data-tooltip
           >
             <ChevronUp size={16} />
           </button>}
@@ -1275,18 +1339,18 @@ const ChatComposer = memo(function ChatComposer({
             onClick={showStop ? () => {
               // A just-committed IME/paste transaction must never turn a send into cancellation.
               const current = editorRef.current?.flushForSubmit() || draftRef.current
-              if (serializeComposerDraft(current).trim() || current.segments.some(segment => segment.type === 'attachment')) { void handleSubmit(); return }
+              if (serializeComposerDraft(current).trim() || notes.length || current.segments.some(segment => segment.type === 'attachment')) { void handleSubmit(); return }
               if (!recordingLockRef.current && !sessionMissing) onStop?.()
             } : undefined}
-            disabled={sessionMissing || recordingLocked || (showStop && stopPending) || (!showStop && (agentFrozen || loading || sendState.sending || (!input.trim() && attachmentSegments.length === 0 && !pendingCompositionText)))}
+            disabled={sessionMissing || recordingLocked || (showStop && stopPending) || (!showStop && (unavailable || loading || (!input.trim() && attachmentSegments.length === 0 && !notes.length && !pendingCompositionText)))}
             className="foxwarm-composer-send-button foxwarm-touch-target foxwarm-touch-target-40 inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-fw-text-strong text-fw-surface transition hover:bg-fw-text disabled:bg-fw-border-strong disabled:text-fw-text-muted disabled:cursor-not-allowed"
             onContextMenu={sendDeliveryChoices && !showStop ? (event) => {
               event.preventDefault()
               setSendMenuAnchor(event.currentTarget)
             } : undefined}
             data-composer-action={showStop ? 'stop' : 'send'}
-            aria-label={showStop ? t('composer.stop') : t('composer.send')}
-            title={showStop ? t('composer.stop') : t('composer.sendWithKey', { key: sendShortcutLabel(sendKeyMode) })}
+            aria-label={showStop ? t('composer.stop') : pending.rows.some(row => row.state !== 'posting') ? t('composer.pending.add') : t('composer.send')}
+            {...tooltip({ keys: showStop ? undefined : sendShortcutLabel(sendKeyMode) })}
           >
             {showStop ? <Square size={14} fill="currentColor" /> : <ArrowUp size={18} />}
           </button>

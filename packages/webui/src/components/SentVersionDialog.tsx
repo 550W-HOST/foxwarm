@@ -120,7 +120,7 @@ export function SentVersionDialog({ sessionId, targets, onClose }: { sessionId: 
         onClick={(event) => event.stopPropagation()}>
         <div className="flex shrink-0 items-center justify-between gap-2 border-b border-fw-border px-4 py-3">
           <div id={titleId} className="flex items-center gap-1.5 text-sm font-semibold text-fw-text-strong"><ShieldCheck className="h-4 w-4 text-fw-text-muted" aria-hidden="true" />{t('chat.sentVersion.title')}</div>
-          <button ref={closeRef} onClick={onClose} aria-label={t('common.close')} title={t('common.close')} className="rounded p-1 text-fw-text-muted hover:bg-fw-hover hover:text-fw-text-strong"><X size={18} /></button>
+          <button ref={closeRef} onClick={onClose} aria-label={t('common.close')} data-tooltip className="rounded p-1 text-fw-text-muted hover:bg-fw-hover hover:text-fw-text-strong"><X size={18} /></button>
         </div>
         <div className="min-h-0 flex-1 space-y-4 overflow-auto px-4 py-3" aria-busy={status === 'loading'}>
           <p role="status" className="text-xs text-fw-text-muted" data-sent-version-summary>

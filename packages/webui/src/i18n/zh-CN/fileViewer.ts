@@ -11,6 +11,7 @@ const zh: Translation<typeof en> = {
   'fileViewer.markdownView': 'Markdown 视图',
   'fileViewer.rendered': '渲染',
   'fileViewer.source': '源码',
+  'fileViewer.more': '更多',
   'fileViewer.wrap': '自动换行',
   'fileViewer.unsupported': '无法预览此文件。',
   'fileViewer.tooLarge': '文件太大，无法预览。',

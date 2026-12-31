@@ -5,6 +5,63 @@ namespace Foxwarm.Tests;
 
 public sealed class ToolAuthorizationPathTests
 {
+    [Theory]
+    [InlineData("within")]
+    [InlineData("allWithin")]
+    public void Filesystem_root_denies_descendants_on_its_own_volume(string selector)
+    {
+        var root = OperatingSystem.IsWindows() ? @"C:\" : "/";
+        var rule = new JsonObject { ["action"] = "deny", ["path"] = new JsonObject { [selector] = root } };
+        if (selector == "within")
+            rule["op"] = "env.read";
+        var policy = ToolAuthorizationPolicy.Normalize(new JsonObject
+        {
+            ["version"] = 1,
+            ["defaultAction"] = "allow",
+            ["rules"] = new JsonArray(rule),
+        });
+        AuthorizationDecision Read(string path) => ToolAuthorizationEvaluation.Evaluate(
+            policy,
+            new ToolAuthorizationRequest(
+                "node", "read", null, new() { ["filePath"] = path },
+                [new("filePath", path, path, "master")], "alpha", "alpha/main", "master", root, root, root
+            )
+        );
+        var denied = Read(Path.Combine(root, "folder", "file.txt"));
+        Assert.Equal(ToolAuthorizationEffect.Deny, denied.Effect);
+        Assert.Null(denied.Unresolved);
+        Assert.Equal(ToolAuthorizationEffect.Deny, Read(root).Effect);
+        if (OperatingSystem.IsWindows())
+            Assert.True(Read(@"D:\folder\file.txt").Allowed);
+    }
+
+    [Theory]
+    [InlineData("within")]
+    [InlineData("allWithin")]
+    public void State_directory_variable_names_the_state_directory_and_is_never_skipped(string selector)
+    {
+        using var temp = new TempDirectory();
+        var state = Path.Combine(temp.Path, "data", "state");
+        var rule = new JsonObject { ["action"] = "deny", ["path"] = new JsonObject { [selector] = "${stateDir}" } };
+        if (selector == "within")
+            rule["op"] = "env.read";
+        var policy = ToolAuthorizationPolicy.Normalize(new JsonObject
+        {
+            ["version"] = 1,
+            ["defaultAction"] = "allow",
+            ["rules"] = new JsonArray(rule),
+        });
+        ToolAuthorizationRequest Request(string path) => new(
+            "node", "read", null, new() { ["filePath"] = path },
+            [new("filePath", path, path, "master")], "alpha", "alpha/main", "master",
+            Path.Combine(temp.Path, "agents"), Path.Combine(temp.Path, "agents", "alpha"), Path.Combine(temp.Path, "agents", "alpha", "memory")
+        );
+        bool Allowed(string path) => ToolAuthorizationEvaluation.Evaluate(policy, Request(path) with { StateDirectory = state }).Allowed;
+        Assert.False(Allowed(Path.Combine(state, "models.yaml")));
+        Assert.True(Allowed(Path.Combine(temp.Path, "data", "other.txt")));
+        Assert.Throws<InvalidDataException>(() => ToolAuthorizationEvaluation.Evaluate(policy, Request(Path.Combine(state, "models.yaml"))));
+    }
+
     private static ToolAuthorizationPolicy Policy(string path, string condition = "allWithin") =>
         ToolAuthorizationPolicy.Normalize(
             new JsonObject

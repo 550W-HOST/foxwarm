@@ -30,6 +30,7 @@ const zh: Translation<typeof en> = {
   'secrets.deleteTitle': '删除密钥？',
   'secrets.deleteConfirm': '用到它的设置会停止工作，直到保存新的值。',
   'secrets.newValue': '新的值',
+  'secrets.lines': '共 {count} 行',
   'secrets.newValueFor': '{name} 的新值',
   'secrets.descriptionFor': '{name} 的说明',
 

@@ -132,7 +132,7 @@ internal sealed partial class NodeProviderRegistry
                 ValidateId(nodeId!);
                 // Resolve the exact namespace owner without requiring readiness.
                 var existing =
-                    await ResolveAsync(nodeId!, token, mutation)
+                    await ResolveAsync(nodeId!, token, mutation, fresh: true)
                     ?? throw new NodeProviderException(
                         "NODE_EXECUTION_NODE_UNAVAILABLE",
                         "Node is not available: " + nodeId,
@@ -155,7 +155,7 @@ internal sealed partial class NodeProviderRegistry
                 throw Unsupported(provider.Id, action);
             JsonArray? inventory = null;
             if (creating && (nodeId is null || provider.Quotas is not null))
-                inventory = await DiscoverProviderAsync(provider, token, mutation);
+                inventory = (await DiscoverProviderAsync(provider, token, mutation)).Nodes;
             if (creating && nodeId is not null)
             {
                 var existing = inventory is null ? await ResolveAsync(nodeId, token, mutation)
@@ -211,6 +211,7 @@ internal sealed partial class NodeProviderRegistry
                         $"This tenant has reached its limit of {quotas.Nodes} Nodes on Provider '{provider.Id}'. Remove a Node to create another."
                     );
             }
+            using var changing = action == "inspect" ? null : provider.ChangingNodes();
             if (provider.ChargeLifecycle is { } charge)
                 await charge(token).ConfigureAwait(false);
             if (creating && provider.TenantId.HasValue && description["createTimeZone"]?.GetValue<bool>() == true
@@ -241,7 +242,7 @@ internal sealed partial class NodeProviderRegistry
             if (action == "destroy")
             {
                 native.Registry.RemoveProviderNode(nodeId!, mutation!);
-                discovered.TryRemove(nodeId!, out _);
+                Unpublish(nodeId!);
             }
             return result;
         }

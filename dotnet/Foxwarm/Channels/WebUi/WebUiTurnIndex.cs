@@ -48,6 +48,7 @@ internal static partial class WebUiTurnIndex
         var newest = new List<JsonObject>();
         AcpHistory? prefix = null;
         HashSet<long?>? visible = null;
+        List<(long First, long Last)> covered = [];
         if (snapshot is not null && ExternalRuntimeState.IsExternal(snapshot.AuthorityEnvelope))
         {
             prefix = AcpHistory.Read(snapshot.AuthorityEnvelope);
@@ -55,7 +56,9 @@ internal static partial class WebUiTurnIndex
                 .History.Where(row => row.Role == "user")
                 .Select(row => row.Sequence)
                 .ToHashSet();
-            after = Math.Max(after, (prefix.First ?? visible.Min() ?? (latest + 1)) - 1);
+            covered = WebUiHistorySource.CoveredRanges(archive, snapshot);
+            var first = Math.Min(prefix.First ?? latest + 1, visible.Min() ?? latest + 1);
+            after = Math.Max(after, (covered.Count == 0 ? first : Math.Min(first, covered[^1].First)) - 1);
         }
         // Most user-role rows are turns; the batch grows when notices dominate.
         var batch = Math.Clamp(limit, 63, 4095) + 1;
@@ -64,7 +67,8 @@ internal static partial class WebUiTurnIndex
             var rows = archive.ReadEffectiveInputMessagesDescending(after, cursor, batch);
             foreach (var record in rows)
                 if (
-                    (prefix is null || prefix.Contains(record.Seq) || visible!.Contains(record.Seq))
+                    (prefix is null || prefix.Contains(record.Seq) || visible!.Contains(record.Seq)
+                        || covered.Any(range => range.First <= record.Seq && record.Seq <= range.Last))
                     && Turn(record.Seq, record.Timestamp, record.Message) is { } turn
                 )
                 {
@@ -171,6 +175,8 @@ internal static partial class WebUiTurnIndex
     {
         if (match.Groups["block"] is { Success: true } block)
             return block.Value;
+        if (match.Groups["document"] is { Success: true } document)
+            return document.Value.Split('/', '\\')[^1];
         if (match.Groups["start"] is not { Success: true } start)
             return null;
         if (match.Groups["end"] is not { Success: true } end)
@@ -188,7 +194,7 @@ internal static partial class WebUiTurnIndex
     [GeneratedRegex(
         """
             <pasted-text>(?:(?!<pasted-text>).)*?</pasted-text>
-            |<quote[ ](?:msg="(?<start>[1-9][0-9]{0,15})(?:-(?<end>[1-9][0-9]{0,15}))?"|block="(?<block>B\#[1-9][0-9]{0,15})")>(?<text>(?:(?!</?quote\b).)*)</quote>
+            |<quote[ ](?:msg="(?<start>[1-9][0-9]{0,15})(?:-(?<end>[1-9][0-9]{0,15}))?"|block="(?<block>B\#[1-9][0-9]{0,15})"|(?:file|brief)="(?<document>[^"<>]{1,8192})"(?:[ ](?:node|lines|region|state)="[^"<>]{1,400}")*)>(?<text>(?:(?!</?quote\b).)*)</quote>
             """,
         RegexOptions.Singleline
             | RegexOptions.IgnorePatternWhitespace
@@ -202,7 +208,7 @@ internal static partial class WebUiTurnIndex
     [GeneratedRegex(@"&amp;(?=(?:amp;)*lt;/?quote\b)")]
     private static partial Regex EscapedAmpersand();
 
-    /// <summary>The input's own words: wrapper bodies and text, without framing tags and quotes.</summary>
+    /// <summary>The input's own words: wrapper bodies and text, without framing tags and quotes; references read as their names.</summary>
     internal static string Preview(JsonObject message)
     {
         var text = new StringBuilder();
@@ -216,7 +222,7 @@ internal static partial class WebUiTurnIndex
                     : system;
             if (string.IsNullOrWhiteSpace(value))
                 continue;
-            text.Append(' ').Append(WithoutQuotes(value));
+            text.Append(' ').Append(WithoutQuotes(UserTextReferences.Names(value)));
             if (text.Length > PreviewLength * 4)
                 break;
         }

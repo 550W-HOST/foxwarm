@@ -89,6 +89,96 @@ public sealed class MainHttpLifecycleTests
     }
 
     [Fact]
+    public async Task Sidebar_refresh_reads_and_invalidation_do_not_queue_behind_a_preparing_writer()
+    {
+        await using var f = new Fixture();
+        await f.LoadAsync();
+        await f.Manager.CreateNamedAsync("main", "chat", null, null);
+        var server = f.Server();
+        var runtime = new SessionRuntime(f.Manager);
+        new WebUIChannel(f.Manager, runtime, new MessageRouter(runtime), f.Terminals, server.Downloads)
+            .Register(server.App);
+        await using var app = server.App;
+        await app.StartAsync();
+        using var client = new HttpClient { BaseAddress = new Uri(app.Urls.Single()) };
+        client.DefaultRequestHeaders.Authorization = new("Bearer", "synthetic-admin");
+        var catalog = f.Manager.Catalog.File();
+        var revision = runtime.PresentationRevision;
+        using var entered = new ManualResetEventSlim();
+        using var release = new ManualResetEventSlim();
+        catalog.BeforePresentationMutation = _ =>
+        {
+            entered.Set();
+            if (!release.Wait(TimeSpan.FromSeconds(20))) throw new TimeoutException();
+            return null!;
+        };
+        var writer = Task.Factory.StartNew(() => catalog.Pin("chat", true), TaskCreationOptions.LongRunning);
+        try
+        {
+            Assert.True(entered.Wait(TimeSpan.FromSeconds(5)));
+            using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+            var ids = new { ids = new[] { "chat" } };
+            var reads = new[]
+            {
+                client.PostAsJsonAsync("/api/session-list/by-id", ids, deadline.Token),
+                client.PostAsJsonAsync("/api/session-list/descendant-activity", ids, deadline.Token),
+                client.GetAsync("/api/session-list/architecture", deadline.Token),
+                client.GetAsync("/api/session-list/search?q=chat", deadline.Token),
+            };
+            Assert.Equal(revision, await Task.Run(() => runtime.PresentationRevision).WaitAsync(deadline.Token));
+            foreach (var response in await Task.WhenAll(reads))
+            {
+                using (response)
+                {
+                    response.EnsureSuccessStatusCode();
+                    var timing = string.Join(",", response.Headers.GetValues("Server-Timing"));
+                    Assert.Contains("catalog-snapshot;dur=", timing);
+                    Assert.Contains("catalog-read;dur=", timing);
+                    Assert.Contains("catalog-wait;dur=", timing);
+                }
+            }
+            Assert.False(writer.IsCompleted);
+        }
+        finally
+        {
+            release.Set();
+            await writer;
+            catalog.BeforePresentationMutation = null;
+        }
+        Assert.NotEqual(revision, runtime.PresentationRevision);
+        await app.StopAsync();
+    }
+
+    [Fact]
+    public async Task Trace_headers_cover_denials_and_authenticated_list_reads()
+    {
+        await using var f = new Fixture();
+        await f.LoadAsync();
+        await f.Manager.CreateNamedAsync("main", "chat", null, null);
+        var server = f.Server();
+        var runtime = new SessionRuntime(f.Manager);
+        new WebUIChannel(f.Manager, runtime, new MessageRouter(runtime), f.Terminals, server.Downloads)
+            .Register(server.App);
+        await using var app = server.App;
+        await app.StartAsync();
+        using var client = new HttpClient { BaseAddress = new Uri(app.Urls.Single()) };
+        using var denied = await client.GetAsync("/api/session-list/sidebar");
+        Assert.Equal(HttpStatusCode.Unauthorized, denied.StatusCode);
+        var id = Assert.Single(denied.Headers.GetValues("X-Foxwarm-Trace-Id"));
+        Assert.Matches("^[0-9a-f]{32}$", id);
+        Assert.Matches(@"^server;dur=[0-9.]+$", Assert.Single(denied.Headers.GetValues("Server-Timing")));
+        client.DefaultRequestHeaders.Authorization = new("Bearer", "synthetic-admin");
+        using var page = await client.GetAsync("/api/session-list/sidebar");
+        page.EnsureSuccessStatusCode();
+        Assert.NotEqual(id, Assert.Single(page.Headers.GetValues("X-Foxwarm-Trace-Id")));
+        var timing = string.Join(",", page.Headers.GetValues("Server-Timing"));
+        Assert.Contains("catalog-wait;dur=", timing);
+        Assert.Contains("children;dur=", timing);
+        Assert.Contains("write;dur=", timing);
+        await app.StopAsync();
+    }
+
+    [Fact]
     public async Task Session_requests_refused_because_Main_is_stopping_get_a_retryable_503()
     {
         await using var f = new Fixture();

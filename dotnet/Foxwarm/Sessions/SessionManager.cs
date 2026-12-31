@@ -20,6 +20,7 @@ internal sealed partial class SessionManager : IAsyncDisposable
     internal Foxwarm.Artifacts.ArtifactPreparer ArtifactPreparation { get; } = new();
     private readonly ResponsesClientOptions clientOptions;
     private readonly HostModels models;
+    internal bool ToolCallConfirmation { get; }
     internal readonly ISessionCatalogStore Catalog;
     private readonly AgentCatalog agents;
     private readonly AgentMemory memory;
@@ -54,6 +55,9 @@ internal sealed partial class SessionManager : IAsyncDisposable
 
     /// <summary>Installation activity: the derived index of tool effects and its records.</summary>
     internal ActivityIndex Activity { get; }
+
+    /// <summary>Which results each WebUI viewer has seen.</summary>
+    internal SessionSeen Seen { get; }
 
     /// <summary>The live feed behind System › Overview, and its rolling counters.</summary>
     internal Foxwarm.Overview.OverviewFeed Overview { get; }
@@ -212,7 +216,7 @@ internal sealed partial class SessionManager : IAsyncDisposable
             pendingWrites,
             Capabilities.Providers,
             Clock,
-            Capabilities.Connections?.TenantId
+            Capabilities.Connections
         );
         Nodes.Changed += () => TopologyChanged?.Invoke();
         var workspaceRoot = Path.GetFullPath(workspace);
@@ -234,17 +238,25 @@ internal sealed partial class SessionManager : IAsyncDisposable
         Catalog = Storage.Catalog;
         Tasks = new TaskService(
             this,
-            new TaskStore(Storage.Tasks, ResolveTaskSessionId, TaskSessionAliases),
+            new TaskStore(Storage.Tasks, ResolveTaskSessionId, TaskSessionAliases, TaskSessionReferences),
             id => Catalog.QueryAsync(() => ResolveTaskSessionId(id)),
             TaskAnchorSeqAsync,
             id => Catalog.QueryAsync(() => Find(id)?.Agent ?? CatalogMetadata(id)?.Agent)
         );
         Catalog.Changed += () => TopologyChanged?.Invoke();
         Catalog.BeforePresentationMutation = BeginCatalogMutation;
+        Seen = new(Storage.Documents.Open(Foxwarm.Storage.StateDocumentName.SessionSeen));
         Overview = new(
             new(
                 token => Foxwarm.Overview.OverviewTopology.BuildAsync(this, token),
-                LocalProjections,
+                () => LocalProjections()
+                    .Concat(Catalog.QuestionRows(Foxwarm.Overview.OverviewFeed.MaxRows))
+                    .Concat(Catalog.WaitAndFailureRows(
+                        AttentionWindow.Current,
+                        Foxwarm.Overview.OverviewFeed.MaxRows
+                    ))
+                    .DistinctBy(row => SessionCatalog.Text(row["id"]))
+                    .ToArray(),
                 // An idle Session named by an event has no overlay row; its catalog row names it.
                 id => LocalProjection(id) ?? Catalog.Get(id),
                 modelRouting.Cooldowns
@@ -285,7 +297,8 @@ internal sealed partial class SessionManager : IAsyncDisposable
                     ?? hostPaths?.SkillsRoot
                     ?? Path.Combine(AppContext.BaseDirectory, "skills")
             ),
-            Capabilities.MasterNode
+            Capabilities.MasterNode,
+            githubConnections: Capabilities.Connections?.Services.HasFlag(ConnectionServices.GitHub) == true
         );
         memory = new AgentMemory(
             agents,
@@ -320,7 +333,8 @@ internal sealed partial class SessionManager : IAsyncDisposable
                     if (
                         !await current.Entry.SaveLane.CommitBackgroundExecCompletionAsync(
                             execId,
-                            eventPart
+                            eventPart,
+                            executor.Purpose(execId)
                         )
                     )
                         return;
@@ -369,10 +383,10 @@ internal sealed partial class SessionManager : IAsyncDisposable
         foreach (var definition in Foxwarm.Nodes.NodeToolDefinitions.All())
             definitions.Add(definition?.DeepClone());
         if (LocalExecManager.IsSupported)
-            foreach (var definition in LocalExecManager.Definitions(Capabilities.Connections is not null))
+            foreach (var definition in LocalExecManager.Definitions(Capabilities.Connections?.Services ?? ConnectionServices.None))
                 definitions.Add(definition?.DeepClone());
         if (Capabilities.Connections is not null)
-            definitions.Add(ConnectionTools.ListDefinition());
+            definitions.Add(ConnectionTools.ListDefinition(Capabilities.Connections.Services));
         definitions.Add(ArtifactToolDefinition.Definition());
         definitions.Add(ArchiveRecallTool.Definition());
         foreach (var definition in ArchiveControlTools.Definitions())
@@ -402,6 +416,7 @@ internal sealed partial class SessionManager : IAsyncDisposable
                 definitions.Add(definition?.DeepClone());
         definitions.Add(WaitToolDefinitions.Definition());
         definitions.Add(AskUserToolDefinitions.Definition());
+        definitions.Add((JsonNode)AskUserToolDefinitions.DesktopAccess());
         foreach (var definition in KnowledgeToolDefinitions.Definitions())
             definitions.Add(definition);
         foreach (var definition in ObservationToolDefinitions.Definitions())
@@ -455,7 +470,8 @@ internal sealed partial class SessionManager : IAsyncDisposable
                         : []
             );
         }
-        clientOptions = options with { Tools = tools.ModelDefinitions() };
+        ToolCallConfirmation = models.ConfigurationOwner?.AppConfiguration["toolCallConfirmation"]?.GetValue<bool>() == true;
+        clientOptions = options with { Tools = tools.ModelDefinitions(ToolCallConfirmation) };
         this.models = models;
         timers = new(Storage.Documents, DeliverTimerAsync, Clock);
         timers.ReportedModel = model => this.models.Canonical(model);
@@ -508,8 +524,20 @@ internal sealed partial class SessionManager : IAsyncDisposable
         return SessionCatalog.Text(resolution["sessionId"]);
     }
 
-    internal IReadOnlyList<string> TaskSessionAliases(string id) =>
-        Catalog.Get(id)?["aliases"] is JsonArray aliases
+    private Dictionary<string, TaskSessionReference> TaskSessionReferences(string[] ids)
+    {
+        var resolved = ids.Chunk(200).SelectMany(Catalog.ResolveMany)
+            .ToDictionary(pair => pair.Key, pair => SessionCatalog.Text(pair.Value["sessionId"]) ?? pair.Key, StringComparer.Ordinal);
+        var rows = resolved.Values.Distinct(StringComparer.Ordinal).Chunk(200).SelectMany(Catalog.GetMany)
+            .ToDictionary(row => SessionCatalog.Text(row["id"])!, StringComparer.Ordinal);
+        return resolved.ToDictionary(pair => pair.Key,
+            pair => new TaskSessionReference(pair.Value, TaskSessionAliases(rows.GetValueOrDefault(pair.Value))), StringComparer.Ordinal);
+    }
+
+    internal IReadOnlyList<string> TaskSessionAliases(string id) => TaskSessionAliases(Catalog.Get(id));
+
+    private static IReadOnlyList<string> TaskSessionAliases(JsonObject? row) =>
+        row?["aliases"] is JsonArray aliases
             ? aliases
                 .Select(SessionCatalog.Text)
                 .Where(value => value is not null)
@@ -725,6 +753,12 @@ internal sealed partial class SessionManager : IAsyncDisposable
             Console.WriteLine($"Session startup: loadedOwners={sessions.Count}.");
         servicesReady = true;
         foreach (var row in catalogRows)
+            if (row["meta"]?[SessionSaveLane.Listeners] is JsonObject runs)
+                foreach (var (runId, _) in runs)
+                    ObserveListener(SessionCatalog.Text(row["id"])!, runId, true);
+        if (startMainServices)
+            scriptRunSweep ??= Task.Run(() => RunScriptSweepAsync(admissionStop.Token));
+        foreach (var row in catalogRows)
             waitTimeouts.Transition(SessionCatalog.Text(row["id"])!);
         foreach (
             var id in Catalog.RecentWaitIds(
@@ -768,6 +802,7 @@ internal sealed partial class SessionManager : IAsyncDisposable
 
     private void StartRecoveredProcessing(SessionOwner owner)
     {
+        StartNotifyDeliveries(owner);
         var envelope = owner.Entry.Snapshot().AuthorityEnvelope;
         if (
             (
@@ -882,6 +917,7 @@ internal sealed partial class SessionManager : IAsyncDisposable
 
     internal event Action<SessionRuntimeEvent>? Changed;
     internal event Action? TopologyChanged;
+    internal event Action<SessionOwner, SessionAlert>? Alert;
 
     // Binding checks from this runtime's topology subscribers share the notification order,
     // including when an earlier subscriber is still completing a selected revocation.
@@ -937,7 +973,10 @@ internal sealed partial class SessionManager : IAsyncDisposable
         var row = Catalog.Get(owner.Id);
         CaptureLocalProjection(owner, OverlayMainMetadata(owner.AuthorityMetadata(), row), row);
         if (servicesReady)
+        {
             _ = ReconcileTimerWaitsAsync(owner);
+            StartNotifyDeliveries(owner);
+        }
         TopologyChanged?.Invoke();
     }
 
@@ -948,7 +987,17 @@ internal sealed partial class SessionManager : IAsyncDisposable
         if (!Accepting || IsDeletionClaimed(owner.Id))
             return;
         var error = failed ? owner.Entry.LastBackgroundProcessorFailure?.Message : null;
-        var pending = Task.Run(() => Tasks.NotifyOwnerInterruptedAsync(owner.Id, failed, error));
+        var pending = Task.Run(async () =>
+        {
+            var parent = owner.Metadata().ParentSessionId;
+            if (!await Tasks.NotifyOwnerInterruptedAsync(owner.Id, failed, error, parent))
+                await NotifyListenerStoppedAsync(owner, failed ? "llm-failed" : "stopped", error);
+        });
+        TrackNotification(pending);
+    }
+
+    private void TrackNotification(Task pending)
+    {
         lock (taskOwnerNotifications)
             taskOwnerNotifications.Add(pending);
         _ = pending.ContinueWith(
@@ -989,6 +1038,7 @@ internal sealed partial class SessionManager : IAsyncDisposable
             if (!ExternalRuntimeState.IsExternal(owner.Entry.Snapshot().AuthorityEnvelope))
                 StartAutoTitle(owner, rows);
         };
+        owner.Entry.NotifiesCommitted = () => StartNotifyDeliveries(owner);
         owner.Entry.ExternalTurn = (host, token) =>
         {
             RequireRuntimeAvailable(ExternalRuntimeState.ConditionName(owner.Entry.Snapshot().AuthorityEnvelope) ?? ExternalRuntimeState.ClaudeCode);
@@ -997,6 +1047,12 @@ internal sealed partial class SessionManager : IAsyncDisposable
         owner.Entry.RevokeExternalRun = () => RuntimeCredentials.Revoke(owner);
         owner.Entry.ToolProgress = (call, start) => ChannelToolProgress(owner, call, start);
         owner.Entry.StructuredProgress = progress => ChannelStructuredProgress(owner, progress);
+        owner.Entry.TurnEnded = error => NotifyListenerStoppedAsync(owner, error is null ? "idle" : "failed", error?.Message);
+        owner.ProcessingEnded = async () =>
+        {
+            await RecheckListeningParentAsync(owner);
+            await ArchiveIdleAgentAsync(owner.Agent);
+        };
         owner.Entry.TurnStopped = async () =>
         {
             await ChannelStoppedAsync(owner);
@@ -1032,7 +1088,7 @@ internal sealed partial class SessionManager : IAsyncDisposable
     internal IArchiveSession ArchiveReader(string sessionId) =>
         Storage.Archive.ForSession(sessionId);
 
-    private SessionOwner? FindCanonical(string id) =>
+    internal SessionOwner? FindCanonical(string id) =>
         sessions.TryGetValue(id, out var owner) && !owner.Entry.Retired && !IsRetiring(id) ? owner : null;
 
     public SessionOwner? Find(string id)
@@ -1097,7 +1153,9 @@ internal sealed partial class SessionManager : IAsyncDisposable
                 );
             },
             Definitions,
-            Tasks
+            Tasks,
+            node => AcpProjects.TryGetValue(node, out var project) && project.Includes(hosted)
+                ? project.DirectorySet : null
         );
         var registry = new SessionRegistry(
             store,
@@ -1147,6 +1205,8 @@ internal sealed partial class SessionManager : IAsyncDisposable
             catch (Exception error) when (error is IOException or InvalidOperationException) { }
             await MaybeRefreshStaleAsync(hosted);
         };
+        registry.HasOutstandingWork = () => HasOutstandingWorkAsync(hosted);
+        registry.OnResult = alert => Alert?.Invoke(hosted, alert);
         registry.OnTurnCompleted = (_, result) =>
         {
             if (ExternalRuntimeState.IsExternal(hosted.Entry.Snapshot().AuthorityEnvelope))
@@ -1178,7 +1238,7 @@ internal sealed partial class SessionManager : IAsyncDisposable
                 ? Task.CompletedTask
                 : hosted.Compactor.SafePointAsync(propagateFailure: true);
         registry.OnChildReportMissing = (_, parent, reply) =>
-            DeliverChildReportMissingAsync(hosted.Id, parent, reply);
+            DeliverChildReportMissingAsync(hosted, parent, reply);
         registry.HasCompletedCompact = _ => hosted.Compactor.HasCompletedJob;
         registry.TriggerOverride = _ =>
             Accepting && !IsDeletionClaimed(hosted.Id) && !hosted.Entry.Retired
@@ -1187,23 +1247,46 @@ internal sealed partial class SessionManager : IAsyncDisposable
         return hosted;
     }
 
+    private async Task<bool> HasOutstandingWorkAsync(SessionOwner owner)
+    {
+        // Delivery can race with the command's deregistration or the reporting child's last turn.
+        var reports = owner.Entry.TurnReports;
+        if (RunningExecs(owner).Any(exec => !reports.Any(report => report.Exec == exec.Id))) return true;
+        // Use the same live activity and durable waits as the Session panel. No child loads.
+        var children = await Catalog.QueryAsync(() => Catalog.IdentityChildren(owner.Id));
+        foreach (var row in children)
+        {
+            if (SessionCatalog.Flag(row["archived"]) || SessionCatalog.Text(row["id"]) is not { } id) continue;
+            var current = LocalProjection(id) ?? row;
+            if (current["meta"]?["wait"] is not null) return true;
+            if (reports.Any(report => report.Session == id)) continue;
+            if (SessionCatalog.Flag(current["busy"])
+                || SessionCatalog.Flag(current["_runtimeState"]?["processing"])
+                || SessionCatalog.Flag(current["_compacting"])
+                || SessionWait.Number(current["queueLength"]) > 0 && !SessionCatalog.Flag(current["passiveQueue"])) return true;
+        }
+        return false;
+    }
+
     // A persisted runtime event in the parent, like a background completion; it is
     // transparent to the parent's own report boundary and wakes an idle parent.
-    private async Task DeliverChildReportMissingAsync(string childId, string parentId, string reply)
+    private async Task DeliverChildReportMissingAsync(SessionOwner child, string parentId, string reply)
     {
         using var parentUse = await UseRequiredAsync(parentId);
         var parent = parentUse.Owner;
         var item = new QueueItem(
             QueueItemType.Background,
-            [new JsonObject { ["system"] = SessionBoundary.ChildReportMissing(childId, reply) }]
-        );
+            [new JsonObject { ["system"] = SessionBoundary.ChildReportMissing(child.Id, reply) }]
+        ) { Candidate = HasListeners(parent) ? ChildEvent(child, "stopped", "missing-report", reply) : null };
         try
         {
             await parent.Entry.SaveLane.AdmitAsync(item, SaveKind.Strict);
         }
         finally
         {
-            if (
+            if (item.Candidate?.ReservedFor is { } id)
+                SignalListener(id);
+            else if (
                 Accepting
                 && !parent.Entry.WithState(state => state.Busy || state.Stopping)
                 && parent.Registry.HasRunnableWork(parent.Entry)
@@ -1215,7 +1298,12 @@ internal sealed partial class SessionManager : IAsyncDisposable
     internal MainBrowserTools Browser { get; } = new();
 
     /// <summary>Adds the embedding host's tools to master (the Desktop app's desktop_* tools), before Main starts.</summary>
-    internal void AddHostTools(Foxwarm.Nodes.INodeHostTools host) => tools.RegisterHostTools(host);
+    internal void AddHostTools(Foxwarm.Nodes.INodeHostTools host)
+    {
+        tools.RegisterHostTools(host);
+        if (host is Foxwarm.DesktopControl.DesktopTools desktop)
+            desktopTools = desktop;
+    }
 
     private Task? shutdown;
 
@@ -1250,6 +1338,7 @@ internal sealed partial class SessionManager : IAsyncDisposable
     private async Task DrainForShutdownAsync(MainPhaseTimeline? phases)
     {
         // Deferred recovery stops at BeginShutdown; it loads no owner after this.
+        var listenerDrain = ToolScript.DrainListeningAsync();
         await deferredRecovery;
         SessionOwner[] current;
         lock (lifecycle)
@@ -1267,6 +1356,8 @@ internal sealed partial class SessionManager : IAsyncDisposable
         );
         if (toolOutputSweep is not null)
             await toolOutputSweep;
+        if (scriptRunSweep is not null)
+            await scriptRunSweep;
         phases?.Mark("turnDrain");
         await webhookDrain;
         phases?.Mark("webhooks");
@@ -1299,12 +1390,14 @@ internal sealed partial class SessionManager : IAsyncDisposable
         phases?.Mark("compaction");
         await Task.WhenAll(current.Select(session => session.DrainAsync()));
         phases?.Mark("ownerDrain");
+        await listenerDrain;
         ToolScript.BeginShutdown();
         executor.BeginShutdown();
         mcp.BeginShutdown();
         Nodes.BeginShutdown();
         websockets.BeginShutdown();
         await ToolScript.DrainAsync();
+        await DrainListenersAsync();
         phases?.Mark("toolScript");
         await SaveFinalOwnersAsync(current);
         phases?.Mark("saves");
@@ -1322,7 +1415,7 @@ internal sealed partial class SessionManager : IAsyncDisposable
         timers.StopFuture();
         Webhooks.CloseAdmission();
         Proposals.CancelRuns();
-        // Detached runs do not survive the process; end them before draining their owners.
+        listenerStop.Cancel();
         ToolScript.CancelDetached();
         StopIdleRelease();
         SessionOwner[] current;

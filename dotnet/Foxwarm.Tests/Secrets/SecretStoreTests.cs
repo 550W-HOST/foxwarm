@@ -34,6 +34,13 @@ public sealed class SecretStoreTests
     }
 
     [Theory]
+    [InlineData("first line\r\nsecond line\r\n", "first line\nsecond line")]
+    [InlineData("\nfirst line\n\nsecond line\n\n", "first line\n\nsecond line")]
+    [InlineData("sk-synthetic-token\n", "sk-synthetic-token")]
+    public void Entered_values_keep_inner_line_breaks_as_LF(string entered, string expected) =>
+        Assert.Equal(expected, SecretStore.NormalizeValue(entered));
+
+    [Theory]
     [InlineData("'sk-synthetic-literal-0123'")]
     [InlineData("sk-synthetic-literal-0123")]
     public void Credential_move_changes_only_the_named_YAML_scalar(string scalar)

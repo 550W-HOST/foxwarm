@@ -54,7 +54,6 @@ internal static partial class NodeAppText
         [MenuUpdateAvailable] = "Update available ({version})",
         [MenuForget] = "Forget this connection…",
         [MenuQuit] = "Quit Foxwarm Node",
-        [MenuDesktopControl] = "Allow desktop control",
 
         [SummaryConnected] = "Connected to {count} servers",
         [SummaryPartlyConnected] = "{connected} of {count} servers connected",
@@ -189,7 +188,6 @@ internal static partial class NodeAppText
         [MenuUpdateAvailable] = "有可用更新（{version}）",
         [MenuForget] = "忘记此连接…",
         [MenuQuit] = "退出 Foxwarm Node",
-        [MenuDesktopControl] = "允许控制桌面",
 
         [SummaryConnected] = "已连接到 {count} 个服务器",
         [SummaryPartlyConnected] = "已连接 {connected} 个服务器，共 {count} 个",

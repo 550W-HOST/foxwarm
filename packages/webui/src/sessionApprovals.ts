@@ -1,7 +1,47 @@
+import { isEditBatch } from './components/legacyEditCounts'
 import { API_BASE_PATH } from './config'
 import { t } from './i18n/core'
 
+export const gitHubAccessLabel = {
+  read: 'approvals.github.read', push: 'approvals.github.push', pr: 'approvals.github.pr', push_pr: 'approvals.github.push_pr',
+} as const
+
+export interface GitHubApproval {
+  provider: 'github'
+  accountId: string
+  repositoryId: string
+  fullName: string
+  access: keyof typeof gitHubAccessLabel
+}
+
+export interface RuleMatch {
+  kind: 'command' | 'any' | 'project' | 'repository' | 'file' | 'directory' | 'anyFile'
+  node: string
+  tool: string
+  command?: string
+  file?: string
+  directory?: string
+  connection?: { provider: 'cloudflare'; accountId: string; project?: string } | GitHubApproval
+}
+
+export interface RuleSelection {
+  kind: RuleMatch['kind']
+  scope: 'session' | 'agent' | 'all'
+  duration: 'hour' | 'today' | 'always'
+}
+
+export interface RuleOffer {
+  agent: string
+  session: string
+  choices: RuleMatch[]
+  allowAll: boolean
+  dayEnd: number
+  resolvePaths: boolean
+}
+
 export type ToolApprovalStatus = 'pending' | 'approved' | 'rejected' | 'expired' | 'cancelled'
+
+export type ApprovalPatch = { files: Array<{ action: 'add' | 'update' | 'delete'; path: string; added: number; removed: number; empty?: true }>; error?: undefined } | { error: string; files?: undefined }
 
 /** A tool call that matched an `ask` rule, as recorded by its Session. */
 export interface ToolApprovalRecord {
@@ -23,8 +63,10 @@ export interface ToolApprovalRecord {
   args?: unknown
   argsPreview?: string
   argsTruncated?: true
+  /** What a patch does to each file, as the server's own parser reads it. */
+  patch?: ApprovalPatch
   facts?: {
-    connection?: { provider: 'cloudflare'; agent: string; project: string; accountName: string; accountId: string }
+    connection?: (GitHubApproval & { agent: string }) | { provider: 'cloudflare'; agent: string; project: string; accountName: string; accountId: string }
     paths?: Array<{ arg?: string; raw?: string; resolved?: string; node?: string }>
     nodeTargets?: string[]
     sessionTarget?: { id?: string; agent?: string; parent?: string }
@@ -44,6 +86,8 @@ export interface ToolApprovalRecord {
   note?: string
   /** Whether the current WebUI identity may decide this pending request. */
   canDecide?: boolean
+  ruleOffer?: RuleOffer
+  ruleUnavailable?: 'multipleAsks'
 }
 
 /** Presentation-only approval outcome stored beside a tool result. */
@@ -55,10 +99,13 @@ export interface ToolApprovalMeta {
   approvedBy?: ToolApprovalRecord['decidedBy']
   approvedAt?: number
   note?: string
+  /** The approval rule added with the decision. */
+  ruleId?: string
 }
 
 export interface ApprovalDecisionBody {
   decision: 'approve' | 'reject'
+  rule?: RuleSelection
   note?: string
 }
 
@@ -104,6 +151,41 @@ export function approvalToolLabel(tool: ToolApprovalRecord['tool']): string {
   return tool.source === 'mcp' && tool.server ? `${tool.server} · ${name}` : name
 }
 
+/** The names of the files a file tool changes, "refunds.js" or "a.ts +2 more"; empty for other tools. */
+export function approvalFileLabel(record: Pick<ToolApprovalRecord, 'tool' | 'facts'>): string {
+  if (approvalActionKind(record.tool) !== 'files') return ''
+  const names = [...new Set((record.facts?.paths || []).map(path => (path.raw || path.resolved || '').split(/[\\/]/).filter(Boolean).at(-1) || '').filter(Boolean))]
+  return names.length > 1 ? t('tools.patch.moreFiles', { path: names[0], count: names.length - 1 }) : names[0] || ''
+}
+
+/** What tells one pending request from another in a row of tabs: the file it changes, its command's summary, else the tool. */
+export function approvalTabLabel(record: ToolApprovalRecord): string {
+  return approvalFileLabel(record) || record.summary || approvalToolLabel(record.tool)
+}
+
+/**
+ * The write, edit, patch or deletion a request asks for, in the form tool cards show; null for tools
+ * other than Foxwarm's own file and memory tools, whatever their name, and for arguments that don't
+ * state the change, which are then shown as they are.
+ */
+export function approvalFileChange({ source, name: tool }: Pick<ToolApprovalRecord['tool'], 'source' | 'name'>, value: unknown): { name: string; args: Record<string, unknown> } | null {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return null
+  const args = value as Record<string, unknown>
+  const isText = (...keys: string[]) => keys.every(key => typeof args[key] === 'string')
+  if (source === 'builtin') {
+    if (tool === 'write_memory') return isText('filePath', 'content') ? { name: 'write', args } : null
+    if (tool === 'delete_memory') return isText('filePath') ? { name: tool, args } : null
+    if (tool === 'apply_patch_memory') return isText('input') ? { name: tool, args } : null
+    return tool === 'edit_memory' && isText('filePath', 'oldText', 'newText') ? { name: tool, args } : null
+  }
+  if (source !== 'node') return null
+  if (tool === 'write') return isText('filePath', 'content') || isText('filePath', 'contentRef') ? { name: tool, args } : null
+  if (tool === 'apply_patch') return isText('input') ? { name: tool, args } : null
+  if (tool !== 'edit') return null
+  // Beside `edits` that state nothing, one replacement alone would hide them from the approver.
+  return isText('apply_patch') || (args.edits == null ? isText('oldText', 'newText') : isEditBatch(args.edits)) ? { name: tool, args } : null
+}
+
 export function approvalStatusLabel(status: ToolApprovalStatus): string {
   switch (status) {
     case 'approved': return t('approvals.status.approved')
@@ -126,7 +208,8 @@ export function approvalDeciderLabel(approval: Pick<ToolApprovalMeta, 'status' |
 }
 
 /** One-line outcome, for example "Approved by reviewer" or "Approved by reviewer · cancelled by Stop". */
-export function describeApprovalOutcome(approval: Pick<ToolApprovalMeta, 'status' | 'decidedBy' | 'approvedBy'>): string {
+export function describeApprovalOutcome(approval: Pick<ToolApprovalMeta, 'status' | 'decidedBy' | 'approvedBy' | 'ruleId'>): string {
+  if (approval.status === 'approved' && approval.ruleId) return t('approvals.outcome.withRule')
   if (approval.status === 'cancelled' && approval.approvedBy) {
     const approver = approvalDeciderLabel({ status: 'approved', decidedBy: approval.approvedBy })
     const approved = approver ? t('approvals.outcome.withDecider', { status: t('approvals.status.approved'), decider: approver }) : t('approvals.status.approved')
@@ -178,6 +261,11 @@ export function approvalCommandAndArgs(record: Pick<ToolApprovalRecord, 'args' |
   return { command, args: Object.keys(rest).length ? JSON.stringify(rest, null, 2) : '' }
 }
 
+/** The names of the stored secrets a request would use, as the server derived them; never their values. */
+export function approvalSecretNames(record: Pick<ToolApprovalRecord, 'facts'>): string[] {
+  return record.facts?.secrets || []
+}
+
 /**
  * Resolved targets the asking rules matched on: paths with their Node, other Nodes, Sessions and
  * stored secrets the call would send to a new destination. The execution Node is already shown
@@ -193,7 +281,7 @@ export function approvalTargets(record: Pick<ToolApprovalRecord, 'facts' | 'tool
   }
   for (const node of facts.nodeTargets || []) if (node !== record.tool?.executionNode) targets.push(t('approvals.target.node', { node }))
   if (facts.sessionTarget?.id) targets.push(t('approvals.target.session', { session: facts.sessionTarget.id }))
-  for (const name of facts.secrets || []) targets.push(t('approvals.target.secret', { name }))
+  for (const name of approvalSecretNames(record)) targets.push(t('approvals.target.secret', { name }))
   return targets
 }
 
@@ -222,21 +310,21 @@ export class ApprovalDecisionError extends Error {
   constructor(message: string, readonly status: number, readonly notPending: boolean) { super(message) }
 }
 
-export async function fetchApprovalArgs(sessionId: string, approvalId: string, signal?: AbortSignal): Promise<unknown> {
+export async function fetchApprovalArgs(sessionId: string, approvalId: string, signal?: AbortSignal): Promise<Pick<ToolApprovalRecord, 'args' | 'patch'>> {
   const response = await fetch(`${API_BASE_PATH}/sessions/${encodeURIComponent(sessionId)}/approvals/${encodeURIComponent(approvalId)}`, { signal })
   if (!response.ok) throw new Error(t('approvals.args.loadFailedStatus', { status: response.status }))
   const payload = await response.json()
   if (payload?.args === undefined) throw new Error(t('approvals.args.gone'))
-  return payload.args
+  return { args: payload.args, patch: payload.patch }
 }
 
-export async function submitApprovalDecision(sessionId: string, approvalId: string, body: ApprovalDecisionBody): Promise<void> {
+export async function submitApprovalDecision(sessionId: string, approvalId: string, body: ApprovalDecisionBody): Promise<boolean> {
   const response = await fetch(`${API_BASE_PATH}/sessions/${encodeURIComponent(sessionId)}/approvals/${encodeURIComponent(approvalId)}`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(body),
   })
-  if (response.ok) return
+  if (response.ok) return !body.rule || (await response.json()).ruleSaved === true
   const payload = await response.json().catch(() => ({}))
   throw new ApprovalDecisionError(typeof payload?.error === 'string' ? payload.error : t('approvals.decisionFailedStatus', { status: response.status }), response.status, payload?.code === 'APPROVAL_NOT_PENDING')
 }

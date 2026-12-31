@@ -1,0 +1,13 @@
+---
+import type { FeaturesStrings } from '../../i18n/features.zh';
+
+interface Props { art: FeaturesStrings['fork']['art'] }
+const { art } = Astro.props;
+---
+<div class="split">
+  <div class="ui split-trunk"><p class="ui-user">{art.ask}</p><p class="ui-say">{art.reply}</p><p class="split-call">{art.call}</p></div>
+  <svg viewBox="0 0 400 56" preserveAspectRatio="none" aria-hidden="true"><path d="M200 0C200 34 100 22 100 56M200 0C200 34 300 22 300 56" /></svg>
+  {[[art.parent, art.parentNext], [art.child, art.childNext]].map(([result, next], i) => (
+    <div class:list={['ui', 'split-side', { 'is-child': i }]}><strong>{result}</strong><p>{next}</p></div>
+  ))}
+</div>

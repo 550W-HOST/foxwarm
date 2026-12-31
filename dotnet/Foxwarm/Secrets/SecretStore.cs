@@ -320,6 +320,12 @@ internal sealed partial class SecretStore
         }
     }
 
+    // A value as a user or a tool enters it, or as a file holds it: line breaks are \n, and those
+    // before and after are not part of it, so a token copied with its line break still works. A
+    // literal moved from configuration is stored as it is, since its consumers already receive it.
+    internal static string NormalizeValue(string value) =>
+        value.Replace("\r\n", "\n").Replace('\r', '\n').Trim('\n');
+
     internal static string? NormalizeDescription(string? description)
     {
         if (description is null)

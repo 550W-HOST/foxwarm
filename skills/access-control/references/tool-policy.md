@@ -146,7 +146,9 @@ Before granting a builtin, check:
 - The instance administrator can always decide. A scoped WebUI identity decides only when its `webui.sessions` scope includes the Session and every rule that asked for this call names it. When several layers ask, the shortest timeout applies. `approvers` limits who decides, not who sees: anyone who can open the Session sees the request and its arguments, as they see the call in its history.
 - Layers combine deny over ask over allow: any denying layer denies the call; otherwise any asking layer makes it wait. The call is authorized again against the current policy after approval, so a deny installed meanwhile still wins.
 - Without `timeoutSeconds`, foreground calls wait until a decision or Stop. Unattended timer script slices and webhook handler runs use one hour. A pending request expires when Foxwarm restarts; the call is not replayed. If the call is stopped after approval but before it starts, the request is recorded as cancelled.
-- An approval covers exactly one call and the internal checks of that call. An ask that applies only to an internal step of another allowed call (for example, a tool that reads the policy file as part of its work) is not requested and fails the call; ask for the outer tool instead. Nested ToolScript calls are separate calls and ask on their own.
+- Approving once covers only the displayed call and its listed checks. Nested ToolScript calls have their own checks.
+- WebUI administrators can also add a rule from an eligible approval and revoke it under **Management › Tool authorization**. It applies to this Session, this Agent or all Agents (global asks only) for one hour, through today or indefinitely. The executing Session matters, including its scripts and timers. Child Sessions and forks have their own identities.
+- A rule covers one asking decision on one Node: the exact command or any ordinary command, or writes with the same file tool to one file, its directory tree or any file. A Node without path checks offers only the any-file choice. Commands can run in any directory and the code they run can change. Ordinary command rules do not cover `secretEnv` or connections. Connection rules cover one Session or Agent and one authorization version, for the exact command or any command declaring the same project. The project name does not constrain the credential. Other asks and denials still apply. These rules are managed separately from YAML and Agent rules.
 - A timer that would later create a Session through an asking `create_session` outcome is rejected at registration.
 - Discovery treats an asking tool as possibly invocable. Other Channels receive only a notice that a call is waiting.
 
@@ -260,9 +262,39 @@ Discovery and default tool injection conservatively project the ordered policy w
 
 `targetNode` is the resolved Node for the actual effect. For inbound requests, it is absent for Session operations, outbound MCP calls, and pairing administration; it is not inferred as `master`. Adding `targetNode: master` to an external Session-send rule would prevent that rule from matching.
 
-`path` accepts optional `arg` (one name or a list), `allWithin`, and/or `anyNotWithin`. At least one containment condition is required. Omitted `arg` selects all derived path records; no selected records means no match. Supported variables are `${agent.dir}`, `${agent.memoryDir}`, and `${workspace}` (the instance Agent directory root, not the Session cwd). Agent variables cannot match an external caller with no Agent.
+`path` accepts optional `arg` (one name or a list), `allWithin`, and/or `anyNotWithin`. At least one containment condition is required. Omitted `arg` selects all derived path records; no selected records means no match. Supported variables are `${agent.dir}`, `${agent.memoryDir}`, `${workspace}` (the instance Agent directory root, not the Session cwd), and `${stateDir}` (the Main server's `state` directory with its configuration, keys and session data, wherever the Agent directory is configured). Agent variables cannot match an external caller with no Agent.
 
-Path facts are derived for supported file/memory tools (a memory tool's `agentName` makes the fact the target Agent's file, so `${agent.memoryDir}` covers only the caller's own memory), patch headers, file delivery/image saves, policy candidates, copy legs, and `exec.cwd`; an unrelated MCP tool named `read` gains no filesystem facts. Master paths canonicalize existing symlinks and the nearest existing ancestor for prospective paths. Remote paths remain Node-owned/opaque: they cannot satisfy host `allWithin` rules and count as outside for `anyNotWithin`. Use trusted Node/environment boundaries rather than pretending a Main path base restricts remote files.
+Path facts are derived for supported file/memory tools (a memory tool's `agentName` makes the fact the target Agent's file, so `${agent.memoryDir}` covers only the caller's own memory), patch headers, file delivery/image saves, policy candidates, copy legs, and `exec.cwd`; an unrelated MCP tool named `read` gains no filesystem facts. Master paths canonicalize existing symlinks and the nearest existing ancestor for prospective paths. An absolute directory applies on the Node each path is on; limit the rule with `targetNode` (or `node` in the short form) to keep it to some Nodes.
+
+For a path on another Node, that Node resolves both the path and the directory (`..`, symlinks, files that don't exist yet), and checks the path again right before the effect. A directory with a `${...}` variable, or a relative one, is on the Main server, so every path on another Node is outside it. When the location can't be established (the Node is offline, its client is too old, it is a Provider Node, or the path can't be resolved), `allow` rules with a directory don't match and `deny` and `ask` rules do. On Windows and macOS a path that differs from the directory only in letter case is treated the same way.
+
+If the Node account cannot enter a rule directory, it resolves as much of that directory as it can and keeps the remaining names as written. `deny` and `ask` compare this partial directory with known file locations. `allow` cannot rely on a partial directory, even for an outside match. An inaccessible file location remains unknown. A directory on a missing Windows drive counts as outside.
+
+```yaml
+- id: docs-writable
+  match:
+    agent: writer
+    tool: {source: node, name: [read, write, edit]}
+    targetNode: sandboxed-master
+    path: {allWithin: /srv/project/docs}
+  action: allow
+- {agent: writer, op: [env.read, env.write], node: sandboxed-master, path: {within: /srv/project/docs}, action: allow}
+```
+
+For example, this standalone policy allows `ctl node copy build-box /srv/build/dist/pkg qa-laptop /srv/qa/pkg`. Copying the same file to `prod /srv/prod/pkg` asks for approval. Each copy needs both the source read and the destination write. `exact` selects just the named Node; a bare Node ID also covers descendants.
+
+```yaml
+version: 1
+defaultAction: deny
+rules:
+  - {op: env.read,  node: {exact: build-box}, path: {within: /srv/build/dist}, action: allow}
+  - {op: env.write, node: {exact: qa-laptop}, path: {within: /srv/qa},         action: allow}
+  - {op: env.write, node: {exact: prod},      path: {within: /srv/prod},       action: ask}
+```
+
+These operation rules also allow separate reads from the build directory and writes to QA, and ask for separate writes to production. They cannot restrict transfers to a single source/destination pair. The example applies to every caller; scope it to the intended Agent and check rule order and other layers before use. External MCP callers are denied when a rule asks.
+
+Breaking change (2026-12): directory rules used to see every path on another Node as outside. Before upgrading the Main server, review absolute directories in global and Agent rules, including broad Node selectors. They now apply on every matching Node. Use `node: {exact: master}` for master alone. Upgrade the resident Node clients too: when a location is unknown, a matching directory condition passes for `deny` and `ask` and fails for `allow`, including `anyNotWithin` and `notWithin`.
 
 Even a permitted `exec` with a matched cwd can execute commands that access other paths or the network. Path containment is not an OS sandbox and does not promise protection against concurrent symlink replacement between authorization and the filesystem effect.
 
@@ -283,7 +315,8 @@ An Agent can also carry its own ordered rule list, or a `{ "script": "...", "dat
 - **Evaluation.** The global policy decides first. Then every local layer on the creator chain, from the top-level Agent down to the caller's own Agent, must pass. Within a layer the first enabled matching rule decides; a call that matches no rule passes that layer. End a layer with `{"action": "deny"}` to make it an allowlist.
 - **Layers only narrow.** A local allow passes only its own layer. It cannot override a deny or ask from the global policy or another layer, including a global `defaultAction: deny`, so the global policy must also let the intended calls through. Local rules may use `ask` with the same `approval` options; layers combine as described in [Require approval](#require-approval).
 - **Same facts.** Local rules see the same Node, path, Session-target and owned-Task facts as global rules, including `node: {current: true}` for the caller's selected Node.
-- **Who can change a layer.** A model may replace the rules of Agents created by its own Agent, directly or indirectly, but never its own or an ancestor's. Administrators can replace any layer. An empty list removes the layer's rules. Changes apply to the next call; no snapshot refresh is involved.
+- **Who can change a layer.** `set_agent_rules` takes the complete new layer. You can replace a creator descendant's rules, set any initial rules on your own Agent when its list is empty, or prepend `deny` rules to your own list. Give new rules explicit IDs to avoid collisions with generated IDs. Include every existing rule unchanged and in order, including approval settings. Comparison uses the normalized list after script expansion. Changes apply to the next call.
+- **Full management.** Administrators and Agents authorized to write global tool rules can replace or clear (`[]`) any layer, including their own. The `set_agent_rules` gate still applies. To restrict an Agent, check **both** that gate and `set_config` targeting `tool-rules` (`op: config.write`, `with: {target: tool-rules}`). Default allow counts. A file-specific grant on the setter alone is insufficient. Every layer must also permit a possible candidate read on `master` (the Agent folder without master). A read restricted to `${agent.dir}` can suffice. The check reads no file. An `ask` on either step joins the replacement's approval. If the target's rules change while approval is pending, review the new rules and submit a fresh request.
 - **Global `agent:` rules are unchanged.** A global `agent: A` selector still matches only Sessions of A itself, not Agents created from A. Put rules meant for a whole subtree in A's local layer.
 - **Scope.** Layers apply to internal Sessions only. Inbound MCP callers have no Agent and remain governed by the global policy alone.
 - **Compatibility.** Older Main server versions do not enforce Agent-local layers, and versions before reader level 3 cannot read `{ script, data? }` Agent layers (saving one raises `installation.json` `minimumReaderVersion` to 3). Do not run an installation that relies on them with an older version.

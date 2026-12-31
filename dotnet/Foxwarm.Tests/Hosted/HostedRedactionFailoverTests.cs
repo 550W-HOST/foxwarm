@@ -86,22 +86,28 @@ public sealed class HostedRedactionFailoverTests
         );
         var error = await Assert.ThrowsAsync<ModelRequestException>(() =>
             owner.RequestAsync(
-                "s",
-                owner.Capture(catalog, "route", null),
-                "cache",
-                "turn",
-                [ChatResult.Text("input").AssistantMessage!],
-                (_, _) => Task.FromResult(""),
-                retry =>
+                new(
+                    "s",
+                    owner.Capture(catalog, "route", null),
+                    "cache",
+                    "turn",
+                    RequestHistory.FromMutable([ChatResult.Text("input").AssistantMessage!]),
+                    (_, _) => Task.FromResult(""),
+                    ModelRequestScope.LowLevel,
+                    "low-level"
+                )
                 {
-                    events.Add(retry);
-                    return Task.FromResult(true);
+                    MaxAttempts = 6,
                 },
-                null,
-                null,
-                null,
-                default,
-                maxAttempts: 6
+                new()
+                {
+                    Retry = retry =>
+                    {
+                        events.Add(retry);
+                        return Task.FromResult(true);
+                    },
+                },
+                default
             )
         );
         Assert.Equal((1, "r/m", true), (error.Final.Attempt, error.Final.ModelId, error.Final.Final));

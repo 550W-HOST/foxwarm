@@ -14,8 +14,8 @@ import { catalog } from './i18nCatalog.mjs'
 
 const shots = screenshotDir(import.meta.url)
 const panel = '[data-session-panel-section="brief"]'
-const toggle = '[data-status-session-panel]'
-const dot = '[data-status-brief-dot]'
+const toggle = '[data-chat-session-id="release"] [data-session-panel-toggle]'
+const dot = '[data-session-panel-brief-dot]'
 const mobile = { width: 390, height: 844, deviceScaleFactor: 2, isMobile: true, hasTouch: true }
 const desktop = { width: 1440, height: 900 }
 const final = text => [{ type: 'message', role: 'assistant', content: [{ type: 'output_text', text }] }]
@@ -147,6 +147,14 @@ test('a bound brief follows writes, has personal read marks and opens in the all
     assert.equal(await page.$('[data-brief-changes]'), null)
     assert.equal(await page.$eval(`${panel} .foxwarm-code-link`, a => a.dataset.codeStartLine), '28')
     assert.equal(await page.$eval(`${panel} a[href*="/news/"]`, a => a.textContent), 'https://example.test/news/')
+    // A queue change makes Chat reread history. No turn runs to repair a lost stamp via realtime.
+    const queued = await api('POST', '/api/sessions/release/message', {
+      text: 'Review the release notes later', delivery: 'no-wake', clientMessageId: 'brief-refresh',
+    })
+    assert.ok(queued.status === 200 || queued.status === 202)
+    await page.waitForSelector('[data-queued-preview]')
+    assert.ok(await page.$(`${panel} [data-brief-expand]`), 'the brief stays visible after the queue refresh')
+    assert.equal((await api('DELETE', '/api/sessions/release/queue/brief-refresh')).status, 200)
     await page.click(toggle)
     assert.equal(await page.$(dot), null)
     await send('Update the schedule and the preview version.')
@@ -171,18 +179,18 @@ test('a bound brief follows writes, has personal read marks and opens in the all
     assert.equal(await page.$('[data-brief-changed]'), null)
     await page.click('[data-brief-open-pane]')
     await page.waitForSelector('[data-brief-pane]')
-    await page.click(toggle)
     await page.reload()
     await waitForWebUiReady(page)
     const pane = '[data-brief-pane="release"]'
     await page.waitForSelector(`${pane} [data-brief-body]`)
     await shot(page, 'desktop-en-light-pane')
-    await page.click(`${pane} [data-brief-ref="sessionId=release msg#1"]`)
+    await page.click(`${pane} [data-reference="sessionId=release msg#1"]`)
     await revealed(page, 'release', 'Prepare a brief')
+    await page.click(toggle)
     await openMenu(page)
     await page.click('[data-session-action="brief"]')
     await page.waitForSelector(pane)
-    await page.click(`${pane} [data-brief-ref="${state.task}"]`)
+    await page.click(`${pane} [data-reference="${state.task}"]`)
     await page.waitForFunction(() => document.querySelector('.tasks-detail-title')?.textContent.includes('Review search filters'))
     await page.evaluate(() => window.foxwarmTest.switchToSession('release'))
     await send('Add a note for the team.')
@@ -218,7 +226,7 @@ test('a bound brief follows writes, has personal read marks and opens in the all
       assert.equal(await phone.$('[data-session-menu-brief-dot]'), null)
       await shot(phone, `phone-${locale}-${mode}-sheet`)
       assert.equal((await phone.$$('[data-bottom-sheet]')).length, 1)
-      await phone.tap('[data-brief-sheet] button')
+      await phone.tap('[data-brief-sheet] button:not([data-note-write])')
       await phone.waitForSelector('[data-bottom-sheet]', { hidden: true })
       await phone.browserContext().close()
     }
@@ -244,7 +252,7 @@ test('a bound brief follows writes, has personal read marks and opens in the all
       const reader = viewport.isMobile ? '[data-brief-sheet]' : '[data-brief-side]'
       await simple.waitForSelector(`${reader} .foxwarm-code-link`)
       assert.equal(await simple.$('[data-simple-brief-dot]'), null)
-      assert.equal(await simple.$('[data-brief-ref]'), null)
+      assert.equal(await simple.$('[data-reference]'), null)
       assert.match(await simple.$eval('[data-brief-body]', body => body.textContent), /sessionId=release msg#1/)
       await shot(simple, `${name}-reader`)
       if (viewport.isMobile) await simple.evaluate(() => history.back())

@@ -1,3 +1,4 @@
+import type { SearchDraft } from './components/SearchView'
 import { readManagementSection, type ManagementSection } from './management/sections'
 
 export const FOXWARM_POPUP_VERSION = 1
@@ -7,7 +8,7 @@ export type FoxwarmPopupTarget =
   | { kind: 'terminal'; terminalId: string; nodeId?: string; title?: string }
   | { kind: 'agents' }
   | { kind: 'manage'; section: ManagementSection }
-  | { kind: 'search' }
+  | { kind: 'search'; draft?: SearchDraft; submit?: boolean }
   | { kind: 'logs' }
   | { kind: 'tasks' }
   | { kind: 'proposals' }
@@ -22,7 +23,7 @@ const normalizeBoundedText = (value: string | null, maxLength: number): string |
   return normalized
 }
 
-export function parseFoxwarmPopupTarget(search: string): FoxwarmPopupTarget | null {
+export function parseFoxwarmPopupTarget(search: string, hash = ''): FoxwarmPopupTarget | null {
   const params = new URLSearchParams(search)
   if (params.get('foxwarmPopupVersion') !== String(FOXWARM_POPUP_VERSION)) return null
 
@@ -37,7 +38,11 @@ export function parseFoxwarmPopupTarget(search: string): FoxwarmPopupTarget | nu
   if (kind === 'tasks') return { kind: 'tasks' }
   if (kind === 'proposals') return { kind: 'proposals' }
   if (kind === 'logs') return { kind: 'logs' }
-  if (kind === 'search') return { kind: 'search' }
+  if (kind === 'search') {
+    if (!hash) return { kind }
+    const draft = new URLSearchParams(hash.slice(1))
+    return { kind, draft: { query: draft.get('q') || '', agentName: draft.get('agent') || '', sessionId: draft.get('session') || '' }, submit: draft.has('submit') }
+  }
   if (kind === 'setup') return { kind: 'setup' }
 
   const title = normalizeBoundedText(params.get('title'), 200)
@@ -59,6 +64,15 @@ export function makeFoxwarmPopupUrl(currentUrl: string | URL, target: FoxwarmPop
   url.search = ''
   url.searchParams.set('foxwarmPopup', target.kind)
   url.searchParams.set('foxwarmPopupVersion', String(FOXWARM_POPUP_VERSION))
+  // A search can contain private text. Keep it out of HTTP requests and server logs.
+  if (target.kind === 'search' && target.draft) {
+    const fragment = new URLSearchParams()
+    if (target.draft.query) fragment.set('q', target.draft.query)
+    if (target.draft.agentName) fragment.set('agent', target.draft.agentName)
+    if (target.draft.sessionId) fragment.set('session', target.draft.sessionId)
+    if (target.submit) fragment.set('submit', '1')
+    url.hash = fragment.toString()
+  }
   if (target.kind === 'manage') url.searchParams.set('section', target.section)
   if (target.kind === 'chat') url.searchParams.set('sessionId', target.sessionId)
   if (target.kind === 'terminal') {

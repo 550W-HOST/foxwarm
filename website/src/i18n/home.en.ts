@@ -5,7 +5,7 @@ const docs = (page = '') => `/docs/${page}`;
 export const en: HomeStrings = {
   htmlLang: 'en',
   path: '/',
-  nav: { docs: 'Docs', demo: 'Demo', blog: 'Blog', download: 'Download', github: 'GitHub', theme: 'Switch color theme', language: '中文', languageLabel: '切换到中文', languageMenu: 'Select language', skip: 'Skip to content' },
+  nav: { features: 'Features', docs: 'Docs', demo: 'Demo', blog: 'Blog', download: 'Download', github: 'GitHub', theme: 'Switch color theme', language: '中文', languageLabel: '切换到中文', languageMenu: 'Select language', skip: 'Skip to content' },
   install: {
     tabs: { linux: 'Linux / macOS', windows: 'Windows' },
     copy: 'Copy',

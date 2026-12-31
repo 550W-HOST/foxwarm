@@ -5,6 +5,7 @@ using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using Foxwarm.Channels.WebUi;
+using Foxwarm.ChatGpt;
 using Foxwarm.Sessions;
 using Microsoft.AspNetCore.ResponseCompression;
 using Microsoft.AspNetCore.Server.Kestrel.Transport.Sockets;
@@ -196,6 +197,7 @@ internal sealed class HttpServer
             : null;
         phases?.Mark("httpCode");
         app.Lifetime.ApplicationStopping.Register(sessions.BeginShutdown);
+        app.Use(HttpRequestTrace.InvokeAsync);
         app.Use(
             async (context, next) =>
             {
@@ -241,24 +243,38 @@ internal sealed class HttpServer
             app.Use(async (context, next) =>
             {
                 if (previewRoutes.Owns(context))
+                {
+                    HttpRequestTrace.MarkProxy();
                     await previewRoutes.HandleAsync(context);
+                }
                 else
                     await next();
             });
         if (sessions.Admission is { } admission)
             app.Use((context, next) => Foxwarm.Limits.RequestLimits.InvokeAsync(context, admission, next));
         app.UseResponseCompression();
-        accessConfiguration.AcpRuntimeAvailable = sessions.Catalog is SessionCatalog
-            && sessions.Capabilities.MasterNode && !sessions.NodeProviders.HasProvider(AcpBinding.Provider);
+        accessConfiguration.AcpRuntimeAvailable = !sessions.NodeProviders.HasProvider(AcpBinding.Provider);
         app.Lifetime.ApplicationStopping.Register(() => accessConfiguration.AcpRuntimeAvailable = false);
+        var pairing = WebUiEnabled && sessions.Models.ConfigurationOwner is { } configuration
+            ? new AcpPairing(sessions, configuration) : null;
+        if (pairing is not null)
+            app.MapMethods("/api/acp/editors", ["GET", "POST"], async (HttpContext context) =>
+                await (await pairing.ManageAsync(context)).ExecuteAsync(context));
         app.Use(async (context, next) =>
         {
-            if (context.Request.Path == AcpWire.Route)
+            if (context.Request.Path == AcpWire.PairRoute && pairing is not null)
+                await pairing.AcceptAsync(context, app.Lifetime.ApplicationStopping);
+            else if (context.Request.Path == AcpWire.Route)
+            {
+                if (pairing is not null)
+                    await pairing.AwaitInstallAsync(context);
                 await AcpEditorConnection.AcceptAsync(context, sessions, accessConfiguration, app.Lifetime.ApplicationStopping);
+            }
             else
                 await next();
         });
         var resources = new HttpAssets(sessions.Models.ConfigurationOwner?.Paths.ResourceRoot ?? AppContext.BaseDirectory);
+        var dist = WebUiEnabled && distRoot is not null ? new HttpAssets(Path.GetDirectoryName(distRoot)!) : null;
         app.Use(
             async (context, next) =>
             {
@@ -270,6 +286,7 @@ internal sealed class HttpServer
                     || context.Request.Path.StartsWithSegments("/node/transfer")
                     || Foxwarm.Nodes.NodeBootstrap.IsPublicPath(context.Request.Path)
                     || McpOAuthRoutes.IsPublic(context.Request)
+                    || ChatGptRoutes.IsPublic(context.Request)
                     || code?.IsCapabilityRequest(context) == true
                     || McpNodeFileDownload.IsRequest(context.Request)
                         && authentication?.HasLoginCandidate(context.Request) != true
@@ -298,6 +315,15 @@ internal sealed class HttpServer
                 )
                 {
                     await next();
+                    return;
+                }
+                // Worker updates must keep working after a login expires. Serve only
+                // these two fixed, credential-free scripts, never a login document.
+                if (dist is not null && context.Request.Method == "GET"
+                    && context.Request.Path.Value is "/push/worker.js" or "/sw.js")
+                {
+                    context.Response.Headers.CacheControl = "no-cache";
+                    await dist.ServeAsync(context, Path.GetFileName(distRoot) + context.Request.Path.Value);
                     return;
                 }
                 if (authentication?.IsPublicAuthRoute(context.Request) == true)
@@ -400,9 +426,8 @@ internal sealed class HttpServer
                 await next();
             }
         );
-        if (WebUiEnabled && distRoot is not null)
+        if (dist is not null && distRoot is not null)
         {
-            var dist = new HttpAssets(Path.GetDirectoryName(distRoot)!);
             var prefix = Path.GetFileName(distRoot) + "/";
             // A cold WebUI loads its chunks and editor workers independently of tenant API traffic.
             app.MapMethods(
@@ -454,6 +479,13 @@ internal sealed class HttpServer
             });
         }
         authentication?.Register(app, access);
+        if (WebUiEnabled && sessions.Models.ConfigurationOwner is { } owner)
+        {
+            var document = sessions.Storage.Documents.Open(Storage.StateDocumentName.WebPush);
+            var push = new WebPush(new(document, owner.Secrets), new(cookieOrigin, sessions.Capabilities.Egress), signingKey,
+                authentication, app.Lifetime.ApplicationStopping);
+            push.Register(app, access);
+        }
         if (signInEnabled)
         {
             app.MapPost(
@@ -561,6 +593,8 @@ internal sealed class HttpServer
         );
         previewHttp?.RegisterApi(app);
         McpOAuthRoutes.Register(app, sessions.OutboundMcp);
+        if (sessions.Models.ConfigurationOwner?.ChatGpt is { } chatGpt)
+            ChatGptRoutes.Register(app, chatGpt);
         InboundMcp.Register(app);
         new RuntimeMcpService(sessions.RuntimeCredentials).Register(app);
         app.Lifetime.ApplicationStarted.Register(() =>

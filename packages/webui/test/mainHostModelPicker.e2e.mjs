@@ -4,6 +4,7 @@ import { join } from 'node:path'
 import test from 'node:test'
 import { createHostFixture } from './mainHostFixture.mjs'
 import { screenshotDir } from './screenshots.mjs'
+import { waitForWebUiReady } from './webuiReadiness.mjs'
 
 const current = '[data-model-column="current"]'
 const child = '[data-model-column="child"]'
@@ -88,8 +89,12 @@ test('Chat groups by connection and shows each model family across filters and c
     await page.waitForSelector(`${trigger} [data-model-trigger-child][title*="quick"]`)
     await page.setViewport({ width: 344, height: 844, isMobile: true, hasTouch: true, deviceScaleFactor: 2 })
     await page.emulateMediaFeatures([{ name: 'prefers-color-scheme', value: 'dark' }])
+    // The mobile viewport reloads the page. Don't wait for network idle here: the switch to the mobile
+    // layout sends a request that the reload can cut off, and Chrome reports no end for it, so
+    // Puppeteer would count it as in flight forever.
+    await waitForWebUiReady(page)
     await page.waitForSelector('[data-mobile-chat-ui] [data-model-trigger-child][title*="quick"]')
-    await page.waitForNetworkIdle()
+    await page.waitForSelector(`${trigger}:not(:disabled)`, { visible: true })
     await page.tap(trigger)
     await page.waitForSelector(`[data-model-layout="compact"] ${row('quick', child)}[aria-pressed=true]`)
     assert.equal(await page.$$eval('[data-model-selector-scroll]', lists => lists.every(el => el.scrollWidth <= el.clientWidth)), true)

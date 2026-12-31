@@ -1,0 +1,7 @@
+---
+// The one-line summary of a finished stretch of work.
+import UiIcon from './UiIcon.astro';
+interface Props { text: string; tokens: string; at?: string }
+const { text, tokens, at } = Astro.props;
+---
+<div class="w-activity" data-at={at}><UiIcon name="right" /><span>{text}</span><i>{tokens}</i></div>

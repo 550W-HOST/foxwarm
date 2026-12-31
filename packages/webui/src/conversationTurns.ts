@@ -44,6 +44,8 @@ function classifyText(text: string): ConversationTurnKind | null | undefined {
   const attribute = (name: string) => wrapper.attributes[name]
   if (wrapper.tag === 'foxwarm-system') {
     const kind = attribute('kind')
+    // Text written for the model alone, before the prepared welcome.
+    if (kind === 'session-boundary' && attribute('event') === 'first-run') return null
     if (FRAMING.has(kind) || kind === 'time' && !wrapper.body) return wrapper.body ? classifyText(wrapper.body) : undefined
     if (kind === 'external-input' && (attribute('webhook') || attribute('externalId') || attribute('server'))) return 'incoming'
     return null
@@ -121,4 +123,17 @@ export function nextTurnWindowStart(previous: number, count: number, size: numbe
   const nearTop = start > 0 && anchor < start + margin
   const nearBottom = start < maxStart && anchor > start + size - 1 - margin
   return nearTop || nearBottom ? centred : start
+}
+
+export type TurnIndexPage = { turns: ConversationTurn[]; latestSeq: number; hasEarlier: boolean }
+
+/**
+ * A newly read tail page with the earlier turns already loaded. A page that doesn't reach back to
+ * them stands alone, so no gap is hidden, and earlier ones load on request again.
+ */
+export function mergeTurnPages(loaded: TurnIndexPage, page: TurnIndexPage): TurnIndexPage {
+  const first = page.turns[0]?.seq
+  if (first === undefined || page.hasEarlier && !loaded.turns.some(turn => turn.seq >= first)) return page
+  const earlier = loaded.turns.filter(turn => turn.seq < first)
+  return { ...page, turns: [...earlier, ...page.turns], hasEarlier: earlier.length ? loaded.hasEarlier : page.hasEarlier }
 }

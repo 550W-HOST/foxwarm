@@ -184,6 +184,8 @@ internal sealed class MeshTransport(MeshAuthentication authentication, HttpMessa
                 message.Method.Method, authority, target);
             attempt = signed.Attempt;
             message.Headers.TryAddWithoutValidation(MeshAuthentication.Header, signed.Header);
+            if (context.Features.Get<HttpRequestTrace.Identity>() is { } trace)
+                message.Headers.TryAddWithoutValidation(HttpRequestTrace.MeshHeader, trace.Id);
             message.Options.Set(Boundary, boundary);
         }
 

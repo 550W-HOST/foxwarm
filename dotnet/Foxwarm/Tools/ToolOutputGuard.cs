@@ -132,27 +132,91 @@ internal static class ToolOutputGuard
             var complete = await save(originalText);
             return Summary(response, originalText, complete, null);
         }
-        catch (Exception error)
-            when (error
-                    is IOException
-                        or UnauthorizedAccessException
-                        or InvalidOperationException
-                        or NotSupportedException
-                        or TimeoutException
-                        or OperationCanceledException
-                        or ToolAuthorizationUnavailableException
-            )
+        catch (Exception error) when (SaveFailure(error))
         {
             // Saving a presentation artifact must not turn a successful tool effect into an error.
             return Summary(response, originalText, null, error.Message);
         }
     }
 
+    // Media has already moved to separate parts. Bound only the provider-visible text,
+    // before either active history or Archive sees the batch.
+    internal static async Task GuardBatchAsync(
+        JsonArray parts,
+        IReadOnlyList<(JsonObject Call, JsonObject? Preset)> calls,
+        TurnToolExecution?[] results,
+        double contextLimit,
+        Func<int, string, Task<SavedOutput>> save
+    )
+    {
+        const int fraction = 4;
+        var budget = (int)Math.Min(int.MaxValue, contextLimit / fraction);
+        var items = parts.Select(p => p!["functionResponse"]).OfType<JsonObject>()
+            .Select((fn, i) =>
+            {
+                var text = results[i]!.ToolScriptSubCalls is null
+                    ? ToolResponseFormatting.Format(fn["response"])
+                    : ToolResponseFormatting.FormatToolScriptExecution(fn["response"]);
+                return (Index: i, Function: fn, Text: text, Tokens: CompactCandidateBuilder.Tokens(text));
+            }).ToArray();
+        var excess = items.Sum(item => item.Tokens) - budget;
+        if (excess <= 0)
+            return;
+
+        // Lower the tallest results to a common ceiling. Protect skill instructions
+        // until the other results have only enough room for their locators.
+        foreach (var group in items.GroupBy(item => SessionCompactor.IsSkillLoad(calls[item.Index].Call)).OrderBy(g => g.Key))
+        {
+            var largest = group.OrderByDescending(item => item.Tokens).ToArray();
+            var total = 0;
+            var ceiling = 0;
+            for (var i = 0; i < largest.Length; i++)
+            {
+                total += largest[i].Tokens;
+                ceiling = (total - excess) / (i + 1);
+                if (i + 1 == largest.Length || ceiling >= largest[i + 1].Tokens)
+                    break;
+            }
+            foreach (var item in largest)
+            {
+                if (excess <= 0)
+                    return;
+                if (item.Tokens <= ceiling)
+                    break;
+                var response = item.Function["response"];
+                var execution = results[item.Index]!;
+                var saved = execution.SavedOutput;
+                var originalLength = saved is null ? null : response?["outputOriginalLengthChars"]?.GetValue<int>();
+                string? failure = null;
+                try
+                {
+                    saved ??= await save(item.Index, item.Text);
+                }
+                catch (Exception error) when (SaveFailure(error))
+                {
+                    failure = error.Message;
+                }
+                var summary = Summary(response, item.Text, saved, failure, Math.Max(0, ceiling), originalLength);
+                var size = CompactCandidateBuilder.Tokens(ToolResponseFormatting.Format(summary));
+                if (size >= item.Tokens)
+                    continue;
+                item.Function["response"] = summary;
+                excess -= item.Tokens - size;
+            }
+        }
+    }
+
+    private static bool SaveFailure(Exception error) => error is IOException or UnauthorizedAccessException
+        or InvalidOperationException or NotSupportedException or TimeoutException or OperationCanceledException
+        or ToolAuthorizationUnavailableException;
+
     private static JsonObject Summary(
         JsonNode? response,
         string text,
         SavedOutput? saved,
-        string? saveError
+        string? saveError,
+        int? budget = null,
+        int? originalLength = null
     )
     {
         var result = new JsonObject();
@@ -186,18 +250,40 @@ internal static class ToolOutputGuard
         var notice = saved is not null
             ? Location(saved)
             : "Saving complete tool output failed: " + ShortError(saveError!);
-        var excerpt = Excerpt(text, 18_000, notice);
-        if (response is JsonObject error && error["error"] is not null)
-            result["error"] = "TOOL ERROR OUTPUT TOO LONG\n" + excerpt;
-        else
-            result["output"] = excerpt;
+        void SetExcerpt(int length)
+        {
+            var excerpt = Excerpt(text, length, notice);
+            if (response is JsonObject error && error["error"] is not null)
+                result["error"] = "TOOL ERROR OUTPUT TOO LONG\n" + excerpt;
+            else
+                result["output"] = excerpt;
+        }
         if (saved is not null)
-            AddLocation(result, saved, text.Length);
+            AddLocation(result, saved, originalLength ?? text.Length);
         else
         {
             result["outputOriginalLengthChars"] = text.Length;
             result["outputTruncated"] = true;
             result["toolOutputGuardError"] = ShortError(saveError!);
+        }
+        if (budget is null)
+            SetExcerpt(18_000);
+        else
+        {
+            // Measure the formatted envelope as well: YAML quoting and the locator
+            // can cost more than the excerpt, especially for short results.
+            var low = 0;
+            var high = text.Length / 2;
+            while (low < high)
+            {
+                var middle = (low + high + 1) / 2;
+                SetExcerpt(middle * 2);
+                if (CompactCandidateBuilder.Tokens(ToolResponseFormatting.Format(result)) <= budget)
+                    low = middle;
+                else
+                    high = middle - 1;
+            }
+            SetExcerpt(low * 2);
         }
         return result;
     }

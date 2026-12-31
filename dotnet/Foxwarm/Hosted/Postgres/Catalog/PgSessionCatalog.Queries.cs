@@ -55,6 +55,27 @@ internal sealed partial class PgSessionCatalog
         + string.Join(',', CursorArgs(after, columns).Select(args.Add))
         + ")";
 
+    public JsonObject[] AcpRows(string agent, string grant, string? cwd, string? exact, string? after)
+    {
+        if (!Storable(agent) || !Storable(grant) || !Storable(cwd) || !Storable(exact) || !Storable(after))
+            return [];
+        using (ReadGate())
+        {
+            const string binding = "metadata_json::json->'acpBinding'";
+            const string node = binding + "->>'nodeId'";
+            var args = new Arguments();
+            var sql = $"SELECT {Columns} FROM session_catalog WHERE agent={args.Add(agent)}"
+                + $" AND {binding}->>'grantId'={args.Add(grant)}"
+                + $" AND {node}>{args.Add(AcpBinding.Prefix + after)}";
+            if (cwd is not null)
+                sql += $" AND {binding}->>'cwd'={args.Add(cwd)}";
+            if (exact is not null)
+                sql += $" AND {node}={args.Add(AcpBinding.Prefix + exact)}";
+            sql += $" ORDER BY {node} LIMIT 51";
+            return Read(tx => Rows(tx, sql, args.ToArray())).ToArray();
+        }
+    }
+
     public string[] RestartIds()
     {
         using (ReadGate())
@@ -109,6 +130,22 @@ internal sealed partial class PgSessionCatalog
                     : tx.Scalar(
                         "SELECT session_count FROM catalog_agent_count WHERE agent=$1",
                         agent
+                    ) ?? 0L
+                )
+            );
+    }
+
+    public long ArchivedCount(string? agent = null)
+    {
+        if (!Storable(agent))
+            return 0;
+        using (ReadGate())
+            return Read(tx =>
+                Long(
+                    (
+                        agent is null
+                            ? tx.Scalar("SELECT COUNT(*) FROM session_catalog WHERE archived=1")
+                            : tx.Scalar("SELECT COUNT(*) FROM session_catalog WHERE agent=$1 AND archived=1", agent)
                     ) ?? 0L
                 )
             );
@@ -329,50 +366,50 @@ internal sealed partial class PgSessionCatalog
             return new(StringComparer.Ordinal);
         if (ids.Length > 200)
             throw new InvalidDataException("Alias batch exceeds 200 IDs.");
-        using (ReadGate())
-            return Read(tx =>
-            {
-                var exact = GetMany(ids)
-                    .Select(row => Text(row["id"])!)
-                    .ToHashSet(StringComparer.Ordinal);
-                var result = ids.Distinct(StringComparer.Ordinal)
-                    .ToDictionary(
-                        id => id,
-                        id =>
-                            exact.Contains(id)
-                                ? new JsonObject { ["kind"] = "exact", ["sessionId"] = id }
-                                : new JsonObject { ["kind"] = "missing" },
-                        StringComparer.Ordinal
-                    );
-                var keys = StorableIds(ids);
-                if (keys.Length == 0)
-                    return result;
-                using var command = Command(tx, 
-                    "SELECT alias,session_id FROM session_alias WHERE alias = ANY($1) ORDER BY alias,session_id",
-                    TextArray(keys)
+        // IDs and aliases are two statements; a Session moved between them must not appear in both.
+        return Exact(tx =>
+        {
+            var exact = GetMany(ids)
+                .Select(row => Text(row["id"])!)
+                .ToHashSet(StringComparer.Ordinal);
+            var result = ids.Distinct(StringComparer.Ordinal)
+                .ToDictionary(
+                    id => id,
+                    id =>
+                        exact.Contains(id)
+                            ? new JsonObject { ["kind"] = "exact", ["sessionId"] = id }
+                            : new JsonObject { ["kind"] = "missing" },
+                    StringComparer.Ordinal
                 );
-                using var reader = command.ExecuteReader();
-                var owners = new Dictionary<string, JsonArray>(StringComparer.Ordinal);
-                while (reader.Read())
-                {
-                    var alias = reader.GetString(0);
-                    if (!owners.TryGetValue(alias, out var owner))
-                        owners[alias] = owner = new();
-                    if (owner.Count < 2)
-                        owner.Add((JsonNode?)reader.GetString(1));
-                }
-                foreach (var (alias, owner) in owners)
-                    if (!exact.Contains(alias))
-                        result[alias] =
-                            owner.Count == 1
-                                ? new JsonObject
-                                {
-                                    ["kind"] = "alias",
-                                    ["sessionId"] = owner[0]!.DeepClone(),
-                                }
-                                : new JsonObject { ["kind"] = "ambiguous", ["sessionIds"] = owner };
+            var keys = StorableIds(ids);
+            if (keys.Length == 0)
                 return result;
-            });
+            using var command = Command(tx,
+                "SELECT alias,session_id FROM session_alias WHERE alias = ANY($1) ORDER BY alias,session_id",
+                TextArray(keys)
+            );
+            using var reader = command.ExecuteReader();
+            var owners = new Dictionary<string, JsonArray>(StringComparer.Ordinal);
+            while (reader.Read())
+            {
+                var alias = reader.GetString(0);
+                if (!owners.TryGetValue(alias, out var owner))
+                    owners[alias] = owner = new();
+                if (owner.Count < 2)
+                    owner.Add((JsonNode?)reader.GetString(1));
+            }
+            foreach (var (alias, owner) in owners)
+                if (!exact.Contains(alias))
+                    result[alias] =
+                        owner.Count == 1
+                            ? new JsonObject
+                            {
+                                ["kind"] = "alias",
+                                ["sessionId"] = owner[0]!.DeepClone(),
+                            }
+                            : new JsonObject { ["kind"] = "ambiguous", ["sessionIds"] = owner };
+            return result;
+        }, snapshot: true);
     }
 
     public Dictionary<string, string[]> Paths(string[] ids)
@@ -453,18 +490,18 @@ internal sealed partial class PgSessionCatalog
         return result;
     }
 
-    public Dictionary<string, (int Total, int Active, int Queued)> AgentActivityCounts()
+    public Dictionary<string, (int Total, int Active, int Queued, int Waiting)> AgentActivityCounts(AttentionWindow window)
     {
         using (ReadGate())
             return Read(tx =>
             {
-                var result = new Dictionary<string, (int Total, int Active, int Queued)>(
+                var result = new Dictionary<string, (int Total, int Active, int Queued, int Waiting)>(
                     StringComparer.Ordinal
                 );
                 using (var command = Command(tx, "SELECT agent,session_count FROM catalog_agent_count"))
                 using (var reader = command.ExecuteReader())
                     while (reader.Read())
-                        result[reader.GetString(0)] = (checked((int)reader.GetInt64(1)), 0, 0);
+                        result[reader.GetString(0)] = (checked((int)reader.GetInt64(1)), 0, 0, 0);
                 using (
                     var command = Command(tx, 
                         "SELECT agent,COUNT(*) FROM session_catalog WHERE busy=1 GROUP BY agent"
@@ -475,7 +512,7 @@ internal sealed partial class PgSessionCatalog
                     {
                         var agent = reader.GetString(0);
                         var value = result[agent];
-                        result[agent] = (value.Total, checked((int)reader.GetInt64(1)), value.Queued);
+                        result[agent] = (value.Total, checked((int)reader.GetInt64(1)), value.Queued, 0);
                     }
                 using (
                     var command = Command(tx, 
@@ -487,7 +524,21 @@ internal sealed partial class PgSessionCatalog
                     {
                         var agent = reader.GetString(0);
                         var value = result[agent];
-                        result[agent] = (value.Total, value.Active, checked((int)reader.GetInt64(1)));
+                        result[agent] = (value.Total, value.Active, checked((int)reader.GetInt64(1)), 0);
+                    }
+                using (
+                    var command = Command(tx,
+                        $"SELECT agent,COUNT(*) FROM session_catalog WHERE (question_open>0 OR {ShownWaitSql}) AND busy=0 GROUP BY agent",
+                        (double)window.Since,
+                        (double)window.Now
+                    )
+                )
+                using (var reader = command.ExecuteReader())
+                    while (reader.Read())
+                    {
+                        var agent = reader.GetString(0);
+                        var value = result[agent];
+                        result[agent] = (value.Total, value.Active, value.Queued, checked((int)reader.GetInt64(1)));
                     }
                 return result;
             });
@@ -508,6 +559,23 @@ internal sealed partial class PgSessionCatalog
 
     public JsonArray NodeCounts() => CountsBy("node", "SELECT current_node,session_count FROM catalog_node_count ORDER BY current_node");
     public JsonArray AgentCounts() => CountsBy("agent", "SELECT agent,session_count FROM catalog_agent_count ORDER BY agent");
+
+    public IReadOnlyList<(string? Model, long Count)> ModelSelectionCounts()
+    {
+        using (ReadGate())
+            return Read(tx =>
+            {
+                using var command = Command(
+                    tx,
+                    "SELECT metadata_json::json->>'model',COUNT(*) FROM session_catalog WHERE metadata_json::json->>'runtime' IS NULL GROUP BY 1"
+                );
+                using var reader = command.ExecuteReader();
+                var result = new List<(string?, long)>();
+                while (reader.Read())
+                    result.Add((reader.IsDBNull(0) ? null : reader.GetString(0), reader.GetInt64(1)));
+                return result;
+            });
+    }
 
     private JsonArray CountsBy(string key, string sql)
     {

@@ -10,7 +10,8 @@ internal sealed record EffectiveRequestSelection(
     string NodeId,
     string Effort,
     string? MissingModelKey = null,
-    string? Cwd = null
+    string? Cwd = null,
+    string? EditorDirectories = null
 )
 {
     internal static EffectiveRequestSelection? Read(JsonNode? value)
@@ -34,7 +35,8 @@ internal sealed record EffectiveRequestSelection(
             node,
             effort,
             SessionWait.Text(obj["missingModelKey"]),
-            SessionWait.Text(obj["cwd"])
+            SessionWait.Text(obj["cwd"]),
+            SessionWait.Text(obj["editorDirectories"])
         );
     }
 
@@ -50,6 +52,8 @@ internal sealed record EffectiveRequestSelection(
             value["missingModelKey"] = MissingModelKey;
         if (Cwd is not null)
             value["cwd"] = Cwd;
+        if (EditorDirectories is not null)
+            value["editorDirectories"] = EditorDirectories;
         return value;
     }
 
@@ -61,7 +65,8 @@ internal sealed record EffectiveRequestSelection(
         var missingChanged =
             !string.IsNullOrEmpty(MissingModelKey)
             && (modelChanged || previous?.MissingModelKey != MissingModelKey);
-        if (!modelChanged && !nodeChanged && !cwdChanged && !missingChanged)
+        var rootsChanged = previous?.EditorDirectories != EditorDirectories;
+        if (!modelChanged && !nodeChanged && !cwdChanged && !missingChanged && !rootsChanged)
             return null;
         var attrs = new Dictionary<string, string>
         {
@@ -90,6 +95,10 @@ internal sealed record EffectiveRequestSelection(
             attrs["oldCwd"] = previous!.Cwd!;
             attrs["newCwd"] = Cwd!;
         }
+        if (rootsChanged)
+            attrs["editor"] = EditorDirectories is null
+                ? "The editor no longer has additional project directories."
+                : $"Additional project directories in the editor: {EditorDirectories}.";
         if (missingChanged)
         {
             attrs["requestedModel"] = MissingModelKey!;

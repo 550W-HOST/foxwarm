@@ -51,6 +51,31 @@ internal static class SessionSettingsDefinitions
   },
   {
     "type": "function",
+    "name": "set_session_runtime",
+    "description": "Show the current Session runtime and choices, preview a change with preview=true, or switch an idle Session to another runtime. Targets this Session or a descendant. The change applies on the next turn.",
+    "strict": false,
+    "parameters": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "sessionId": {
+          "type": "string",
+          "description": "This Session or a descendant Session. Defaults to this Session."
+        },
+        "runtime": {
+          "type": "string",
+          "description": "foxwarm, claude-code or a configured ACP runtime name. Omit to list choices."
+        },
+        "preview": {
+          "type": "boolean",
+          "description": "Report what would carry over without switching."
+        }
+      },
+      "required": []
+    }
+  },
+  {
+    "type": "function",
     "name": "set_session_child_model",
     "description": "Inspect or change the default model and effort for future child or related new sessions. Unset settings use the default child model and effort configured for all sessions when set, otherwise the source session's model and effort defaults.",
     "strict": false,

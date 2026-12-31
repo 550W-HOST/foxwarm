@@ -129,10 +129,11 @@ public sealed class PostgresSessionCatalogGoldenTests(ITestOutputHelper output)
         compare.Same("summary", files.Summary(out var fileCost), hosted.Summary(out var hostedCost));
         compare.SameItems("summary cost count", [fileCost], [hostedCost]);
         compare.Same("agent counts", files.AgentCounts(), hosted.AgentCounts());
+        var window = AttentionWindow.Current;
         compare.SameItems(
             "agent activity",
-            files.AgentActivityCounts().OrderBy(pair => pair.Key, StringComparer.Ordinal),
-            hosted.AgentActivityCounts().OrderBy(pair => pair.Key, StringComparer.Ordinal)
+            files.AgentActivityCounts(window).OrderBy(pair => pair.Key, StringComparer.Ordinal),
+            hosted.AgentActivityCounts(window).OrderBy(pair => pair.Key, StringComparer.Ordinal)
         );
         foreach (var by in new[] { "agent", "node" })
         foreach (var tree in new[] { true, false })

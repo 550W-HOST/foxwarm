@@ -44,7 +44,8 @@ internal sealed partial class SessionOwner
                 liveActivitySegment,
                 streamActivity,
                 streamActivityStartedAt,
-                runningCallId
+                runningCallId ?? Volatile.Read(ref shownToolCall),
+                runningCallId is not null
             );
         }
     }

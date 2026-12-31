@@ -25,6 +25,11 @@ internal enum StateDocumentName
     CodeWorkspaces,
     Previews,
     TerminalOwners,
+    SessionSeen,
+    WebPush,
+
+    /// <summary>The ChatGPT sign-in of an installation; hosted runtimes don't have one.</summary>
+    ChatGptAccount,
 }
 
 /// <summary>Write-stage observation for tests of the file implementation.</summary>
@@ -149,6 +154,9 @@ internal sealed class FileStateDocuments(string dataRoot) : IStateDocuments
                 privateFile: true
             ),
             StateDocumentName.TerminalOwners => new File(root, "state/terminal-owners.json", options, Absence.NotFound, privateFile: true),
+            StateDocumentName.SessionSeen => new File(root, "state/session-seen.json", options, Absence.NotFound, privateFile: true),
+            StateDocumentName.WebPush => new File(root, "state/web-push.bin", options, Absence.NotFound, privateFile: true),
+            StateDocumentName.ChatGptAccount => new File(root, "state/chatgpt-account.json", options, Absence.Exists, privateFile: true),
             StateDocumentName.Previews => new File(root, "state/previews.json", options, Absence.NotFound, privateFile: true),
             StateDocumentName.CodeWorkspaces => new File(
                 root,

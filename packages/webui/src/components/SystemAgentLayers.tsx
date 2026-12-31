@@ -1,15 +1,18 @@
 // System › Agents inspector: the layers an Agent's system prompt is built from and the rule
 // layers every one of its tool calls must pass.
-import { useEffect, useMemo, useState, type ReactNode } from 'react'
+import { useContext, useEffect, useMemo, useState, type ReactNode } from 'react'
 import { BookOpen, ChevronDown, ChevronRight, ExternalLink, FileText, FolderOpen, Pencil, ShieldCheck } from 'lucide-react'
 import YAML from 'yaml'
 import SimpleCodeEditor from './SimpleCodeEditor'
+import PolicyExamples from './PolicyExamples'
+import { OverlayOwnerVisible } from './menuPositioning'
 import FileViewerDialog from './FileViewerDialog'
 import { NodeFileViewer } from './CodeLinkMenu'
 import type { NodeFileRef } from '../nodeFiles'
 import { API_BASE_PATH } from '../config'
 import { agentRulesYamlModelUri } from '../yamlDocumentUris'
 import type { AgentMemoryFile, AgentRegistryEntry } from './SystemAgents'
+import { expandedAgentRules, isAllowlistLayer, joinNames, RULE_META, type AgentRuleLayer } from '../agentPermissions'
 import { t as translate } from '../i18n/core'
 import { useI18n } from '../i18n/react'
 import { AGENT_FILES_WORKSPACE, type CodeFolderTarget } from '../../../shared/src/codeFileTarget'
@@ -23,9 +26,6 @@ export function installationLocation(path: string, agentFiles: boolean): { works
   return agentFiles ? { workspace: { agentFiles: true, path: '/' }, path: '/00_SYSTEM.local.md' }
     : { workspace: { nodeId: 'master', path: path.replace(/[\\/][^\\/]*$/, '') }, path }
 }
-
-/** Names in running text: "a", "a and b", "a, b and c" (in English). */
-export const joinNames = (names: string[]) => names.length > 1 ? translate('systemAgents.names.last', { names: names.slice(0, -1).join(translate('systemAgents.names.separator')), last: names.at(-1)! }) : names[0] || ''
 
 /** An inspector sub-section title; the same as `SYSTEM_INSPECTOR_HEADING_CLASS`. */
 export const systemHeading = 'text-fw-control font-semibold text-fw-text-strong'
@@ -205,7 +205,6 @@ export function PromptLayers({ agent, installation, agentFiles, onOpen, onCreate
 // Rule layers
 
 type Rule = Record<string, unknown>
-const RULE_META = ['id', 'action', 'reason', 'approval', 'enabled']
 
 const flow = (value: unknown): string => {
   if (Array.isArray(value)) return value.map(flow).join(', ')
@@ -247,34 +246,35 @@ export function RuleList({ rules, emptyText, selfOnlyRules }: { rules: unknown[]
 export const isScriptRuleLayer = (rules: unknown): rules is { script: string; data?: unknown } =>
   !!rules && typeof rules === 'object' && !Array.isArray(rules)
 
-const expandedRulesOf = (agent?: AgentRegistryEntry): unknown[] => {
-  if (!agent) return []
-  if (Array.isArray(agent.expandedRules)) return agent.expandedRules
-  return Array.isArray(agent.rules) ? agent.rules : []
-}
-
-/** A layer whose last rule is a selector-free deny admits only what its earlier rules allow. */
-export const isAllowlistLayer = (rules: unknown[]) => {
-  if (!Array.isArray(rules)) return false
-  const last = rules.at(-1) as Rule | undefined
-  return !!last && last.action === 'deny' && last.enabled !== false && Object.keys(last).every(key => RULE_META.includes(key))
-}
-
 const layerPill = (rules: unknown[], allowlist = isAllowlistLayer(rules)) =>
   allowlist ? pill(translate('systemAgents.pill.allowlist'), 'warning') : rules.length ? pill(translate('systemAgents.pill.rules', { count: rules.length }), 'neutral') : pill(translate('systemAgents.pill.noRules'), 'muted')
 
-/** Who may replace an Agent's layer: administrators, and Sessions of its strict creator ancestors. */
+/**
+ * The creator ancestors whose Sessions may replace an Agent's layer, if any. The introduction names
+ * who may change every layer.
+ */
 function whoMayChange(agents: Map<string, AgentRegistryEntry>, id: string) {
   const ancestors = (agents.get(id)?.creatorChain || [id]).slice(0, -1)
-  return ancestors.length ? translate('systemAgents.rules.changedByAncestors', { names: joinNames(ancestors) }) : translate('systemAgents.rules.changedByAdmins')
+  return ancestors.length ? translate('systemAgents.rules.changedByAncestors', { names: joinNames(ancestors) }) : null
 }
 
 type InstallationPolicy = { rules: unknown[]; selfOnlyRules?: number[]; defaultAction: string; scripted?: boolean; error?: string } | { loadError: string }
 
-/** The global policy's rules, read-only, from Setup › Authorization's route. */
+/** Window event: the installation policy was saved in this page. */
+export const INSTALLATION_RULES_CHANGED = 'foxwarm:installation-rules-changed'
+
+/** The global policy's rules, read-only, from Setup › Authorization's route: read again when saved there and whenever this section is shown again. */
 function useInstallationPolicy() {
+  const visible = useContext(OverlayOwnerVisible)
+  const [generation, setGeneration] = useState(0)
+  useEffect(() => {
+    const refresh = () => setGeneration(value => value + 1)
+    window.addEventListener(INSTALLATION_RULES_CHANGED, refresh)
+    return () => window.removeEventListener(INSTALLATION_RULES_CHANGED, refresh)
+  }, [])
   const [policy, setPolicy] = useState<InstallationPolicy | null>(null)
   useEffect(() => {
+    if (!visible) return
     let live = true
     void fetch(`${API_BASE_PATH}/setup/authorization`).then(async response => {
       const payload = await response.json().catch(() => ({}))
@@ -292,18 +292,18 @@ function useInstallationPolicy() {
       return { rules: Array.isArray(document.rules) ? document.rules : [], defaultAction: String(document.defaultAction || 'allow') }
     }).then(next => { if (live) setPolicy(next) }).catch(cause => { if (live) setPolicy({ loadError: cause instanceof Error ? cause.message : String(cause) }) })
     return () => { live = false }
-  }, [])
+  }, [visible, generation])
   return policy
 }
 
-function ReadOnlyLayer({ name, title, kind, who, action, children }: { name: string; title: ReactNode; kind: ReactNode; who: string; action: ReactNode; children: ReactNode }) {
+function ReadOnlyLayer({ name, title, kind, who, action, children }: { name: string; title: ReactNode; kind: ReactNode; who?: string | null; action: ReactNode; children: ReactNode }) {
   const [open, setOpen] = useState(false)
   return (
     <li className="rounded-lg border border-fw-border bg-fw-surface-sunken/60 px-3 py-2" data-rule-layer={name}>
       <div className="flex items-center justify-between gap-2">
         <button type="button" onClick={() => setOpen(value => !value)} aria-expanded={open} className="flex min-w-0 items-start gap-1.5 text-left">
           {open ? <ChevronDown className="mt-0.5 h-3.5 w-3.5 shrink-0 text-fw-text-muted" /> : <ChevronRight className="mt-0.5 h-3.5 w-3.5 shrink-0 text-fw-text-muted" />}
-          <span className="min-w-0"><span className="flex flex-wrap items-center gap-1.5 text-[13px] font-medium text-fw-text-strong">{title} {kind}</span><span className="mt-0.5 block text-[11px] text-fw-text-muted">{who}</span></span>
+          <span className="min-w-0"><span className="flex flex-wrap items-center gap-1.5 text-[13px] font-medium text-fw-text-strong">{title} {kind}</span>{who ? <span className="mt-0.5 block text-[11px] text-fw-text-muted">{who}</span> : null}</span>
         </button>
         {action}
       </div>
@@ -312,11 +312,11 @@ function ReadOnlyLayer({ name, title, kind, who, action, children }: { name: str
   )
 }
 
-function parseLayerYaml(text: string): unknown[] | { script: string; data?: unknown } {
+function parseLayerYaml(text: string): AgentRuleLayer {
   let parsed: unknown
   try { parsed = text.trim() ? YAML.parse(text) : [] } catch (cause) { throw new Error(`YAML: ${cause instanceof Error ? cause.message : String(cause)}`) }
   if (Array.isArray(parsed) || (parsed && typeof parsed === 'object')) {
-    return parsed as unknown[] | { script: string; data?: unknown }
+    return parsed as AgentRuleLayer
   }
   throw new Error(translate('systemAgents.error.rulesShape', { shape: '{ script, data? }' }))
 }
@@ -330,16 +330,17 @@ function looksScriptedAgentYaml(text: string): boolean {
   }
 }
 
-function OwnLayerEditor({ agent, onSave }: { agent: AgentRegistryEntry; onSave: (rules: unknown[] | { script: string; data?: unknown }) => Promise<void> }) {
+function OwnLayerEditor({ agent, onSave }: { agent: AgentRegistryEntry; onSave: (rules: AgentRuleLayer) => Promise<void> }) {
   const { t } = useI18n()
   const scripted = isScriptRuleLayer(agent.rules)
-  const expanded = useMemo(() => expandedRulesOf(agent), [agent])
+  const expanded = useMemo(() => expandedAgentRules(agent), [agent])
   const original = useMemo(() => {
     if (isScriptRuleLayer(agent.rules)) return YAML.stringify(agent.rules)
     return Array.isArray(agent.rules) && agent.rules.length ? YAML.stringify(agent.rules) : ''
   }, [agent.rules])
   const [editing, setEditing] = useState(false)
   const [text, setText] = useState(original)
+  const [inserted, setInserted] = useState<{ line: number; column: number } | null>(null)
   const [error, setError] = useState('')
   const [saving, setSaving] = useState(false)
   const [previewing, setPreviewing] = useState(false)
@@ -397,7 +398,8 @@ function OwnLayerEditor({ agent, onSave }: { agent: AgentRegistryEntry; onSave: 
   )
   return (
     <div data-rule-editor>
-      <div className="overflow-hidden rounded-lg border border-fw-accent-border"><SimpleCodeEditor value={text} onChange={setText} language="yaml" height={280} modelUri={agentRulesYamlModelUri(agent.id)} ariaLabel={t('systemAgents.rules.editorLabel', { agent: agent.id })} /></div>
+      <div className="mb-2"><PolicyExamples text={text} shape="layer" nodeId={agent.defaultNode ?? undefined} disabled={saving} onInsert={(next, at) => { setText(next); setInserted(at) }} /></div>
+      <div className="overflow-hidden rounded-lg border border-fw-accent-border"><SimpleCodeEditor value={text} onChange={setText} revealRequest={inserted} language="yaml" height={280} modelUri={agentRulesYamlModelUri(agent.id)} ariaLabel={t('systemAgents.rules.editorLabel', { agent: agent.id })} /></div>
       {error ? <div className="mt-2 rounded-lg bg-fw-danger-surface px-3 py-2 text-xs text-fw-danger" role="alert" data-rule-error>{error}</div> : null}
       <div className="mt-2 flex flex-wrap items-center justify-end gap-2">
         {editorHasScript ? (
@@ -432,7 +434,7 @@ function OwnLayerEditor({ agent, onSave }: { agent: AgentRegistryEntry; onSave: 
 export function RuleLayers({ agent, agents, onSave, onShowAgent, onOpenSetupAuthorization }: {
   agent: AgentRegistryEntry
   agents: AgentRegistryEntry[]
-  onSave: (rules: unknown[] | { script: string; data?: unknown }) => Promise<void>
+  onSave: (rules: AgentRuleLayer) => Promise<void>
   onShowAgent: (agentId: string) => void
   onOpenSetupAuthorization?: () => void
 }) {
@@ -441,15 +443,15 @@ export function RuleLayers({ agent, agents, onSave, onShowAgent, onOpenSetupAuth
   const installation = useInstallationPolicy()
   const chain = agent.creatorChain || [agent.id]
   const openAgent = (id: string) => <button type="button" className={linkButton} onClick={() => onShowAgent(id)}>{t('systemAgents.rules.openAgent')}<ChevronRight className="h-3 w-3" /></button>
-  const ownExpanded = expandedRulesOf(agent)
+  const ownExpanded = expandedAgentRules(agent)
   return (
     <div data-rule-layers>
-      <p className="mb-3 text-xs leading-5 text-fw-text-muted">{t('systemAgents.rules.intro')}</p>
+      <p className="text-fw-small text-fw-text-muted">{t('systemAgents.rules.intro')}</p>
+      <p data-rule-management className="mb-3 mt-1.5 text-fw-small text-fw-text-muted">{t('systemAgents.rules.management')}</p>
       {agent.creatorChain === null ? <p role="alert" className="mb-3 rounded-lg bg-fw-danger-surface px-3 py-2 text-xs text-fw-danger">{t('systemAgents.rules.noCreators')}</p> : null}
       <ol className="space-y-2">
         <ReadOnlyLayer name="installation" title={<><ShieldCheck className="h-3.5 w-3.5 text-fw-text-muted" />{t('systemAgents.rules.installation')}</>}
           kind={!installation ? null : 'loadError' in installation ? pill(t('common.unavailable'), 'muted') : installation.error ? pill(t('systemAgents.pill.invalid'), 'danger') : <>{installation.scripted ? pill(t('systemAgents.pill.script'), 'neutral') : null}{layerPill(installation.rules, installation.defaultAction === 'deny')}</>}
-          who={t('systemAgents.rules.changedInSetup')}
           action={onOpenSetupAuthorization ? <button type="button" data-rule-installation-setup className={linkButton} onClick={onOpenSetupAuthorization}>{t('systemAgents.rules.editInSetup')}<ChevronRight className="h-3 w-3" /></button> : null}>
           {!installation ? <div className="text-xs text-fw-text-muted">{t('common.loading')}</div>
             : 'loadError' in installation ? <div role="alert" className="text-xs text-fw-danger">{installation.loadError}</div>
@@ -461,7 +463,7 @@ export function RuleLayers({ agent, agents, onSave, onShowAgent, onOpenSetupAuth
         </ReadOnlyLayer>
         {chain.slice(0, -1).map(id => {
           const entry = byId.get(id)
-          const rules = expandedRulesOf(entry)
+          const rules = expandedAgentRules(entry)
           const scripted = isScriptRuleLayer(entry?.rules)
           return (
             <ReadOnlyLayer key={id} name={id} title={<>{t('systemAgents.rules.from', { agent: id })}</>} kind={<>{scripted ? pill(t('systemAgents.pill.script'), 'neutral') : null}{entry?.rulesError ? pill(t('systemAgents.pill.invalid'), 'danger') : layerPill(rules)}</>} who={whoMayChange(byId, id)} action={openAgent(id)}>
@@ -476,7 +478,7 @@ export function RuleLayers({ agent, agents, onSave, onShowAgent, onOpenSetupAuth
               {isScriptRuleLayer(agent.rules) ? pill(t('systemAgents.pill.script'), 'neutral') : null}
               {agent.rulesError ? pill(t('systemAgents.pill.invalid'), 'danger') : layerPill(ownExpanded)}
             </div>
-            <div className="mt-0.5 text-[11px] text-fw-text-muted">{whoMayChange(byId, agent.id)}</div>
+            {chain.length > 1 ? <div className="mt-0.5 text-[11px] text-fw-text-muted">{whoMayChange(byId, agent.id)}</div> : null}
           </div>
           <OwnLayerEditor agent={agent} onSave={onSave} />
         </li>

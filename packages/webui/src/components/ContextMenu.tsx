@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type ReactNode } from 'react'
+import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
 import { Check, ChevronLeft, ChevronRight } from 'lucide-react'
 import { MENU_VIEWPORT_GUTTER, placeAnchoredMenuVertically, useAnchorBox, useMenuDismissal } from './menuPositioning'
@@ -17,6 +17,8 @@ export type ContextMenuItem = {
   value?: ReactNode
   onSelect?: () => void
   disabled?: boolean
+  /** The key of the note that says why it is unavailable; arrow keys then still reach the item. */
+  disabledNote?: string
   danger?: boolean
   /** Selection state; drawn as a trailing check. */
   checked?: boolean
@@ -80,6 +82,7 @@ export default function ContextMenu({
   const { t } = useI18n()
   const phone = useMobileChatViewport()
   const sheet = presentation === 'auto' && phone
+  const menuId = useId()
   const menuRef = useRef<HTMLDivElement>(null)
   const submenuRef = useRef<HTMLDivElement>(null)
   const backdropRef = useRef<HTMLDivElement>(null)
@@ -255,7 +258,7 @@ export default function ContextMenu({
         )
       }
       if (entry.type === 'note') {
-        return <div key={entry.key} role="presentation" data-context-menu-note className={`fw-menu-note ${sheet ? '' : 'max-w-[17rem]'}`}>{entry.label}</div>
+        return <div key={entry.key} id={`${menuId}-${entry.key}`} role="presentation" data-context-menu-note className={`fw-menu-note ${sheet ? '' : 'max-w-[17rem]'}`}>{entry.label}</div>
       }
       return <div key={entry.key} role="separator" className="fw-menu-separator" />
     }
@@ -282,7 +285,9 @@ export default function ContextMenu({
         data-context-menu-checked={entry.checked === undefined ? undefined : entry.checked ? 'true' : 'false'}
         data-danger={entry.danger || undefined}
         data-open={submenuOpen && !sheet ? 'true' : undefined}
-        disabled={entry.disabled}
+        disabled={entry.disabled && !entry.disabledNote}
+        aria-disabled={entry.disabled && entry.disabledNote ? true : undefined}
+        aria-describedby={entry.disabled && entry.disabledNote ? `${menuId}-${entry.disabledNote}` : undefined}
         onMouseEnter={!isSubmenu && !sheet ? () => {
           if (hasSubmenu) {
             if (!entry.disabled && openSubmenuKey !== entry.key) {
@@ -380,6 +385,8 @@ export default function ContextMenu({
         style={{ maxHeight: MENU_MAX_HEIGHT, ...(position ? { left: `${position.left}px`, top: `${position.top}px` } : { left: 0, top: 0, visibility: 'hidden' }) }}
         role="menu"
         onKeyDown={handleMenuKeyDown}
+        // The Menu key's own event follows its keydown, when focus is already in here.
+        onContextMenu={event => event.preventDefault()}
       >
         {visibleEntries.map(entry => renderEntry(entry, false, parentHasIcons))}
       </div>

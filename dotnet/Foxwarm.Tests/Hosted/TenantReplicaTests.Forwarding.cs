@@ -23,8 +23,10 @@ public sealed partial class TenantReplicaTests
         {
             Interlocked.Increment(ref fixture.ApplicationCalls);
             c.Response.Headers["X-Test-Body-Limit"] = c.Features.Get<IHttpMaxRequestBodySizeFeature>()?.MaxRequestBodySize?.ToString() ?? "none";
+            if (c.Features.Get<HttpRequestTrace.Identity>() is { } trace)
+                c.Response.Headers["X-Test-Owner-Trace"] = trace.Id;
             var h = c.Request.Headers;
-            if (h.ContainsKey("Forwarded") || h.ContainsKey("X-Forwarded-Host") || h.ContainsKey("Foxwarm-Mesh"))
+            if (h.ContainsKey(HttpRequestTrace.MeshHeader) || h.ContainsKey("Forwarded") || h.ContainsKey("X-Forwarded-Host") || h.ContainsKey("Foxwarm-Mesh"))
                 throw new InvalidOperationException("The edge leaked a control header.");
             await c.Response.WriteAsync(string.Join("|", c.Request.Host.Value, c.Features.Get<IHttpRequestFeature>()!.RawTarget,
                 h.Authorization.ToString(), h.Cookie.ToString(), await new StreamReader(c.Request.Body).ReadToEndAsync()));
@@ -329,12 +331,17 @@ public sealed partial class TenantReplicaTests
         request.Headers.TryAddWithoutValidation("Authorization", "Bearer alpha-key");
         request.Headers.TryAddWithoutValidation("Cookie", "session=alpha");
         request.Headers.TryAddWithoutValidation("Foxwarm-Mesh", "from-public-client");
+        request.Headers.TryAddWithoutValidation(HttpRequestTrace.MeshHeader, new string('a', 32));
         request.Headers.TryAddWithoutValidation("X-Forwarded-Host", "beta.test");
         request.Headers.TryAddWithoutValidation("Forwarded", "host=beta.test");
         request.Content = new StringContent("one body");
         using var response = await edge.Client.SendAsync(request);
         Assert.Equal(HttpStatusCode.OK, response.StatusCode);
         Assert.Equal($"Alpha.test.:8443|{path}|Bearer alpha-key|session=alpha|one body", await response.Content.ReadAsStringAsync());
+        var trace = Assert.Single(response.Headers.GetValues("X-Foxwarm-Trace-Id"));
+        Assert.NotEqual(new string('a', 32), trace);
+        Assert.Equal(trace, Assert.Single(response.Headers.GetValues("X-Test-Owner-Trace")));
+        Assert.Contains("routing;dur=", string.Join(",", response.Headers.GetValues("Server-Timing")));
         using var final = await edge.GetAsync("alpha", "/application-421");
         Assert.Equal(HttpStatusCode.MisdirectedRequest, final.StatusCode);
         Assert.False(final.Headers.Contains("Foxwarm-Mesh-Refusal"));

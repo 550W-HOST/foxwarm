@@ -26,8 +26,7 @@ internal sealed record SessionRuntimeEvent(
 internal sealed record SessionMetadata(
     string Id,
     string Agent,
-    string? ParentSessionId,
-    string? DisplayName,
+    JsonObject Display,
     bool Busy,
     bool Stopping,
     long? BusyStartedAt,
@@ -35,19 +34,11 @@ internal sealed record SessionMetadata(
     int MessageCount,
     long NextMessageSeq,
     long HistoryVersion,
-    double LastMessageTime,
-    bool Archived,
-    bool Pinned,
     string? Model,
-    string? Effort,
     double CachedTokens,
     double InputTokens,
     double OutputTokens,
     JsonObject? Wait = null,
-    string? ChildModel = null,
-    string? ChildEffort = null,
-    double? CompactThreshold = null,
-    string? CompactPrewarm = null,
     double? Cost = null,
     bool LlmFailed = false,
     string Runtime = "foxwarm",
@@ -56,7 +47,19 @@ internal sealed record SessionMetadata(
     string? LastReplyExcerpt = null,
     bool PreserveCatalogReplyExcerpt = false,
     JsonObject? Brief = null
-);
+)
+{
+    public string? ParentSessionId => SessionCatalog.Text(Display["parentSessionId"]);
+    public string? DisplayName => SessionCatalog.Text(Display["displayName"]);
+    public bool Archived => SessionCatalog.Flag(Display["archived"]);
+    public bool Pinned => SessionCatalog.Flag(Display["pinned"]);
+    public double? LastResultAt => SessionWait.Number(Display[SessionTurnResult.Field]);
+    public double LastMessageTime => Display["lastMessageTime"]!.GetValue<double>();
+    public string? Effort => SessionCatalog.Text(Display["effort"]);
+    public string? ChildModel => SessionCatalog.Text(Display["childModelDefault"]);
+    public string? ChildEffort => SessionCatalog.Text(Display["childEffortDefault"]);
+    public string? CompactPrewarm => SessionCatalog.Text(Display["compactPrewarm"]);
+}
 
 /// <summary>Session-semantic in-process API. Channels receive cloned projections, never mutable owners.</summary>
 internal sealed class SessionRuntime(SessionManager manager)
@@ -128,15 +131,18 @@ internal sealed class SessionRuntime(SessionManager manager)
         await owner.Registry.Ingress.EnqueueAsync(owner.Id, item, delivery);
     }
 
-    internal async Task SubmitAndRunAsync(
+    internal async Task<bool> SubmitAndRunAsync(
         SessionOwner owner,
         QueueItem item,
         Action? beforeAdmission = null,
-        QueueDelivery delivery = QueueDelivery.Now
+        QueueDelivery delivery = QueueDelivery.Now,
+        WebSend? send = null
     )
     {
         await manager.WaitForIdentityMutationAsync(owner.Id);
         manager.RequireFileIngressOwner(owner);
+        if (send is not null)
+            return await owner.Registry.Ingress.EnqueueWebSendAsync(owner.Id, item, send, beforeAdmission, delivery);
         if (beforeAdmission is null)
             await owner.Registry.Ingress.EnqueueAsync(owner.Id, item, delivery);
         else
@@ -146,6 +152,7 @@ internal sealed class SessionRuntime(SessionManager manager)
                 beforeAdmission,
                 delivery
             );
+        return true;
     }
 
     internal async Task SubmitChannelAsync(SessionOwner owner, QueueItem item, bool polled = false, string? receipt = null, Action? beforeAdmission = null)
@@ -414,8 +421,7 @@ internal sealed partial class SessionOwner
             return new SessionMetadata(
                 Id,
                 Agent,
-                Text(envelope["parentSessionId"]),
-                Text(envelope["displayName"]),
+                SessionDisplayFields.Capture(envelope, state.Meta, catalog: false),
                 state.Busy,
                 state.Stopping,
                 state.BusyStartedAt,
@@ -423,21 +429,13 @@ internal sealed partial class SessionOwner
                 state.History.Count,
                 state.NextMessageSeq,
                 state.HistoryVersion,
-                Number(state.Meta["lastMessageTime"]),
-                Flag(envelope["archived"]),
-                Flag(envelope["pinned"]),
                 ExternalRuntimeState.IsExternal(envelope)
                     ? Text(envelope["externalRuntime"]?["model"])
                     : Text(envelope["model"]),
-                Text(envelope["effort"]),
                 Number(envelope["stats"]?["totalCachedTokens"]),
                 Number(envelope["stats"]?["totalInputTokens"]),
                 Number(envelope["stats"]?["totalOutputTokens"]),
                 SessionRuntimeState.WaitProjection(state.Meta),
-                Text(envelope["childModelDefault"]),
-                Text(envelope["childEffortDefault"]),
-                SessionWait.Number(envelope["compactThresholdTokens"]),
-                Text(envelope["compactPrewarm"]),
                 Cost: SessionWait.Number(envelope["stats"]?["totalCost"]),
                 LlmFailed: Flag(state.Meta["llmFailed"]),
                 Runtime: Text(envelope["runtime"]) ?? "foxwarm",
@@ -470,6 +468,8 @@ internal sealed partial class SessionOwner
             dto["currentNode"] = PresentedNode(state.AuthorityEnvelope);
             dto["cwd"] = state.AuthorityEnvelope["cwd"]?.DeepClone();
             AcpSessionOptions.Present(dto, state.AuthorityEnvelope);
+            if (NotifiedSessions.Undelivered(state.Meta) is { } undelivered)
+                dto["notifyDeliveries"] = undelivered;
         });
         return dto;
     }

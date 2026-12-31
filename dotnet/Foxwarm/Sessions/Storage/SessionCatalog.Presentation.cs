@@ -30,11 +30,12 @@ internal sealed partial class SessionCatalog
     public Func<JsonObject[], IDisposable>? BeforePresentationMutation { get; set; }
 
     private PresentationChange CommitPresentation(
-        Func<(JsonObject Result, JsonObject[] Rows)> prepare
+        Func<(JsonObject Result, JsonObject[] Rows)> prepare,
+        [System.Runtime.CompilerServices.CallerMemberName] string operationName = ""
     )
     {
         PresentationChange result;
-        lock (gate)
+        using (WriteGate(operationName))
         {
             EnsureInitialized();
             Execute(db!, "BEGIN IMMEDIATE");
@@ -43,9 +44,7 @@ internal sealed partial class SessionCatalog
                 var operation = prepare();
                 using var admission = BeforePresentationMutation?.Invoke(operation.Rows);
                 WriteRowsLocked(operation.Rows);
-                Execute(db!, "COMMIT");
-                if (operation.Rows.Length > 0)
-                    revision++;
+                Commit(operation.Rows.Length > 0);
                 result = new(
                     operation.Result,
                     operation.Rows.Select(row => Text(row["id"])!).ToArray()
@@ -82,6 +81,21 @@ internal sealed partial class SessionCatalog
             SessionCatalogRules.Archive(this, requested, archived, descendants, singleCommand)
         );
 
+    public PresentationChange ArchiveMany(IReadOnlyList<string> requested, bool archived, bool descendants = false) =>
+        CommitPresentation(() => SessionCatalogRules.ArchiveMany(this, requested, archived, descendants));
+
+    public int ArchiveDescendantCount(IReadOnlyList<string> requested)
+    {
+        lock (gate)
+        {
+            EnsureInitialized();
+            return SessionCatalogRules.UnarchivedDescendants(
+                this,
+                requested.Select(id => Text(SessionCatalogRules.RequiredMain(this, id)["id"])!).ToArray()
+            ).Length;
+        }
+    }
+
     public PresentationChange Pin(string requested, bool pinned) =>
         CommitPresentation(() => SessionCatalogRules.Pin(this, requested, pinned));
 
@@ -91,15 +105,18 @@ internal sealed partial class SessionCatalog
     public PresentationChange Move(string requested, JsonObject body, bool promote = false) =>
         CommitPresentation(() => SessionCatalogRules.Move(this, requested, body, promote));
 
-    IReadOnlyList<(JsonObject Row, string? Parent)> ICatalogRowView.ResolvedRows() =>
-        Rows($"SELECT {Columns} FROM session_catalog ORDER BY session_id")
-            .Select(row =>
-                (
-                    row,
-                    Text(row["parentSessionId"]) is { Length: > 0 } reference
-                        ? Text(Resolve(reference)["sessionId"])
-                        : null
-                )
-            )
-            .ToArray();
+    IEnumerable<(string Parent, string Id, bool Archived)> ICatalogRowView.ResolvedChildren(string[] parents)
+    {
+        foreach (var chunk in parents.Chunk(200))
+        {
+            using var command = Command(
+                db!,
+                SessionCatalogRules.ChildrenSql($"IN ({Parameters(chunk.Length)})"),
+                chunk
+            );
+            using var reader = command.ExecuteReader();
+            while (reader.Read())
+                yield return (reader.GetString(0), reader.GetString(1), reader.GetInt64(2) == 1);
+        }
+    }
 }

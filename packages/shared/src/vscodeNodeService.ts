@@ -1,4 +1,5 @@
 import fs from 'fs-extra';
+import os from 'os';
 import path from 'path';
 import { spawn } from 'child_process';
 import { normalizeVscodeGitContentRef, readVscodeGitCommitDetails, VscodeGitCommitDetailsError, VSCODE_GIT_COMMIT_SERVICE_VERSION } from './gitCommitDetails';
@@ -29,17 +30,23 @@ const VSCODE_FILE_TYPE = {
   SymbolicLink: 64,
 } as const;
 
-function normalizeAbsolutePath(value: unknown, name = 'path'): string {
+/**
+ * An absolute path of this platform. Windows also takes the Code form of a drive path, `/C:/dir`,
+ * which this service answers with for `~`.
+ */
+export function normalizeAbsolutePath(value: unknown, name = 'path', platform: NodeJS.Platform = process.platform): string {
   if (typeof value !== 'string' || !value.trim()) {
     throw new VscodeNodeServiceError('InvalidPath', `${name} is required.`);
   }
   if (value.includes('\0')) {
     throw new VscodeNodeServiceError('InvalidPath', `${name} must not contain NUL bytes.`);
   }
-  if (!path.isAbsolute(value)) {
+  const native = platform === 'win32' ? path.win32 : path.posix;
+  const target = platform === 'win32' ? value.replace(/^\/([A-Za-z]:)(?=[\\/]|$)/, '$1').replace(/^[A-Za-z]:$/, '$&\\') : value;
+  if (!native.isAbsolute(target)) {
     throw new VscodeNodeServiceError('InvalidPath', `${name} must be an absolute path.`);
   }
-  return path.resolve(value);
+  return native.resolve(target);
 }
 
 function normalizeGitRelativePath(value: unknown): string {
@@ -116,6 +123,12 @@ async function assertParentDirectory(targetPath: string): Promise<void> {
 }
 
 async function executeFsOperation(operation: string, args: Record<string, unknown>): Promise<any> {
+  // `~` lists the home directory of the account this process runs as and names its absolute path.
+  if (operation === 'read-directory' && args.path === '~') {
+    const home = os.homedir();
+    const listing = await executeFsOperation(operation, { path: home });
+    return { ...listing, path: process.platform === 'win32' ? `/${home.replace(/\\/g, '/')}` : home };
+  }
   const targetPath = normalizeAbsolutePath(args.path);
   try {
     switch (operation) {

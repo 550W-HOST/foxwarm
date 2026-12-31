@@ -213,7 +213,7 @@ export default function ModelKeysCard({ outline, platformKeys, preview, yaml, on
                     {aliasCanEdit && (
                       <button
                         type="button"
-                        aria-label={t('setup.models.removeAlias')}
+                        aria-label={t('setup.models.removeAlias')} data-tooltip
                         onClick={() => onRemoveAlias(alias.key)}
                         className="inline-flex size-[30px] items-center justify-center rounded text-fw-text-muted hover:bg-fw-danger-surface hover:text-fw-danger"
                       >

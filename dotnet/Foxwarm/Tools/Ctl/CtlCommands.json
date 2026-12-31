@@ -586,7 +586,7 @@
           "name": "runtime",
           "type": "string",
           "kind": "flag",
-          "help": "Model loop for the new Session: foxwarm (default), claude-code using the installed Claude Code configuration, or the name of an ACP runtime configured on the Main server. The runtime can only be chosen at creation.",
+          "help": "Model loop for the new Session: foxwarm (default), claude-code using the installed Claude Code configuration, or the name of an ACP runtime configured on the Main server.",
           "ingress": [
             "model"
           ]
@@ -608,6 +608,12 @@
           "type": "string",
           "kind": "flag",
           "help": "Node for the new Session. If omitted, use the target Agent's default Node, then the installation default, then master; a recorded parent does not affect placement."
+        },
+        {
+          "name": "cwd",
+          "type": "string",
+          "kind": "flag",
+          "help": "Working directory for the new Session, as an absolute path on its Node. Omit to use the default for its Agent and Node."
         },
         {
           "name": "systemPromptFiles",
@@ -1014,6 +1020,38 @@
           }
         }
       }
+    },
+    {
+      "path": "session runtime",
+      "summary": "Show or switch the runtime of this Session or a descendant.",
+      "help": "Omit runtime to list the current runtime and choices. With --preview, report what would carry over without switching. A switch requires an idle Session and applies on the next turn.",
+      "ingress": [
+        "model"
+      ],
+      "target": {
+        "source": "builtin",
+        "name": "set_session_runtime"
+      },
+      "params": [
+        {
+          "name": "runtime",
+          "type": "string",
+          "kind": "positional",
+          "help": "foxwarm, claude-code or a configured ACP runtime name. Omit to list choices."
+        },
+        {
+          "name": "sessionId",
+          "type": "string",
+          "kind": "flag",
+          "help": "This Session or a descendant Session. Defaults to this Session."
+        },
+        {
+          "name": "preview",
+          "type": "boolean",
+          "kind": "flag",
+          "help": "Report what would carry over without switching."
+        }
+      ]
     },
     {
       "path": "session fork",
@@ -1757,6 +1795,29 @@
           ]
         },
         {
+          "name": "temporary",
+          "type": "boolean",
+          "kind": "flag",
+          "help": "Mark the Agent as temporary. Once its Sessions' Tasks have all ended and its Sessions are idle, its Sessions are archived; the user can then remove it.",
+          "ingress": ["model"]
+        },
+        {
+          "name": "copySkill",
+          "arg": "copySkills",
+          "type": "array",
+          "items": "string",
+          "kind": "flag",
+          "help": "Skills to copy once into the new Agent: names you can load from your own Agent or the Agents you inherit from. Built-in and shared skills are available to it without copying.",
+          "ingress": ["model"]
+        },
+        {
+          "name": "rulesFrom",
+          "type": "string",
+          "kind": "flag",
+          "help": "Existing Agent whose own local rules are copied as the new Agent's initial rules, instead of rules. The copy is independent: later changes to either Agent's rules don't affect the other. Rules of that Agent's creators, and global rules that name it, are not copied; the result lists them.",
+          "ingress": ["model"]
+        },
+        {
           "name": "rules",
           "type": "array|object",
           "kind": "flag",
@@ -1865,8 +1926,8 @@
     },
     {
       "path": "agent set-rules",
-      "summary": "Replace an Agent's local authorization rules.",
-      "help": "You may change only strict descendants; ancestor restrictions still apply.",
+      "summary": "Replace an Agent’s local tool rules.",
+      "help": "You can manage descendants, or any Agent if authorized to manage global tool rules. Otherwise, for your own Agent you can set initial rules or prepend deny rules to the existing list.",
       "ingress": [
         "model"
       ],
@@ -2316,6 +2377,33 @@
           "type": "string",
           "kind": "flag",
           "help": "Exactly `destroy node <node-id>`."
+        }
+      ]
+    },
+    {
+      "path": "node request-windows",
+      "summary": "Ask the person to share windows on a Node.",
+      "ingress": [
+        "model"
+      ],
+      "target": {
+        "source": "builtin",
+        "name": "desktop_request_access"
+      },
+      "params": [
+        {
+          "name": "node",
+          "type": "string",
+          "kind": "positional",
+          "required": true,
+          "help": "Node whose windows you need."
+        },
+        {
+          "name": "reason",
+          "type": "string",
+          "kind": "positional",
+          "required": true,
+          "help": "What you need to see or do and in which app, shown to the person."
         }
       ]
     },
@@ -4342,11 +4430,13 @@
     },
     {
       "path": "connection list",
-      "summary": "List Cloudflare connections and accounts this Agent can use for Workers publishing.",
-      "help": "Use a returned connection ID with exec.connection. Each command needs administrator approval. An empty list includes the reason.",
+      "summary": "List connected services this Agent can use: Cloudflare accounts for Workers publishing, or GitHub repositories with --provider github.",
+      "help": "Use a returned connection ID with exec.connection. Each command needs administrator approval unless a rule already allows it. An empty list includes the reason.",
       "ingress": ["model"],
       "target": { "source": "builtin", "name": "list_connections" },
-      "params": []
+      "params": [
+        { "name": "provider", "kind": "flag", "type": "enum", "values": ["cloudflare", "github"], "help": "Service to list: cloudflare (default) or github." }
+      ]
     },
     {
       "path": "secret list",

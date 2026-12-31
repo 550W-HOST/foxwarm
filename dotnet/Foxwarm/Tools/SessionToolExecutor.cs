@@ -18,17 +18,31 @@ internal sealed partial class SessionToolExecutor(
     string unattendedOrigin = "timer",
     // The timer or webhook ID, for the activity record of an unattended run.
     string? unattendedOriginId = null,
-    GrantedToolScript? grantExecution = null
+    GrantedToolScript? grantExecution = null,
+    // A one-time timer, which is deleted once it has fired.
+    bool unattendedOnce = false
 ) : ITurnToolExecutor, ITurnToolControl
 {
+    // What the WebUI names as the source of a message this script sends to its own Session.
+    private JsonObject? Automation()
+    {
+        if (!unattended || unattendedOriginId is null || unattendedOrigin is not ("timer" or "webhook"))
+            return null;
+        var automation = new JsonObject { ["kind"] = unattendedOrigin, ["id"] = unattendedOriginId };
+        if (unattendedOnce)
+            automation["once"] = true;
+        return automation;
+    }
+
     private int finishPending;
     private long? foregroundBatch;
     private bool InTurnBatch => foregroundBatch is not null && ExternalRun is null;
     private ChatResult? traceBatch;
     private JsonArray? wireParts;
+    private IReadOnlyDictionary<string, string>? wireArgumentValues;
     internal bool BatchCompacted { get; private set; }
     private int policyUnavailable;
-    private readonly List<TurnToolReceipt> turnReceipts = [];
+    private readonly System.Collections.Concurrent.ConcurrentQueue<TurnToolReceipt> turnReceipts = [];
     public bool PolicyUnavailable => Volatile.Read(ref policyUnavailable) != 0;
     internal WorkspaceTools? Files =>
         invocation.Value?.Files
@@ -89,7 +103,7 @@ internal sealed partial class SessionToolExecutor(
             return;
         var files =
             resolved.Name is "run_script" or "start_toolscript_run"
-                ? invocation.Value?.ScriptSource?.Files ?? Files
+                ? invocation.Value?.ScriptSource?.Files ?? ScriptSource(resolved)?.Files ?? Files
             : resolved.Name == "artifact" && ToolRegistry.ArtifactFileSource(resolved.Args)
                 ? ArtifactFiles(resolved.ExecutionNode)
             : resolved.Name == "exec" ? ExecFiles
@@ -117,6 +131,7 @@ internal sealed partial class SessionToolExecutor(
                     ExecutionNode,
                     token,
                     resolved.Args.ContainsKey("connection") ? ApprovalWorkingDirectory(resolved) : null,
+                    useApprovalRules: DispatchGate is null && grantExecution is null,
                     observe: assessment =>
                     {
                         observed = assessment;
@@ -264,8 +279,9 @@ internal sealed partial class SessionToolExecutor(
     ) => ToolArgsPreview(name, sessions.RedactActivity(args, sessionId));
 
     // The deciding rule of each generic policy layer, named as approval records name them.
-    internal static JsonArray RuleRecord(AuthorizationAssessment assessment) =>
-        new(
+    internal static JsonArray RuleRecord(AuthorizationAssessment assessment)
+    {
+        var result = new JsonArray(
             assessment
                 .Layers.Select(layer =>
                     (JsonNode?)
@@ -279,6 +295,11 @@ internal sealed partial class SessionToolExecutor(
                 )
                 .ToArray()
         );
+
+        if (assessment.ApprovalRuleId is { } id)
+            result.Add(new JsonObject { ["layer"] = "approval", ["id"] = id, ["effect"] = "allow" });
+        return result;
+    }
 
     // Where an exec command runs, so an approver can judge relative commands. Master resolves
     // the directory as the launch will; another Node receives the declared or Session cwd, and
@@ -329,7 +350,7 @@ internal sealed partial class SessionToolExecutor(
         if (!Programmatic && !unattended && FastRun is null)
         {
             var details = ToolRuntime(pending.Resolved);
-            details["approval"] = new JsonObject { ["id"] = pending.Id, ["status"] = "pending" };
+            details["approval"] = new JsonObject { ["id"] = pending.Id, ["status"] = "pending", ["since"] = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds() };
             lease = hosted.BeginTool(details, callActivity: false);
             hosted.Entry.Foreground.Progress(null);
         }
@@ -359,7 +380,7 @@ internal sealed partial class SessionToolExecutor(
     }
 
     /// <summary>
-    /// Waits for every approval requested while preparing a parallel exec segment, so no member
+    /// Waits for every approval requested while preparing a parallel group, so no member
     /// starts before all decisions. Approved members carry their grant into execution.
     /// </summary>
     internal async Task SettleApprovalsAsync(
@@ -400,7 +421,7 @@ internal sealed partial class SessionToolExecutor(
                 return new(ToolFailure.Result(error.Message));
             }
         }
-        // Every member of the segment waits for its approvals, so none starts with the Node
+        // Every member of the group waits for its approvals, so none starts with the Node
         // descriptor it resolved before that wait.
         var waited = preparations.Any(prepared => prepared?.Pending is not null);
         var settled = await Task.WhenAll(preparations.Select(Settle));
@@ -410,14 +431,14 @@ internal sealed partial class SessionToolExecutor(
                 {
                     Target = preparations[index]?.Target,
                     Project = preparations[index]?.Project,
-                    Resolution = waited ? null : value.Resolution,
+                    Resolution = waited ? new ToolCallResolution(fresh: true) : value.Resolution,
                     PreparationTime = preparations[index]?.PreparationTime ?? TimeSpan.Zero,
                 }
                 : null;
     }
 
-    private readonly List<string> explicitWaitIds = [];
-    private readonly List<string> handoffTargets = [];
+    private readonly System.Collections.Concurrent.ConcurrentQueue<string> explicitWaitIds = [];
+    private readonly System.Collections.Concurrent.ConcurrentQueue<string> handoffTargets = [];
     internal SessionOwner Hosted => hosted;
 
     // A call whose result the model reads in a turn: not a timer or webhook run, and not a
@@ -430,21 +451,21 @@ internal sealed partial class SessionToolExecutor(
     internal SessionManager Manager => sessions;
     private readonly AsyncLocal<TurnToolInvocation?> invocation = new();
 
-    private sealed record ExecSnapshot(string Node, string? Cwd);
+    internal sealed record BatchPlacement(string Node, string? Cwd, ParallelScriptPlacement? Script = null);
 
     private (string Node, string? Cwd) Placement => FastRun?.Placement ?? sessions.ExecutionPlacement(hosted);
 
     private WorkspaceTools CallWorkspace(string? cwd, string node) =>
-        sessions.IdentityWorkspace(hosted, cwd, node, useLiveCwd: FastRun is null);
+        sessions.IdentityWorkspace(hosted, cwd, node, useLiveCwd: FastRun is null && (batchPlacement.Value is null || ScriptDetached));
 
     internal string ExecutionNode =>
-        invocation.Value?.Node ?? execSnapshot.Value?.Node ?? sessions.CurrentNode(hosted);
+        invocation.Value?.Node ?? batchPlacement.Value?.Node ?? sessions.CurrentNode(hosted);
     internal string? ExecutionCwd =>
         invocation.Value is { } active ? active.Cwd
-        : execSnapshot.Value is { } captured ? captured.Cwd
+        : batchPlacement.Value is { } captured ? captured.Cwd
         : Placement.Cwd;
 
-    private readonly AsyncLocal<ExecSnapshot?> execSnapshot = new();
+    private readonly AsyncLocal<BatchPlacement?> batchPlacement = new();
 
     internal Action<JsonNode?>? RemoteResultMetadata(ResolvedTool resolved)
     {
@@ -526,31 +547,43 @@ internal sealed partial class SessionToolExecutor(
 
     internal bool ToolScriptExecution => invocation.Value?.ToolScriptSubCalls is not null;
     internal string CurrentCallId => invocation.Value?.CallId ?? "";
-    internal string? DirectExecWorkspace => execSnapshot.Value?.Cwd;
     private WorkspaceTools ExecFiles =>
         invocation.Value?.ExecFiles ?? CallWorkspace(ExecutionCwd, ExecutionNode);
 
-    internal IDisposable CaptureDirectExecSegment()
+    internal BatchPlacement CapturePlacement()
     {
-        var previous = execSnapshot.Value;
         var placement = Placement;
-        execSnapshot.Value = new(placement.Node, placement.Cwd);
-        return new ExecSegmentScope(() => execSnapshot.Value = previous);
+        return new(placement.Node, placement.Cwd);
     }
 
-    private sealed class ExecSegmentScope(Action restore) : IDisposable
+    internal IDisposable UseBatchPlacement(BatchPlacement placement)
+    {
+        var previous = batchPlacement.Value;
+        batchPlacement.Value = placement;
+        return new BatchPlacementScope(() => batchPlacement.Value = previous);
+    }
+
+    private sealed class BatchPlacementScope(Action restore) : IDisposable
     {
         public void Dispose() => restore();
     }
 
-    internal async Task<TurnToolPreparation?> PrepareDirectExecAsync(
+    private ToolScriptSourcePlacement? ScriptSource(ResolvedTool resolved)
+    {
+        if (ToolRegistry.ToolScriptSourceNode(resolved.Args, ExecutionNode) is not { } source)
+            return null;
+        var cwd = source == "master" || source == ExecutionNode ? ExecutionCwd : null;
+        return new(source, cwd, sessions.IdentityWorkspace(hosted, cwd, "master", useLiveCwd: false));
+    }
+
+    internal async Task<TurnToolPreparation?> PrepareBatchCallAsync(
         JsonObject call,
         CancellationToken token
     )
     {
         JsonObject? target = null;
         // Preparation starts the call: its Node discovery is the one the execution reuses, unless
-        // the call waits first (see SettleApprovalsAsync and the turn host's segment workers).
+        // the call waits first (see SettleApprovalsAsync and the turn host).
         var resolution = new ToolCallResolution();
         using var calling = NodeProviderRegistry.EnterToolCall(resolution);
         var preparing = System.Diagnostics.Stopwatch.GetTimestamp();
@@ -560,10 +593,13 @@ internal sealed partial class SessionToolExecutor(
             var args =
                 call["args"] as JsonObject
                 ?? throw new InvalidDataException("Tool arguments must be an object.");
+            var name = SessionWait.Text(call["name"]) ?? "";
+            if (name == "call_tool")
+                throw new InvalidDataException(ToolRegistry.UnknownTool(name));
             var resolved = await registry.ResolveAsync(
-                "exec",
+                name,
                 args,
-                execSnapshot.Value?.Node ?? sessions.CurrentNode(hosted),
+                ExecutionNode,
                 token,
                 hosted
             );
@@ -576,7 +612,7 @@ internal sealed partial class SessionToolExecutor(
             }
             catch (ToolApprovalRequiredException required)
             {
-                // Requested now, decided together before any member of the segment starts.
+                // Requested now, decided together before any member of the group starts.
                 return new(
                     null,
                     Pending: await sessions.BeginToolApprovalAsync(
@@ -600,6 +636,7 @@ internal sealed partial class SessionToolExecutor(
         }
         catch (ToolAuthorizationUnavailableException error)
         {
+            Interlocked.Exchange(ref policyUnavailable, 1);
             return new(
                 ToolFailure.Result(error.Message, ToolAuthorizationUnavailableException.Code),
                 true
@@ -616,6 +653,10 @@ internal sealed partial class SessionToolExecutor(
                         or IOException
                         or ArgumentException
                         or NotSupportedException
+                        or UnauthorizedAccessException
+                        or System.Text.Json.JsonException
+                        or TimeoutException
+                        or System.ComponentModel.Win32Exception
             )
         {
             return new(
@@ -639,7 +680,7 @@ internal sealed partial class SessionToolExecutor(
                 : "stop"
         );
 
-    /// <summary>Settles a prepared approval whose exec segment member is skipped before start.</summary>
+    /// <summary>Settles a prepared approval whose group member is skipped before start.</summary>
     internal async Task<TurnToolExecution> SkippedPrepared(
         TurnToolExecution skipped,
         TurnToolPreparation? prepared,
@@ -682,17 +723,18 @@ internal sealed partial class SessionToolExecutor(
         FoxwarmTraces.SetJournal(span, batch?.JournalRequestId, batch?.JournalAttempt);
         try
         {
-            // Nested calls and prepared execs reuse the provider descriptors resolved for this call.
+            // Nested calls and prepared calls reuse the provider descriptors resolved for this call.
             using var calling = NodeProviderRegistry.EnterToolCall(
                 resolution ?? approved?.Resolution ?? new()
             );
             await sessions.WaitForIdentityMutationAsync(hosted.Id, token);
             hosted.Entry.RequireIdentityAuthority();
             var previous = invocation.Value;
-            var placement = Placement;
+            var script = Programmatic ? batchPlacement.Value?.Script : null;
+            var placement = script?.Current ?? Placement;
             var captured =
-                (!Programmatic ? execSnapshot.Value : null)
-                ?? new ExecSnapshot(placement.Node, placement.Cwd);
+                (!Programmatic ? batchPlacement.Value : null)
+                ?? new BatchPlacement(placement.Node, placement.Cwd);
             var current = new TurnToolInvocation(SessionWait.Text(call["id"]) ?? "")
             {
                 Files = workspace is WorkspaceTools ? CallWorkspace(captured.Cwd, captured.Node) : null,
@@ -712,7 +754,7 @@ internal sealed partial class SessionToolExecutor(
             invocation.Value = current;
             using var approvalWait = ToolApprovalWaitMeter.Enter(current.ApprovalWait);
             // Each invocation gets its own approval scope; nested calls never inherit a grant.
-            var scope = new ToolApprovalScope(hosted);
+            var scope = new ToolApprovalScope(hosted) { Placement = (captured.Node, captured.Cwd), ScriptPlacement = script };
             if (approved?.Grant is { } prepared)
                 scope.Add(prepared);
             using var approvalScope = ToolApprovalScope.Enter(scope);
@@ -733,7 +775,7 @@ internal sealed partial class SessionToolExecutor(
                     foreach (var grant in scope.Grants)
                         current.Approval = await AbandonApprovalAsync(grant, token) ?? current.Approval;
                 if (!unattended && !Programmatic && current.Receipt is not null)
-                    turnReceipts.Add(current.Receipt);
+                    turnReceipts.Enqueue(current.Receipt);
                 // The target survives both direct and nested calls. Keep the runner identity
                 // in administrator-only audit metadata, separate from the returned value.
                 if (
@@ -763,7 +805,10 @@ internal sealed partial class SessionToolExecutor(
                     current.DeferredCwdNode,
                     current.ExecPlacement,
                     current.Approval,
-                    current.Target
+                    current.Target,
+                    current.InitializesCwd,
+                    current.Resolved is { Project: null } resolved ? resolved.ExecutionNode : "master",
+                    current.SavedOutput
                 );
                 if (current.Resolved is { Source: "node", Name: "write" or "edit" }
                     && result.ResolvedPaths is { Count: > 0 } written)
@@ -880,7 +925,32 @@ internal sealed partial class SessionToolExecutor(
         foregroundBatch = CompactCandidateBuilder.Number(canonicalAssistant["__meta"]?["seq"]);
         traceBatch = hosted.Registry.Traces is null ? null : result;
         wireParts = result?.UsedTextRedaction == true ? result.WireAssistant?["parts"] as JsonArray ?? [] : null;
+        wireArgumentValues = result?.WireArgumentValues;
         BatchCompacted = false;
+    }
+
+    internal void RememberCall(JsonObject call, JsonObject? response)
+    {
+        if (call.ContainsKey("argsParseError") || SessionWait.Text(call["id"]) is not { } id
+            || SessionWait.Text(call["name"]) is not { } name)
+            return;
+        var proposal = call;
+        if (wireParts is not null)
+        {
+            var matches = wireParts.OfType<JsonObject>()
+                .Select(part => part["functionCall"] as JsonObject)
+                .Where(c => SessionWait.Text(c?["id"]) == id && SessionWait.Text(c?["name"]) == name)
+                .Take(2).ToArray();
+            if (matches.Length != 1)
+                return;
+            proposal = matches[0]!;
+        }
+        if (proposal["args"] is JsonObject args)
+        {
+            var safe = sessions.RedactActivity(args, hosted.Id);
+            safe.Remove("__confirm");
+            hosted.PreviousCalls.Remember(id, name, safe, response, wireArgumentValues);
+        }
     }
 
     internal async Task EndBatchAsync()
@@ -889,6 +959,7 @@ internal sealed partial class SessionToolExecutor(
         foregroundBatch = null;
         traceBatch = null;
         wireParts = null;
+        wireArgumentValues = null;
         if (sequence is long seq)
             await hosted.Compactor.DiscardUnpairedInContextAsync(seq);
     }
@@ -932,7 +1003,7 @@ internal sealed partial class SessionToolExecutor(
             throw new ToolAuthorizationUnavailableException();
         }
         if (!errors && !stopping && handoff && hosted.WaitSnapshot() is null)
-            await sessions.StartHandoffWaitAsync(hosted, handoffTargets);
+            await sessions.StartHandoffWaitAsync(hosted, handoffTargets.ToArray());
         handoffTargets.Clear();
         var ending =
             errors ? TurnBatchEnding.Continue
@@ -1084,6 +1155,9 @@ internal sealed partial class SessionToolExecutor(
             if (DispatchGate is { } dispatchGate && !dispatchGate.Admits(resolved))
                 return ToolFailure.Result(dispatchGate.Refusal, dispatchGate.Code);
             FastRun?.RequireAllowed(resolved);
+            if (resolved is { Source: "builtin", Name: "create_child_session" }
+                && resolved.Args.ContainsKey("newAgent") && scope.CreatedChildAgent is null)
+                return await CreateChildWithAgentAsync(functionCall, resolved, cancellationToken, span, scope);
             if (invocation.Value is { } targeted)
                 targeted.Target = TargetRecord(resolved);
             FoxwarmTraces.SetToolTarget(
@@ -1097,19 +1171,7 @@ internal sealed partial class SessionToolExecutor(
                 && invocation.Value is { } scriptCall
             )
             {
-                var sourceNode = ToolRegistry.ToolScriptSourceNode(resolved.Args, scriptCall.Node);
-                if (sourceNode is not null)
-                {
-                    var cwd =
-                        sourceNode == "master" || sourceNode == scriptCall.Node
-                            ? scriptCall.Cwd
-                            : null;
-                    scriptCall.ScriptSource = new(
-                        sourceNode,
-                        cwd,
-                        sessions.IdentityWorkspace(hosted, cwd, "master", useLiveCwd: false)
-                    );
-                }
+                scriptCall.ScriptSource = ScriptSource(resolved);
             }
             while (true)
             {
@@ -1163,16 +1225,22 @@ internal sealed partial class SessionToolExecutor(
             // Provider handoff, after renewal and the final cancellation checks.
             scope.Dispatched = scope.Connection is null;
             span?.SetTag("foxwarm.tool.started", true);
+            var caption = AuthorizedCaption(resolved);
             var runtimeLease =
-                Programmatic || unattended || FastRun is not null ? null : hosted.BeginTool(ToolRuntime(resolved));
-            if (runtimeLease is not null && AuthorizedCaption(resolved) is { } summary)
+                Programmatic || unattended || FastRun is not null
+                    ? null
+                    : hosted.BeginTool(ToolRuntime(resolved), summarized: caption is not null);
+            if (runtimeLease is not null && caption is { } summary)
                 hosted.Entry.Foreground.Progress(summary, fromWire: wireParts is not null);
             var overviewTool = sessions.Overview.ToolStarted(hosted, resolved, Programmatic);
             JsonNode? overviewResult = null;
+            // A dispatch that throws ends in an error result too.
+            var failed = true;
             try
             {
                 var result = await registry.ExecuteAsync(resolved, this, cancellationToken, span);
                 overviewResult = result;
+                failed = (result as JsonObject)?["error"] is not null;
                 // The approver's note reaches the model beside the result; native ToolScript
                 // values are never altered.
                 if (
@@ -1193,7 +1261,15 @@ internal sealed partial class SessionToolExecutor(
                 if (invocation.Value is { } current)
                     current.Timing = current.RecordTiming();
                 if (runtimeLease is not null)
-                    hosted.EndTool(runtimeLease, settlingBatch: InTurnBatch);
+                    hosted.EndTool(
+                        runtimeLease,
+                        settlingBatch: InTurnBatch,
+                        SessionOwner.ToolCallOutcome(
+                            failed,
+                            invocation.Value?.Timing,
+                            invocation.Value?.ExecPlacement
+                        )
+                    );
                 sessions.Overview.ToolEnded(overviewTool, overviewResult);
             }
         }
@@ -1343,10 +1419,11 @@ internal sealed partial class SessionToolExecutor(
         );
         if (observed is null)
             return response;
-        if (execSnapshot.Value is not null)
+        if (!Programmatic && batchPlacement.Value is not null)
         {
-            if (invocation.Value is { } current)
-                current.DeferredCwd = observed;
+            // Explicit cwd can move the Session even when the shell itself never cd'd.
+            var before = args.ContainsKey("cwd") ? ExecFiles.Paths.ExecCwd(null) : initial;
+            DeferCwd(observed, before);
             return response;
         }
         return observed == initial ? response : await ApplyCwdAsync(response, observed);
@@ -1362,12 +1439,14 @@ internal sealed partial class SessionToolExecutor(
             token,
             environment: resolved.Args.ContainsKey("secretEnv") || resolved.Args.ContainsKey("connection")
         );
+        var sessionCwd = ExecutionNode == resolved.ExecutionNode ? ExecutionCwd : null;
+        string? initial = null;
         string? observed = null;
         var response = await hosted.Executor.ExecuteAsync(
             hosted.Id,
             resolved.Args,
             token,
-            observeCwd: (_, end) => observed = end,
+            observeCwd: (start, end) => (initial, observed) = (start, end),
             programmatic: ScriptBudget,
             cancellationSource: () => hosted.Entry.ToolCancellationSource,
             observePlacement: ObservePlacement,
@@ -1375,7 +1454,7 @@ internal sealed partial class SessionToolExecutor(
             connectionEnvironment: resolved.Args.ContainsKey("connection")
                 ? (cwd, ct) => ConnectionTools.EnvironmentAsync(sessions, hosted, resolved, cwd, ct)
                 : null,
-            providerCwd: ExecutionNode == resolved.ExecutionNode ? ExecutionCwd : null,
+            providerCwd: sessionCwd,
             beforeLaunch: () =>
             {
                 hosted.Entry.RequireIdentityAuthority();
@@ -1386,16 +1465,23 @@ internal sealed partial class SessionToolExecutor(
         );
         if (observed is null)
             return response;
-        if (execSnapshot.Value is not null)
+        if (!Programmatic && batchPlacement.Value is not null)
         {
-            if (invocation.Value is { } current)
-            {
-                current.DeferredCwd = observed;
-                current.DeferredCwdNode = resolved.ExecutionNode;
-            }
+            var before = resolved.Args.ContainsKey("cwd")
+                ? sessionCwd ?? registry.Providers.DefaultCwd(resolved.ExecutionNode) : initial;
+            DeferCwd(observed, before, resolved.ExecutionNode);
             return response;
         }
         return await ApplyCwdAsync(response, observed, resolved.ExecutionNode);
+    }
+
+    private void DeferCwd(string observed, string? before, string? providerNode = null)
+    {
+        if (invocation.Value is not { } current || observed == before && current.Cwd is not null)
+            return;
+        current.DeferredCwd = observed;
+        current.DeferredCwdNode = providerNode;
+        current.InitializesCwd = observed == before;
     }
 
     private void ObservePlacement(JsonObject placement)
@@ -1404,9 +1490,13 @@ internal sealed partial class SessionToolExecutor(
             current.ExecPlacement = placement;
     }
 
+    internal Task PublishScriptPlacementAsync(ParallelScriptPlacement script) => script.PublishAsync(sessions, FastRun);
+
     internal async Task<TurnToolExecution> ReplayCwdAsync(TurnToolExecution execution)
     {
-        if (execution.DeferredCwd is not string cwd)
+        // The first command can establish the Node default, but an unchanged
+        // directory must never undo a directory selected by an earlier sibling.
+        if (execution.DeferredCwd is not string cwd || execution.InitializesCwd && Placement.Cwd is not null)
             return execution;
         try
         {
@@ -1441,7 +1531,14 @@ internal sealed partial class SessionToolExecutor(
     )
     {
         string? previous;
-        if (FastRun is { } fast)
+        if (ParallelScriptPlacement.For(hosted) is { } script
+            && await script.ChangeDirectoryAsync(providerNode ?? "master", cwd) is { Local: true } local)
+        {
+            previous = local.Previous;
+            if (previous == cwd)
+                return response;
+        }
+        else if (FastRun is { } fast)
         {
             previous = fast.ChangeDirectory(providerNode ?? "master", cwd);
             if (previous == cwd)
@@ -1450,7 +1547,7 @@ internal sealed partial class SessionToolExecutor(
         else
         {
             var change = providerNode is null
-                ? await hosted.UpdateCwdAsync(cwd, own: Attended)
+                ? await hosted.UpdateCwdAsync(cwd, condition: () => sessions.CurrentNode(hosted) == "master", own: Attended)
                 : await sessions.UpdateProviderExecCwdAsync(hosted, providerNode, cwd, Attended);
             if (change["changed"]?.GetValue<bool>() != true)
                 return response;
@@ -1551,7 +1648,9 @@ internal sealed partial class SessionToolExecutor(
                 : null,
             // A call of an attended script that has not detached runs under the model call
             // that started the script, which is still the last row of the history.
-            !unattended && !ScriptDetached ? scriptScope.Value?.RootCallId : null
+            !unattended && !ScriptDetached ? scriptScope.Value?.RootCallId : null,
+            scriptScope.Value?.WaitScope.Listener,
+            Automation()
         );
         if (
             !unattended
@@ -1563,7 +1662,7 @@ internal sealed partial class SessionToolExecutor(
             response.Remove("__waitTarget", out var target) && SessionWait.Text(target) is string id
         )
             if (!unattended && !ScriptDetached)
-                handoffTargets.Add(id);
+                handoffTargets.Enqueue(id);
         if (finish && !unattended && !ScriptDetached)
             Interlocked.Exchange(ref finishPending, 1);
         return response;
@@ -1581,29 +1680,27 @@ internal sealed partial class SessionToolExecutor(
             }
             var id = await sessions.DeclareWaitAsync(hosted, args);
             if (id is not null)
-                explicitWaitIds.Add(id);
+                explicitWaitIds.Enqueue(id);
             return new JsonObject { ["output"] = "Waiting for new Session activity." };
         }
         catch (Exception error)
             when (error is InvalidDataException or InvalidOperationException or IOException)
         {
             if (error is CommittedWaitDeclarationException committed)
-                explicitWaitIds.Add(committed.WaitId);
+                explicitWaitIds.Enqueue(committed.WaitId);
             return ToolFailure.Result(error.Message);
         }
     }
 
-    private async Task<JsonObject> ExecuteAskUserAsync(JsonObject args)
+    private async Task<JsonObject> ExecuteAskUserAsync(JsonObject args, CancellationToken token, bool desktop = false)
     {
         try
         {
             // A direct call's batch message holds its timeline card; a script's ask has none.
-            var asked = await sessions.AskUserAsync(
-                hosted,
-                args,
-                CurrentCallId,
-                Programmatic ? null : foregroundBatch
-            );
+            long? seq = Programmatic ? null : foregroundBatch;
+            var asked = desktop
+                ? await sessions.RequestDesktopAccessAsync(hosted, args, CurrentCallId, seq, token)
+                : await sessions.AskUserAsync(hosted, args, CurrentCallId, seq);
             if (asked.WaitQuestionId is not { } questionId)
                 return asked.Response;
             // afterAsk "wait" is the same terminal control as wait({ waitQuestionIds: [id] }).
@@ -1618,14 +1715,18 @@ internal sealed partial class SessionToolExecutor(
             {
                 var id = await sessions.DeclareWaitAsync(hosted, wait);
                 if (id is not null)
-                    explicitWaitIds.Add(id);
+                    explicitWaitIds.Enqueue(id);
             }
             catch (CommittedWaitDeclarationException committed)
             {
-                explicitWaitIds.Add(committed.WaitId);
+                explicitWaitIds.Enqueue(committed.WaitId);
                 throw;
             }
             return asked.Response;
+        }
+        catch (Code.CodeServiceException error) when (desktop)
+        {
+            return ToolFailure.Result(error.Message, error.Code);
         }
         catch (Exception error)
             when (error is InvalidDataException or InvalidOperationException or IOException)
@@ -1678,6 +1779,7 @@ internal sealed partial class SessionToolExecutor(
         var registry = new ToolRegistry(mcp, path, nodes, providers)
         {
             MasterNode = capabilities.MasterNode,
+            Services = capabilities.Connections?.Services ?? ConnectionServices.None,
         };
         var handlers = new Dictionary<
             string,
@@ -1703,7 +1805,8 @@ internal sealed partial class SessionToolExecutor(
             ArchiveControlTools.StopAsync(owner.Manager, owner.Hosted, args, token);
         handlers["wait"] = (owner, args, _) => owner.ExecuteWaitAsync(args);
         handlers["fast_thread"] = (owner, args, _) => owner.ExecuteFastAsync(args);
-        handlers["ask_user"] = (owner, args, _) => owner.ExecuteAskUserAsync(args);
+        handlers["ask_user"] = (owner, args, token) => owner.ExecuteAskUserAsync(args, token);
+        handlers["desktop_request_access"] = (owner, args, token) => owner.ExecuteAskUserAsync(args, token, desktop: true);
         handlers["submit_compact_plan"] = (owner, args, token) =>
             owner.SubmitCompactPlanAsync(args, token);
         handlers["task"] = (owner, args, token) => owner.ExecuteTaskAsync(args, token);
@@ -1729,6 +1832,7 @@ internal sealed partial class SessionToolExecutor(
                 "session",
                 "view_session",
                 "set_session_model",
+                "set_session_runtime",
                 "set_session_child_model",
                 "set_session_brief",
                 "set_session_compact_threshold",
@@ -1845,9 +1949,8 @@ internal sealed partial class SessionToolExecutor(
                     ),
                 token
             );
-        handlers["list_connections"] = (owner, args, _) => args.Count == 0
-            ? Task.FromResult(capabilities.Connections!.Available(owner.Hosted.Agent))
-            : throw new InvalidDataException("connection list takes no arguments.");
+        handlers["list_connections"] = (owner, args, _) =>
+            Task.FromResult(ConnectionTools.List(capabilities.Connections!, owner.Hosted.Agent, args));
         handlers["list_secrets"] = (owner, args, token) =>
             owner.Manager.ListSecretsAsync(
                 owner.Hosted,
@@ -1920,8 +2023,8 @@ internal sealed partial class SessionToolExecutor(
     }
 }
 
-// A failed preparation has a Response. A segment member that needed approval carries its pending
-// request until the segment settles, then its grant into execution.
+// A failed preparation has a Response. A group member that needed approval carries its pending
+// request until the group settles, then its grant into execution.
 internal sealed record TurnToolPreparation(
     JsonObject? Response,
     bool PolicyUnavailable = false,
@@ -1947,7 +2050,10 @@ internal sealed record TurnToolExecution(
     string? DeferredCwdNode = null,
     JsonObject? ExecPlacement = null,
     JsonObject? Approval = null,
-    JsonObject? Target = null
+    JsonObject? Target = null,
+    bool InitializesCwd = false,
+    string OutputNode = "master",
+    ToolOutputGuard.SavedOutput? SavedOutput = null
 );
 
 internal sealed record TurnToolReceipt(
@@ -2010,6 +2116,8 @@ internal sealed class TurnToolInvocation(string callId)
     internal JsonArray? ResolvedPaths { get; set; }
     internal string? DeferredCwd { get; set; }
     internal string? DeferredCwdNode { get; set; }
+    internal bool InitializesCwd { get; set; }
+    internal ToolOutputGuard.SavedOutput? SavedOutput { get; set; }
     internal JsonArray? ToolScriptSubCalls { get; set; }
     internal TurnToolReceipt? Receipt { get; set; }
     internal JsonArray? SessionMessages { get; set; }

@@ -144,6 +144,7 @@
   },
   "services": {
     "vscode-fs": 1,
-    "vscode-git": 2
+    "vscode-git": 2,
+    "path-resolution": 1
   }
 }

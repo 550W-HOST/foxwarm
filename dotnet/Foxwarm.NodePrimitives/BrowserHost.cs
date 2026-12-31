@@ -16,6 +16,8 @@ internal sealed class BrowserHost(string bundlePath, string? nodeExecutable = nu
     : IAsyncDisposable
 {
     internal const string BundleName = "browser-host.bundle.cjs";
+    internal const string Service = "browser";
+    internal bool ProviderService { get; init; }
     internal static readonly TimeSpan CallDeadline = TimeSpan.FromMinutes(2);
     private static readonly TimeSpan Grace = TimeSpan.FromSeconds(15);
     private static readonly TimeSpan RetryUnavailableAfter = TimeSpan.FromSeconds(30);
@@ -108,7 +110,7 @@ internal sealed class BrowserHost(string bundlePath, string? nodeExecutable = nu
 
     private string? ResolveNode() => nodeExecutable ?? FindNode();
 
-    private string? MissingRuntime()
+    internal string? MissingRuntime()
     {
         if (!File.Exists(bundlePath))
             return "The browser host is not installed with this build.";
@@ -257,7 +259,9 @@ internal sealed class BrowserHost(string bundlePath, string? nodeExecutable = nu
                 throw new InvalidOperationException(missing);
             if (connection is not null)
                 _ = connection.Close();
-            connection = ConnectionFactory?.Invoke() ?? new Connection(Process.Start(Start())!);
+            connection = ConnectionFactory?.Invoke() ?? new Connection(
+                Process.Start(ProviderService ? Start("--provider") : Start())!
+            );
             return connection;
         }
     }

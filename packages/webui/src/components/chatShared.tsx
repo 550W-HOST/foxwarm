@@ -3,6 +3,7 @@ import { t } from '../i18n/core'
 import { isAppWindow, linkOpenConfirmation } from '../appWindow'
 import type { CompactionTrigger } from '../sessionRuntimeState'
 import type { ToolApprovalMeta } from '../sessionApprovals'
+import type { ExecState } from '../toolCallActivity'
 import {
   Brain,
   BookOpen,
@@ -155,7 +156,8 @@ export interface FunctionResponse {
     approval?: ToolApprovalMeta
     /** What the call resolved to; `node` is its execution Node for `source: 'node'`. */
     target?: { source?: string; name?: string; node?: string }
-    exec?: { nodeId?: string; cwd?: string; sessionCwd?: string; finalCwd?: string }
+    /** `outputTruncated`: the log holds more than the result; `omittedLines` how many whole lines, when counted. */
+    exec?: { nodeId?: string; cwd?: string; sessionCwd?: string; finalCwd?: string; logPath?: string; state?: ExecState; exitCode?: number; outputTruncated?: true; omittedLines?: number }
     /** The Session's Node and cwd once the call settled, as later file links resolve. */
     placementAfter?: { node?: string; cwd?: string }
     /** Present only when the call moved the Session to another Node: its Node before the call. */
@@ -369,6 +371,7 @@ export interface MessageCompaction {
 }
 
 export interface Message {
+  conversation?: import('./conversationActivity').DisplayPosition
   compaction?: MessageCompaction
   role: 'user' | 'model' | 'tool'
   modelVisible?: boolean
@@ -382,6 +385,7 @@ export interface Message {
     }
     llmSegment?: { outputStart: number; outputEndExclusive: number; complete: boolean }
     contextBlock?: ContextBlockMessageMeta
+    pruningEstimate?: { seq: number; before: number; after: number }
     preservedFromBlockId?: number
     [key: string]: any
   }
@@ -427,7 +431,8 @@ export const IconToggleButton = ({ active, title, onClick, children, ...attribut
     type="button"
     {...attributes}
     onClick={onClick}
-    title={title}
+    aria-label={attributes['aria-label'] ?? title}
+    data-tooltip={title}
     data-active={active}
     className={`p-0.5 rounded ${active ? 'bg-fw-accent text-fw-accent-text' : 'bg-fw-neutral-border dark:bg-fw-surface-raised text-fw-text-muted hover:bg-fw-border-strong dark:hover:bg-fw-hover'}`}
   >
@@ -435,10 +440,9 @@ export const IconToggleButton = ({ active, title, onClick, children, ...attribut
   </button>
 )
 
-export const MiniToggleButton = ({ active, title, onClick, children }: { active: boolean; title: string; onClick: (e: MouseEvent<HTMLButtonElement>) => void; children: ReactNode }) => (
+export const MiniToggleButton = ({ active, onClick, children }: { active: boolean; onClick: (e: MouseEvent<HTMLButtonElement>) => void; children: ReactNode }) => (
   <button
     onClick={onClick}
-    title={title}
     data-active={active}
     className={`px-1.5 py-0.5 text-[10px] rounded ${active ? 'bg-fw-accent text-fw-accent-text' : 'bg-fw-neutral-border dark:bg-fw-surface-raised text-fw-text-muted hover:bg-fw-border-strong dark:hover:bg-fw-hover'}`}
   >
@@ -573,9 +577,6 @@ export const isLightweightSystemTextLine = (text: string): boolean => (
 export const isHeavySystemTextLine = (text: string): boolean => (
   (text.startsWith('[SYSTEM:') || isFoxwarmMetadataLine(text)) && !isLightweightSystemTextLine(text)
 )
-
-/** Same predicate as `isHeavySystemTextLine`, named for the user-text collapse caller. */
-export const isCollapsibleSystemText = isHeavySystemTextLine
 
 const normalizeSystemMessageKind = (value: unknown): string | null => {
   if (typeof value !== 'string') return null

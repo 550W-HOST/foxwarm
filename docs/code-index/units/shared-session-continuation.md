@@ -1,7 +1,7 @@
 # Unit: shared-session-continuation
 
 Files: packages/shared/src/sessionContinuation.ts
-Secondary files: dotnet/Foxwarm/Sessions/SessionContinuation.cs, packages/webui/src/components/Chat.tsx, packages/webui/src/components/conversationTiming.ts, packages/webui/src/components/timelineRows.ts
+Secondary files: dotnet/Foxwarm/Sessions/SessionContinuation.cs, packages/webui/src/components/Chat.tsx, dotnet/Foxwarm/Channels/WebUi/ConversationTiming.cs, packages/webui/src/components/timelineRows.ts
 
 ## Purpose
 
@@ -25,4 +25,4 @@ The history and Continue contract is canonical in [D-pipeline-control-commands](
 
 - Browser callers import its source directly, without importing backend runtime types; managed Main has its own `SessionContinuation.cs` port. The maintained C# `SessionContinuation` applies the same batch-error rule for exact-owner Continue admission. A paired handoff suppressed by a batch error remains incomplete after interruption, including beneath transparent display/compact rows. The root build compiles shared first.
 It covers display-only and temporary rows, retry notices, compact completion/reminders, segmented Responses completion, legacy waits/handoffs, and complete call/response pairing. `packages/shared/src/sessionContinuation.test.ts` covers `task` `end_turn` terminality, canceled terminal receipts and sibling errors; `TaskTurnActionTests` covers the C# port for the same cases.
-- Compact-maintenance timing uses this same implementation through `conversationTiming` and `timelineRows`; authored marker text or extra real content does not become canonical maintenance.
+- Compact-maintenance timing uses the matching server classification in `ConversationTiming`; authored marker text or extra real content does not become canonical maintenance.

@@ -166,7 +166,7 @@ internal static class Program
                                         This does not set an exec command's foreground wait.
           --local-trigger-port PORT     Loopback trigger port (default: OS-selected)
           --no-local-trigger            Disable the loopback trigger
-          --stdio                       Serve only the Code/Terminal services over stdin/stdout
+          --stdio                       Serve fixed Node services over stdin/stdout
                                         for a caller that owns the pipe (no other options)
           --help, -h                    Show this help
 

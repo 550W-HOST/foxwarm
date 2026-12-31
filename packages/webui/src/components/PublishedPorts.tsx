@@ -55,7 +55,7 @@ export default function PublishedPorts({ nodeId, narrow }: { nodeId: string; nar
   return (
     <section className="mt-2 min-w-0 max-w-2xl basis-full text-fw-control" data-published-ports>
       <SectionHeading level="inspector" title={t('systemNodes.ports.title')} action={
-        <button type="button" aria-label={refresh} title={refresh} disabled={!ports && !failed} onClick={() => setRevision(value => value + 1)}
+        <button type="button" aria-label={refresh} data-tooltip disabled={!ports && !failed} onClick={() => setRevision(value => value + 1)}
           className="fw-button fw-button-compact fw-button-icon fw-button-ghost [@media(pointer:coarse)]:min-h-11 [@media(pointer:coarse)]:min-w-11"><RefreshCw size={14} /></button>
       } />
       {failed ? <p role="alert" className="text-fw-danger">{t('systemNodes.ports.loadFailed')}</p>
@@ -70,12 +70,12 @@ export default function PublishedPorts({ nodeId, narrow }: { nodeId: string; nar
               <span className="w-20 text-fw-text-muted">{service}</span>
               <span className="select-all break-all text-fw-text-strong">{address}</span>
             </div>
-            <button type="button" aria-label={label} title={label} onClick={() => void copy(service, address)}
+            <button type="button" aria-label={label} data-tooltip onClick={() => void copy(service, address)}
               className="fw-button fw-button-compact fw-button-icon fw-button-ghost [@media(pointer:coarse)]:min-h-11 [@media(pointer:coarse)]:min-w-11">
               {copied === service ? <Check size={15} /> : <Copy size={15} />}
             </button>
             <button type="button" onClick={() => void unpublish(item, service, address)}
-              aria-label={t('systemNodes.ports.unpublish')} title={t('systemNodes.ports.unpublish')}
+              aria-label={t('systemNodes.ports.unpublish')} data-tooltip
               className={`fw-button fw-button-compact [@media(pointer:coarse)]:min-h-11 ${narrow ? 'fw-button-icon fw-button-ghost [@media(pointer:coarse)]:min-w-11' : ''}`}>
               {narrow ? <Unplug size={15} /> : t('systemNodes.ports.unpublish')}
             </button>

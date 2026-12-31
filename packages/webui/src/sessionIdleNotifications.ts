@@ -1,8 +1,10 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { t } from './i18n'
-import { getSessionRuntimeStateName, isSessionRuntimeActive, isRuntimeStateInactiveName, type RuntimeStateSessionLike } from './sessionRuntimeState'
+import { subscribeLocale, t } from './i18n'
+import { pushCovers, localDevice, refreshPush } from './pushDevice'
+import { cleanPushNotifications } from './pushNavigation'
+import { getSessionRuntimeStateName, isSessionTurnActive, isRuntimeStateInactiveName, type RuntimeStateSessionLike } from './sessionRuntimeState'
 import { sessionDisplayTitle } from './sessionTitle'
-import { readSessionIdleUnread, SESSION_IDLE_SESSION_DELETED_EVENT, SESSION_IDLE_UNREAD_EVENT, SESSION_IDLE_UNREAD_STORAGE_KEY, shouldMarkSessionIdleUnread, updateStoredSessionIdleUnread, type SessionIdleUnread } from './sessionIdleAttention'
+import { isSessionOutOfSight, SESSION_IDLE_SESSION_DELETED_EVENT } from './sessionIdleAttention'
 
 export type SessionIdleNotificationMode = 'once' | 'always'
 
@@ -11,6 +13,7 @@ export interface SessionIdleNotificationSession extends RuntimeStateSessionLike 
   displayName?: string
   aliases?: string[]
   queueLength?: number
+  lastResultAt?: number
   questions?: { open?: number; approvals?: number; revision?: number } | null
 }
 
@@ -27,6 +30,7 @@ type SessionIdleNotificationModes = Record<string, SessionIdleNotificationMode>
 type SessionIdleNotificationBaseline = {
   state: string
   sawBusy: boolean
+  lastResultAt?: number
 }
 
 export const SESSION_IDLE_NOTIFICATIONS_STORAGE_KEY = 'foxwarm_session_idle_notifications_v1'
@@ -186,12 +190,6 @@ export class SessionIdleNotificationRegistry {
     for (const sessionId of sessionIds) this.closeSession(sessionId)
   }
 
-  closeMissingUnread(unreadSessionIds: ReadonlySet<string>): void {
-    for (const sessionId of [...this.notifications.keys()]) {
-      if (!unreadSessionIds.has(sessionId)) this.closeSession(sessionId)
-    }
-  }
-
   closeAll(): void {
     this.closeSessions([...this.notifications.keys()])
   }
@@ -210,6 +208,7 @@ export class SessionIdleNotificationRegistry {
 }
 
 export class SessionIdleNotificationTracker {
+  readonly completed = new Set<string>()
   private baselines = new Map<string, SessionIdleNotificationBaseline>()
   private questionBaselines = new Map<string, { open: number; revision: number }>()
   private questionsPopulated = false
@@ -240,7 +239,8 @@ export class SessionIdleNotificationTracker {
   arm(session: SessionIdleNotificationSession): void {
     this.baselines.set(session.id, {
       state: getSessionRuntimeStateName(session),
-      sawBusy: isSessionRuntimeActive(session),
+      sawBusy: isSessionTurnActive(session),
+      lastResultAt: session.lastResultAt,
     })
   }
 
@@ -249,6 +249,7 @@ export class SessionIdleNotificationTracker {
   }
 
   observe(sessions: SessionIdleNotificationSession[], modes: SessionIdleNotificationModes): SessionIdleNotificationSession[] {
+    this.completed.clear()
     const sessionIds = new Set(sessions.map(session => session.id))
     const notifications: SessionIdleNotificationSession[] = []
 
@@ -263,21 +264,22 @@ export class SessionIdleNotificationTracker {
       if (!mode) continue
 
       const state = getSessionRuntimeStateName(session)
-      const isBusy = isSessionRuntimeActive(session)
+      const isBusy = isSessionTurnActive(session)
       const queueLength = session.runtimeState?.queueLength ?? session.queueLength ?? 0
       const previous = this.baselines.get(session.id)
 
       if (!previous) {
-        this.baselines.set(session.id, { state, sawBusy: isBusy })
+        this.baselines.set(session.id, { state, sawBusy: isBusy, lastResultAt: session.lastResultAt })
         continue
       }
 
       const sawBusy = previous.sawBusy || isBusy
       if (!isRuntimeStateInactiveName(previous.state) && isRuntimeStateInactiveName(state) && queueLength === 0 && sawBusy) {
         notifications.push(session)
-        this.baselines.set(session.id, { state, sawBusy: false })
+        if (state === 'idle' && session.lastResultAt && previous.lastResultAt !== session.lastResultAt) this.completed.add(session.id)
+        this.baselines.set(session.id, { state, sawBusy: false, lastResultAt: session.lastResultAt })
       } else {
-        this.baselines.set(session.id, { state, sawBusy })
+        this.baselines.set(session.id, { state, sawBusy, lastResultAt: sawBusy ? previous.lastResultAt : session.lastResultAt })
       }
     }
 
@@ -289,15 +291,44 @@ function loadStoredSessionIdleNotificationModes(): SessionIdleNotificationModes 
   return typeof localStorage === 'undefined' ? {} : readSessionIdleNotificationModes(localStorage)
 }
 
+export function pushChoices() {
+  return { questions: readQuestionNotificationMode(localStorage), watched: Object.keys(loadStoredSessionIdleNotificationModes()).sort() }
+}
+
 export function useSessionIdleNotifications(sessions: SessionIdleNotificationSession[], options: {
   visibleSessionIds?: Iterable<string>
   onOpenSession?: OpenSessionFromNotification
 } = {}) {
   const [modes, setModes] = useState<SessionIdleNotificationModes>(loadStoredSessionIdleNotificationModes)
   const [questionMode] = useQuestionNotificationMode()
+  useEffect(() => {
+    const sync = () => {
+      if (localDevice()) void refreshPush(pushChoices()).catch(() => {})
+    }
+    const storage = (event: StorageEvent) => {
+      if (!event.key || event.key.startsWith('foxwarm_push:') || event.key === SESSION_IDLE_NOTIFICATIONS_STORAGE_KEY || event.key === QUESTION_NOTIFICATIONS_STORAGE_KEY) sync()
+    }
+    const resume = () => { if (document.visibilityState === 'visible') { sync(); cleanPushNotifications() } }
+    sync()
+    const unsubscribe = subscribeLocale(sync)
+    window.addEventListener('online', sync)
+    window.addEventListener('storage', storage)
+    window.addEventListener('foxwarm-idle-watch-changed', sync)
+    window.addEventListener(QUESTION_NOTIFICATIONS_CHANGED_EVENT, sync)
+    document.addEventListener('visibilitychange', resume)
+    return () => {
+      unsubscribe()
+      window.removeEventListener('online', sync)
+      window.removeEventListener('storage', storage)
+      window.removeEventListener('foxwarm-idle-watch-changed', sync)
+      window.removeEventListener(QUESTION_NOTIFICATIONS_CHANGED_EVENT, sync)
+      document.removeEventListener('visibilitychange', resume)
+    }
+  }, [])
+  const requestsKey = sessions.filter(s => s.questions?.open).map(s => `${s.id}:${s.questions?.revision}`).join('\0')
+  useEffect(() => { cleanPushNotifications() }, [requestsKey])
   const questionModeRef = useRef(questionMode)
   questionModeRef.current = questionMode
-  const [unread, setUnread] = useState<SessionIdleUnread>(() => typeof localStorage === 'undefined' ? {} : readSessionIdleUnread(localStorage))
   const modesRef = useRef(modes)
   const sessionsRef = useRef(sessions)
   const trackerRef = useRef(new SessionIdleNotificationTracker())
@@ -313,6 +344,8 @@ export function useSessionIdleNotifications(sessions: SessionIdleNotificationSes
   const canonicalVisibleSessionIds = new Set([...visibleSessionIds].map(sessionId => (
     sessions.find(session => session.id === sessionId || session.aliases?.includes(sessionId))?.id || sessionId
   )))
+  const visibleRef = useRef(canonicalVisibleSessionIds)
+  visibleRef.current = canonicalVisibleSessionIds
 
   const updateModes = useCallback((update: (current: SessionIdleNotificationModes) => SessionIdleNotificationModes) => {
     setModes(current => {
@@ -327,95 +360,62 @@ export function useSessionIdleNotifications(sessions: SessionIdleNotificationSes
   }, [])
 
   useEffect(() => {
-    for (const session of trackerRef.current.observe(sessions, modesRef.current)) {
-      if (shouldMarkSessionIdleUnread(session.id, canonicalVisibleSessionIds, document.visibilityState) && typeof localStorage !== 'undefined') {
-        const next = updateStoredSessionIdleUnread(localStorage, current => ({ ...current, [session.id]: Date.now() }))
-        setUnread(next)
-        window.dispatchEvent(new Event(SESSION_IDLE_UNREAD_EVENT))
-      }
-      const notification = showSessionIdleNotification(session)
+    const notifyIdle = async (session: SessionIdleNotificationSession) => {
+      const covered = trackerRef.current.completed.has(session.id) && session.lastResultAt
+        && await pushCovers(session.id, session.lastResultAt)
+      const notification = covered ? null : showSessionIdleNotification(session)
       if (notification) {
         notificationRegistryRef.current?.retain(session.id, notification, canonicalSessionId => {
           return openSessionRef.current?.(canonicalSessionId)
         })
-        if (!shouldMarkSessionIdleUnread(session.id, canonicalVisibleSessionIds, document.visibilityState)) {
+        if (!isSessionOutOfSight(session.id, visibleRef.current, document.visibilityState)) {
           notificationRegistryRef.current?.closeSession(session.id)
         }
       }
-      if (notification && modesRef.current[session.id] === 'once') {
+      if ((notification || covered) && modesRef.current[session.id] === 'once') {
         updateModes(current => {
           const { [session.id]: _removed, ...remaining } = current
           return remaining
         })
       }
     }
-    for (const session of trackerRef.current.observeQuestions(sessions, modesRef.current, questionModeRef.current)) {
-      if (!shouldMarkSessionIdleUnread(session.id, canonicalVisibleSessionIds, document.visibilityState)) continue
+    for (const session of trackerRef.current.observe(sessions, modesRef.current)) void notifyIdle(session)
+    const notifyQuestion = async (session: SessionIdleNotificationSession) => {
+      if (await pushCovers(session.id, 'question')) return
+      if (!isSessionOutOfSight(session.id, visibleRef.current, document.visibilityState)) return
+      if (!sessionsRef.current.find(s => s.id === session.id)?.questions?.open) return
       const notification = showSessionQuestionNotification(session)
       if (notification) notificationRegistryRef.current?.retain(session.id, notification, canonicalSessionId => openSessionRef.current?.(canonicalSessionId))
     }
+    for (const session of trackerRef.current.observeQuestions(sessions, modesRef.current, questionModeRef.current)) {
+      if (isSessionOutOfSight(session.id, canonicalVisibleSessionIds, document.visibilityState)) void notifyQuestion(session)
+    }
   }, [sessions, updateModes, [...canonicalVisibleSessionIds].join('\0')])
 
-  const acknowledgeSession = useCallback((sessionId: string) => {
-    if (!sessionId || document.visibilityState !== 'visible' || typeof localStorage === 'undefined') return
-    const canonicalId = sessionsRef.current.find(session => session.id === sessionId || session.aliases?.includes(sessionId))?.id || sessionId
-    notificationRegistryRef.current?.closeSession(canonicalId)
-    const next = updateStoredSessionIdleUnread(localStorage, current => {
-      if (!(canonicalId in current)) return current
-      const { [canonicalId]: _removed, ...remaining } = current
-      return remaining
-    })
-    setUnread(next)
-    window.dispatchEvent(new Event(SESSION_IDLE_UNREAD_EVENT))
-  }, [])
-
-  const acknowledgeVisibleSessions = useCallback((sessionIds: Iterable<string>) => {
-    if (document.visibilityState !== 'visible') return
-    for (const sessionId of sessionIds) acknowledgeSession(sessionId)
-  }, [acknowledgeSession])
-
-  const clearDeletedSessions = useCallback((sessionIds: Iterable<string>) => {
-    const deleted = new Set(sessionIds)
-    if (deleted.size === 0) return
-    notificationRegistryRef.current?.closeSessions(deleted)
-    if (typeof localStorage === 'undefined') return
-    const next = updateStoredSessionIdleUnread(localStorage, current => Object.fromEntries(Object.entries(current).filter(([sessionId]) => !deleted.has(sessionId))))
-    setUnread(next)
-    window.dispatchEvent(new Event(SESSION_IDLE_UNREAD_EVENT))
+  const closeNotification = useCallback((sessionId: string) => {
+    notificationRegistryRef.current?.closeSession(sessionId)
+    cleanPushNotifications()
   }, [])
 
   useEffect(() => {
     const handleDeleted = (event: Event) => {
       const sessionIds = (event as CustomEvent<{ sessionIds?: unknown }>).detail?.sessionIds
-      if (Array.isArray(sessionIds)) clearDeletedSessions(sessionIds.filter((value): value is string => typeof value === 'string'))
+      if (Array.isArray(sessionIds)) notificationRegistryRef.current?.closeSessions(sessionIds.filter((value): value is string => typeof value === 'string'))
     }
     window.addEventListener(SESSION_IDLE_SESSION_DELETED_EVENT, handleDeleted)
     return () => window.removeEventListener(SESSION_IDLE_SESSION_DELETED_EVENT, handleDeleted)
-  }, [clearDeletedSessions])
-
-  useEffect(() => {
-    const sync = () => {
-      if (typeof localStorage === 'undefined') return
-      const next = readSessionIdleUnread(localStorage)
-      notificationRegistryRef.current?.closeMissingUnread(new Set(Object.keys(next)))
-      setUnread(next)
-    }
-    const handleStorage = (event: StorageEvent) => { if (!event.key || event.key === SESSION_IDLE_UNREAD_STORAGE_KEY) sync() }
-    window.addEventListener('storage', handleStorage)
-    window.addEventListener(SESSION_IDLE_UNREAD_EVENT, sync)
-    return () => { window.removeEventListener('storage', handleStorage); window.removeEventListener(SESSION_IDLE_UNREAD_EVENT, sync) }
   }, [])
 
   useEffect(() => () => notificationRegistryRef.current?.closeAll(), [])
 
   useEffect(() => {
-    const acknowledgeCurrentVisibility = () => {
-      if (document.visibilityState === 'visible') acknowledgeVisibleSessions(canonicalVisibleSessionIds)
+    const closeVisible = () => {
+      if (document.visibilityState === 'visible') notificationRegistryRef.current?.closeSessions(canonicalVisibleSessionIds)
     }
-    acknowledgeCurrentVisibility()
-    document.addEventListener('visibilitychange', acknowledgeCurrentVisibility)
-    return () => document.removeEventListener('visibilitychange', acknowledgeCurrentVisibility)
-  }, [[...canonicalVisibleSessionIds].join('\0'), acknowledgeVisibleSessions])
+    closeVisible()
+    document.addEventListener('visibilitychange', closeVisible)
+    return () => document.removeEventListener('visibilitychange', closeVisible)
+  }, [[...canonicalVisibleSessionIds].join('\0')])
 
   const toggleMode = useCallback(async (sessionId: string, mode: SessionIdleNotificationMode) => {
     const currentMode = modesRef.current[sessionId]
@@ -444,5 +444,5 @@ export function useSessionIdleNotifications(sessions: SessionIdleNotificationSes
     updateModes(current => ({ ...current, [sessionId]: mode }))
   }, [updateModes])
 
-  return { idleNotificationModes: modes, toggleIdleNotificationMode: toggleMode, unreadSessionIds: new Set(Object.keys(unread)), acknowledgeSession, acknowledgeVisibleSessions, clearDeletedSessions }
+  return { idleNotificationModes: modes, toggleIdleNotificationMode: toggleMode, closeNotification }
 }

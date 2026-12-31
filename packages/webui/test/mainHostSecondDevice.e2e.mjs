@@ -42,7 +42,7 @@ await writeFile(host.modelPath, JSON.stringify({ default: 'local', providers: { 
 const route = id => '/api/sessions/' + encodeURIComponent(id)
 const setLocale = async locale => { await page.evaluate(value => localStorage.setItem('foxwarm_locale_v1', value), locale); await page.reload({ waitUntil: 'networkidle0' }); await page.waitForFunction(() => !!window.foxwarmTest?.switchToSession); await openSession() }
 // The phone shell has no test helper; its route opens the Session.
-const openSession = async () => { await page.evaluate(id => window.foxwarmTest?.switchToSession ? window.foxwarmTest.switchToSession(id) : (location.hash = '#session/' + encodeURIComponent(id)), sessionId); await page.waitForSelector('.foxwarm-node-picker-trigger', { visible: true }) }
+const openSession = async () => { await page.evaluate(id => window.foxwarmTest?.switchToSession ? window.foxwarmTest.switchToSession(id) : (location.hash = '#session/' + encodeURIComponent(id)), sessionId); await page.waitForSelector('.foxwarm-chat-composer-form', { visible: true }) }
 const desktop = () => page.setViewport({ width: 1440, height: 900, deviceScaleFactor: 1, isMobile: false, hasTouch: false })
 const phone = () => page.setViewport({ width: 390, height: 844, deviceScaleFactor: 2, isMobile: true, hasTouch: true })
 const shot = async name => { if (shots) { await sleep(300); await page.screenshot({ path: join(shots, name + '.png'), captureBeyondViewport: false }) } }
@@ -183,11 +183,10 @@ test('behind a public address or in a container, the notice points there', async
   } finally { page.off('request', patch); await page.setRequestInterception(false) }
 })
 
-test('the composer names master, except in a narrow chat', async () => {
+test('the composer names master, except on a phone, where the Session menu does', async () => {
   assert.equal(await page.$eval('[data-node-picker-name]', node => node.textContent), 'master')
   await phone(); await openSession()
-  await until(async () => !(await page.$('[data-node-picker-name]')), 'master icon-only on a phone')
-  assert.equal(await page.$eval('.foxwarm-node-picker-trigger', node => node.getAttribute('aria-label')), 'Execution node: master')
+  await page.waitForSelector('.foxwarm-node-picker-trigger', { hidden: true })
   await desktop(); await openSession()
   await page.waitForSelector('[data-node-picker-name]')
 })

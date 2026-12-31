@@ -49,7 +49,7 @@ Renders an interactive terminal session in the browser using xterm.js, connectin
 | `parseTerminalRegistry(...)` / `terminalShellName(...)` | terminalRegistry.ts | Normalize `/terminals` rows and format list details; the row age uses `formatAge` ([WebUI i18n](./webui-i18n.md)) |
 | `requestTerminalKill(...)` | terminalRegistry.ts | Sends the terminal DELETE; an already missing terminal counts as ended |
 | `TerminalList(props)` | TerminalList.tsx | Renders running terminals (cwd, Node, PID, shell, age, Open badge) with always-visible kill controls |
-| `RunningTerminalCount(props)` | TerminalList.tsx | Muted count of running terminals for a Terminal entry; nothing at zero or before the first list |
+| `RunningTerminalCount(props)` | TerminalList.tsx | Muted count of running terminals, with a terminal icon (`icon`) on an entry not named Terminal; nothing at zero or before the first list |
 | `startNewTerminal()` / `killTerminal()` | TerminalView.tsx | Closed-state New terminal action and the confirmed header kill |
 
 ## Dependencies
@@ -93,7 +93,7 @@ When a member enters from a work Session, `TerminalView` keeps that Session and 
 
 `TerminalList` renders in the [Sidebar Nodes menu](./webui-sidebar-navigation.md#d-sidebar-navigation) and, below the new-terminal form, in the mobile Terminal tool dialog (`CreateTabButton` `terminalList`). App supplies the registry, refreshed whenever the menu or dialog opens and after this window's lifecycle events (create, PTY exit, kills). Terminals that start or end elsewhere (another window or device, a detached shell exiting) have no event source, so App also refreshes every 30 seconds and when the page becomes visible again, skipping hidden pages; a sequence number keeps an older response from overwriting a newer one. There is no new backend route. Rows are newest first and show the cwd (truncated from the start), Node, PID, shell name and age, plus an Open badge for terminals a tab of this window shows. Selecting a row opens or focuses that terminal's single tab through the ordinary terminal placement and closes the menu or dialog. Each row's always-visible kill control (44px on coarse pointers) confirms and kills; the list stays open. Lifecycle contract: [D-code-terminal-lifecycle](../threads/code-integration.md#d-code-terminal-lifecycle).
 
-**Directly requested (2026-11-22; moved 2026-12-03).** The Sidebar Nodes button shows the number of running terminals after its icon (`RunningTerminalCount` as the `SidebarNavRow` entry's `trailing`), styled like the Session group counts and hidden at zero, so the count is visible without opening the menu; the rail Nodes button shows it as a corner badge. The mobile Workspace tools menu shows the same count on its Terminal item; the dialog's list heading keeps its own `· N`.
+**Directly requested (2026-11-22; moved 2026-12-03).** The Sidebar Nodes button shows the number of running terminals (`RunningTerminalCount` as the `SidebarNavRow` entry's `trailing`), styled like the Session group counts and hidden at zero, so the count is visible without opening the menu; the rail Nodes button shows it as a corner badge. [2026-12-29, user request] Both put a small terminal icon before the number, which alone read as a number of Nodes, and both tooltips and accessible texts say `N running terminals`. The mobile Workspace tools menu shows the same count on its Terminal item; the dialog's list heading keeps its own `· N`.
 
 ## Integration
 
@@ -114,6 +114,6 @@ When a member enters from a work Session, `TerminalView` keeps that Session and 
 
 Connection startup checks disposal before creating a missing PTY, so hiding or closing a pane during lookup cannot create a replacement after unmount. Desktop panel placement and distinct Collapse/Close semantics are governed by [D-workbench-terminal-panel](./webui-workbench.md#d-workbench-terminal-panel).
 
-The normal sole-tab header controls and empty-header pane movement use [Single-tab headers](./webui-workbench.md#single-tab-headers). Standalone and embedded leaf roots retain their existing navigation and do not own Workbench tabs.
+In a workbench pane the [tab strip](./webui-workbench-tabs.md#d-workbench-tab-strip) holds the title, icon and Close. Standalone and embedded leaf roots retain their existing navigation and do not own Workbench tabs.
 
 `terminalInput.test.mjs` exercises delayed backlog parsing with xterm, live query replies, abandoned attempts and overflow.

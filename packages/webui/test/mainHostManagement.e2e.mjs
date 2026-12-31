@@ -32,7 +32,7 @@ test('Management: moving back into an unmounted center keeps drafts, and hidden 
     const choose = section => chooseManagementSection(page, section)
     const center = '[data-management-center="center"]'
     const detached = '[data-management-center="detached"]'
-    const close = id => click(`[data-workbench-tab-close="${id}"], [data-tab-id="${id}"] button[title="Close tab"]`)
+    const close = id => click(`[data-tab-id="${id}"] button[aria-label="Close tab"]`)
     const split = () => click('[data-management-open-beside]')
     const back = () => click('[data-management-move-back]')
     const search = '[data-history-search-view]'
@@ -48,7 +48,7 @@ test('Management: moving back into an unmounted center keeps drafts, and hidden 
       await split()
       await visible(`${detached} ${yaml}`)
       if (action === 'close') await close('system:agents')
-      else await click(`${center} [data-workbench-pane-collapse]`)
+      else await click('[data-pane-id]:has([data-tab-id="system:agents"]) [data-workbench-pane-collapse]')
       await hidden(center)
       await back()
       await visible(`${center} ${yaml}`)

@@ -57,6 +57,85 @@ internal sealed partial class SessionManager
         }
     }
 
+    /// <summary>
+    /// What saving a models YAML draft does to the default model: the old and new model with their
+    /// prices, and how many Sessions and timers follow it to the new one. A Session or timer
+    /// follows when it chose no model, or when the draft no longer has the one it chose.
+    /// <c>changed</c> is false when the default resolves to the same model, or either side has none.
+    /// </summary>
+    internal async Task<JsonObject> DefaultModelImpactAsync(string raw)
+    {
+        var next = models.ConfigurationOwner!.ResolveDraft(raw).Catalog;
+        HostModels current;
+        try
+        {
+            current = await models.CaptureAsync();
+        }
+        catch (InvalidDataException)
+        {
+            // The saved file is broken, so no Session has a working default to move from.
+            return new JsonObject { ["changed"] = false };
+        }
+        // Saving refuses a draft whose default is unknown, so it changes nothing.
+        if (current.All.Count == 0 || next.All.Count == 0 || next.IgnoredDefaultModel is not null)
+            return new JsonObject { ["changed"] = false };
+        var from = current.Resolve(null);
+        var to = next.Resolve(null);
+        if (from.Key == to.Key)
+            return new JsonObject { ["changed"] = false };
+        bool Follows(string? model) =>
+            (model is null || !next.Contains(model)) && current.Resolve(model).Key != to.Key;
+        var timers = Timers.ModelSources();
+        var (sessions, timerCount) = await Catalog.QueryAsync(() =>
+        {
+            var sessions = Catalog.ModelSelectionCounts().Where(row => Follows(row.Model)).Sum(row => row.Count);
+            var timerCount = timers.Count(timer => timer.NewSession && Follows(timer.Model));
+            // A timer that runs in an existing Session uses that Session's model.
+            foreach (var batch in timers.Where(timer => !timer.NewSession).GroupBy(timer => timer.SessionId).Chunk(200))
+            {
+                var ids = Catalog.ResolveMany(batch.Select(group => group.Key).ToArray());
+                var rows = Catalog
+                    .GetMany(ids.Values.Select(entry => SessionWait.Text(entry["sessionId"])).OfType<string>())
+                    .ToDictionary(row => SessionWait.Text(row["id"])!, StringComparer.Ordinal);
+                foreach (var group in batch)
+                    if (
+                        SessionWait.Text(ids[group.Key]["sessionId"]) is { } id
+                        && rows.TryGetValue(id, out var row)
+                        && row["runtime"] is null
+                        && Follows(SessionWait.Text(row["model"]))
+                    )
+                        timerCount += group.Count();
+            }
+            return (sessions, timerCount);
+        });
+        return new JsonObject
+        {
+            ["changed"] = true,
+            ["from"] = Describe(from),
+            ["to"] = Describe(to),
+            ["sessions"] = sessions,
+            ["timers"] = timerCount,
+        };
+
+        // A model without price data has no `pricing`, so the client can't show it as free.
+        static JsonObject Describe(ConcreteHostModel model)
+        {
+            var result = new JsonObject
+            {
+                ["key"] = model.Key,
+                ["label"] = model.DisplayName ?? (model.ModelId.Length > 0 ? model.ModelId : model.Key),
+            };
+            if (model.Configuration["pricing"] is JsonObject pricing)
+                result["pricing"] = new JsonObject
+                {
+                    ["input"] = pricing["input"]?.DeepClone(),
+                    ["cached"] = pricing["cached"]?.DeepClone(),
+                    ["output"] = pricing["output"]?.DeepClone(),
+                };
+            return result;
+        }
+    }
+
     internal async Task<SetupListedModel[]> ListSetupProviderModelsAsync(
         JsonObject input,
         CancellationToken cancellationToken
@@ -70,6 +149,12 @@ internal sealed partial class SessionManager
                 "unsupported-provider",
                 "Model listing is not supported for this provider type.",
                 400
+            );
+        if (HostModels.Text(connection, "service") == Foxwarm.ChatGpt.ChatGptAccount.ServiceId)
+            return await WithChatGptAsync(async account =>
+                (await account.ListModelsAsync(cancellationToken))
+                    .Select(row => new SetupListedModel(row.Id, row.ContextWindow, null, row.ImageInput))
+                    .ToArray()
             );
         var provider = (JsonObject)connection.DeepClone();
         provider.Remove("providerKey");
@@ -87,8 +172,48 @@ internal sealed partial class SessionManager
         return await SetupProviderRequests.ListAsync(http, model, cancellationToken);
     }
 
+    private async Task<T> WithChatGptAsync<T>(Func<Foxwarm.ChatGpt.ChatGptAccount, Task<T>> action)
+    {
+        try
+        {
+            return await action(
+                models.ConfigurationOwner?.ChatGpt ?? throw Foxwarm.ChatGpt.ChatGptAccount.SignInAgain()
+            );
+        }
+        catch (Exception error) when (error is Foxwarm.ChatGpt.ChatGptException or HttpRequestException)
+        {
+            throw new SetupProviderRequestException(
+                error is Foxwarm.ChatGpt.ChatGptException known ? known.Code : "request",
+                error is HttpRequestException ? "ChatGPT can't be reached. Try again." : error.Message,
+                400
+            );
+        }
+    }
+
     internal async Task<ChatResult> TestSetupProviderAsync(
         JsonObject input,
+        CancellationToken cancellationToken
+    )
+    {
+        try
+        {
+            return await TestSetupProviderAsync(input, null, cancellationToken);
+        }
+        catch (ChatGptTokenRejectedException error)
+        {
+            return await TestSetupProviderAsync(input, error.Access, cancellationToken);
+        }
+    }
+
+    // OpenAI rejected a ChatGPT token for the first time; the check runs once more with a new one.
+    private sealed class ChatGptTokenRejectedException(Foxwarm.ChatGpt.ChatGptAccess access) : Exception
+    {
+        internal Foxwarm.ChatGpt.ChatGptAccess Access => access;
+    }
+
+    private async Task<ChatResult> TestSetupProviderAsync(
+        JsonObject input,
+        Foxwarm.ChatGpt.ChatGptAccess? rejectedAccess,
         CancellationToken cancellationToken
     )
     {
@@ -132,6 +257,8 @@ internal sealed partial class SessionManager
         {
             provider["baseUrl"] = baseUrl;
         }
+        if (serviceId == Foxwarm.ChatGpt.ChatGptAccount.ServiceId)
+            provider.Remove("apiKey");
         if (input["extraHeaders"] is not null)
             provider["extraHeaders"] = input["extraHeaders"]!.DeepClone();
         var model = SetupProviderRequests.ResolveTransientModel(
@@ -142,6 +269,15 @@ internal sealed partial class SessionManager
             secrets,
             explicitProviderKey.Length > 0 ? models.Capture() : null
         );
+        Foxwarm.ChatGpt.ChatGptAccess? planAccess = null;
+        if (model.UsesChatGptPlan)
+            model = await WithChatGptAsync(async account =>
+            {
+                planAccess = rejectedAccess is null
+                    ? await account.AccessAsync(cancellationToken)
+                    : await account.ReplaceAsync(rejectedAccess, cancellationToken);
+                return model with { BaseUrl = account.Endpoints.Api, Token = planAccess.Token };
+            });
         // A key and model check: the request declares no tools.
         var options = ConfiguredModelRequests.Plan(
             model,
@@ -301,6 +437,20 @@ internal sealed partial class SessionManager
                             journalError.Message
                         );
                     }
+                if (
+                    planAccess is not null
+                    && Foxwarm.ChatGpt.ChatGptFailures.Of(error).Cause == "authentication"
+                )
+                {
+                    if (rejectedAccess is null)
+                        throw new ChatGptTokenRejectedException(planAccess);
+                    const string cause = Foxwarm.ChatGpt.ChatGptFailures.Verification;
+                    throw new SetupProviderRequestException(
+                        cause,
+                        ModelAttemptFailure.ConfigurationExplanation(cause, model),
+                        400
+                    );
+                }
                 throw new SetupProviderRequestException("request", SetupTestFailure(error, model), 400);
             }
         }
@@ -315,7 +465,7 @@ internal sealed partial class SessionManager
         {
             if (Foxwarm.Net.EgressFailure.Reason(error) is { } reason)
                 return reason;
-            var failure = error switch
+            var failure = model.UsesChatGptPlan ? Foxwarm.ChatGpt.ChatGptFailures.Of(error) : error switch
             {
                 ModelAttemptFailure known => known,
                 ResponsesHttpException http when http.StatusCode is not null =>

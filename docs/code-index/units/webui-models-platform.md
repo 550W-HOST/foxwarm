@@ -1,6 +1,6 @@
 # Unit: WebUI Models platform view
 
-Files: packages/webui/src/components/PlatformModelsSection.tsx, packages/webui/src/components/PlatformBudget.tsx, packages/webui/src/platformUsage.ts, packages/webui/src/components/ModelKeysCard.tsx, packages/webui/test/setupPlatformModels.e2e.mjs
+Files: packages/webui/src/components/PlatformModelsSection.tsx, packages/webui/src/components/PlatformBudget.tsx, packages/webui/src/platformUsage.ts, packages/webui/src/components/ModelKeysCard.tsx, packages/webui/src/components/DefaultModelImpact.tsx, packages/webui/test/setupPlatformModels.e2e.mjs
 Secondary files: packages/webui/src/components/SetupView.tsx, packages/webui/src/components/ManagementCenter.tsx, packages/webui/src/management/offered.ts, packages/webui/src/i18n/en/platformModels.ts, packages/webui/src/i18n/zh-CN/platformModels.ts
 
 ## Purpose
@@ -9,7 +9,7 @@ Management › Models for a hosted tenant whose deployment supplies [platform mo
 
 ## D-setup-models-platform-switch
 
-[2026-12-17, user request] With a platform catalog, Models starts its content with the shared [segmented control](./webui-small-components.md) (the one Management › Sessions uses for List / Timeline): **Platform models** / **Your own models**.
+[2026-12-17, user request] With a platform catalog, Models starts its content with the shared [segmented control](./webui-small-components.md): **Platform models** / **Your own models**.
 
 - **Platform view**: the budget card, the **Available models** card and the default model and aliases card. The [context size](./hosted-platform-models.md#d-hosted-platform-context) is editable for each platform model; the model definitions and rates stay read-only.
 - **Own view**: the providers card with Add provider, the default model and aliases card, "Also in this file", and the Overview / YAML pair in the section header. That pair concerns only the tenant's file, so it shows only in this view.
@@ -19,6 +19,10 @@ Management › Models for a hosted tenant whose deployment supplies [platform mo
 - Models waits for both `/setup/status` and the `/platform-usage` answer (data, 404 or failure) before rendering its content, so a hosted tenant does not see its own models first and then switch.
 
 **Consistency with the provider cards.** The platform view uses the same `max-w-5xl` column, `rounded-xl` cards with a header row, and table language as the provider cards: a sunken header row, `text-xs` cells, the name in `font-medium` with a 16px family mark beside its first line, the key below it in monospace `text-[11px]`, and the long-context rate line in the same secondary `text-[11px]` style. Platform rows show only the family mark, from the catalog key per [D-setup-models-brand-marks](./webui-setup-view.md#d-setup-models-brand-marks); platform connections show no service mark. Numeric columns (context, input, cached input, output) are right-aligned with tabular figures. The context column shows a token input with the platform default and maximum. When both are equal, only the maximum is labelled. The long-context price line uses the own tables' token format (`272K`, `1M`) in every language. The budget card (`PlatformBudget`) shows the spend against the budget, the reset time (`periodEnd` in the browser's time zone), a thin bar, what is left or a used-up notice, and when this week began (`periodStart`). A budget of 0 reads as unavailable.
+
+## D-setup-default-model-impact
+
+[User decision, 2026-12-24] Sessions and timers without their own model keep following the default model. Before a save that moves any of them, Models says how many Sessions and timers will switch and shows the old and new model with their prices; a model without price data shows none, never zero. `SetupView.saveModels` is the only writer of the models file in the WebUI, so Overview, YAML, Ctrl/Cmd+S and the platform view all ask the same way. First run doesn't ask. Cancel keeps the draft. The counts come from [the server](./dotnet-webui-agents-setup.md#default-model-impact).
 
 ## D-platform-budget-week
 
@@ -40,7 +44,7 @@ Management › Models for a hosted tenant whose deployment supplies [platform mo
 - Usage refreshes the snapshot itself (`usePlatformBudget`): on entry, again with each new usage report, and once the budget week ends. When that reset read fails or still returns the outgoing week (a browser clock ahead of the server), it checks again after 5, 15, 30, 60 and 120 seconds, then waits for the next report. A 404 is final. A charged failure without a successful request produces no `usage-changed`, so an open card can show the balance from before it until the next report or reload.
 - Strings are in the `platformModels` catalog area.
 
-**Web search badge** (2026-12-18 coordinator decision). A model with hosted web search carries a Web search badge (`WebSearchBadge`) in Management › Models: platform models from the `webSearch` flag of `GET /api/platform-usage`, own models from the `webSearch` flag of their resolved leaf (`ModelProvenance.LeafJson`). A model without search tells the user to switch to one that can ([conditional memory](./conditional-memory.md)); the badge is where they find it.
+**Web search badge** (2026-12-18 coordinator decision). A model with hosted web search carries a Web search badge (`WebSearchBadge`) in Management › Models: platform models from the `webSearch` flag of `GET /api/platform-usage`, own models from the `webSearch` flag of their resolved leaf (`ModelProvenance.LeafJson`), shown only when the provider's effective protocol [sends the search tool](./webui-provider-settings.md#d-setup-provider-web-search) (`supportsWebSearch`). A model without search tells the user to switch to one that can ([conditional memory](./conditional-memory.md)); the badge is where they find it.
 
 ## Function index
 
@@ -50,6 +54,7 @@ Management › Models for a hosted tenant whose deployment supplies [platform mo
 - `usePlatformBudget` (`platformUsage.ts`) — Usage's budget: undefined while loading, null without one; refreshes with each report and at the week's end, with bounded retries.
 - `budgetWeekRange` (`usageOverview.ts`) — the budget week as Usage's daily boundaries.
 - `ModelKeysCard` — default model, advisor and aliases over the tenant file, with own and platform keys as targets. Both views warn about an [unavailable default](./model-configuration.md#session-defaults) and show its effective fallback. Removing the last provider leaves a referenced Advisor reachable so it can be unset.
+- `DefaultModelImpactDetails` — the body of the [default model confirmation](#d-setup-default-model-impact).
 - `modelKeyChoices` (`setupModels.ts`) — the card's concrete choices: own models from the current YAML (labelled by a preview only for that text), then platform keys.
 - `readPlatformUsage` / `loadPlatformUsage` — parse and load `/platform-usage`; `null` where the deployment has none.
 - `useModelsSource` / `readModelsSource` / `writeModelsSource` — the browser-local platform/own choice, kept in step across windows.

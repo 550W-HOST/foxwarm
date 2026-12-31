@@ -9,7 +9,7 @@ async function loadTypeScriptModule(relativePath) {
 
 globalThis.window ??= { location: { pathname: '/', origin: 'http://localhost' }, addEventListener() {}, removeEventListener() {} }
 
-const { sessionPanelChildRows, sessionPanelMode, parseSessionPanelPreference } = await loadTypeScriptModule('../src/sessionPanel.ts')
+const { sessionPanelChildRows, sessionPanelDocks, isSectionCollapsed, parseSessionPanelPreference } = await loadTypeScriptModule('../src/sessionPanel.ts')
 
 const idle = { runtimeState: { state: 'idle' } }
 const running = { runtimeState: { state: 'requesting-model' } }
@@ -33,18 +33,36 @@ test('child rows list a few active children as a tree and the finished ones flat
   assert.equal(sessionPanelChildRows('root', sessions, 1).active, 2)
 })
 
-test('the panel floats once the panes would keep less than 640 px', () => {
-  assert.equal(sessionPanelMode(1000, 340), 'docked')
-  assert.equal(sessionPanelMode(980, 340), 'overlay')
+test('the panel docks where the conversation keeps 640 px beside the narrowest panel', () => {
+  assert.equal(sessionPanelDocks(920), true)
+  assert.equal(sessionPanelDocks(919), false)
+})
+
+test('the page remembers a bounded number of panels and forgets deleted Sessions', async () => {
+  const { SESSION_PANEL_MEMORY_LIMIT, sessionPanelMemory, forgetSessionPanels } = await loadTypeScriptModule('../src/sessionPanelMemory.ts')
+  sessionPanelMemory('first').scrollTop = 120
+  sessionPanelMemory('second').scrollTop = 80
+  for (let index = 0; index < SESSION_PANEL_MEMORY_LIMIT - 2; index++) sessionPanelMemory(`other-${index}`)
+  // Opening one again keeps it past the ones opened less recently.
+  assert.equal(sessionPanelMemory('first').scrollTop, 120)
+  sessionPanelMemory('one more')
+  assert.equal(sessionPanelMemory('first').scrollTop, 120)
+  assert.equal(sessionPanelMemory('second').scrollTop, 0)
+  forgetSessionPanels(['first'])
+  assert.equal(sessionPanelMemory('first').scrollTop, 0)
 })
 
 test('the stored preference is read defensively and the width clamped', () => {
   assert.deepEqual(parseSessionPanelPreference(null), { open: false, width: 340, collapsed: {}, showFinished: false, filesTree: false, briefExpanded: false })
   assert.deepEqual(parseSessionPanelPreference('{"open":true,"width":9999,"collapsed":{"children":true,"brief":true,"files":true,"other":true},"showFinished":true,"filesTree":true,"briefExpanded":true}'), { open: true, width: 480, collapsed: { children: true, brief: true, files: true }, showFinished: true, filesTree: true, briefExpanded: true })
+  // Web previews start collapsed; only having expanded them is remembered.
+  const previews = collapsed => { const preference = parseSessionPanelPreference(JSON.stringify({ collapsed })); return [preference.collapsed, isSectionCollapsed(preference, 'previews'), isSectionCollapsed(preference, 'files')] }
+  assert.deepEqual(previews({}), [{}, true, false])
+  assert.deepEqual(previews({ previews: false, files: false }), [{ previews: false }, false, false])
   assert.equal(parseSessionPanelPreference('not json').open, false)
 })
 
-const { panelPath, parseSessionFiles, fetchSessionTasks } = await loadTypeScriptModule('../src/sessionPanelData.ts')
+const { SessionFilesReader, panelPath, parseSessionFiles, fetchSessionTasks } = await loadTypeScriptModule('../src/sessionPanelData.ts')
 
 test('file paths are shown relative to the cwd only on the cwd\'s Node', () => {
   assert.deepEqual(panelPath('/work/src/a.ts', '/work/'), { folder: 'src/', name: 'a.ts' })
@@ -53,9 +71,11 @@ test('file paths are shown relative to the cwd only on the cwd\'s Node', () => {
 })
 
 test('a file the index could not locate is listed but opens nothing', () => {
-  const files = parseSessionFiles({ changed: { items: [{ sessionId: 's', nodeId: 'n', path: '/a.txt', edits: 1 }, { sessionId: 's', nodeId: 'n', path: 'b.txt', edits: 1, located: false }], total: 2 }, cwdNode: 'n' })
+  const files = parseSessionFiles({ changed: { items: [{ sessionId: 's', nodeId: 'n', path: '/a.txt', }, { sessionId: 's', nodeId: 'n', path: 'b.txt', located: false }], more: true }, cwdNode: 'n' })
   assert.deepEqual(files.changed.items.map(file => file.located), [true, false])
   assert.equal(files.cwdNode, 'n')
+  assert.equal(files.changed.more, true)
+  assert.equal(files.sent.more, false)
 })
 
 test('Task pages list each Task once and read again when a Task arrives during the read', async () => {
@@ -114,6 +134,89 @@ test('later pages: a read dropped for a newer window still ends busy', async () 
   assert.equal(await read, false)
   assert.equal(pages.busy, false)
   assert.deepEqual(pages.rows, [])
+})
+
+// A server that lists a group's newest `limit` files, stopping early while `reach` is short of them.
+function filesServer(initial) {
+  const server = { changed: initial, reach: Infinity, reads: [], hold: null }
+  server.read = async (limits, needed) => {
+    server.reads.push({ limit: limits.changed, needed: needed.changed })
+    const list = server.changed, reach = Math.max(server.reach, needed.changed)
+    const answer = { changed: { items: list.slice(0, Math.min(limits.changed, reach)).map(path => ({ path })), more: list.length > Math.min(limits.changed, reach) }, memory: { items: [], more: false }, sent: { items: [], more: false } }
+    if (server.hold) await server.hold
+    if (server.fail) throw new Error('offline')
+    return answer
+  }
+  return server
+}
+const names = (count, prefix = 'f') => Array.from({ length: count }, (_, index) => `${prefix}${index}`)
+const settled = () => new Promise(resolve => setImmediate(resolve))
+const paths = reader => reader.files.changed.items.map(file => file.path)
+
+test('files: "Show more" during new activity lists each file once and is not lost', async () => {
+  const server = filesServer(names(60))
+  const reader = new SessionFilesReader(server.read, () => {})
+  await reader.refresh()
+  assert.deepEqual(paths(reader), names(5))
+  // Pressed while a refresh is in flight, with files arriving meanwhile.
+  let release
+  server.hold = new Promise(resolve => { release = resolve })
+  void reader.refresh()
+  reader.more('changed')
+  assert.equal(reader.busy('changed'), true)
+  server.changed = ['new', ...server.changed]
+  void reader.refresh()
+  server.hold = null
+  release()
+  await settled()
+  assert.equal(reader.busy('changed'), false)
+  assert.deepEqual(paths(reader), ['new', ...names(24)])
+  // Later refreshes keep the expanded length, and a further step starts from it.
+  server.changed = ['newer', ...server.changed]
+  await reader.refresh()
+  assert.deepEqual(paths(reader), ['newer', 'new', ...names(23)])
+  reader.more('changed')
+  await settled()
+  assert.equal(paths(reader).length, 45)
+  assert.equal(new Set(paths(reader)).size, 45)
+})
+
+test('files: "Show more" returns when files arrive after the list was read to its end', async () => {
+  const server = filesServer(['hot'])
+  const reader = new SessionFilesReader(server.read, () => {})
+  server.changed = ['hot', 'x']
+  server.reach = 1
+  await reader.refresh()
+  assert.equal(reader.files.changed.more, true)
+  server.changed = ['hot']
+  reader.more('changed')
+  await settled()
+  assert.equal(reader.files.changed.more, false)
+  server.reach = Infinity
+  server.changed = names(30)
+  await reader.refresh()
+  assert.equal(paths(reader).length, 25)
+  assert.equal(reader.files.changed.more, true)
+})
+
+test('files: "Show more" asks for one file beyond those shown, and a failed press can be repeated', async () => {
+  const server = filesServer(names(6))
+  server.reach = 5
+  const reader = new SessionFilesReader(server.read, () => {})
+  await reader.refresh()
+  assert.equal(reader.files.changed.more, true)
+  server.fail = true
+  reader.more('changed')
+  await settled()
+  assert.deepEqual([paths(reader).length, reader.busy('changed'), reader.failed], [5, false, true])
+  server.fail = false
+  reader.more('changed')
+  await settled()
+  assert.deepEqual(server.reads.slice(-2), [{ limit: 25, needed: 6 }, { limit: 25, needed: 6 }])
+  assert.equal(paths(reader).length, 6)
+  // A refresh keeps what is shown in reach.
+  await reader.refresh()
+  assert.deepEqual(server.reads.at(-1), { limit: 25, needed: 6 })
 })
 
 test('later pages: a failed re-read keeps the rows and the next read starts at the boundary again', async () => {

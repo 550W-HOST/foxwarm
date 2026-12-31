@@ -375,6 +375,8 @@ internal sealed partial class NodeBootstrap(
                         )
                         {
                             var name = Path.GetRelativePath(root, path).Replace('\\', '/');
+                            if (name == "package.json")
+                                continue;
                             if (name == "manifest.firefox.json")
                             {
                                 if (!firefox)

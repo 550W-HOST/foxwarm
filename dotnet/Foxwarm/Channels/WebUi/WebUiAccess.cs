@@ -20,6 +20,9 @@ internal sealed record BrowserPrincipal(
     internal static readonly BrowserPrincipal Instance = new("instance", null, "admin", []);
     internal bool Administrator => Role == "admin";
 
+    /// <summary>Whose seen results these are (<see cref="SessionSeen"/>); guests have none.</summary>
+    internal string? Viewer => Role == "guest" ? null : Id is null ? Kind : $"{Kind}:{Id}";
+
     internal IReadOnlyList<string> Agents => WorkAgents ?? [];
     internal bool CanWorkIn(string? agent) => Administrator || Role == "member" && agent is not null && Agents.Contains(agent);
 
@@ -28,8 +31,10 @@ internal sealed record BrowserPrincipal(
         || Role == "member" && (WebUiAccess.WorkRoute(context) || MemberNodeAccess.Route(context));
 }
 
-internal sealed class WebUiAccessException()
+internal class WebUiAccessException()
     : InvalidOperationException("Session access denied.");
+
+internal sealed class UploadAccessException : WebUiAccessException;
 
 internal sealed class WebUiAccess(SessionRuntime runtime, AccessConfiguration configuration)
     : IDisposable
@@ -104,6 +109,11 @@ internal sealed class WebUiAccess(SessionRuntime runtime, AccessConfiguration co
     }
 
     internal SessionManager Manager => runtime.Manager;
+
+    internal BrowserPrincipal? PushIdentity(string id, Func<string, bool> matches) =>
+        configuration.Snapshot.TryGetValue(id, out var identity) && identity.WebUi
+            && identity.Role != "guest" && matches(identity.Token)
+            ? new("identity", id, identity.Role, identity.Sessions, WorkAgents: identity.Agents) : null;
 
     internal void Start()
     {
@@ -203,6 +213,9 @@ internal sealed class WebUiAccess(SessionRuntime runtime, AccessConfiguration co
                     or "/api/sessions/{id}/brief"
                     or "/api/sessions/{id}/history"
                     or "/api/sessions/{id}/history/continuous"
+                    or "/api/sessions/{id}/history/conversation"
+                    or "/api/sessions/{id}/history/conversation/details"
+                    or "/api/sessions/{id}/history/find"
                     or "/api/sessions/{id}/history/turns"
                     or "/api/sessions/{id}/stream"
                     or "/api/sessions/{id}/questions"
@@ -213,6 +226,8 @@ internal sealed class WebUiAccess(SessionRuntime runtime, AccessConfiguration co
                 "/api/upload"
                     or "/api/session-sequence"
                     or "/api/sessions/{id}/message"
+                    or "/api/sessions/{id}/message-scope"
+                    or "/api/sessions/{id}/message-close"
                     or "/api/sessions/{id}/questions/{questionId}/answer"
                     or "/api/sessions/{id}/blobs/{blobId}/download"
             ) => true,
@@ -227,10 +242,10 @@ internal sealed class WebUiAccess(SessionRuntime runtime, AccessConfiguration co
     internal static bool WorkRoute(HttpContext context) =>
         (context.Request.Method, (context.GetEndpoint() as RouteEndpoint)?.RoutePattern.RawText) switch
         {
-            ("GET", "/api/session-list/sidebar" or "/api/session-list/search" or "/api/session-list/architecture"
-                or "/api/session-list/topics" or "/api/session-list/descendants/{id}" or "/api/sessions/{id}/subtree"
-                or "/api/sessions/{id}/node-access" or "/api/history/status" or "/api/history/search" or "/api/history/window" or "/api/tasks" or "/api/tasks/{id}" or "/api/models") => true,
-            ("POST", "/api/session-list/by-id" or "/api/session-list/children" or "/api/session-list/group-pages"
+            ("GET", "/api/session-list/sidebar" or "/api/session-list/search" or "/api/session-list/architecture" or "/api/session-list/archived"
+                or "/api/session-list/topics" or "/api/session-list/seen" or "/api/session-list/descendants/{id}" or "/api/sessions/{id}/subtree"
+                or "/api/sessions/{id}/node-access" or "/api/history/status" or "/api/history/search" or "/api/history/window" or "/api/tasks" or "/api/tasks/waiting" or "/api/tasks/{id}" or "/api/models") => true,
+            ("POST", "/api/push/{operation}" or "/api/session-list/by-id" or "/api/session-list/seen" or "/api/session-list/children" or "/api/session-list/group-pages"
                 or "/api/session-list/descendant-activity" or "/api/sessions" or "/api/sessions/{id}/children"
                 or "/api/sessions/{id}/fork" or "/api/sessions/{id}/name" or "/api/sessions/{id}/stop"
                 or "/api/sessions/{id}/continue" or "/api/sessions/{id}/retry-now" or "/api/sessions/{id}/model"
@@ -366,7 +381,7 @@ internal sealed class WebUiAccess(SessionRuntime runtime, AccessConfiguration co
             || Canonical(owner.SessionId) != Canonical(session)
             || !request.Allows(owner.SessionId)
         )
-            throw new WebUiAccessException();
+            throw new UploadAccessException();
     }
 
     internal void ConsumeUpload(string path) => uploads.TryRemove(path, out _);
@@ -403,41 +418,31 @@ internal sealed class WebUiAccess(SessionRuntime runtime, AccessConfiguration co
                 "latestMessageSeq",
                 "historyVersion",
                 "runtimeState",
-                "displayName",
-                "archived",
                 "currentNode",
                 "cwd",
                 "model",
                 "modelKey",
                 "defaultModelKey",
-                "effort",
                 "effectiveEffort",
                 "effortAllowed",
                 "effortDefault",
-                "childModelDefault",
                 "childModelPolicySource",
-                "childPolicyChain",
                 "effectiveChildModelKey",
-                "childEffortDefault",
                 "effectiveChildEffort",
                 "childEffortAllowed",
                 "childModelEffortDefault",
                 "effectiveCompactThresholdTokens",
                 "questions",
-                "brief",
-                "textRedaction",
+                "notifyDeliveries",
             }
         )
-            if (source.ContainsKey(key))
-                result[key] = source[key]?.DeepClone();
+            SessionCatalog.Copy(source, result, key);
         // An ACP agent owns its context; the scoped view hides the runtime, so it gets no
         // compaction threshold that would present the Session as native.
-        if (ExternalRuntimeState.IsExternalKind(SessionCatalog.Text(source["runtime"])))
+        var external = ExternalRuntimeState.IsExternalKind(SessionCatalog.Text(source["runtime"]));
+        SessionDisplayFields.CopyScoped(source, result, external);
+        if (external)
             result.Remove("effectiveCompactThresholdTokens");
-        else
-            foreach (var field in new[] { "compactPrewarm", "effectiveCompactPrewarm", "asyncCompact" })
-                if (source.ContainsKey(field))
-                    result[field] = source[field]?.DeepClone();
         var id = SessionCatalog.Text(source["id"]);
         var row = id is null ? null : runtime.Catalog.Get(id);
         result["aliases"] = row?["aliases"]?.DeepClone() ?? new JsonArray();
@@ -483,6 +488,12 @@ internal sealed class WebUiRequest(
         bindings.All(pair => Allows(pair.Key) && access.Canonical(pair.Key) == pair.Value);
 
     internal void ResetBindings() => bindings.Clear();
+
+    internal void UnbindDeleted(string canonical)
+    {
+        foreach (var binding in bindings)
+            if (binding.Value == canonical) bindings.TryRemove(binding);
+    }
 
     internal string Bind(string requested)
     {

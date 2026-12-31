@@ -3,6 +3,7 @@ import { KeyRound, Plus } from 'lucide-react'
 import { ManagementSectionActions } from '../management/sectionActions'
 import EmptyState from './EmptyState'
 import FormDialog from './FormDialog'
+import SecretInput from './SecretInput'
 import { API_BASE_PATH } from '../config'
 import { formatEventTime, t, type PlainMessageKey } from '../i18n'
 import { useI18n } from '../i18n/react'
@@ -136,8 +137,8 @@ function SecretRow({ secret, minimum, locked, refresh }: { secret: Secret; minim
       {secret.retiredVersions > 0 && <button type="button" data-secret-action="forget" className={secondaryButtonClass} disabled={busy} onClick={() => void forget()}>{t('secrets.forgetPrevious')}</button>}
       {secret.isSet && <button type="button" data-secret-action="delete" className={dangerButtonClass} disabled={busy} onClick={() => { void remove() }}>{t('secrets.delete')}…</button>}
     </div>}
-    {mode === 'value' && <form className="flex basis-full flex-wrap items-center gap-2" onSubmit={event => { event.preventDefault(); void replace() }}>
-      <input type="password" className={`${inputClass} min-w-48 flex-1`} value={value} onChange={event => setValue(event.target.value)} placeholder={t('secrets.newValue')} aria-label={t('secrets.newValueFor', { name: secret.name })} autoComplete="new-password" autoFocus />
+    {mode === 'value' && <form className="flex basis-full flex-wrap items-start gap-2" onSubmit={event => { event.preventDefault(); void replace() }}>
+      <SecretInput submitOnEnter className="min-w-48 flex-1" value={value} onChange={setValue} placeholder={t('secrets.newValue')} aria-label={t('secrets.newValueFor', { name: secret.name })} autoFocus />
       <button type="submit" className={primaryButtonClass} disabled={busy || !value}>{t('common.save')}</button>
       <button type="button" className={formSecondaryButtonClass} disabled={busy} onClick={cancel}>{t('common.cancel')}</button>
     </form>}
@@ -171,7 +172,6 @@ export default function SecretsPanel({ refreshRequest = 0, headerActions }: {
   const [addError, setAddError] = useState<string | null>(null)
   const [addNotice, setAddNotice] = useState<string | null>(null)
   const mounted = useRef(true)
-  const valueRef = useRef<HTMLInputElement>(null)
   const reloadLive = useLiveEntry()?.reload
   const refresh = useCallback(async () => {
     setLoading(true)
@@ -216,7 +216,7 @@ export default function SecretsPanel({ refreshRequest = 0, headerActions }: {
   const closeAdd = () => { setAddOpen(false); setAddError(null); setName(''); setValue(''); setDescription('') }
   const nameFilled = !!name.trim()
   const hasRows = !!data && (data.missing.length > 0 || data.secrets.length > 0)
-  const addButton = (className: string) => <button type="button" data-secret-add className={className} aria-label={t('secrets.add.title')} title={t('secrets.add.title')} disabled={!data || data.locked} onClick={() => openAdd()}>
+  const addButton = (className: string) => <button type="button" data-secret-add className={className} aria-label={t('secrets.add.title')} data-tooltip disabled={!data || data.locked} onClick={() => openAdd()}>
     <Plus className="h-4 w-4" aria-hidden="true" /><span className="management-action-label">{t('secrets.add.title')}</span>
   </button>
   return <div className="flex flex-col gap-6" data-setup-secrets>
@@ -249,7 +249,7 @@ export default function SecretsPanel({ refreshRequest = 0, headerActions }: {
       </div>
       <div>
         <label className={labelClass} htmlFor="setup-secret-value">{t('secrets.add.value')}</label>
-        <input ref={valueRef} id="setup-secret-value" {...(nameFilled ? { 'data-autofocus': true } : {})} type="password" className={`${inputClass} mt-1`} value={value} onChange={event => setValue(event.target.value)} autoComplete="new-password" />
+        <SecretInput submitOnEnter id="setup-secret-value" {...(nameFilled ? { 'data-autofocus': true } : {})} className="mt-1" value={value} onChange={setValue} />
       </div>
       <div>
         <label className={labelClass} htmlFor="setup-secret-description">{t('secrets.add.description')}</label>

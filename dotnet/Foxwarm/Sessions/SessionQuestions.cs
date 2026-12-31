@@ -222,6 +222,9 @@ internal static class SessionQuestions
     internal static string? SecretName(JsonObject question) =>
         SessionWait.Text(question["secret"]?["name"]);
 
+    internal static JsonObject? DesktopAccess(JsonObject record) =>
+        record["questions"] is JsonArray { Count: 1 } questions ? questions[0]?["desktopAccess"] as JsonObject : null;
+
     // Names of the secrets a question set asks for.
     internal static string[] SecretNames(JsonObject record) =>
         record["questions"] is JsonArray questions
@@ -355,6 +358,7 @@ internal static class SessionQuestions
             answer.Remove("questionId");
             answer.Remove("status");
             answer.Remove("questions");
+            answer.Remove("desktopAccess");
             if (!Resolve(meta, id, status, answer))
                 throw new QuestionNotOpenException(NotOpenMessage(meta, id));
             return item;
@@ -379,6 +383,7 @@ internal static class SessionQuestions
                 Find(meta, questionId) is { } record
                 && SessionWait.Number(record["createdAt"]) < receivedAt
                 && SecretNames(record).Length == 0
+                && DesktopAccess(record) is null
                 && Resolve(
                     meta,
                     questionId,
@@ -455,6 +460,15 @@ internal static class SessionQuestions
         List<SecretAnswer>? secrets = null
     )
     {
+        if (DesktopAccess(record) is not null)
+        {
+            if (body.Count == 1 && Bool(body["skip"]) == true)
+                return new JsonObject { ["status"] = "skipped" };
+            if (body.Count != 1 || body["answers"] is not JsonArray { Count: 1 } choices
+                || choices[0] is not JsonObject { Count: 1 } choice || Bool(choice["shared"]) != true)
+                throw new InvalidDataException("Confirm desktop sharing or skip this request.");
+            return new JsonObject { ["status"] = "answered", ["answers"] = choices.DeepClone() };
+        }
         if (body.Any(pair => pair.Key is not ("answers" or "note" or "skip")))
             throw new InvalidDataException("Answer accepts only answers, note and skip.");
         var questions = record["questions"]!.AsArray().OfType<JsonObject>().ToArray();
@@ -563,6 +577,9 @@ internal static class SessionQuestions
     {
         var questions = record["questions"]!.AsArray().OfType<JsonObject>().ToArray();
         var builder = new StringBuilder();
+        if (DesktopAccess(record) is not null)
+            return $"Answer to question {id}: " + (SessionWait.Text(answer["status"]) == "skipped"
+                ? "Nothing was shared." : "Desktop access was shared.");
         var note = SessionWait.Text(answer["note"]);
         if (SessionWait.Text(answer["status"]) == "skipped")
         {
@@ -668,9 +685,8 @@ internal static class SessionQuestions
                     builder.Append(" — ").Append(description);
             }
         }
-        // A secret is never entered in a channel message, so its question set is answered in
-        // the WebUI as a whole.
-        if (SecretNames(record).Length > 0)
+        // Secret entry and desktop sharing both require the WebUI.
+        if (SecretNames(record).Length > 0 || DesktopAccess(record) is not null)
             builder.Append("\n\nAnswer in the WebUI.");
         return builder.ToString();
     }

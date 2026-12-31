@@ -22,7 +22,7 @@ export function watchFrontendBuild(onUpdate: (build: string | null) => void) {
     lastCheck = Date.now()
     controller = new AbortController()
     const active = controller
-    const timeout = window.setTimeout(() => active.abort(), 10000)
+    const timeout = window.setTimeout(() => active.abort(new DOMException('Build check deadline', 'TimeoutError')), 10000)
     try {
       const response = await fetch(url, { credentials: 'same-origin', cache: 'no-store', signal: active.signal })
       if (!response.ok || !response.headers.get('content-type')?.includes('text/html')) return

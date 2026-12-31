@@ -145,27 +145,34 @@ internal sealed partial class ProposalService
             };
             var outcome = await RunValidatedAsync(owner, instruction, "review", validator, token);
             var filed = FileAll(outcome.Answer, "review", owner.Agent, owner.Id, run.Id);
-            if (outcome.Answer is not null)
+            if (outcome.Failure is null)
                 Store.SetReviewedThrough(owner.Id, range.Last);
             var summary = Summary($"Review of {owner.Id} {range.Locator}", filed, outcome);
             Store.FinishRun(
                 run.Id,
-                outcome.Answer is null ? "failed"
-                    : outcome.Failure is null ? "done"
-                    : "partial",
+                outcome.Failure is null ? "done"
+                    : filed.Count > 0 ? "partial"
+                    : "failed",
                 summary,
-                filed.Count(item => item.Created)
+                filed.Count(item => item.Created),
+                new(outcome.Reason, filed.Count(item => !item.Created), Diagnostic: outcome.Failure)
             );
             return summary;
         }
         catch (OperationCanceledException)
         {
-            Store.FinishRun(run.Id, "cancelled", null, 0);
+            Store.FinishRun(run.Id, "cancelled", null, 0, new("cancelled"));
             throw;
         }
         catch (Exception error)
         {
-            Store.FinishRun(run.Id, "failed", error.Message, 0);
+            Store.FinishRun(
+                run.Id,
+                "failed",
+                error.Message,
+                0,
+                new("failed", Diagnostic: error.Message)
+            );
             throw;
         }
     }

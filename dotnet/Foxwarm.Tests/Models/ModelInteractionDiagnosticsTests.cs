@@ -227,18 +227,17 @@ public sealed class ModelInteractionDiagnosticsTests
 
     private static Task<ChatResult> Request(ModelRequestOwner owner, HostModels catalog) =>
         owner.RequestAsync(
-            "s",
-            catalog,
-            "a/m",
-            null,
-            "cache",
-            "turn",
-            [],
-            (_, _) => Task.FromResult("prompt"),
-            null,
-            null,
-            null,
-            null,
+            new(
+                "s",
+                owner.Capture(catalog, "a/m", null),
+                "cache",
+                "turn",
+                RequestHistory.FromMutable([]),
+                (_, _) => Task.FromResult("prompt"),
+                ModelRequestScope.LowLevel,
+                "low-level"
+            ),
+            new(),
             default
         );
 }

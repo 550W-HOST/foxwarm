@@ -303,32 +303,36 @@ internal static class OperationEvaluation
         Func<JsonObject, (bool Skip, bool Conditional)> wholeCall
     )
     {
+        (bool Skip, bool Conditional) Match(JsonObject rule)
+        {
+            if (!OperationRules.IsOperationRule(rule))
+                return wholeCall(rule);
+            var match = OperationRules.Match(rule, operation, request, Restrictive(rule));
+            return (match == OperationMatch.No, match == OperationMatch.Unknown);
+        }
+        return PossibleDecision(policy, rules, request, Match).Effect != ToolAuthorizationEffect.Deny;
+    }
+
+    // The first possible grant (including an ask), or the first definite denial. Callers
+    // projecting a required capability also need the deciding rule and its approval options.
+    internal static (ToolAuthorizationEffect Effect, JsonObject? Rule) PossibleDecision(
+        ToolAuthorizationPolicy policy,
+        IEnumerable<JsonObject> rules,
+        ToolAuthorizationRequest request,
+        Func<JsonObject, (bool Skip, bool Conditional)> match
+    )
+    {
         foreach (var rule in rules)
         {
             if (!Enabled(rule))
                 continue;
-            bool conditional;
-            if (OperationRules.IsOperationRule(rule))
-            {
-                var match = OperationRules.Match(rule, operation, request, Restrictive(rule));
-                if (match == OperationMatch.No)
-                    continue;
-                conditional = match == OperationMatch.Unknown;
-            }
-            else
-            {
-                var (skip, unknown) = wholeCall(rule);
-                if (skip)
-                    continue;
-                conditional = unknown;
-            }
-            var possible =
-                ToolAuthorizationEvaluation.RuleEffect(rule, request) != ToolAuthorizationEffect.Deny;
-            if (!conditional)
-                return possible;
-            if (possible)
-                return true;
+            var (skip, conditional) = match(rule);
+            if (skip)
+                continue;
+            var effect = ToolAuthorizationEvaluation.RuleEffect(rule, request);
+            if (!conditional || effect != ToolAuthorizationEffect.Deny)
+                return (effect, rule);
         }
-        return ToolAuthorizationEvaluation.DefaultEffect(policy, request) != ToolAuthorizationEffect.Deny;
+        return (ToolAuthorizationEvaluation.DefaultEffect(policy, request), null);
     }
 }

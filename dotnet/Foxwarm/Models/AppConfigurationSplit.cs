@@ -93,6 +93,7 @@ internal static class AppConfigurationSplit
         "llm",
         "nodeTree",
         "sessionAutoTitle",
+        "toolCallConfirmation",
         "vector",
         "vectorMaintenance",
     ];

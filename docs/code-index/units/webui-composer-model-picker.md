@@ -1,6 +1,6 @@
 # Unit: webui-composer-model-picker
 
-Files: packages/webui/src/components/ModelPicker.tsx, packages/webui/src/components/AcpModelPicker.tsx, packages/webui/test/mainHostAcpControls.e2e.mjs, packages/webui/test/fixtures/acp-agent.mjs, packages/webui/src/components/modelFilter.ts, packages/webui/test/mainHostModelPicker.e2e.mjs
+Files: packages/webui/src/components/ModelPicker.tsx, packages/webui/src/components/AcpModelPicker.tsx, packages/webui/test/mainHostAcpControls.e2e.mjs, packages/webui/test/fixtures/acp-agent.mjs, packages/webui/src/components/modelFilter.ts, packages/webui/test/mainHostModelPicker.e2e.mjs, packages/webui/src/components/RuntimeSwitch.tsx, packages/webui/src/components/RuntimeSwitchDialog.tsx, packages/webui/src/runtimeSwitch.ts, packages/webui/test/mainHostRuntimeSwitch.e2e.mjs
 
 Split from [webui-chat-composer](./webui-chat-composer.md), which hosts the picker in the composer toolbar.
 
@@ -29,6 +29,10 @@ The Foxwarm model and effort picker of the composer (and Setup), with its curren
 | `EffortRangeControl` | ModelPicker.tsx | Changes a column’s override or restores its automatic policy |
 | `renderCheckbox(checked, label)` | ~150 | Renders a styled checkbox indicator |
 | `renderOptionRow` | ModelPicker.tsx | Renders a model or automatic-policy row in either column |
+| `RuntimeSwitchProvider` | RuntimeSwitch.tsx | Wraps the Chat composer; owns the available runtimes, the runtime menu and the confirmation dialog |
+| `RuntimeSwitchEntry` | RuntimeSwitch.tsx | The picker footer's button naming the current runtime |
+| `buildRuntimeSwitchMenu` | runtimeSwitch.ts | Available alternatives and blockers for [runtime switching](../behaviors/sessions-and-agents.md#switch-the-runtime-of-an-existing-session) |
+| `RuntimeSwitchDialog` | RuntimeSwitchDialog.tsx | Previews and confirms the change with the returned history stamps |
 
 ## Behavior
 
@@ -53,6 +57,8 @@ The model popup provides a fresh autofocus filter on every open while reusing th
 
 [2026-09-27] A configured child summary shares the current model trigger's one button, hover background, focus ring, hit area, and keyboard tab stop. Clicking anywhere in that button toggles the same popup and begins at the current-model filter. The configured child name and effort use their natural width while the composer has room; only actual width pressure truncates them. Do not retain a percentage max-width from the former sibling button inside the shared trigger. The combined trigger still shrinks within its 30rem owner without displacing Send, and the child keeps its tooltip and mobile icon behavior. The child column keeps independent filter, model, and effort controls inside the popup. Escape returns focus to the shared button, including after child-policy changes. Do not create a second clickable child pill just to change initial filter focus.
 
+[2026-12-29, user decision] On a phone the model name comes first when the toolbar is crowded: if the whole label doesn't fit its actual room, the effort, child summary and arrow leave together and the name takes the line, cut at its start (`…opus-5-6`), since versions differ at the end. `ModelTriggerContent` does this with a wrapping line that is clipped (`.foxwarm-model-trigger-fit`), so no width is measured or fixed and the hidden part stays in the accessible name. The button still opens the popup with the effort. The desktop trigger is unchanged.
+
 ### D-composer-model-option-identity
 
 Both picker columns reuse [Setup's bundled marks](./webui-setup-view.md#d-setup-models-brand-marks) and the existing [model list](./dotnet-webui-core.md#contract-and-side-effects). Group headings show the resolved service or a neutral server. Rows use `upstreamModelId` when supplied, otherwise `modelId`. A single-target alias or route looks up the leaf in the full list even when filtered out; other routes show a branch. `mainHostModelPicker.e2e.mjs` covers both columns, selection, filtering, narrow layout and custom endpoints.
@@ -62,6 +68,20 @@ Both picker columns reuse [Setup's bundled marks](./webui-setup-view.md#d-setup-
 ### D-composer-model-effort-footer
 
 [Rewritten 2026-12-19, user-approved UI review: the effort slider has a visible title] Each popup column ends with its own effort footer below its scrollable model list: a caption naming the control ("Reasoning effort"), then the follow-policy button, the stepped slider and the short resolved value. The caption is visual only; the slider keeps its own accessible name and value text. Do not reintroduce a model-by-effort matrix. Keep full default/virtual/stale meaning in control titles and accessibility descriptions. The controls intentionally use compact desktop typography but retain the global 16px anti-zoom size on true narrow/mobile viewports.
+
+### D-composer-runtime-switch
+
+[2026-12-30, user decision] Switching the runtime belongs in the composer's model picker, not the Session list's row menu: it is the same kind of choice as the model. The entry is secondary. It names the current runtime at the end of the picker's existing footer row, so it adds no height and leaves the model list, filter focus, Enter and keyboard order alone. Choosing it closes the picker and opens the shared `ContextMenu` at the same trigger (a bottom sheet on phones), with the runtimes as radio items; another runtime opens the confirmation dialog.
+
+The place is the same for every runtime:
+
+| Session | Shown in the picker's place | Entry |
+| --- | --- | --- |
+| Foxwarm | Model picker | End of its footer |
+| External, with model options or usage | `AcpModelPicker` panel | Panel footer |
+| External, nothing reported yet | Runtime and "Configured model" label | The label is a button that opens the runtime menu |
+
+The entry is absent without an available alternative and for members. An external Session can always return to Foxwarm, so its entry doesn't wait for the list of runtimes. Simple mode has no model picker and so no entry. While the Session is busy, waiting or compacting, the menu still opens; the other runtimes are disabled and a note says why. The menu and dialog live in `RuntimeSwitchProvider`, above the pickers, because the switch replaces the picker they were opened from. After a switch, the new picker's trigger in the same pane takes the focus the old one lost. Without a trigger the pane's input takes it, except with a coarse pointer, where that would raise the keyboard. Focus the user has moved elsewhere stays there. `AcpModelPicker` and `NodePicker` are siblings and need distinct React keys, or the replaced picker stays on screen. `mainHostRuntimeSwitch.e2e.mjs` covers these cases.
 
 ### D-composer-child-policy-column
 

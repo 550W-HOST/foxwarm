@@ -230,6 +230,7 @@ internal sealed partial class NodeClient
         // Pause ends the foreground wait like the timeout does: the same background handshake.
         using var wait = CancellationTokenSource.CreateLinkedTokenSource(stop, pause);
         var status = await manager.Wait(entry, timeout.Seconds, wait.Token);
+        var outcome = new JsonObject();
         if (status is not null)
         {
             try
@@ -239,12 +240,13 @@ internal sealed partial class NodeClient
                     await NodeExecManager.Result(
                         entry,
                         status,
-                        await NodeExecManager.Foreground(entry, status, timeout.Warning),
+                        await NodeExecManager.Foreground(entry, status, timeout.Warning, outcome),
                         NodeFileTools.Flag(frame, "programmatic")
                     ),
                     entry,
                     frame,
-                    completed: true
+                    completed: true,
+                    outcome
                 );
             }
             finally
@@ -267,7 +269,8 @@ internal sealed partial class NodeClient
             entry,
             timeout.Seconds,
             timeout.Warning,
-            stop.IsCancellationRequested
+            stop.IsCancellationRequested,
+            outcome
         );
         return await WithPlacement(
             await NodeExecManager.Result(
@@ -278,7 +281,8 @@ internal sealed partial class NodeClient
             ),
             entry,
             frame,
-            completed: false
+            completed: false,
+            outcome
         );
     }
 
@@ -287,7 +291,8 @@ internal sealed partial class NodeClient
         JsonObject result,
         JsonObject entry,
         JsonObject frame,
-        bool completed
+        bool completed,
+        JsonObject outcome
     )
     {
         if (!NodeFileTools.Flag(frame, ExecPlacement.Feature))
@@ -307,7 +312,8 @@ internal sealed partial class NodeClient
             NodeExecManager.Text(entry, "cwdSource")!,
             NodeExecManager.Text(entry, "id")!,
             NodeExecManager.Text(entry, "logPath")!,
-            finalCwd
+            finalCwd,
+            outcome
         );
         return result;
     }

@@ -1,4 +1,5 @@
 import { currentLocale, LOCALE_STORAGE_KEY } from './i18n/locale'
+import { capturePushArrival, keepPushForSignIn } from './pushArrival'
 import { loginText, type LoginKey } from './loginText'
 import { recoverBrowserCookie, signedInDestination, writeBrowserAuthCookie } from './browserAuth'
 import { initializeThemeRuntime } from './theme/runtime'
@@ -9,9 +10,11 @@ import { fetchSignInMethods, isCloudSpace, rememberCloudSpace } from './cloudSpa
 // self-hosted guidance; other installations keep the browser's theme. A grant comes only from the
 // account origin. The remembered answer lets a later visit look right from its first paint.
 // A server redirect to sign-in keeps the fragment. This ticket belongs to the login that ended.
-if (location.hash.startsWith('#connection=')) {
+if (location.hash.startsWith('#connection=') || location.hash.startsWith('#github-connection=')) {
   try { history.replaceState(null, '', location.pathname + location.search) } catch { /* History may be restricted in an embed. */ }
 }
+capturePushArrival()
+keepPushForSignIn()
 const arrivingGrant = location.hash.startsWith('#grant=')
 if (arrivingGrant) rememberCloudSpace(true)
 let cloud = arrivingGrant || isCloudSpace()

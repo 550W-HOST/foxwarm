@@ -1,6 +1,7 @@
 using System.ComponentModel;
 using System.Runtime.InteropServices;
 using Foxwarm.WindowsShell;
+using Foxwarm.DesktopControl;
 using Microsoft.UI.Windowing;
 using Windows.Graphics;
 
@@ -23,8 +24,8 @@ internal sealed class DesktopNative : IDisposable
     // Called before the tray menu takes the foreground; returns what Switch instance… does.
     private readonly Func<Action> instances;
     private readonly Action shortcutPressed;
-    private readonly Func<bool> desktopControl;
-    private readonly Action toggleDesktopControl;
+    private readonly DesktopSharing sharing;
+    private readonly DesktopWindow main;
     private readonly nint icon;
     private readonly WindowsTrayIcon tray;
     private bool disposed;
@@ -37,13 +38,12 @@ internal sealed class DesktopNative : IDisposable
         Action shutdown,
         Func<Action> instances,
         Action shortcutPressed,
-        Func<bool> desktopControl,
-        Action toggleDesktopControl
+        DesktopSharing sharing
     )
     {
         this.instances = instances;
-        this.desktopControl = desktopControl;
-        this.toggleDesktopControl = toggleDesktopControl;
+        this.sharing = sharing;
+        main = window;
         this.shortcutPressed = shortcutPressed;
         this.open = open;
         this.exit = exit;
@@ -183,12 +183,13 @@ internal sealed class DesktopNative : IDisposable
     private void ShowMenu()
     {
         var switchInstance = instances();
+        var menu = new WindowsSharing();
         var selected = WindowsPopupMenu.Show(
             hwnd,
             [
                 new(1, "Open"),
                 new(3, "Switch instance…"),
-                new(4, "Allow desktop control") { Checked = desktopControl() },
+                menu.Build(sharing.Menu()),
                 WindowsMenuItem.Line,
                 new(2, "Exit"),
             ]
@@ -199,8 +200,20 @@ internal sealed class DesktopNative : IDisposable
             exit();
         else if (selected == 3)
             switchInstance();
-        else if (selected == 4)
-            toggleDesktopControl();
+        else if (menu.Find(selected) is { } item)
+            _ = sharing.Run(item, items => WindowsSharing.Choose(hwnd, items), async prompt =>
+            {
+                // WinUI ContentDialog needs a visible XamlRoot. Don't restore other
+                // instance windows when the only entry point was the tray.
+                var hidden = !main.AppWindow.IsVisible;
+                main.Show();
+                try { return await main.ConfirmAsync(prompt.Title, prompt.Body, prompt.Accept, prompt.Cancel); }
+                finally
+                {
+                    if (hidden)
+                        main.AppWindow.Hide();
+                }
+            });
     }
 
     public void Dispose()

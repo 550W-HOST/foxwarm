@@ -129,7 +129,7 @@ internal sealed class PostgresSessionAuthority : ISessionAuthority
         // Admission runs before any transaction, as in the file Archive.
         var batch = PgArchiveBatch.Prepare(sessionId, [], records);
         await WriteAsync(stagedSnapshot, batch, compaction: false, default).ConfigureAwait(false);
-        Notify(stagedSnapshot, records, []);
+        Notify(stagedSnapshot, records);
         await PublishAsync(stagedSnapshot).ConfigureAwait(false);
     }
 
@@ -146,9 +146,9 @@ internal sealed class PostgresSessionAuthority : ISessionAuthority
             .Select(message => SessionAuthorityCodec.ToArchiveRecord(message, sessionId, agent))
             .ToArray();
         var batch = PgArchiveBatch.Prepare(sessionId, blocks, records);
-        var inserted = await WriteAsync(stagedSnapshot, batch, compaction: true, cancellationToken)
+        await WriteAsync(stagedSnapshot, batch, compaction: true, cancellationToken)
             .ConfigureAwait(false);
-        Notify(stagedSnapshot, records, inserted.Blocks);
+        Notify(stagedSnapshot, records);
         await PublishAsync(stagedSnapshot).ConfigureAwait(false);
     }
 
@@ -223,7 +223,7 @@ internal sealed class PostgresSessionAuthority : ISessionAuthority
         return loaded;
     }
 
-    private async Task<PgArchiveInserted> WriteAsync(
+    private async Task WriteAsync(
         SessionSnapshot snapshot,
         PgArchiveBatch? rows,
         bool compaction,
@@ -294,7 +294,6 @@ internal sealed class PostgresSessionAuthority : ISessionAuthority
         known = new(history, new(head.Lifetime, head.Version, [], head.Parts, head.Layout));
         backend.Observe(result.Committed.Stats);
         backend.ArchiveInserted?.Invoke(result.Inserted);
-        return result.Inserted;
     }
 
     private void CheckBound(SessionSnapshot snapshot)
@@ -312,14 +311,13 @@ internal sealed class PostgresSessionAuthority : ISessionAuthority
 
     private void Notify(
         SessionSnapshot snapshot,
-        IReadOnlyList<ArchiveMessageRecord> messages,
-        IReadOnlyList<ArchiveBlockRecord> blocks
+        IReadOnlyList<ArchiveMessageRecord> messages
     )
     {
         // Derived indexing cannot change the result of an authority commit.
         try
         {
-            callbacks.ArchiveCommitted?.Invoke(snapshot, messages, blocks);
+            callbacks.ArchiveCommitted?.Invoke(snapshot, messages);
         }
         catch { }
     }

@@ -12,7 +12,8 @@ internal static class ConfiguredModelRequests
         string instructions,
         string cacheKey,
         string turnId,
-        string purpose = "normal-turn"
+        string purpose = "normal-turn",
+        bool disableToolCalls = false
     )
     {
         if (model.IsVirtual)
@@ -32,11 +33,13 @@ internal static class ConfiguredModelRequests
             );
         // These requests declare no provider-native tools (web search, image generation). A
         // ToolScript `request_model` gets exactly the tools its caller declares.
+        var review = purpose is "review" or "review-facts";
         var featurePurpose =
-            purpose
-            is "background"
-                or "setup-test"
-                or Foxwarm.Sessions.SessionManager.ToolScriptRequestPurpose;
+            review
+            || purpose
+                is "background"
+                    or "setup-test"
+                    or Foxwarm.Sessions.SessionManager.ToolScriptRequestPurpose;
         var imageRequest = purpose == ImageGenerationRequests.Purpose;
         var separateImages = ImageGenerationRequests.UsesSeparateRequest(model);
         if (imageRequest && !separateImages)
@@ -44,7 +47,7 @@ internal static class ConfiguredModelRequests
                 "Separate image generation is not enabled for the selected model."
             );
         var imageDeclared = imageEnabled && !featurePurpose && (imageRequest || !separateImages);
-        if (responses)
+        if (responses && !review)
         {
             var extra = model.Configuration["extraFields"] as JsonObject;
             if (imageDeclared && extra?["tools"] is JsonArray)
@@ -90,6 +93,27 @@ internal static class ConfiguredModelRequests
             }
             return node?.DeepClone();
         }
+        var extraFields = Expand(model.Configuration["extraFields"]) as JsonObject;
+        if (review)
+        {
+            // Review owns its declarations. Provider overrides must not restore hosted tools
+            // or force another call during finalization.
+            foreach (
+                var key in new[]
+                {
+                    "tools",
+                    "tool_choice",
+                    "parallel_tool_calls",
+                    "functions",
+                    "function_call",
+                }
+            )
+                extraFields?.Remove(key);
+            // Changing Anthropic's tool_choice invalidates its message cache. The review
+            // loop enforces answer-only rounds locally on every protocol.
+            if (disableToolCalls && model.ProviderType != "anthropic")
+                (extraFields ??= new JsonObject())["tool_choice"] = "none";
+        }
         var options = defaults with
         {
             TextRedaction = TextRedactionOptions.FromResolved(
@@ -111,8 +135,14 @@ internal static class ConfiguredModelRequests
             Effort = effort,
             Instructions = instructions,
             ProviderPromptCacheKey = responses ? cacheKey : null,
-            ExtraHeaders = Expand(model.Configuration["extraHeaders"]) as JsonObject,
-            ExtraFields = Expand(model.Configuration["extraFields"]) as JsonObject,
+            ChatGptPlan = model.UsesChatGptPlan,
+            ExtraHeaders = model.UsesChatGptPlan
+                ? new JsonObject
+                {
+                    ["user-agent"] = Foxwarm.ChatGpt.ChatGptAccount.UserAgent,
+                }
+                : Expand(model.Configuration["extraHeaders"]) as JsonObject,
+            ExtraFields = extraFields,
             RequestCompression = compression,
             StreamInactivityTimeoutMs = HostModels.Positive(
                 model.Configuration["streamContentInactivityTimeoutMs"],

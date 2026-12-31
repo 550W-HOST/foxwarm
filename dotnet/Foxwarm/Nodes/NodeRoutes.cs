@@ -1,6 +1,8 @@
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using Foxwarm.Sessions;
+using Foxwarm.Channels.WebUi;
+using Foxwarm.Code;
 
 namespace Foxwarm.Nodes;
 
@@ -15,6 +17,32 @@ internal static class NodeRoutes
     )
     {
         var hub = sessions.Nodes;
+        const string sharing = "/api/nodes/{nodeId}/desktop-sharing";
+        app.MapGet(sharing, (HttpContext context, string nodeId) => ManageDesktop(context, nodeId, "status"));
+        app.MapGet(sharing + "/windows", (HttpContext context, string nodeId) => ManageDesktop(context, nodeId, "windows"));
+        app.MapPost(sharing, (HttpContext context, string nodeId, JsonObject args) => ManageDesktop(context, nodeId, null, args));
+
+        async Task<IResult> ManageDesktop(HttpContext context, string nodeId, string? operation, JsonObject? args = null)
+        {
+            context.Response.Headers.CacheControl = "no-store";
+            static IResult Error(int status, string code, string message) => Results.Json(
+                new JsonObject { ["code"] = code, ["error"] = message }, MainJsonContext.Default.JsonObject, statusCode: status);
+            if (context.Features.Get<BrowserPrincipal>() is not { Administrator: true })
+                return Error(403, "DESKTOP_SHARING_FORBIDDEN", "Only an administrator can manage desktop sharing.");
+            if (operation is null)
+            {
+                operation = SessionWait.Text(args?["action"]);
+                if (operation is not ("share" or "stop"))
+                    return Error(400, "invalid_request", "Invalid desktop sharing request.");
+            }
+            try
+            {
+                return Results.Json(await sessions.DesktopSharingAsync(
+                    Uri.UnescapeDataString(nodeId), operation, args ?? new(), context.RequestAborted), MainJsonContext.Default.JsonObject);
+            }
+            catch (CodeServiceException error) { return Error(error.Status, error.Code, error.Message); }
+        }
+
         app.MapGet(
             "/api/nodes",
             async (CancellationToken token) =>

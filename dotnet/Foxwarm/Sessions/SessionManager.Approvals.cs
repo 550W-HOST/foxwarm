@@ -85,6 +85,8 @@ internal sealed partial class SessionManager
     {
         var resolved = required.Resolved;
         var shown = ApprovalArgs(resolved);
+        if (required.CallFacts?.CopiedRules is { } copy)
+            shown["copiedRules"] = copy["rules"]!.DeepClone();
         var options = required.Approval;
         var timeout =
             options.TimeoutSeconds
@@ -107,8 +109,16 @@ internal sealed partial class SessionManager
             ["createdAt"] = now,
             ["origin"] = origin.Kind,
             ["tool"] = RecordTool(resolved),
-            ["summary"] = SessionToolExecutor.ToolArgsPreview(resolved.Name, shown),
+            ["summary"] = required.CallFacts?.ReplacedRules is { } rulesToReplace
+                ? $"Replace all rules for Agent `{shown["agentName"]}`. "
+                    + (rulesToReplace["count"] is { } ruleCount
+                        ? $"Current rule count: {ruleCount}."
+                        : "Current rules: unavailable.")
+                : SessionToolExecutor.ToolArgsPreview(resolved.Name, shown),
         };
+        var problems = required.Checks.SelectMany(check => check.Assessment.DirectoryProblems).Distinct().ToArray();
+        if (problems.Length > 0)
+            record["summary"] = string.Join(" ", problems) + " " + SessionWait.Text(record["summary"]);
         if (origin.GrantId is not null)
         {
             record["grantId"] = origin.GrantId;
@@ -130,7 +140,12 @@ internal sealed partial class SessionManager
             record["runId"] = origin.RunId;
         var args = shown.ToJsonText();
         if (Encoding.UTF8.GetByteCount(args) <= SessionApprovals.MaxArgsBytes)
+        {
             record["args"] = shown.DeepClone();
+            // Longer arguments, and with them this list, are read from the live waiter.
+            if (ApprovalPatch.Describe(resolved.Source, resolved.Name, shown) is { } patch)
+                record["patch"] = patch;
+        }
         else
         {
             // The live waiter keeps the full arguments for approvers while the record is pending.
@@ -163,15 +178,16 @@ internal sealed partial class SessionManager
         var rules = new JsonArray();
         var seen = new HashSet<string>(StringComparer.Ordinal);
         foreach (var layer in required.Checks.SelectMany(check => check.Assessment.Asking))
+        foreach (var asking in layer.Decision.AskingRules)
         {
             var rule = new JsonObject
             {
                 ["layer"] = OperatorCeiling.Label(layer.Layer),
-                ["id"] = SessionWait.Text(layer.Decision.Rule?["id"]) ?? "defaultAction",
+                ["id"] = SessionWait.Text(asking?["id"]) ?? "defaultAction",
             };
             if (!seen.Add($"{rule["layer"]}\n{rule["id"]}"))
                 continue;
-            if (SessionWait.Text(layer.Decision.Rule?["reason"]) is { } reason)
+            if (SessionWait.Text(asking?["reason"]) is { } reason)
                 rule["reason"] = reason;
             rules.Add((JsonNode?)rule);
         }
@@ -179,10 +195,24 @@ internal sealed partial class SessionManager
         record["approvers"] = new JsonArray(
             options.Approvers.Select(value => (JsonNode?)JsonValue.Create(value)).ToArray()
         );
+        var offer = origin.GrantId is null && required.Stage == ToolApprovalStage.Call
+            && required.Checks is [{ Primary: true } checkToRemember]
+            ? ApprovalRuleOffer.For(checkToRemember.Assessment) : null;
+        if (offer is not null && (!JsonNode.DeepEquals(offer.Match, RedactActivity(offer.Match, owner.Id))
+            || offer.Match.ToJsonText().Length > SessionApprovals.MaxArgsBytes))
+            offer = null;
+        if (offer is { } basic && required.Checks is [{ Assessment.ResolveRulePath: { } resolve }])
+            offer = basic with { ResolvePaths = async () =>
+            {
+                var expanded = ApprovalRuleOffer.For(await resolve(default))!;
+                return JsonNode.DeepEquals(expanded.Match, RedactActivity(expanded.Match, owner.Id))
+                    && expanded.Match.ToJsonText().Length <= SessionApprovals.MaxArgsBytes ? expanded : basic;
+            } };
         var waiter = owner.ApprovalWaiters.Register(
             id,
             (JsonObject)shown.DeepClone(),
-            token => CurrentApproversAsync(owner, required, token)
+            token => CurrentApproversAsync(owner, required, token),
+            offer
         );
         int? full = null;
         string? committed;
@@ -219,6 +249,7 @@ internal sealed partial class SessionManager
         }
         // External channels learn that the WebUI has a request; a channel that renders buttons
         // may offer the decision, and MessageRouter.HandleExternalPressAsync decides who may.
+        Alert?.Invoke(owner, new("approval", id));
         BroadcastPrompt(
             owner,
             new("approval", id, ChannelApprovalText(required, record), required.CallFacts?.Connection is null ? ApprovalChoices : [])
@@ -356,7 +387,10 @@ internal sealed partial class SessionManager
         bool approve,
         string? note,
         JsonObject decidedBy,
-        Action? beforeDecision = null
+        Action? beforeDecision = null,
+        JsonObject? ruleChoice = null,
+        string? accountId = null,
+        string? displayName = null
     )
     {
         note = string.IsNullOrWhiteSpace(note) ? null : note.Trim();
@@ -372,6 +406,18 @@ internal sealed partial class SessionManager
             && !(await current(CancellationToken.None)).Contains(SessionWait.Text(decidedBy["id"]) ?? "")
         )
             throw new ToolApprovalNotAllowedException();
+        JsonObject? rule = null;
+        if (ruleChoice is not null)
+        {
+            if (!approve || (string?)decidedBy["kind"] != "administrator" || decidedBy["channel"] is not null)
+                throw new ToolApprovalNotAllowedException();
+            if (owner.ApprovalWaiters.Offer(approvalId) is { } offer)
+            {
+                rule = offer.Current.Create(ruleChoice, approvalId, accountId, Clock.Zone, displayName);
+            }
+            else if (owner.Entry.WithState(state => SessionApprovals.Find(state.Meta, approvalId)?["status"]?.ToString()) == "pending")
+                throw new InvalidDataException("This approval does not offer a rule.");
+        }
         string? failure = null;
         var missing = false;
         JsonObject? final = null;
@@ -403,8 +449,30 @@ internal sealed partial class SessionManager
             throw new ToolApprovalNotPendingException(failure);
         if (final is null)
             throw new InvalidOperationException("The Session is stopping.");
+        // Only the winner can save a rule. Keep the one-time decision if the second write
+        // fails, and wake the waiting call only after the rule is visible to its next step.
+        bool? saved = null;
+        if (rule is not null)
+        {
+            try
+            {
+                saved = ApprovalRuleCurrent(rule, await authorization.LoadAsync(default))
+                    && await authorization.ApprovalRules.UpdateAsync(rule);
+            }
+            catch (Exception error)
+            {
+                MainLog.Diagnostic($"Approval rule could not be saved: {error.GetType().Name}", failure: true);
+                saved = false;
+            }
+        }
+        // The call's stored outcome names the rule, so the conversation can link to it.
+        if (saved == true)
+            final["ruleId"] = rule!["id"]!.DeepClone();
         owner.ApprovalWaiters.Complete(approvalId, final);
-        return final;
+        if (saved is null) return final;
+        var response = final.DeepClone().AsObject();
+        response["ruleSaved"] = saved;
+        return response;
     }
 
     // The identities the current policy admits to decide an approval for these checks: each
@@ -470,9 +538,12 @@ internal sealed partial class SessionManager
             ["id"] = record["id"]?.DeepClone(),
             ["status"] = record["status"]?.DeepClone(),
         };
-        foreach (var key in new[] { "decidedBy", "decidedAt", "note", "approvedBy", "approvedAt" })
+        foreach (var key in new[] { "decidedBy", "decidedAt", "note", "approvedBy", "approvedAt", "ruleId" })
             if (record[key] is { } value)
                 meta[key] = value.DeepClone();
+        // With the decision time, the time the call was held: the Timeline draws it apart.
+        if (record["createdAt"] is { } requested)
+            meta["requestedAt"] = requested.DeepClone();
         return meta;
     }
 

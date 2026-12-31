@@ -190,9 +190,9 @@ internal sealed class FastThreadRun(
             return;
         if (allowed is not null && !allowed.Contains(name)
             || call.Source == "builtin" && (
-                name is "wait" or "ask_user" or "submit_compact_plan" or "fast_thread" or "stop_session"
+                name is "wait" or "ask_user" or "desktop_request_access" or "submit_compact_plan" or "fast_thread" or "stop_session"
                     or "compact_session" or "move_session" or "delete_session" or "refresh_session_snapshot"
-                    or "set_session_model" or "set_session_child_model" or "set_session_brief"
+                    or "set_session_model" or "set_session_runtime" or "set_session_child_model" or "set_session_brief"
                     or "set_session_compact_threshold"
                 || name == "session" && SessionWait.Text(args["action"]) is not ("list" or "status")
                 || name == "node" && SessionWait.Text(args["action"])?.Trim().Equals("select", StringComparison.OrdinalIgnoreCase) == true

@@ -296,6 +296,22 @@ public abstract partial class LlmJournalContractTests
     }
 
     [Fact]
+    public async Task Distinct_large_integers_keep_distinct_message_objects()
+    {
+        await using var backend = await CreateAsync();
+        await using var store = backend.Open();
+        foreach (var literal in new[] { "9007199254740992", "9007199254740993" })
+        {
+            var history = History();
+            history[0]["parts"]![0]!["id"] = JsonNode.Parse(literal);
+            var id = await store.BeginRequestAsync("s", "test", 0, "System", new JsonArray(), history, "m", "c");
+            var reconstructed = await store.ReconstructAsync(id);
+            Assert.Equal(literal, reconstructed["messages"]![0]!["parts"]![0]!["id"]!.ToJsonString());
+        }
+        Assert.Equal(2, backend.Count("SELECT count(*) FROM llm_journal_objects WHERE object_kind='message'"));
+    }
+
+    [Fact]
     public async Task Identical_objects_are_stored_once()
     {
         await using var backend = await CreateAsync();

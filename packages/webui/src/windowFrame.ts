@@ -460,7 +460,7 @@ function startFrameRuntime(root: HTMLElement, hosted: boolean): FrameRuntime {
     if (!fill || fill.closest('[data-frame-row]') !== row) return 0
     const fixed = box.width - fill.getBoundingClientRect().width - applied('--foxwarm-frame-pad-left') - applied('--foxwarm-frame-pad-right')
     const tab = fill.querySelector('[data-tab-id]')
-    return fixed + (tab ? parseFloat(getComputedStyle(tab).minWidth) || tab.getBoundingClientRect().width : 0)
+    return fixed + (tab ? parseFloat(getComputedStyle(tab).getPropertyValue('--foxwarm-tab-min-width')) || tab.getBoundingClientRect().width : 0)
   }
 
   let lastFills = ''

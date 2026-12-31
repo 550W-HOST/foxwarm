@@ -1,0 +1,28 @@
+---
+// A package goes from machine to machine through Foxwarm, which checks each route. The model has two lines.
+import type { FeaturesStrings } from '../../i18n/features.zh';
+import Icon from '../Icon.astro';
+
+interface Props { art: FeaturesStrings['transfer']['art'] }
+const { art } = Astro.props;
+---
+<div class="haul">
+  <div class="haul-route">
+    <svg viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true">
+      <path class="open" d="M10 50H50C68 50 64 22 90 22" /><path class="held" d="M50 50C68 50 64 78 90 78" />
+    </svg>
+    <span class="haul-node is-from"><Icon name="server" /><b>build-box</b></span>
+    <span class="haul-file">tidepool-0.5.0.zip<small>214 MB</small></span>
+    <span class="haul-hub">Foxwarm</span>
+    <em class="is-open">{art.allow}</em><em class="is-held">{art.ask}</em>
+    <span class="haul-node is-to"><Icon name="laptop" /><b>qa-laptop</b></span>
+    <span class="haul-node is-prod"><Icon name="server" /><b>prod</b></span>
+  </div>
+  <div class="ui haul-model">
+    <p>{art.model}</p>
+    <dl>
+      <dt>{art.command}</dt><dd>node copy build-box dist/tidepool-0.5.0.zip qa-laptop tidepool-0.5.0.zip</dd>
+      <dt>{art.result}</dt><dd>sizeBytes 214380416<br />sha256 9f2c71d8…5be041</dd>
+    </dl>
+  </div>
+</div>

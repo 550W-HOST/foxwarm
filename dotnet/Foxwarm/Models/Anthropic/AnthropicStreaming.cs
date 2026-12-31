@@ -166,7 +166,11 @@ internal sealed class AnthropicEventAccumulator(
                 closed.Closed = true;
                 if (closed.Kind is "tool_use" or "server_tool_use")
                 {
-                    closed.Content["input"] = FinalizeInput(closed.PartialJson);
+                    // Let the canonical tool parser see the exact concatenated input. Native
+                    // server-tool blocks still need their structured input for replay.
+                    closed.Content["input"] = closed.Kind == "tool_use" && !string.IsNullOrWhiteSpace(closed.PartialJson)
+                        ? JsonValue.Create(closed.PartialJson)
+                        : FinalizeInput(closed.PartialJson);
                     EmitProgress();
                 }
                 else if (closed.Kind is "thinking" or "redacted_thinking")
@@ -189,9 +193,10 @@ internal sealed class AnthropicEventAccumulator(
                 break;
             case "error":
                 var error = item["error"] as JsonObject;
-                throw new InvalidDataException(
-                    $"Anthropic stream error ({SessionWait.Text(error?["type"]) ?? "error"}): {SessionWait.Text(error?["message"]) ?? "Anthropic stream error."}"
-                );
+                var description = $"Anthropic stream error ({SessionWait.Text(error?["type"]) ?? "error"}): {SessionWait.Text(error?["message"]) ?? SessionWait.Text(item["error"]) ?? "Anthropic stream error."}";
+                if (RequestSizeDiagnostics.ContextRejected(SessionWait.Text(error?["code"])))
+                    throw new ModelAttemptFailure(description, "request-error", false, false) { ContextRejected = true };
+                throw new InvalidDataException(description);
             // Pings and future event types are not semantic progress.
         }
     }

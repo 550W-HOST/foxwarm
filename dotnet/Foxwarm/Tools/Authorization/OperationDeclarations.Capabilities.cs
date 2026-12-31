@@ -221,6 +221,8 @@ internal static partial class OperationDeclarations
             [Primary(), Nested("each fast thread tool call under its own gate")]
         ),
         // Communication and Sessions.
+        Declare("builtin:desktop_request_access",
+            [Call(Op("user.ask", "with.secret=has-secret-questions"), Op("node.view", "node=arg:node"))], [Primary()]),
         Declare(
             "builtin:ask_user",
             [
@@ -257,7 +259,7 @@ internal static partial class OperationDeclarations
                     )
                 ),
             ],
-            [Primary()],
+            [Primary(), Nested("create_agent for a new temporary Agent") with { When = "arg:newAgent" }],
             "initial message",
             "fork",
             "final child ID bound after allocation"
@@ -359,6 +361,25 @@ internal static partial class OperationDeclarations
         Control("compact_session", "compact"),
         Control("refresh_session_snapshot", "snapshot"),
         Control("set_session_model", "settings"),
+        Declare(
+            "builtin:set_session_runtime",
+            [
+                Call(
+                    Op("session.control", "targetSession=target-session", "with.change==settings"),
+                    OpIf(
+                        "external-runtime",
+                        "session.create",
+                        "targetSession=target-session",
+                        "targetAgent=runtime-agent",
+                        "node=runtime-node",
+                        "parent=runtime-parent",
+                        "with.kind=runtime-kind",
+                        "with.runtime=creation-runtime"
+                    )
+                ),
+            ],
+            [Primary()]
+        ),
         Control("set_session_child_model", "settings"),
         Declare(
             "builtin:set_session_brief",
@@ -507,6 +528,7 @@ internal static partial class OperationDeclarations
             [
                 Call(
                     Op("agent.create", "targetAgent=arg:agentName"),
+                    OpIf("inherited:rulesFrom", "agent.view", "targetAgent=inherited:rulesFrom"),
                     OpIf("inherited:inherit", "agent.view", "targetAgent=inherited:inherit"),
                     OpIf(
                         "agent-main-created",
@@ -533,6 +555,8 @@ internal static partial class OperationDeclarations
                         "with.placement==inherited",
                         "with.runtime==foxwarm"
                     ),
+                    OpEachIf("arg:copySkills", "path:skillSource", "env.read", Path) with { Tree = true },
+                    OpEachIf("arg:copySkills", "path:skillTarget", "env.write", Path) with { Tree = true },
                     OpIf("arg:inheritMemory", "env.read", "node=memory-node", "path=memory-source") with
                     {
                         Tree = true,
@@ -550,7 +574,7 @@ internal static partial class OperationDeclarations
                     )
                 ),
             ],
-            [Primary()]
+            [Primary(), Sub("skill-load", "builtin:skill", "load each selected skill", "arg:copySkills")]
         ),
         Simple(
             "builtin:set_agent_rules",

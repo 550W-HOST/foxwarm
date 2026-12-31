@@ -1,6 +1,6 @@
 ---
 name: agent-management
-description: "Configure Foxwarm Agents: creation, local tool rules, inheritance, placement, memory layout and templates for restricted workers or channel assistants; plan migration or cleanup. Use for Agent lifecycle, not routine edits to a known memory file."
+description: "Configure Foxwarm Agents: creation, also from the built-in purpose templates (project lead, weekly check, channel assistant, topic watch), local tool rules, inheritance, placement and memory layout; lead and worker setups, restricted workers; plan migration or cleanup. Use for Agent lifecycle, not routine edits to a known memory file."
 ---
 
 # Agent management
@@ -11,7 +11,7 @@ Use this entry to choose an operation, then read only the linked section. Routin
 
 - An **Agent** owns long-lived memory, an Agent directory, memory inheritance, local tool rules and placement defaults. A **Session** is one conversation of an Agent. A **Node** is where tools run; a **Provider** is the driver that lists or creates Nodes.
 - Memory inheritance shares instructions only. It grants no authority and creates no reporting relationship.
-- An Agent created by a model records its creator Agent. Only Agents above it on that creator chain, or an administrator, can change its local rules; it can inherit memory only from that chain; and its creator cannot be deleted while it exists. See [creation](references/OPERATIONS.md#create-an-agent).
+- An Agent created by a model records its creator Agent. It can restrict its own rules, manage its creator descendants' rules and inherit memory only from its creator chain. Global rule managers can replace any Agent's rules. A creator cannot be deleted while its children exist. See [creation](references/OPERATIONS.md#create-an-agent).
 - What a Session may do is decided by the global tool policy plus every Agent-local rule layer on its Agent's creator chain. Placement (`defaultNode`, a Session's `node`) chooses where tools run and grants nothing.
 - Containment comes from the environment a Node runs in: a container, VM or separate machine. Tool rules decide which tools reach that environment; they are not an OS or network sandbox.
 - Legacy Agent isolation has been retired. Restrict an Agent with local rules and a `defaultNode`. Agents that were isolated are [migrated at startup](references/OPERATIONS.md#legacy-isolated-agents).
@@ -23,6 +23,8 @@ Use this entry to choose an operation, then read only the linked section. Routin
 | Task | Read when needed |
 | --- | --- |
 | Create an Agent | [Create an Agent](references/OPERATIONS.md#create-an-agent) |
+| Create an Agent from a purpose template | [Create an Agent from a template](references/AGENT-TEMPLATES.md#create-an-agent-from-a-template) |
+| Write or change a template that New agent offers | [Agent templates](references/AGENT-TEMPLATES.md) |
 | Restrict an Agent, for example a delegated worker or a chat-facing assistant | [Restrict an Agent](references/OPERATIONS.md#restrict-an-agent) and its [templates](#templates) |
 | Run delegated work in a disposable environment | `node-setup`: the container Provider and the development workflow |
 | Choose where an Agent's Sessions run | [Placement](references/OPERATIONS.md#placement) |
@@ -32,6 +34,7 @@ Use this entry to choose an operation, then read only the linked section. Routin
 | Rename or move Sessions, or replace an Agent | [Moves and migration](references/OPERATIONS.md#moves-and-migration) |
 | Remove a Session or an Agent | [Deletion](references/OPERATIONS.md#deletion) |
 | Handle an existing isolated Agent | [Legacy isolated Agents](references/OPERATIONS.md#legacy-isolated-agents) |
+| Set up a lead Agent with workers, shared memory or roles such as product and testing | [A lead with workers, shared memory and roles](references/LEAD-AND-WORKERS.md) |
 | Set up collaboration rules for Agents that delegate | [Collaboration patterns](references/COLLABORATION-PATTERNS.md) |
 
 ## Templates
@@ -43,6 +46,7 @@ Starter files live in [`references/memory-templates/`](references/memory-templat
 | `coordination-base.md` | A shared base Agent that other Agents inherit: the delegation choices that differ per installation |
 | `specialized-project.md`, `research.md`, `operations.md` | Domain Agents |
 | `restricted-worker.md` + `restricted-worker.rules.json` | One shared worker Agent; each assignment gets its own Node, Session and Task |
+| `read-only.rules.json` | An Agent that only looks things up, also on `master`: reads files on its current Node, its own history and skills, and reports to its parent. On `master` it can read any file the server's account can, including other Agents' files, except Foxwarm's own `state` directory |
 | `channel-assistant.md` + `channel-assistant.rules.json` | An Agent that answers a chat channel from a Node reserved for it |
 
 ## Routine memory edits

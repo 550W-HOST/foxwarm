@@ -227,6 +227,10 @@ test('the Code placeholder follows the chosen language', async () => {
         assert.equal(heading, locale === 'zh-CN' ? 'Code 未安装' : 'Code is not installed')
         await shot(page, { journey: 'J14', step: 'code-missing', caption: 'Code is not installed', name: `code-missing-${locale}-${device}` })
       }
+      // The upper of two panes on a laptop screen shows the whole card.
+      await page.setViewport({ width: 900, height: 300 })
+      assert.ok(await page.evaluate(() => document.querySelector('main').getBoundingClientRect().bottom <= innerHeight), 'the card fits a low pane')
+      await shot(page, { journey: 'J14', step: 'code-missing', caption: 'Code is not installed, in a low pane', name: `code-missing-${locale}-low` })
     }
   } catch (error) {
     await host.retainDiagnostics()

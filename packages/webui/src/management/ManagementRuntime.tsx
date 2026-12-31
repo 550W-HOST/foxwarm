@@ -4,9 +4,12 @@ import { MANAGEMENT_TAB_ID, RETAINED_SECTIONS, SYSTEM_SECTION_IDS, SETUP_SECTION
 import type { WorkbenchTab } from '../workbench/types'
 import { OverlayOwnerVisible } from '../components/menuPositioning'
 import { HeaderActions } from './sectionActions'
+import { ApprovalRuleLinkContext } from '../components/ToolApprovalNotice'
+import { isMember } from '../memberAccess'
 import type { SystemViewProps } from '../components/SystemView'
 import type { SetupViewProps } from '../components/SetupView'
 import type { TaskFocusRequest } from '../components/TasksView'
+import type { TaskActions } from '../components/TaskWork'
 import type { ProposalFocusRequest } from '../components/ProposalsView'
 import WorkbenchTabErrorBoundary from '../components/WorkbenchTabErrorBoundary'
 import { ManagementOffers, ManagementWebhooks, useManagementOffers, useManagementWebhooks } from './offered'
@@ -86,10 +89,12 @@ export { ManagementSectionActions } from './sectionActions'
 interface ManagementRuntimeProps {
   /** Workbench tabs outlive their visible hosts, e.g. when their pane is collapsed. */
   tabsById?: Readonly<Record<string, WorkbenchTab>>
-  navigate: (section: ManagementSection) => void
+  retainedOwners?: { current: Set<string> }
+  navigate: SystemViewProps['navigate']
   system?: Omit<SystemViewProps, 'targets' | 'navigate' | 'onOpenSetupAuthorization'>
   setup: Omit<SetupViewProps, 'targets' | 'navigate'>
   taskFocus?: TaskFocusRequest | null
+  taskActions?: TaskActions
   proposalFocus?: ProposalFocusRequest | null
   /** A setting to focus once its section first shows (Simple mode's Settings opened from search). */
   initialFocus?: ManagementFocusTarget | null
@@ -102,7 +107,7 @@ interface ManagementRuntimeProps {
  * sits. The last place that displayed an editor owns its lifetime until closed. This also
  * covers an inactive child tab after merging panes, and the phone's visited home pages.
  */
-export function ManagementRuntimeProvider({ children, tabsById, navigate, system, setup, taskFocus, proposalFocus, initialFocus = null }: ManagementRuntimeProps) {
+export function ManagementRuntimeProvider({ children, tabsById, retainedOwners, navigate, system, setup, taskFocus, taskActions, proposalFocus, initialFocus = null }: ManagementRuntimeProps) {
   const { t } = useI18n()
   const focus = useState<ManagementFocusTarget | null>(initialFocus)
   const [hosts, setHosts] = useState<Map<string, ManagementHost>>(() => new Map())
@@ -153,9 +158,11 @@ export function ManagementRuntimeProvider({ children, tabsById, navigate, system
       }
     }
     previous.current = containers
+    if (retainedOwners) retainedOwners.current = new Set([...containers]
+      .filter(([section]) => RETAINED_SECTIONS.has(section)).map(([, item]) => item.owner))
   })
   const navigation = [...hosts.values()].some(host => host.visible && host.navigation)
-  const webhooks = useManagementWebhooks(!!system && (shown.has('webhooks') || navigation))
+  const webhooks = useManagementWebhooks(!!system && (shown.has('webhooks') || shown.has('agents') || navigation))
   const offers = useManagementOffers(navigation || shown.has('models') || shown.has('members') || shown.has('connections'))
 
   function target<S extends ManagementSection>(section: S): ManagementTarget<S> {
@@ -182,9 +189,17 @@ export function ManagementRuntimeProvider({ children, tabsById, navigate, system
     </WorkbenchTabErrorBoundary>
   }
   const tasks = containers.has('tasks') ? target('tasks') : null
+  const setFocus = focus[1]
+  // Stable while `navigate` is remade: the timeline's cards read it.
+  const navigateRef = useRef(navigate)
+  navigateRef.current = navigate
+  const openApprovalRule = useCallback((approvalRule: string) => {
+    setFocus({ approvalRule })
+    navigateRef.current('authorization')
+  }, [setFocus])
   return <Registration.Provider value={register}><ManagementWebhooks.Provider value={webhooks}><ManagementOffers.Provider value={offers}>
     <ManagementFocus.Provider value={focus}>
-      {children}
+      <ApprovalRuleLinkContext.Provider value={isMember() ? null : openApprovalRule}>{children}</ApprovalRuleLinkContext.Provider>
       {system && group('system', systems, <SystemView {...system} targets={systems} navigate={navigate} onOpenSetupAuthorization={() => {
         // The editor may already be visible beside the Agent inspector.
         focus[1]({ authorizationNode: undefined })
@@ -192,7 +207,7 @@ export function ManagementRuntimeProvider({ children, tabsById, navigate, system
       }} />)}
       {group('settings', settings, <SetupView {...setup} targets={settings} navigate={navigate} />)}
     </ManagementFocus.Provider>
-    {tasks?.render(<Suspense fallback={loading}><TasksView phone={tasks.phone} active={tasks.active} onOpenSession={system?.onSelectSession} focus={taskFocus} /></Suspense>)}
+    {tasks?.render(<Suspense fallback={loading}><TasksView phone={tasks.phone} active={tasks.active} onOpenSession={system?.onSelectSession} focus={taskFocus} actions={taskActions} /></Suspense>)}
     {containers.has('proposals') && target('proposals').render(<Suspense fallback={loading}><ProposalsView phone={shown.get('proposals')?.phone} onOpenSession={system?.onSelectSession} focus={proposalFocus} /></Suspense>)}
     {containers.has('logs') && target('logs').render(<Suspense fallback={loading}><LogsView /></Suspense>)}
   </ManagementOffers.Provider></ManagementWebhooks.Provider></Registration.Provider>

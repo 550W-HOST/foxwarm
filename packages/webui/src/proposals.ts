@@ -73,6 +73,14 @@ export type ProposalDetail = {
   preview: { state: PreviewState; message?: string | null; edits: PreviewEdit[]; content?: string | null }
 }
 
+export type ReviewOutcome = {
+  reason: string
+  reviewed?: number
+  pending?: number
+  matched: number
+  diagnostic?: string
+}
+
 export type ReviewRun = {
   id: string
   kind: 'review' | 'facts'
@@ -82,6 +90,7 @@ export type ReviewRun = {
   finishedAt?: number | null
   status: 'running' | 'done' | 'partial' | 'failed' | 'cancelled' | string
   detail?: string | null
+  outcome?: ReviewOutcome | null
   proposals: number
   proposalIds?: string[]
 }

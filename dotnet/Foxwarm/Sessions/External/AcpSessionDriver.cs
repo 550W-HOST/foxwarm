@@ -1,3 +1,4 @@
+using System.Text;
 using System.Text.Json.Nodes;
 
 namespace Foxwarm.Sessions;
@@ -122,6 +123,38 @@ internal sealed class AcpSessionDriver(
         return DisplayName + " called a Foxwarm tool before reporting its tool configuration.";
     }
 
+    private async Task<JsonArray> WithHandoffAsync(JsonArray input)
+    {
+        var inputBytes = input.Sum(part => (long)Encoding.UTF8.GetByteCount(SessionWait.Text(part?["text"]) ?? ""));
+        if (inputBytes >= RuntimeTransfer.PromptBytes)
+            return input;
+        var budget = RuntimeTransfer.PromptBytes - (int)inputBytes;
+        var transfer = RuntimeTransfer.ForExternal(Snapshot, Owner.Archive, Manager.Models.Capture(),
+            RuntimeTransfer.Frontier(Checkpoint), budget, Manager.Capabilities.MasterNode);
+        if (transfer.Text.Length == 0)
+            return input;
+        var text = RedactInput(TextInput(transfer.Text));
+        if (Encoding.UTF8.GetByteCount(SessionWait.Text(text["text"]) ?? "") > budget)
+            return input;
+        var history = new JsonArray(text);
+        if (transfer.Images.Length > 0)
+        {
+            var images = new JsonObject
+            {
+                ["role"] = "user",
+                ["parts"] = new JsonArray(transfer.Images.Select(part => part.DeepClone()).ToArray()),
+            };
+            var projected = await Manager.Images.HydrateAsync([images], "anthropic", compactPlan: true,
+                token: Run.Cancellation.Token);
+            foreach (var part in projected[0]["parts"]!.AsArray().OfType<JsonObject>())
+                if (part["inlineData"] is JsonObject inline)
+                    history.Add(ImageInput(inline));
+        }
+        foreach (var part in input)
+            history.Add(part!.DeepClone());
+        return history;
+    }
+
     protected override JsonObject TextInput(string text) =>
         new() { ["type"] = "text", ["text"] = text };
 
@@ -242,12 +275,12 @@ internal sealed class AcpSessionDriver(
         foreach (var block in prompt.OfType<JsonObject>())
             if (SessionWait.Text(block["type"]) == "text")
                 block["text"] = Profile.EscapePrompt(SessionWait.Text(block["text"]) ?? "");
+        var request = RedactInput(new JsonObject { ["sessionId"] = sessionId, ["prompt"] = prompt });
+        if (Checkpoint.ContainsKey(RuntimeTransfer.Pending))
+            request["prompt"] = await WithHandoffAsync(request["prompt"]!.AsArray());
         BeginDraft();
         await MarkSubmittedAsync();
-        var id = await rpc.RequestAsync(
-            "session/prompt",
-            RedactInput(new JsonObject { ["sessionId"] = sessionId, ["prompt"] = prompt })
-        );
+        var id = await rpc.RequestAsync("session/prompt", request);
         while (true)
         {
             var message =

@@ -77,6 +77,11 @@ internal sealed partial class MacNodeApplication
                     IndentationLevel = item.Indented ? 1 : 0,
                 };
             default:
+                if (item.Sharing is { } sharing)
+                    return new NSMenuItem(item.Text, (_, _) => NSApplication.SharedApplication.BeginInvokeOnMainThread(() =>
+                        _ = sharing.Menu.Run(sharing.Item, Foxwarm.MacShell.MacSharing.Choose,
+                            async prompt => await ShowDialog(NodeAppDialogs.Sharing(prompt)) == NodeAppDialogResult.Accept)))
+                    { State = item.Checked ? NSCellStateValue.On : NSCellStateValue.Off };
                 var command = item.Command;
                 var exec = item.Exec;
                 var connection = item.Connection;

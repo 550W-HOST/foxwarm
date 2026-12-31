@@ -15,7 +15,7 @@ internal sealed record DesktopWindowState(Uri? Instance, FrameRect? Frame = null
 /// <summary>
 /// The Desktop hosts' instances: the local instance, whose Main runs inside the app, and the
 /// remote instances the user added by URL, for which the app is only a browser shell. The
-/// host owns the list, its instance windows and Allow desktop control in its settings file in
+/// host owns the list, its instance windows and desktop sharing choices in its settings file in
 /// the Desktop data directory, outside Main's configuration. Pages can neither read nor change it.
 /// </summary>
 internal sealed class DesktopInstances
@@ -38,10 +38,9 @@ internal sealed class DesktopInstances
     internal IReadOnlyList<DesktopWindowState> Windows => windows;
 
     /// <summary>
-    /// Allow desktop control: whether local Main's master offers the desktop tools
-    /// ([D-desktop-local-desktop-tools]). On unless the file turns it off.
+    /// Desktop sharing for local Main's master ([D-desktop-local-desktop-tools]).
     /// </summary>
-    internal bool DesktopControl { get; private set; } = true;
+    internal DesktopAccess Access { get; private set; } = new(DesktopMode.All);
 
     /// <summary>
     /// Reads the settings file in a Desktop data directory. A missing or unreadable file
@@ -111,8 +110,7 @@ internal sealed class DesktopInstances
                         ReadFrame(window["frame"]),
                         window["maximized"] is JsonValue maximized && maximized.TryGetValue<bool>(out var flag) && flag
                     ));
-        if (settings["desktopControl"] is JsonValue control && control.TryGetValue<bool>(out var allowed))
-            DesktopControl = allowed;
+        Access = DesktopAccess.Read(settings, !(settings["desktopControl"] is JsonValue control && control.TryGetValue<bool>(out var allowed) && !allowed));
         // A file from before the window list: its selected instance in one window.
         if (
             windows.Count == 0
@@ -159,7 +157,8 @@ internal sealed class DesktopInstances
         {
             ["remotes"] = list,
             ["windows"] = saved,
-            ["desktopControl"] = DesktopControl,
+            ["desktopControl"] = Access.Mode == DesktopMode.All,
+            ["desktopAccess"] = Access.ToJson(),
         }.ToJsonString(new JsonSerializerOptions { WriteIndented = true });
     }
 
@@ -177,18 +176,19 @@ internal sealed class DesktopInstances
     }
 
     /// <summary>
-    /// The desktop tools local Main's master offers over the host's desktop driver, on as Allow
-    /// desktop control says ([D-desktop-local-desktop-tools]).
+    /// Local Main uses one scope across restarts; only app grants and mode go to disk.
     /// </summary>
-    internal DesktopTools CreateDesktopTools(IDesktopDriver driver) => new(driver) { Enabled = DesktopControl };
-
-    /// <summary>Turns Allow desktop control on or off and saves it.</summary>
-    internal void SetDesktopControl(bool allowed)
+    internal DesktopTools CreateDesktopTools(IDesktopDriver driver)
     {
-        if (DesktopControl == allowed)
-            return;
-        DesktopControl = allowed;
-        Save();
+        var tools = new DesktopTools(driver, Access);
+        tools.SaveAccess = access =>
+        {
+            if (Access.Mode == access.Mode && Access.Apps.SequenceEqual(access.Apps))
+                return;
+            Access = access with { Windows = [] };
+            Save();
+        };
+        return tools;
     }
 
     /// <summary>Adds a remote (or finds the same one already listed) and returns the listed URL.</summary>

@@ -49,12 +49,37 @@ internal sealed partial class LocalExecManager
             }
             if (wake.IsCancellationRequested)
                 return null;
+            var remaining = Math.Max(0, seconds * 1000 - clock.Elapsed.TotalMilliseconds);
             await DelayAsync(
-                Math.Min(250, Math.Max(0, seconds * 1000 - clock.Elapsed.TotalMilliseconds)),
+                record.ProviderId is null
+                    ? Math.Min(250, remaining)
+                    : ProviderForegroundDelay(clock.Elapsed.TotalMilliseconds, remaining),
                 wake.Token
             );
         }
         return null;
+    }
+
+    // Each Provider poll starts an adapter process, so a command that keeps running is asked less
+    // often: every 250 ms for the first seconds, then a tenth of the time waited, up to 2 s. A
+    // longer pause still leaves one poll about 250 ms before the wait's deadline.
+    internal static double ProviderForegroundDelay(double elapsed, double remaining) =>
+        Math.Min(
+            Math.Clamp(elapsed / 10, 250, 2000),
+            Math.Max(remaining - 250, Math.Min(250, remaining))
+        );
+
+    // The background interval: the reconciliation's 5 s, growing with the command's age to 15 s.
+    internal static TimeSpan ProviderBackgroundInterval(long ageMilliseconds) =>
+        TimeSpan.FromMilliseconds(Math.Clamp(ageMilliseconds / 10, 5_000, 15_000));
+
+    // The reconciliation timer ticks every 5 s; a tick that arrives slightly early still counts.
+    private bool ProviderPollDue(ExecRecord record)
+    {
+        if (record.ProviderId is null || record.Observation.ScheduledPoll is not long last)
+            return true;
+        return Stopwatch.GetElapsedTime(last)
+            >= ProviderBackgroundInterval(Now() - record.StartedAt) - TimeSpan.FromSeconds(1);
     }
 
     private static async Task DelayAsync(double milliseconds, CancellationToken token)
@@ -85,12 +110,15 @@ internal sealed partial class LocalExecManager
         try
         {
             while (await timer.WaitForNextTickAsync(token))
-                await ReconcileNowAsync();
+                await ReconcileAsync(scheduled: true);
         }
         catch (OperationCanceledException) when (token.IsCancellationRequested) { }
     }
 
-    internal async Task ReconcileNowAsync()
+    internal Task ReconcileNowAsync() => ReconcileAsync(scheduled: false);
+
+    // A scheduled pass skips a Provider command asked recently enough; every other caller asks all.
+    internal async Task ReconcileAsync(bool scheduled)
     {
         await reconciliation.WaitAsync();
         try
@@ -106,7 +134,11 @@ internal sealed partial class LocalExecManager
                 }
             if (!closing)
                 await Task.WhenAll(
-                    pending.Values.Where(record => record.Notify).Select(ReconcileRecordAsync)
+                    pending
+                        .Values.Where(record =>
+                            record.Notify && (!scheduled || ProviderPollDue(record))
+                        )
+                        .Select(ReconcileRecordAsync)
                 );
         }
         finally
@@ -119,6 +151,8 @@ internal sealed partial class LocalExecManager
     {
         try
         {
+            if (record.ProviderId is not null)
+                record.Observation.ScheduledPoll = Stopwatch.GetTimestamp();
             var expired = Now() - record.StartedAt > 24 * 60 * 60 * 1000;
             var status = expired ? null : await ReadStatusAsync(record);
             if (!expired && status is null)

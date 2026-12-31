@@ -111,6 +111,29 @@ internal sealed class AcpHistory
             state.AuthorityEnvelope.Remove(Key);
     }
 
+    // Native summaries have no message seq. Keep them and their preserved overrides in place;
+    // only the raw suffix after them slides into the verified Archive ranges.
+    internal static int Anchored(SessionHistory history)
+    {
+        for (var i = history.Count - 1; i >= 0; i--)
+            if (history[i].Data.TryGetProperty("__meta", out var meta)
+                && (meta.TryGetProperty("contextBlock", out _) || meta.TryGetProperty("preservedFromBlockId", out _)))
+                return i + 1;
+        return 0;
+    }
+
+    internal static IEnumerable<HistoryMessage> Transcript(SessionSnapshot snapshot, IArchiveSession archive)
+    {
+        var prefix = Read(snapshot.AuthorityEnvelope);
+        if (prefix.Count == 0)
+            return snapshot.History;
+        var anchor = Anchored(snapshot.History);
+        return snapshot.History.Take(anchor)
+            .Concat(prefix.Page(archive, 1, snapshot.NextMessageSeq - 1, false)
+                .Select(row => HistoryMessage.FromJson(row.Message)))
+            .Concat(snapshot.History.Skip(anchor));
+    }
+
     // Called in the save lane, outside the short state gate. Check only outgoing rows, in
     // batches: a legacy authority may have been edited or have no matching Archive row. Never
     // retire a row unless paging will reproduce its current content. New rows of this operation
@@ -133,7 +156,10 @@ internal sealed class AcpHistory
         );
         var stop = Math.Min(history.Count - Recent, committed);
         var prefix = Read(snapshot.AuthorityEnvelope);
-        var index = 0;
+        var anchor = Anchored(history);
+        if (history.Count - anchor < RollAt)
+            return snapshot;
+        var index = anchor;
         while (index < stop && history[index].Sequence is long first)
         {
             if (history[index].Role == "user" && first > frontier)
@@ -176,19 +202,19 @@ internal sealed class AcpHistory
         }
         // ACP commits a call and its result in separate saves. The window can never start
         // between them, even at the first unverifiable legacy row.
-        if (index > 0 && history[index].Role == "tool")
+        if (index > anchor && history[index].Role == "tool")
         {
             prefix.Delete(archive, 1, newest: true);
             index--;
         }
-        if (index == 0)
+        if (index == anchor)
             return snapshot;
-        var tail = SessionHistory.FromMessages(history.Skip(index));
+        var tail = SessionHistory.FromMessages(history.Take(anchor).Concat(history.Skip(index)));
         prefix.Write(snapshot.AuthorityEnvelope);
         if (
             SessionWait.Number(snapshot.AuthorityEnvelope["vectorIndexPosition"]) is double position
         )
-            snapshot.AuthorityEnvelope["vectorIndexPosition"] = Math.Max(0, position - index);
+            snapshot.AuthorityEnvelope["vectorIndexPosition"] = Math.Max(0, position - (index - anchor));
         snapshot.Meta["messageCount"] = tail.Count;
         return snapshot with { History = tail };
     }

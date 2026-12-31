@@ -81,7 +81,7 @@ function BackgroundRow({ item, onOpen, touch, now }: { item: BackgroundItem; onO
           </span>
         </button>
         {available && <button type="button" data-simple-background-stop={item.session.id} disabled={stopping} onClick={stop}
-          aria-label={t('simple.sidebar.stop')} title={t('simple.sidebar.stop')}
+          aria-label={t('simple.sidebar.stop')} data-tooltip
           className={`inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-md text-fw-text-muted hover:bg-fw-surface hover:text-fw-danger disabled:opacity-40 ${touch ? '' : 'opacity-0 focus-visible:opacity-100 group-hover/row:opacity-100'}`}>
           <Square className="h-3 w-3 fill-current" aria-hidden="true" />
         </button>}
@@ -145,7 +145,7 @@ export function RemindersSection({ rows, loaded, error, touch, topicIds, onOpenT
                       <span data-simple-reminder={timer.id} className="block truncate">{text}</span>
                       <span className="block truncate text-xs text-fw-text-muted">{schedule.text}</span>
                     </span>
-                    <button type="button" data-simple-reminder-actions={timer.id} aria-label={t('simple.reminders.actions', { name: text })} aria-haspopup="menu" aria-expanded={open}
+                    <button type="button" data-simple-reminder-actions={timer.id} aria-label={t('simple.reminders.actions', { name: text })} data-tooltip aria-haspopup="menu" aria-expanded={open}
                       onClick={event => { const trigger = event.currentTarget; setMenu(open ? null : { id: timer.id, trigger }) }}
                       className={`inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-md text-fw-text-muted hover:bg-fw-surface hover:text-fw-text-strong ${touch || open ? '' : 'opacity-0 focus-visible:opacity-100 group-hover/row:opacity-100'}`}>
                       <MoreHorizontal className="h-4 w-4" aria-hidden="true" />

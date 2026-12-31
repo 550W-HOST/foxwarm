@@ -5,14 +5,14 @@
 import { execFile } from 'node:child_process';
 import crypto from 'node:crypto';
 import puppeteer from 'puppeteer-core';
-import { toolDefinitions, validateArgs } from '../../browser-node/background/contract.js';
+import { validateArgs } from '../../browser-node/background/contract.js';
+import { PROFILE } from './profile.js';
 import { readPage, elementAction, pageCondition } from '../../browser-node/background/pageFunctions.js';
 import { evaluateBounded, pressKey, typeText } from '../../browser-node/background/cdpOps.js';
 import { buildBrowserScreenshotResult } from '../../browser-node/background/toolResults.js';
 import { locateChromium } from './chromium.js';
 
-const PROFILE = { variant: 'headless', windowed: false, keys: true, fullPage: true };
-export const definitions = () => toolDefinitions(PROFILE);
+export { definitions } from './profile.js';
 
 const LIMITS = {
   maxTabs: 10,
@@ -79,13 +79,17 @@ function launchDiagnostic(executablePath, env) {
 const allowedFrameUrl = (url) => /^(https?:|about:blank$|chrome-error:)/i.test(url);
 
 export class BrowserManager {
-  constructor() {
+  constructor({ provider = false } = {}) {
+    this.provider = provider;
+    this.idleMs = provider ? 5 * 60 * 1000 : LIMITS.idleMs;
+    this.installHint = provider && process.env.FOXWARM_BROWSER_INSTALL_HINT;
     this.browser = null;
     this.launching = null;
     this.spare = [];
     this.tabs = new Map();
     this.byPage = new WeakMap();
-    this.nextTabId = 1;
+    // Reconnecting a Provider starts a fresh host. Don't routinely reuse another Session's IDs.
+    this.nextTabId = provider ? crypto.randomInt(1, 2 ** 31) : 1;
     this.active = 0;
     this.idleTimer = null;
     this.closed = false;
@@ -142,6 +146,8 @@ export class BrowserManager {
     });
     this.spare = (await browser.pages()).filter((page) => page.url() === 'about:blank');
     this.browser = browser;
+    // A cancelled first open can finish before the launch. It still needs an idle timer.
+    this.armIdle();
     return browser;
   }
 
@@ -157,7 +163,7 @@ export class BrowserManager {
     this.idleTimer = setTimeout(() => {
       if (this.active === 0) void this.closeBrowser();
       else this.armIdle();
-    }, LIMITS.idleMs);
+    }, this.idleMs);
     this.idleTimer.unref?.();
   }
 
@@ -346,6 +352,7 @@ export class BrowserManager {
   }
 
   async dispatch(name, args, ctx) {
+    if (!this.browser && this.installHint && !locateChromium().path) throw new Error(this.installHint);
     if (name === 'browser_tabs') {
       if (!this.browser) return { tabs: [] };
       const tabs = [...this.tabs.values()];
@@ -530,6 +537,12 @@ export class BrowserManager {
       Object.assign(options, { captureBeyondViewport: true, clip: { x: 0, y: 0, width, height } });
     }
     const data = await guard(tab.page.screenshot(options));
+    if (this.provider) {
+      // Match ImageInputPolicy.MaxBytes before serializing onto the shared service pipe.
+      const padding = data.endsWith('==') ? 2 : data.endsWith('=') ? 1 : 0;
+      if ((data.length / 4) * 3 - padding > 32 * 1024 * 1024)
+        throw new Error('The screenshot is larger than 32 MiB. Capture the visible area instead (fullPage: false).');
+    }
     return {
       ...buildBrowserScreenshotResult(data, {
         tabId: tab.id,

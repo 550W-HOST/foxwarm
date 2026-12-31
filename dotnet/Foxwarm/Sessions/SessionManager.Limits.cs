@@ -14,6 +14,9 @@ internal sealed partial class SessionManager
     // Resident owners' hot-owner charges, released when the owner leaves memory; hosted only.
     private readonly ConcurrentDictionary<SessionOwner, HotOwnerBudget.Charge>? hotCharges;
 
+    /// <summary>Shortens the hot-owner admission wait; null keeps the default.</summary>
+    internal TimeSpan? HotOwnerWaitForTest { get; init; }
+
     internal bool HotChargesAllocatedForTest => hotCharges is not null;
 
     /// <summary>The tenant's admission state, or null without limits.</summary>
@@ -27,7 +30,8 @@ internal sealed partial class SessionManager
                         admission ??= new TenantAdmission(
                             limits,
                             ReplicaLimits ?? Foxwarm.Limits.ReplicaLimits.Process,
-                            new HotOwners(this)
+                            new HotOwners(this),
+                            hotOwnerWait: HotOwnerWaitForTest
                         );
             return admission;
         }

@@ -42,6 +42,8 @@ internal sealed class ToolScriptDataBudget(long limit = ToolScriptDataBudget.Def
         Charge(192);
         if (reader.TokenType is JsonTokenType.String or JsonTokenType.PropertyName)
             Charge(checked(8L * DecodedStringBytes(ref reader)));
+        else if (reader.TokenType == JsonTokenType.Number)
+            Charge(8L * reader.ValueSpan.Length);
     }
 
     private static long DecodedStringBytes(ref Utf8JsonReader reader)
@@ -121,11 +123,12 @@ internal sealed class ToolScriptDataBudget(long limit = ToolScriptDataBudget.Def
             case JsonTokenType.Number:
                 if (reader.TryGetInt64(out var integer))
                     return System.Text.Json.Nodes.JsonValue.Create(integer);
-                // Other numbers are binary64, as JSON.parse reads them. A CLR decimal would
-                // reach tool results and Session history, whose Archive rejects it.
                 var number = reader.GetDouble();
                 if (!double.IsFinite(number))
-                    throw new JsonException("ToolScript JSON number is not finite.");
+                    throw new JsonException(MontyValues.NumberRangeError);
+                // Keep the token for integers outside Int64 in argsJson and stored records.
+                if (reader.ValueSpan.IndexOfAny(".eE"u8) < 0)
+                    return JsonNode.Parse(reader.ValueSpan);
                 return System.Text.Json.Nodes.JsonValue.Create(number);
             case JsonTokenType.True:
                 return System.Text.Json.Nodes.JsonValue.Create(true);

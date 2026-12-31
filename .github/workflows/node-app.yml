@@ -68,16 +68,51 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Scan the setup and the program with Microsoft Defender
         run: |
+          # WinDefend is occasionally stopped on the runner image; MpCmdRun then exits 2 with
+          # 0x800106ba (RPC service unavailable), the same code as a threat detection.
+          $service = Get-Service -Name WinDefend -ErrorAction SilentlyContinue
+          if (-not $service) {
+            Write-Error 'WinDefend service not found; the Microsoft Defender scan could not run (not a threat detection).' -ErrorAction Continue
+            exit 1
+          }
+          if ($service.Status -ne 'Running') {
+            try { Start-Service -Name WinDefend -ErrorAction Stop } catch { Write-Warning "Could not start WinDefend: $_" }
+            $deadline = (Get-Date).AddSeconds(60)
+            while ((Get-Service -Name WinDefend -ErrorAction SilentlyContinue).Status -ne 'Running' -and (Get-Date) -lt $deadline) {
+              Start-Sleep -Seconds 2
+            }
+            if ((Get-Service -Name WinDefend -ErrorAction SilentlyContinue).Status -ne 'Running') {
+              Write-Error 'WinDefend service did not reach Running within 60 seconds; the Microsoft Defender scan could not run (not a threat detection).' -ErrorAction Continue
+              exit 1
+            }
+          }
           $defender = Join-Path $env:ProgramFiles 'Windows Defender/MpCmdRun.exe'
           $setup = Get-ChildItem .temp/node-app/assets/downloads/foxwarm-node-win-x64-setup-latest-v*.exe | Select-Object -First 1
           $results = foreach ($target in @($setup.FullName, (Resolve-Path .temp/node-app/staging).Path)) {
-            $output = & $defender -Scan -ScanType 3 -File $target -DisableRemediation 2>&1 | Out-String
-            [pscustomobject]@{ target = Split-Path -Leaf $target; exitCode = $LASTEXITCODE; output = $output.Trim() }
+            for ($attempt = 1; $attempt -le 3; $attempt++) {
+              $output = & $defender -Scan -ScanType 3 -File $target -DisableRemediation 2>&1 | Out-String
+              $exitCode = $LASTEXITCODE
+              if ($output -match '0x800106ba' -and $attempt -lt 3) {
+                Start-Sleep -Seconds 5
+                continue
+              }
+              break
+            }
+            [pscustomobject]@{ target = Split-Path -Leaf $target; exitCode = $exitCode; attempts = $attempt; output = $output.Trim() }
           }
           $results | ConvertTo-Json | Out-File .temp/node-app/defender.json -Encoding utf8
           $results | Format-List
-          # 0: no threat found; 2: a threat was found.
-          if ($results | Where-Object { $_.exitCode -ne 0 }) { exit 1 }
+          # 0: no threat found; 2: a threat was found (or the scan could not run; check the output).
+          $failed = @($results | Where-Object { $_.exitCode -ne 0 })
+          if ($failed.Count -gt 0) {
+            if (@($failed | Where-Object { $_.output -match '0x800106ba' }).Count -gt 0) {
+              Write-Error 'Microsoft Defender scan could not run (0x800106ba, WinDefend service unavailable) after 3 attempts; this is not a threat detection.' -ErrorAction Continue
+            }
+            if (@($failed | Where-Object { $_.output -notmatch '0x800106ba' }).Count -gt 0) {
+              Write-Error 'Microsoft Defender scan failed with a nonzero exit code (2 means a threat was found); see defender.json.' -ErrorAction Continue
+            }
+            exit 1
+          }
       - name: Upload the qualified setup and build evidence
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:

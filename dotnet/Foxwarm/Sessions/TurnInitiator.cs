@@ -87,6 +87,9 @@ internal static class TurnInitiator
         {
             switch (Attribute("kind"))
             {
+                // Text written for the model alone, before the prepared welcome.
+                case "session-boundary" when Attribute("event") == "first-run":
+                    return true;
                 case "session" or "session-boundary" or "channel-mode":
                     // A self-closing opening tag can share its part with the input after it.
                     return wrapper.Body.Length > 0 && Classify(seq, wrapper.Body, out initiator);

@@ -45,6 +45,7 @@ public sealed partial class HostedExportTests
         // A hosted runtime's edit, then offboarding.
         var tenantLease = await db.TakeLeaseAsync(await db.TenantIdAsync(slug));
         var owner = new TenantDb(db.OpenApp(), await db.TenantIdAsync(slug), tenantLease);
+        new PgStateDocuments(owner).Open(StateDocumentName.WebPush).ReplaceText("installation-bound");
         const string edited = "{\"folders\":[{\"uri\":\"foxwarm://node+sandbox%2Fnew/\"}]}";
         new CodeWorkspaceDocument(new PgStateDocuments(owner).Open(StateDocumentName.CodeWorkspaces)).Update("sandbox/new", _ => edited);
         await db.ExecuteOwnerAsync($"UPDATE tenant_leases SET state='released',owner_replica=NULL WHERE tenant_id=(SELECT tenant_id FROM tenants WHERE name='{slug}')");
@@ -63,5 +64,6 @@ public sealed partial class HostedExportTests
         Assert.Equal(agents, await File.ReadAllTextAsync(Path.Combine(exported, "agent-files.code-workspace")));
         Assert.Equal(4, Directory.GetFiles(exported).Length);
         Assert.False(File.Exists(Path.Combine(root, "state", "code-workspaces.json")));
+        Assert.False(File.Exists(Path.Combine(root, "state", "web-push.bin")));
     }
 }

@@ -59,7 +59,7 @@ class DemoSocket {
     if (message?.type !== 'set-subscriptions') return
     const { snapshot, known } = this.server
     const listIds: string[] = (message.sessionListIds || []).filter((id: string) => known.has(id))
-    const sessionIds: string[] = (message.sessionIds || []).filter((id: string) => known.has(id))
+    const sessionIds = [...new Set<string>([...(message.sessionIds || []), ...(message.conversations || []).map((view: { sessionId: string }) => view.sessionId)])].filter(id => known.has(id))
     this.emit({
       type: 'subscriptions-accepted',
       revision: message.revision,

@@ -47,7 +47,7 @@ export function describeRuntimeTool(runtime: SessionRuntimeState): { label: stri
   if (tool.executionNode) details.push([t('runtimeStatus.detail.node'), tool.executionNode])
   if (typeof tool.index === 'number' && typeof tool.total === 'number') details.push([t('runtimeStatus.detail.batch'), `${tool.index + 1}/${tool.total}`])
   if (tool.argsPreview) details.push([t('runtimeStatus.detail.arguments'), tool.argsPreview])
-  if (tool.approval?.status === 'pending') return { label: t('runtimeStatus.tool.approval', { name }), details }
+  if (runtime.awaitingApproval) return { label: t('runtimeStatus.tool.approval', { name }), details }
   return { label: tool.executionNode && tool.executionNode !== 'master' ? `${label} · ${tool.executionNode}` : label, details }
 }
 
@@ -125,7 +125,11 @@ export function getRuntimeStatusView(runtime: SessionRuntimeState | undefined, f
   if (state === 'requesting-model') return !runtime || runtime.active?.phase === 'unknown'
     ? { kind: 'unknown', tone: 'muted', label: t('runtimeStatus.running'), details }
     : { kind: 'request', tone: 'accent', label: t('runtimeStatus.requesting'), playful: true, details }
-  if (state === 'running-tool' && runtime?.tool?.approval?.status === 'pending') { const tool = describeRuntimeTool(runtime); return { kind: 'waiting', tone: 'warning', label: tool.label, details: [...tool.details, ...details] } }
+  if (runtime?.awaitingApproval) {
+    // While a batch settles its approvals, the state may name no call.
+    const tool = describeRuntimeTool(runtime)
+    return { kind: 'waiting', tone: 'warning', label: runtime.tool ? tool.label : t('runtimeStatus.approval'), details: [...tool.details, ...details] }
+  }
   if (state === 'running-tool' && runtime) { const tool = describeRuntimeTool(runtime); return { kind: 'tool', tone: 'special', label: tool.label, details: [...tool.details, ...details] } }
   if (state === 'waiting' && runtime) { const wait = describeRuntimeWaiting(runtime); return { kind: 'waiting', tone: 'warning', label: wait.label, ...(wait.reason ? { reason: wait.reason } : {}), details: [...wait.details, ...details] } }
   if (compact) return { kind: 'compact', tone: 'muted', label: t('runtimeStatus.compactingBackground'), secondary: true, details }

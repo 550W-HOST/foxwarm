@@ -25,6 +25,7 @@ public sealed partial class SessionSaveLane
         [ExternalEventReceipts.Key] = new(StringComparer.Ordinal),
         [ChannelReceipts.Key] = new(StringComparer.Ordinal),
         [WebhookReceipts.Key] = new(StringComparer.Ordinal),
+        [NotifyReceipts.Key] = new(StringComparer.Ordinal),
     };
 
     /// <summary>Strict external admission; a repeated delivery receipt returns false without queueing.</summary>
@@ -145,7 +146,8 @@ public sealed partial class SessionSaveLane
         Action? beforeAdmission = null,
         ReceiptSlot? receiptSlot = null,
         Func<IReadOnlyList<QueueItem>, QueueItem, QueueItem?>? shape = null,
-        StrongBox<bool>? deliveredNow = null
+        StrongBox<bool>? deliveredNow = null,
+        WebSend? webSend = null
     )
     {
         var slot = receiptSlot ?? ExternalEventReceipts;
@@ -157,6 +159,15 @@ public sealed partial class SessionSaveLane
         await EnqueueOperationAsync(async () =>
         {
             using var admission = entry.AdmitMutation();
+            if (webSend is not null)
+            {
+                beforeAdmission?.Invoke();
+                var prior = entry.WithState(state => webSend.Read(state.Meta));
+                if (prior == 0)
+                    return;
+                if (prior >= webSend.Attempt)
+                    throw new WebSendConflict("attempt_closed");
+            }
             item = RedactQueueItem(item);
             if (store is ISessionAuthority persistent)
             {
@@ -186,6 +197,7 @@ public sealed partial class SessionSaveLane
             {
                 var snapshot = state.Snapshot();
                 var meta = (JsonObject)snapshot.Meta.DeepClone();
+                webSend?.Stage(meta, 0);
                 if (receipt is not null)
                 {
                     var prior = SessionWait.Strings(meta[slot.Key]);
@@ -213,6 +225,12 @@ public sealed partial class SessionSaveLane
                         );
                     }
                     item = shaped with { Trigger = item.Trigger };
+                }
+                if (item.Candidate is { } candidate)
+                {
+                    if (ReserveForScript(meta, item with { Candidate = null }, candidate) is not { } routed)
+                        return (Snapshot: (SessionSnapshot?)null, Items: (IReadOnlyList<QueueItem>)[]);
+                    item = routed;
                 }
                 item = ShapeDelivery(state, meta, item, deliveredNow);
                 // Question answers resolve in the same staged meta as the wait they release.
@@ -248,6 +266,8 @@ public sealed partial class SessionSaveLane
             void Publish(SessionState state)
             {
                 PublishMeta(state.Meta, prepared.Snapshot.Meta);
+                if (webSend is not null)
+                    state.Meta[WebSend.Receipts] = prepared.Snapshot.Meta[WebSend.Receipts]!.DeepClone();
                 if (prepared.Items.Any(FastThreadRun.ImmediateInput))
                     state.HumanInputVersion++;
                 // A turn that went idle while this strict save ran released only the input it saw.
@@ -295,6 +315,11 @@ public sealed partial class SessionSaveLane
                 {
                     await CommitWaitSnapshotAsync(prepared.Snapshot, beforeAdmission);
                 }
+                catch (AuthorityCommittedException error) when (webSend is not null)
+                {
+                    // The input and its receipt are already authoritative. Publish and wake once.
+                    entry.RecordBestEffortFailure(error);
+                }
                 catch (AuthorityCommittedException)
                 {
                     if (receipt is not null)
@@ -325,6 +350,19 @@ public sealed partial class SessionSaveLane
     // Known secrets are masked before queued input reaches hot state or the Session file.
     private QueueItem RedactQueueItem(QueueItem item)
     {
+        // Masked as written, then shortened: a secret cut in two would no longer be recognized.
+        if (item.Purpose is { } purpose)
+            item = item with
+            {
+                Purpose = Foxwarm.Tools.ToolActivity.SingleLine(
+                    SessionWait.Text(
+                        entry.State.RedactForHistory(
+                            new JsonObject { ["parts"] = new JsonArray(new JsonObject { ["text"] = purpose }) },
+                            "input"
+                        )["parts"]![0]!["text"]
+                    )!
+                ),
+            };
         if (entry.State.HistoryRedaction is null)
             return item;
         var message = item.Message is null
@@ -362,7 +400,8 @@ public sealed partial class SessionSaveLane
         string execId,
         string message,
         string eventId,
-        JsonArray? sessionMessages = null
+        JsonArray? sessionMessages = null,
+        string? purpose = null
     )
     {
         var fields = new JsonObject { ["execId"] = execId, ["externalEventId"] = eventId };
@@ -373,7 +412,10 @@ public sealed partial class SessionSaveLane
                 QueueItemType.Background,
                 [new JsonObject { ["system"] = message }],
                 OpenFields: fields
-            ),
+            )
+            {
+                Purpose = purpose,
+            },
             eventId
         );
     }
@@ -381,10 +423,11 @@ public sealed partial class SessionSaveLane
     internal async Task<string?> StartWaitAsync(JsonObject declaration)
     {
         using var admission = entry.AdmitMutation();
-        return await MutateWaitAsync(
-            (meta, queue, stopping) =>
+        var viewers = SessionTurnResult.Viewers(entry.TurnInputs);
+        return await MutateQueueAsync(
+            (state, meta, queue) =>
             {
-                if (stopping)
+                if (state.Stopping)
                     return null;
                 if (
                     SessionWait.Current(meta)?["waitAll"]?["deferredQueue"] is JsonArray
@@ -397,6 +440,7 @@ public sealed partial class SessionSaveLane
                     );
                 var wait = (JsonObject)declaration.DeepClone();
                 meta["wait"] = wait;
+                SessionTurnResult.Remember(meta, viewers);
                 // Fast replies/events were admitted while tools ran; apply exactly the same transition now.
                 var existing = queue.ToArray();
                 var zone = entry.State.Clock.Zone;
@@ -410,6 +454,10 @@ public sealed partial class SessionSaveLane
                         )
                     );
                 return SessionWait.Text(wait["id"]);
+            },
+            afterPublish: state =>
+            {
+                if (!state.Stopping) SessionTurnResult.Remember(state.Meta, viewers);
             }
         );
     }
@@ -449,7 +497,7 @@ public sealed partial class SessionSaveLane
                     .Select(item => SessionWait.Text(item.OpenFields?["execId"]))
                     .OfType<string>()
                     .ToHashSet(StringComparer.Ordinal);
-                var retained = ids.Where(id => !LostAfterRestart(id) || queued.Contains(id))
+                var retained = ids.Where(id => !LostAfterRestart(id) || queued.Contains(id) || meta[Listeners]?[id] is not null)
                     .ToArray();
                 if (wait is null || retained.Length == ids.Length)
                     return null;
@@ -673,7 +721,7 @@ public sealed partial class SessionSaveLane
     private static void PublishMeta(JsonObject target, JsonObject source)
     {
         foreach (
-            var key in new[] { "wait", ExternalEventReceipts.Key, WebhookReceipts.Key, ChannelReceipts.Key, "questions" }
+            var key in new[] { "wait", ExternalEventReceipts.Key, WebhookReceipts.Key, ChannelReceipts.Key, NotifyReceipts.Key, "questions", Listeners }
         )
         {
             if (source.TryGetPropertyValue(key, out var value))

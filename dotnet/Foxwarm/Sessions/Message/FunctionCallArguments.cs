@@ -39,8 +39,7 @@ public static class FunctionCallArguments
             try
             {
                 var clone = (JsonObject)obj.DeepClone();
-                ValidatePropertyNames(clone);
-                return new ParsedArguments(clone);
+                return Checked(clone, null);
             }
             catch (ArgumentException error)
             {
@@ -68,7 +67,7 @@ public static class FunctionCallArguments
                     text,
                     $"Invalid tool arguments JSON: expected top-level object but received {ParsedJsonType(parsed)}"
                 );
-            return new ParsedArguments((JsonObject)parsedObject.DeepClone(), text);
+            return Checked(parsedObject, text);
         }
         catch (JsonException error)
         {
@@ -80,21 +79,24 @@ public static class FunctionCallArguments
         }
     }
 
-    // Direct input (including assembled Anthropic tool_use blocks) can still contain
-    // lazy objects. Enumerate each dictionary while failures are local to this call.
-    private static void ValidatePropertyNames(JsonNode? node)
+    // Enumerate even direct (Anthropic) objects here: duplicate names in a lazy
+    // dictionary must fail while the error is still local to this call.
+    private static ParsedArguments Checked(JsonObject args, string? raw) =>
+        HasUnsupportedNumber(args)
+            ? new ParsedArguments(
+                new JsonObject(),
+                raw ?? args.ToJsonText(),
+                "Invalid tool arguments JSON: a number cannot be stored exactly. Send it as a string."
+            )
+            : new ParsedArguments(args, raw);
+
+    private static bool HasUnsupportedNumber(JsonNode? node) => node switch
     {
-        if (node is JsonObject obj)
-        {
-            foreach (var (_, child) in obj)
-                ValidatePropertyNames(child);
-        }
-        else if (node is JsonArray array)
-        {
-            foreach (var child in array)
-                ValidatePropertyNames(child);
-        }
-    }
+        JsonObject obj => obj.Any(pair => HasUnsupportedNumber(pair.Value)),
+        JsonArray array => array.Any(HasUnsupportedNumber),
+        JsonValue value => EcmaJson.NeedsNumberText(value),
+        _ => false,
+    };
 
     // Source uses String(raw) for diagnostics, not JSON serialization. Array
     // joining is only a raw-error projection; it never produces executable args.

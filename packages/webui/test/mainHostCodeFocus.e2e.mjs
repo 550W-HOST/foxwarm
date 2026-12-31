@@ -7,10 +7,10 @@ import { createServer } from 'node:http'
 import { once } from 'node:events'
 import { writeFile } from 'node:fs/promises'
 import { resolve } from 'node:path'
-import { createHostFixture, until, sleep } from './mainHostFixture.mjs'
+import { codeChromeArgs, createHostFixture, until, sleep } from './mainHostFixture.mjs'
 import { waitForWebUiReady } from './webuiReadiness.mjs'
 
-const fixture = await createHostFixture('code-focus', {})
+const fixture = await createHostFixture('code-focus', { chromeArgs: codeChromeArgs })
 const failures = []
 const example = resolve('skills/react-artifacts/examples/sorting.json')
 // The first turn publishes an interactive artifact; a HOLD-TURN turn never answers, so it
@@ -197,7 +197,7 @@ try {
   // A closed Code tab leaves nothing behind: its window is collected (the bootstrap's observer
   // on this document is gone with it).
   await page.evaluate(frame => { window.closedCodeWindow = new WeakRef(document.querySelector(frame).contentWindow) }, codeFrame)
-  await page.click(`${codeTab} button[title="Close tab"]`)
+  await page.click(`${codeTab} button[aria-label="Close tab"]`)
   await page.waitForFunction(frame => !document.querySelector(frame), {}, codeFrame)
   await until(async () => {
     await cdp.send('HeapProfiler.collectGarbage')

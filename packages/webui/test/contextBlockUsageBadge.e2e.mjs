@@ -62,8 +62,21 @@ before(async () => {
       totalItems: archived.length,
     }
     const session = { id: 'fixture/ctx', busy: false, runtimeState: { state: 'idle', busy: false, queueLength: 0 }, queueLength: 0, messageCount: messages.length, historyVersion: 1 }
+    const conversationTail = { session, queueLength: 0, queuedMessages: [],
+      controls: { isEmpty: false, turnIncomplete: false, latestUserInputAt: [...messages].reverse().find(message => message.role === 'user')?.__meta?.timestamp ?? null },
+      confirmedIds: [] }
+    const conversationResponse = (url, page) => Response.json(new URL(url, location.href).searchParams.get('tail') === '1' ? { ...page, tail: conversationTail } : page)
     window.fetch = async input => {
       const url = String(input)
+      if (url.includes('/history/conversation')) return conversationResponse(url, { historyVersion: 1, latestSeq: 7, rows: [
+        { key: '1:0:user:0', kind: 'user', seq: 1, lastSeq: 1, message: messages[0] },
+        { key: '2:0:text:0', kind: 'text', partIndex: 0, seq: 2, lastSeq: 2, message: messages[1] },
+        { key: '4:0:user:0', kind: 'user', seq: 4, lastSeq: 4, message: archived[0] },
+        { key: '5:0:activity:0', kind: 'activity', seq: 5, lastSeq: 7, role: 'model', activity: { detailCount: 2, called: 1,
+          usage: { usage: { cachedTokens: 215745, inputTokens: 3230, outputTokens: 458, cost: 0.0456 }, callCount: 2,
+            attribution: { models: ['anthropic/claude-opus-5-5 (high)'], timestamps: [at()], apiDurationsMs: [6195, 2300], messageSeqs: [5,7], textRedaction: [null,null] } } } },
+        { key: '7:0:text:0', kind: 'text', partIndex: 0, seq: 7, lastSeq: 7, message: archived[3] },
+      ] })
       if (url.includes('/context-blocks/7/expand')) return Response.json(expansion)
       return Response.json(url.includes('/history') ? { session, messages, queuedMessages: [], queueLength: 0, historyVersion: 1 }
         : url.includes('/models') ? { models: [] }
@@ -80,7 +93,7 @@ before(async () => {
       }) }
     }
     window.WebSocket = Socket
-    setLocalePreference(params.get('lang')?.startsWith('zh') ? 'zh-CN' : 'en').then(() => createRoot(document.getElementById('root')).render(<Chat historyMode="active" sessionId="fixture/ctx" canonicalSessionId="fixture/ctx" sessionDisplayName="CTX usage" timelineView={params.get('view') || 'detailed'} showUsageBadge={!params.has('noUsage')} fullWidth />))
+    setLocalePreference(params.get('lang')?.startsWith('zh') ? 'zh-CN' : 'en').then(() => createRoot(document.getElementById('root')).render(<Chat sessionId="fixture/ctx" canonicalSessionId="fixture/ctx" sessionDisplayName="CTX usage" timelineView={params.get('view') || 'detailed'} showUsageBadge={!params.has('noUsage')} fullWidth />))
   `
   const bundle = await build({ stdin: { contents: source, resolveDir: webui, sourcefile: 'ctx-block-usage-fixture.tsx', loader: 'tsx' }, bundle: true, format: 'iife', platform: 'browser', target: 'chrome120', write: false, define: { 'process.env.NODE_ENV': JSON.stringify('test') }, logLevel: 'silent' })
   server = createServer((_request, response) => {
@@ -111,7 +124,7 @@ async function expandContextBlock() {
 const timelineBadges = () => page.$$eval('[data-chat-timeline="committed"] [data-usage-badge]', badges => badges.map(badge => ({
   nested: !!badge.closest('.foxwarm-context-block-nested'),
   reasoning: !!badge.closest('[data-model-thread-card="reasoning"]'),
-  row: !!badge.closest('[data-usage-badge-anchor]'),
+  reply: !!badge.closest('[data-reply-usage]'),
   api: badge.querySelector('[data-usage-timing-kind="api"]')?.textContent || null,
 })))
 
@@ -129,7 +142,7 @@ test('Detailed: expanded CTX-BLOCK messages show the active-history usage badge 
   await mount()
   await expandContextBlock()
   const badges = await timelineBadges()
-  assert.deepEqual(badges.map(badge => [badge.nested, badge.reasoning, badge.row, badge.api]), [
+  assert.deepEqual(badges.map(badge => [badge.nested, badge.reasoning, badge.reply, badge.api]), [
     [false, false, true, '3s'],
     [true, true, false, '6s'],
     [true, false, true, '2s'],
@@ -152,18 +165,19 @@ test('Show usage badges off removes badges from expanded CTX-BLOCK messages too'
   assert.equal((await timelineBadges()).length, 0)
 })
 
-test('Conversation: expanded archive requests show process usage under the same preference', async () => {
+test('Conversation: archived requests show process usage alongside the visible reply', async () => {
   await mount({ view: 'conversation', lang: 'zh-CN' })
-  await expandContextBlock()
+  assert.equal(await page.$('.foxwarm-context-block-card'), null)
+  assert.match(await page.$eval('[data-chat-timeline=committed]', node => node.textContent), /ARCHIVED-REPLY/)
   if (shots) {
     await page.evaluate(() => { document.querySelector('.foxwarm-chat-messages').scrollTop = 0 })
     await wait(100)
     await page.screenshot({ path: join(shots, 'ctx-block-usage-conversation-zh-CN.png'), captureBeyondViewport: false })
   }
-  const nestedToggles = await page.$$eval('.foxwarm-context-block-nested [data-conversation-usage-toggle]', toggles => toggles.map(toggle => toggle.textContent))
+  const nestedToggles = await page.$$eval('[data-chat-timeline=committed] [data-conversation-usage-toggle]', toggles => toggles.map(toggle => toggle.textContent))
   assert.equal(nestedToggles.length, 1)
   assert.match(nestedToggles[0], /219(\.\d)?K token/)
-  await page.click('.foxwarm-context-block-nested [data-conversation-usage-toggle]')
+  await page.click('[data-chat-timeline=committed] [data-conversation-usage-toggle]')
   await page.waitForSelector('[data-conversation-usage-details]')
   const details = await page.$eval('[data-conversation-usage-details]', panel => panel.textContent)
   assert.match(details, /anthropic\/claude-opus-5-5 \(high\)/)

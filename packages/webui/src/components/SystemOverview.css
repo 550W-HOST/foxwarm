@@ -1,7 +1,7 @@
 /* System › Overview: the Flow stage (inputs, the Main server with Sessions and hubs, outside
    targets), its wire and packet layers, the linked highlight, and the bottom band. Colours are
    the theme's roles. */
-.ov-root { --ov-model: var(--foxwarm-color-accent); --ov-tool: var(--foxwarm-color-special); --ov-ask: var(--foxwarm-color-warning); --ov-err: var(--foxwarm-color-danger); --ov-input: var(--foxwarm-color-info); --ov-ok: var(--foxwarm-color-success); position: relative; font-size: 12px; color: var(--foxwarm-color-text); }
+.ov-root { --ov-model: var(--foxwarm-color-accent); --ov-tool: var(--foxwarm-color-special); --ov-ask: var(--foxwarm-color-warning); --ov-err: var(--foxwarm-color-danger); --ov-input: var(--foxwarm-color-info); --ov-ok: var(--foxwarm-color-success); position: relative; display: flex; flex: 1 0 auto; flex-direction: column; font-size: 12px; color: var(--foxwarm-color-text); }
 .ov-status { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; color: var(--foxwarm-color-text-muted); }
 .ov-live-dot { width: 7px; height: 7px; border-radius: 50%; background: var(--foxwarm-color-text-subtle); flex: none; }
 .ov-status[data-status="connected"] .ov-live-dot { background: var(--ov-ok); box-shadow: 0 0 0 3px color-mix(in srgb, var(--ov-ok) 22%, transparent); }
@@ -71,6 +71,7 @@ button.ov-input:hover, button.ov-trow:hover, .ov-agent > header button:hover, .o
 .ov-hub > header .ov-right { margin-left: auto; flex: none; }
 .ov-trace { min-width: 0; }
 .ov-trace > header b { flex: 0 1 auto; min-width: 0; }
+.ov-trace-close { flex: none; margin: -4px -6px -4px 0; }
 .ov-subtle { color: var(--foxwarm-color-text-subtle); }
 .ov-muted { color: var(--foxwarm-color-text-muted); }
 .ov-pill { display: inline-flex; align-items: center; gap: 4px; padding: 0 7px; height: 18px; border-radius: 999px; font-size: 10.5px; font-weight: 600; border: 1px solid var(--foxwarm-color-border); color: var(--foxwarm-color-text-muted); white-space: nowrap; }
@@ -103,8 +104,14 @@ button.ov-input:hover, button.ov-trow:hover, .ov-agent > header button:hover, .o
 .ov-trace li > span:last-child { min-width: 0; overflow-wrap: anywhere; }
 .ov-trace li .ov-dot { width: 7px; height: 7px; }
 .ov-trace li[data-pending="true"] { opacity: .45; }
-.ov-trace-actions { display: flex; gap: 12px; padding: 0 12px 10px; }
+.ov-trace-actions { display: flex; flex-wrap: wrap; gap: 8px 12px; padding: 0 12px 10px; }
 .ov-link { color: var(--foxwarm-color-accent); font-weight: 500; }
+@media (pointer: coarse) {
+  .ov-trace-actions .ov-link { min-height: 44px; }
+  .ov-trace-close { width: 44px; height: 44px; margin: -8px -12px -8px 0; }
+  :is(.ov-main-label, .ov-latest > header) .ov-link { position: relative; min-width: 44px; }
+  :is(.ov-main-label, .ov-latest > header) .ov-link::after { content: ''; position: absolute; inset: -12px 0; }
+}
 .ov-hint { padding: 10px 12px; color: var(--foxwarm-color-text-muted); }
 .ov-code { font-family: var(--foxwarm-code-font-family); font-size: 11px; }
 
@@ -138,13 +145,24 @@ button.ov-idle:hover { color: var(--foxwarm-color-accent); }
 .ov-root[data-linked] .ov-card[data-related="true"] { background: color-mix(in srgb, var(--foxwarm-color-accent) 7%, var(--foxwarm-color-surface)); }
 .ov-root[data-linked] .ov-card[data-related="true"]:not([data-lit]) { border-color: color-mix(in srgb, var(--foxwarm-color-accent) 60%, var(--foxwarm-color-border)); }
 
-.ov-band { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 16px 32px; margin-top: 14px; padding: 12px 4px 4px; border-top: 1px solid var(--foxwarm-color-border); }
-.ov-root[data-mode="list"] .ov-band { grid-template-columns: minmax(0, 1fr); }
-.ov-band ul { margin: 6px 0 0; padding: 0; list-style: none; display: flex; flex-direction: column; gap: 3px; font-size: 12.5px; }
-.ov-band li button { display: flex; gap: 8px; align-items: center; text-align: left; min-width: 0; max-width: 100%; }
-.ov-band li button:hover .ov-strong { color: var(--foxwarm-color-accent); }
-.ov-band .ov-when { width: 36px; flex: none; color: var(--foxwarm-color-text-subtle); font-size: 11px; font-variant-numeric: tabular-nums; }
-.ov-band .ov-entry { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* The band takes the height the diagram leaves; the latest list fills it with whole rows. */
+.ov-band { display: grid; flex: 1 0 auto; grid-template-columns: minmax(0, 1fr) auto; gap: 16px 32px; margin-top: 14px; padding: 12px 4px 4px; border-top: 1px solid var(--foxwarm-color-border); }
+.ov-root[data-mode="list"] .ov-band { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto 1fr; }
+.ov-root[data-mode="list"] .ov-band .ov-kicker { text-align: left; }
+.ov-latest { --ov-latest-row: 26px; display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+@media (pointer: coarse) { .ov-latest { --ov-latest-row: 44px; } }
+.ov-latest > header { display: flex; align-items: baseline; gap: 8px; }
+.ov-latest-card { position: relative; display: flex; flex: 1 0 auto; flex-direction: column; max-height: calc(var(--ov-latest-rows) * var(--ov-latest-row) + 10px); padding: 4px; }
+/* Size containment: the rows shown never push the height they were counted from. */
+.ov-latest ul { flex: 1 0 auto; contain: size; min-height: calc(3 * var(--ov-latest-row)); margin: 0; padding: 0; list-style: none; font-size: 12.5px; }
+.ov-latest[data-phone] ul { contain: none; }
+.ov-latest li { height: var(--ov-latest-row); }
+.ov-latest li button { display: flex; gap: 8px; align-items: center; width: 100%; height: 100%; padding: 0 8px; border-radius: var(--foxwarm-radius-small-px); text-align: left; }
+.ov-latest li button:hover { background: var(--foxwarm-color-hover); }
+.ov-latest li button:focus-visible { outline: 2px solid var(--foxwarm-color-focus-ring); outline-offset: -2px; }
+.ov-latest .ov-when { width: 42px; flex: none; color: var(--foxwarm-color-text-subtle); font-size: 11px; font-variant-numeric: tabular-nums; }
+.ov-latest .ov-entry { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ov-latest-none { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; padding: 0 16px; text-align: center; color: var(--foxwarm-color-text-muted); }
 .ov-big { display: flex; flex-wrap: wrap; gap: 8px 28px; align-items: flex-end; padding-top: 8px; }
 .ov-big button { display: flex; flex-direction: column; align-items: flex-start; text-align: left; }
 .ov-big b { font-size: 22px; font-weight: 600; color: var(--foxwarm-color-text-strong); line-height: 1.1; font-variant-numeric: tabular-nums; }

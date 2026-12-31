@@ -93,7 +93,6 @@ internal sealed partial class SessionChatService
     )
     {
         var ordinary = EffectiveRequestSelection.Read(snapshot.Meta["lastEffectiveRequest"]);
-        var baseline = ordinary?.ModelId == catalog.Resolve(key).Key ? ordinary.Effort : effort;
         var envelope = snapshot.AuthorityEnvelope;
         async Task<string> Prompt(ConcreteHostModel leaf, CancellationToken cancellation)
         {
@@ -117,23 +116,30 @@ internal sealed partial class SessionChatService
             return baseOptions.Instructions.Length == 0 ? text : baseOptions.Instructions + "\n\n" + text;
         }
         return requests.RequestAsync(
-            snapshot.Id,
-            requests.Capture(catalog, key, baseline),
-            SessionWait.Text(envelope["promptCacheKey"]) ?? snapshot.Id,
-            hosted.LogicalTurnId,
-            RequestHistory.FromSnapshot(snapshot.History),
-            Prompt,
-            null,
-            null,
-            null,
-            hosted.Entry.RecordBestEffortFailure,
-            token,
-            ModelRequestScope.Canonical,
-            definitions,
-            journalPurpose: "fast-thread",
-            journalIteration: iteration,
-            // Without an explicit effort, each concrete model takes its own lowest one.
-            fastThreadEffort: leaf => effort ?? LowestEffort(leaf)
+            new(
+                snapshot.Id,
+                requests.Capture(catalog, key, effort),
+                SessionWait.Text(envelope["promptCacheKey"]) ?? snapshot.Id,
+                hosted.LogicalTurnId,
+                RequestHistory.FromSnapshot(snapshot.History),
+                Prompt,
+                ModelRequestScope.Canonical,
+                "fast-thread"
+            )
+            {
+                Definitions = definitions,
+                Iteration = iteration,
+                // Compare concrete leaves on each attempt, including failover.
+                FastThreadEffort = leaf => (
+                    effort ?? LowestEffort(leaf),
+                    ordinary?.ModelId == leaf.Key ? ordinary.Effort : null
+                ),
+            },
+            new()
+            {
+                Warning = hosted.Entry.RecordBestEffortFailure,
+            },
+            token
         );
     }
 }

@@ -8,7 +8,7 @@ namespace Foxwarm.Channels.WebUi;
 
 /// <summary>
 /// Administrator System › Timers routes. Every change runs the owner's ordinary timer
-/// operation (update_timer/delete_timer), so validation and authority match the tools.
+/// operation (create_timer/update_timer/delete_timer), so validation and authority match the tools.
 /// Scoped browser identities are not on the browser route allowlist and cannot reach them.
 /// </summary>
 internal sealed partial class WebUIChannel
@@ -117,6 +117,27 @@ internal sealed partial class WebUIChannel
                             ["timers"] = timers,
                             ["recentRunLimit"] = MainTimers.RecentRunLimit,
                         }
+                    );
+                }
+                catch (Exception error)
+                {
+                    return TimerFailure(error);
+                }
+            }
+        );
+
+        app.MapPost(
+            "/api/timers",
+            async (HttpContext context) =>
+            {
+                try
+                {
+                    var body = await TimerBody(context);
+                    var owner = RequiredOwner(body["sessionId"]);
+                    body.Remove("sessionId");
+                    return TimerResult(
+                        await sessions.ExecuteTimerForOwnerAsync(owner, "create_timer", body),
+                        "timer"
                     );
                 }
                 catch (Exception error)

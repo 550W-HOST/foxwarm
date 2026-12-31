@@ -11,11 +11,17 @@ internal sealed class TenantAdmission : IDisposable
         TenantLimits limits,
         ReplicaLimits replica,
         IHotOwnerReleaser owners,
-        Func<long>? clock = null
+        Func<long>? clock = null,
+        TimeSpan? hotOwnerWait = null
     )
     {
         Limits = limits;
-        HotOwners = new HotOwnerBudget(limits.HotOwnerBytes, replica.HotOwners, owners);
+        HotOwners = new HotOwnerBudget(
+            limits.HotOwnerBytes,
+            replica.HotOwners,
+            owners,
+            hotOwnerWait
+        );
         Turns = new AdmissionSlots(limits.BusyTurns);
         ToolScripts = new AdmissionSlots(limits.ToolScriptRuns, replica.ToolScripts);
         Workers = new AdmissionSlots(Math.Max(2, limits.ToolScriptRuns), replica.Workers);

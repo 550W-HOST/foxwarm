@@ -128,12 +128,12 @@ export function useSequencePaging() {
 
   useEffect(() => { void loadNewest() }, [loadNewest])
 
-  const updateRuntime = useCallback((rows: Array<{ id: string; busy?: boolean; runtimeState?: unknown; lastMessageTime?: number; displayName?: string }>) => {
+  const updateRuntime = useCallback((rows: Array<{ id: string; busy?: boolean; runtimeState?: unknown; lastMessageTime?: number; displayName?: string; tokenUsage?: unknown }>) => {
     if (!rows.length) return
     const byId = new Map(rows.map(row => [row.id, row]))
     setData(previous => previous ? { ...previous, sessions: previous.sessions.map(session => {
       const row = byId.get(session.id)
-      return row ? { ...session, busy: row.busy, runtimeState: row.runtimeState as never, lastMessageTime: row.lastMessageTime ?? session.lastMessageTime, displayName: row.displayName ?? session.displayName } : session
+      return row ? { ...session, busy: row.busy, runtimeState: row.runtimeState as never, lastMessageTime: row.lastMessageTime ?? session.lastMessageTime, displayName: row.displayName ?? session.displayName, tokenUsage: (row.tokenUsage as never) ?? session.tokenUsage } : session
     }) } : previous)
   }, [])
 

@@ -4,11 +4,14 @@ import { MessageDeliveryNote } from './MessageDeliveryNote'
 import ArtifactView from '../artifacts/ArtifactView'
 import { buildArtifactGroups } from '../artifacts/projection'
 import SessionMessageCard from './SessionMessageCard'
-import { formatUserMessageSource, getUserMessageSource, hasMultipleAuthors, qqGroupContextText, structuredChannelEnvelope } from './userMessageSource'
+import { OpenOutputsContext } from './LimitedOutput'
+import { formatUserMessageSource, getUserMessageSource, hasMultipleAuthors, notifiedFrom, qqGroupContextText, structuredChannelEnvelope } from './userMessageSource'
 import { isOwnMessage } from './ownMessage'
 import { AskUserToolCard, isQuestionAnswerMarker, isStructuredQuestionAnswer, QuestionAnswerBubble } from './QuestionCard'
 import CompactionDetails, { compactionSummary } from './CompactionDetails'
 import SystemEventCard from './SystemEventCard'
+import RuntimeSwitchLine from './RuntimeSwitchLine'
+import { getRuntimeSwitchInfo } from '../runtimeSwitch'
 import { getImageGenerationNotice, getSessionNotice } from '../sessionNotices'
 import ReplyFileGrid, { replyFileGalleryEntry } from './ReplyFileGrid'
 import { buildReplyFileGroups, type ReplyFileGroup } from './replyFiles'
@@ -16,16 +19,18 @@ import { ConnectionCardContext, findConnectionNeed } from '../connectionNeed'
 import { ImageGalleryContext, useImageGalleryStore, type ImageGalleryEntry } from './imageGallery'
 import { isSafeImagePreviewMime } from './ImagePreviewDialog'
 import { useI18n } from '../i18n/react'
+import { tooltip } from '../tooltip'
 import { useChildView, usePlainPresentation } from '../plainPresentation'
 import { isRuntimeStateInactiveName } from '../sessionRuntimeState'
 import PlainActivitySteps from './PlainActivitySteps'
-import { plainActivitySteps } from './plainActivity'
+import { useConversationDetails } from './useConversationDetails'
+import { plainActivityStepText } from './plainActivity'
 import { t } from '../i18n/core'
-import { formatCompactCount, formatCount, formatDateTime, formatDetailedPhraseDuration } from '../i18n/format'
+import { formatCompactCount, formatCount, formatDateTime } from '../i18n/format'
 import { useMobileChatViewport, type TimelineView } from '../chatPreferences'
 import { getMessageViewportAnchorKey, getMessageStableKey } from '../chatViewportState'
-import { Suspense, lazy, memo, type ReactNode, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, useId } from 'react'
-import { File as FileIcon, Image as ImageIcon, Eye, Code, FileJson, Copy, Check, Cloud, ChevronRight, Hash, Server, ShieldCheck, ShieldX, Timer as TimerIcon } from 'lucide-react'
+import { Component, Suspense, lazy, memo, type ReactNode, type RefObject, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, useId } from 'react'
+import { File as FileIcon, Image as ImageIcon, Eye, Code, FileJson, Copy, Check, Cloud, ChevronRight, Hash, Server, ShieldCheck, ShieldX, Timer as TimerIcon, Webhook } from 'lucide-react'
 import { TimelineUsagePopover, UsageReferenceCopyButton, useCopiedFeedback } from './TimelineUsagePopover'
 import {
   IconToggleButton,
@@ -34,7 +39,6 @@ import {
   formatStructuredSystemText,
   getLlmErrorMessageDetails,
   getSystemMessagePreviewDescriptor,
-  isCollapsibleSystemText,
   isLightweightSystemTextLine,
   isSystemLikeText,
   parseFoxwarmMetadataLine,
@@ -54,13 +58,14 @@ import ReasoningCard from './ReasoningCard'
 import { getReasoningRuns, type ReasoningRunPart, type ReasoningBadgeInfo, type ReasoningPresentation } from './reasoningParts'
 import ReasoningTokenBadge from './ReasoningTokenBadge'
 import { MarkdownContent, MessageMarkdownSurface } from './AssistantMarkdown'
+import { AutomationLinkContext } from '../automationLink'
 import WebSearchCard from './WebSearchCard'
 import { uniqueWebSearchCitations } from './webSearchCitations'
 import { getPartWebSearchAction, type WebSearchAction } from '../webSearchAction'
 import ContextBlockCard, { getContextBlockMetaFromMessage } from './ContextBlockCard'
 import FileViewerDialog from './FileViewerDialog'
 import { useThreadCardOverflowFade } from './useThreadCardOverflowFade'
-import { useThreadCardHeightTransition } from './useThreadCardHeightTransition'
+import { ThreadCardHeightContext, ThreadCardsStartOpenContext, useThreadCardHeightTransition } from './useThreadCardHeightTransition'
 import CommitMarkerCard, { type OpenCodeCommitHandler } from './CommitMarkerCard'
 import { splitCommitMarkers } from '../commitMarker'
 import {
@@ -72,15 +77,17 @@ import {
 } from './ToolTimelineItems'
 import { CodeLinkBaseProvider, useCodeLinkBase, useHasCodeLinkBases } from './CodeFileLink'
 import { useCodeLinkMenu } from './CodeLinkMenu'
-import { withLeadingExecLink } from './execLinks'
+import TurnFilesLine from './TurnFilesLine'
+import { ExecLinkContext, withLeadingExecLink } from './execLinks'
 import ThreadLineButton from './ThreadLineButton'
 import PastedTextBlock from './PastedTextBlock'
 import { PASTED_TEXT_CLOSE, PASTED_TEXT_OPEN } from '../pastedText'
 import { parseUserTextSegments, type UserTextSegment } from '../messageQuote'
+import { MessageReferenceChip } from './MessageReferenceChip'
 import { MessageQuoteBlock, QuoteMessageButton, quoteSource } from './MessageQuote'
 import { formatTimelineTimeMarker, type TimelineTimeMarker } from './timelineTime'
 import { formatUsdCost } from '../usageCost'
-import type { SessionSearchMatch } from './chatSessionSearch'
+import { projectSessionSearchFields, type SessionSearchMatch } from './chatSessionSearch'
 import { splitGeneratedAttachmentName } from '../attachmentRefs'
 import {
   formatCompactDuration,
@@ -105,14 +112,13 @@ import {
 } from './timelineRows'
 
 interface ChatTimelineProps {
+  onExpandedLive?: (expanded: boolean) => void
   sessionId: string
   messages: Message[]
   reasoningPresentation?: ReasoningPresentation
   isRunningTool?: boolean
   /** Passed to an Activity's nested timeline; the outermost one finds it itself. */
   openToolBatch?: OpenToolBatch | null
-  /** Supplied by Chat from full committed history, never inferred from a viewport or nested slice. */
-  currentHistoryMessages?: readonly Message[]
   historyMessages?: readonly Message[]
   /** Loaded and queued rows together: what sender names, and a queued timeline's file links, come from. */
   contextMessages?: readonly Message[]
@@ -132,6 +138,7 @@ interface ChatTimelineProps {
   onOpenCodeCommit?: OpenCodeCommitHandler
   nestedDepth?: number
   searchTarget?: SessionSearchMatch | null
+  beforeQueue?: ReactNode
   renderMessageFooter?: (alignment: 'left' | 'right') => ReactNode
   /** Top-level only: mount this window of the derived rows. Omitted mounts every row. */
   renderWindow?: TimelineRenderWindow
@@ -152,6 +159,8 @@ export const TIMELINE_WINDOW_START = ''
 export type TimelineRenderWindow = { readonly key: string | null; readonly before: number; readonly after?: number }
 
 export type TimelineRenderWindowState = {
+  /** A collapsed item owns navigation to its hidden sources. */
+  groupAnchor?: (key: string) => string | undefined
   /** Derived items above and below the mounted window. */
   hiddenBefore: number
   hiddenAfter: number
@@ -166,18 +175,12 @@ const getUsageTotalTokens = (usage: NormalizedTokenUsage) => (
   usage.cachedTokens + usage.inputTokens + usage.outputTokens
 )
 
-const formatUsageTitle = (usage: NormalizedTokenUsage, attribution: UsageAttribution, callCount?: number) => {
-  const total = getUsageTotalTokens(usage)
-  const api = summarizeDurationSamples(attribution.apiDurationsMs).totalMs
-  return [
-    t('timeline.usage.titleTotal', { total }),
-    t('timeline.usage.titleInput', { count: usage.inputTokens }),
-    t('timeline.usage.titleOutput', { count: usage.outputTokens }),
-    t('timeline.usage.titleCached', { count: usage.cachedTokens }),
-    ...(callCount ? [t('timeline.usage.titleCalls', { count: callCount })] : []),
-    ...(api === null ? [] : [t('timeline.usage.titleApi', { duration: formatDetailedPhraseDuration(api) })]),
-  ].join(' • ')
-}
+/** What the badge's abbreviations stand for. */
+const usageBadgeLegend = (withCalls: boolean, withDuration: boolean) => [
+  ...(withCalls ? [t('timeline.usage.callsMeaning')] : []),
+  t('timeline.usage.tokensMeaning'),
+  ...(withDuration ? [t('timeline.usage.durationMeaning')] : []),
+].join('\n')
 
 const formatUsageTime = (timestamp: number): string => formatDateTime(new Date(timestamp), {
   year: 'numeric',
@@ -284,7 +287,7 @@ const ModelUsageBadge = memo(function ModelUsageBadge({ usage, isMobile, callCou
         aria-haspopup="dialog"
         aria-controls={open ? panelId : undefined}
         aria-label={open ? t('timeline.usage.hideDetails') : t('timeline.usage.showDetails')}
-        title={formatUsageTitle(usage, attribution, callCount)}
+        {...tooltip({ name: t('timeline.usage.tokens'), detail: usageBadgeLegend(!!callCount, apiDurationMs !== null) })}
         className={`${isMobile ? 'gap-2' : 'gap-1.5'} ${inline ? 'relative z-[11] h-[18px] px-1.5 py-0' : 'px-2 py-1 shadow-sm backdrop-blur'} pointer-events-auto inline-flex min-w-0 cursor-pointer appearance-none flex-row items-center rounded-md border border-fw-border bg-fw-surface/85 font-mono leading-none hover:border-fw-border-strong focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-fw-focus-ring dark:border-fw-border dark:bg-fw-canvas/85`}
         onPointerDown={event => event.stopPropagation()}
         onClick={(event) => {
@@ -307,7 +310,6 @@ const ModelUsageBadge = memo(function ModelUsageBadge({ usage, isMobile, callCou
             <span
               data-usage-timing-kind="api"
               className="inline-flex items-center gap-1 text-fw-text"
-              title={t('timeline.usage.apiResponse', { duration: formatDetailedPhraseDuration(apiDurationMs) })}
             >
               <Cloud aria-hidden="true" className="h-2.5 w-2.5 shrink-0" strokeWidth={1.8} />
               <span className="text-[10px] font-semibold tabular-nums">{formatCompactDuration(apiDurationMs)}</span>
@@ -348,8 +350,11 @@ const ModelUsageAnchor = memo(function ModelUsageAnchor({ usage, isMobile, callC
   return <div data-usage-badge-anchor className="pointer-events-none mb-2 mt-1 flex justify-end pr-1"><ModelUsageBadge usage={usage} isMobile={isMobile} callCount={callCount} attribution={attribution} sessionId={sessionId} /></div>
 })
 
-/** Where a row's usage badge goes: the header line of a thread card (its first reasoning card, first call card or last card), or a row under it. */
-type UsageBadgePlacement = { kind: 'row' } | { kind: 'tool' } | { kind: 'part'; partIndex: number; webSearch: boolean }
+/**
+ * Where a row's usage badge goes: the header line of a thread card (its first reasoning card, first
+ * call card or last card), the first line of a reply, beside images without text, or a row under it.
+ */
+type UsageBadgePlacement = { kind: 'row' } | { kind: 'text'; partIndex: number } | { kind: 'images' } | { kind: 'tool' } | { kind: 'part'; partIndex: number; webSearch: boolean }
 
 const communicationMarkdown = (text: string) => (
   <MessageMarkdownSurface><MarkdownContent citations={false} text={text} /></MessageMarkdownSurface>
@@ -549,7 +554,7 @@ export function findAttachmentCorrelations(parts: Message['parts']): Map<string,
 
 export function stripGeneratedDescriptorLines(text: string, correlations: Map<string, AttachmentCorrelation>): string {
   const descriptors = new Map([...correlations.values()].map(item => [item.descriptorText, item]))
-  return parseUserTextSegments(text).map(segment => segment.kind === 'quote' ? segment.raw : segment.kind === 'pasted-text'
+  return parseUserTextSegments(text).map(segment => segment.kind === 'quote' || segment.kind === 'reference' ? segment.raw : segment.kind === 'pasted-text'
     ? `${PASTED_TEXT_OPEN}${segment.text}${PASTED_TEXT_CLOSE}`
     : segment.text.split('\n').filter((line, index, lines) => {
       if (descriptors.has(line.trim())) return false
@@ -591,7 +596,8 @@ function AttachmentHistoryGrid({ correlations, imageParts, audioParts, pending }
   </>
 }
 
-const CollapsibleUserText = memo(function CollapsibleUserText({ part, showUserMessageMetadata, correlations, inlineFlow = false, conversationText, searchReveal = false, searchSurface, searchPartIndex, searchPastedIndex }: { part: Message['parts'][number]; showUserMessageMetadata: boolean; correlations: Map<string, AttachmentCorrelation>; inlineFlow?: boolean; conversationText?: ReturnType<typeof getConversationUserPartText>; searchReveal?: boolean; searchSurface?: SessionSearchMatch['surface']; searchPartIndex?: number; searchPastedIndex?: number }) {
+/** A user message's text. Messages from the system are cards of their own (`SystemLikeMessageCard`), which fold. */
+const UserMessageText = memo(function UserMessageText({ part, notified, seq, showUserMessageMetadata, correlations, inlineFlow = false, conversationText, searchReveal = false, searchSurface, searchPartIndex, searchPastedIndex }: { part: Message['parts'][number]; notified?: string[]; seq?: number; showUserMessageMetadata: boolean; correlations: Map<string, AttachmentCorrelation>; inlineFlow?: boolean; conversationText?: ReturnType<typeof getConversationUserPartText>; searchReveal?: boolean; searchSurface?: SessionSearchMatch['surface']; searchPartIndex?: number; searchPastedIndex?: number }) {
   useI18n()
   const text = stripGeneratedDescriptorLines(conversationText?.text ?? getPartDisplayText(part), correlations)
   const literalText = conversationText?.literalText ?? false
@@ -625,18 +631,11 @@ const CollapsibleUserText = memo(function CollapsibleUserText({ part, showUserMe
     let ordinal = 0
     return segments.map(segment => segment.kind === 'pasted-text' ? ordinal++ : -1)
   }, [segments])
-  const visibleClassificationText = useMemo(
-    () => segments.filter((segment): segment is Extract<typeof segments[number], { kind: 'text' }> => segment.kind === 'text').map(segment => segment.text).join(''),
-    [segments],
-  )
-  const isSystemMessage = !literalText && isCollapsibleSystemText(visibleClassificationText)
-  const [expanded, setExpanded] = useState(false)
-  const shouldCollapse = isSystemMessage && !expanded && !searchReveal
 
   return (
     <div className={inlineFlow ? 'contents' : undefined}>
       {wrapper && showUserMessageMetadata && <div data-search-exclude><InlineMetaPart systemText={wrapper.opening} isUser /></div>}
-      <div className={`${shouldCollapse ? 'overflow-hidden' : ''} ${inlineFlow ? 'contents' : ''}`} style={shouldCollapse ? { maxHeight: 'calc(1.5em * 4)' } : {}}>
+      <div className={inlineFlow ? 'contents' : undefined}>
         <pre data-search-surface="user" data-search-part-index={searchPartIndex} className={`foxwarm-user-message-text foxwarm-user-line-layout max-w-full whitespace-pre-wrap break-words font-sans ${inlineFlow ? 'inline' : ''}`} style={{ lineHeight: 0 }}>
           {segments.map((segment, segmentIndex) => segment.kind === 'attachment'
             ? <button key={`attachment-${segmentIndex}`} type="button" className="foxwarm-inline-file-ref" data-search-exclude aria-label={t('timeline.attachments.reference', { number: segment.number, name: segment.name })} data-attachment-ref-marker={segment.ref}
@@ -650,7 +649,9 @@ const CollapsibleUserText = memo(function CollapsibleUserText({ part, showUserMe
                   else tile?.scrollIntoView({block: 'nearest', inline: 'nearest'})
                 }}>{t('composer.attachment.chip', { number: segment.number })}</button>
             : segment.kind === 'quote'
-            ? <MessageQuoteBlock key={`quote-${segmentIndex}`} reference={segment.reference} text={segment.text} reveal={searchReveal} />
+            ? <MessageQuoteBlock key={`quote-${segmentIndex}`} reference={segment.reference} document={segment.document} text={segment.text} reveal={searchReveal} />
+            : segment.kind === 'reference'
+            ? <MessageReferenceChip key={`reference-${segmentIndex}`} reference={segment.reference} notified={segment.reference.kind === 'session' && !!segment.reference.notify && notified?.includes(segment.reference.session)} seq={seq} />
             : segment.kind === 'pasted-text'
             ? <PastedTextBlock key={`pasted-${segmentIndex}`} text={segment.text} searchPartIndex={searchPartIndex} searchPastedIndex={pastedOrdinalBySegment[segmentIndex]} searchReveal={searchReveal && searchSurface === 'pasted' && searchPastedIndex === pastedOrdinalBySegment[segmentIndex]} />
             : (
@@ -675,21 +676,13 @@ const CollapsibleUserText = memo(function CollapsibleUserText({ part, showUserMe
         </pre>
       </div>
       {wrapper && showUserMessageMetadata && <div data-search-exclude><InlineMetaPart systemText={wrapper.closing} isUser /></div>}
-      {isSystemMessage && (
-        <button
-          onClick={() => setExpanded(current => !current)}
-          className="text-xs text-fw-accent hover:text-fw-text-inverse mt-1 text-left"
-        >
-          {expanded ? '▲ Show less' : '▼ Show more'}
-        </button>
-      )}
     </div>
   )
 })
 
 const SystemLikeMessageCard = memo(function SystemLikeMessageCard({ msg, messageKey, searchReveal = false }: { msg: Message; messageKey: string; searchReveal?: boolean }) {
   const { rich, locale } = useI18n()
-  const [manualExpanded, setExpanded] = useState(false)
+  const [manualExpanded, setExpanded] = useState(useContext(ThreadCardsStartOpenContext))
   const expanded = manualExpanded || searchReveal
   const { ref: heightRef, prepare } = useThreadCardHeightTransition(expanded)
   const toggle = () => { prepare(); setExpanded(current => !current) }
@@ -848,13 +841,23 @@ function MessageReferenceButton({ reference }: { reference: string }) {
   )
 }
 
-const AssistantTextCard = memo(function AssistantTextCard({ text, message, sessionId, annotations, onOpenCodeCommit, onOpenCodeFile, searchReveal = false, searchPartIndex, conversation = false, reasoningBadges }: { reasoningBadges?: readonly ReasoningBadgeInfo[]; conversation?: boolean; text: string; message: Message; sessionId: string; annotations?: OpenAIResponsesAnnotation[]; onOpenCodeCommit?: OpenCodeCommitHandler; onOpenCodeFile?: OpenCodeFileHandler; searchReveal?: boolean; searchPartIndex?: number }) {
+/**
+ * Room a streaming reply keeps at the end of its first line for the usage badge it gets when it
+ * completes, `tokens` with the token count of reasoning that shows no text. `none` drops it.
+ */
+type UsageReserve = 'none' | 'badge' | 'tokens'
+
+const AssistantTextCard = memo(function AssistantTextCard({ usageBadge, usageReserve, text, message, sessionId, annotations, onOpenCodeCommit, onOpenCodeFile, searchReveal = false, searchPartIndex, conversation = false, reasoningBadges }: { usageBadge?: ReactNode; usageReserve?: UsageReserve; reasoningBadges?: readonly ReasoningBadgeInfo[]; conversation?: boolean; text: string; message: Message; sessionId: string; annotations?: OpenAIResponsesAnnotation[]; onOpenCodeCommit?: OpenCodeCommitHandler; onOpenCodeFile?: OpenCodeFileHandler; searchReveal?: boolean; searchPartIndex?: number }) {
   useI18n()
   const mobileUi = useMobileChatViewport()
   const linkBase = useCodeLinkBase(message)
   const codeLinks = useCodeLinkMenu(onOpenCodeFile)
   const [viewMode, setViewMode] = useState<ViewMode>('rendered')
   const displayedViewMode = searchReveal ? 'rendered' : viewMode
+  // Kept while the card stays mounted, so neither the badge nor its absence rewraps a reply that streamed.
+  const reserveRef = useRef<UsageReserve>('none')
+  if (usageReserve === 'none' || usageReserve === 'tokens' || usageReserve && reserveRef.current === 'none') reserveRef.current = usageReserve
+  const reserve = reserveRef.current
   const [copied, setCopied] = useState(false)
   const copyResetTimeoutRef = useRef<number | null>(null)
   const [jsonSnapshot, setJsonSnapshot] = useState<string | null>(null)
@@ -916,11 +919,13 @@ const AssistantTextCard = memo(function AssistantTextCard({ text, message, sessi
   )
 
   return (
-    <div className={`foxwarm-assistant-message-card ${conversation ? 'foxwarm-conversation-reply flex flex-col' : ''} min-w-0 max-w-full bg-fw-assistant-surface text-fw-assistant-text border border-fw-border px-2 py-2 rounded-lg cursor-text relative group`}
-      style={message.__meta?.streaming ? { overflowAnchor: 'none' } : undefined}>
+    <div className={`foxwarm-assistant-message-card ${conversation ? 'foxwarm-conversation-reply flex flex-col' : ''} min-w-0 max-w-full bg-fw-assistant-surface text-fw-assistant-text border border-fw-border px-2 py-2 rounded-lg cursor-text relative group`}>
       {!mobileUi && actionButtons}
       <div className="flow-root min-w-0 max-w-full">
-        {reasoningBadges?.length ? <div data-search-exclude className={`foxwarm-reasoning-handoff-float float-right ml-2 ${conversation ? '' : 'mt-1'}`}>
+        {usageBadge || reserve !== 'none' ? <div data-search-exclude data-reply-usage={reserve} className="foxwarm-reply-usage">
+          {reasoningBadges?.length ? <ReasoningTokenBadge badges={reasoningBadges} /> : null}
+          {usageBadge}
+        </div> : reasoningBadges?.length ? <div data-search-exclude className={`foxwarm-reasoning-handoff-float float-right ml-2 ${conversation ? '' : 'mt-1'}`}>
           <ReasoningTokenBadge badges={reasoningBadges} />
         </div> : null}
 
@@ -935,6 +940,7 @@ const AssistantTextCard = memo(function AssistantTextCard({ text, message, sessi
                 streaming={!!message.__meta?.streaming}
                 linkBase={linkBase}
                 onCodeLink={codeLinks.activate}
+                references
               />
             ) : segment.kind === 'commit' ? (
               <div key={`commit-${index}-${segment.target.commitId}`} data-search-exclude className="contents"><CommitMarkerCard target={segment.target} onOpen={onOpenCodeCommit} /></div>
@@ -964,6 +970,8 @@ interface MessageRowProps {
   onToolToggle: ToolToggleHandler
   row: TimelineRowView
   hideMetrics: boolean
+  /** This timeline shows usage badges, so a streaming reply keeps room for its own. */
+  showUsageBadge: boolean
   isMobile: boolean
   showUserMessageMetadata: boolean
   showWebUiAuthor: boolean
@@ -985,6 +993,7 @@ const MessageRow = memo(function MessageRow({
   row,
   isMobile,
   hideMetrics,
+  showUsageBadge,
   showUserMessageMetadata,
   showWebUiAuthor,
   sessionId,
@@ -1019,6 +1028,7 @@ const MessageRow = memo(function MessageRow({
     scrollbarAnchorKey,
   } = row
   const llmError = useMemo(() => getLlmErrorMessageDetails(msg), [msg])
+  const runtimeSwitch = useMemo(() => getRuntimeSwitchInfo(msg), [msg])
   const sessionNotice = useMemo(() => getSessionNotice(msg), [msg, locale])
   const sentVersionAvailable = useSentVersionAvailable()
   const toolDisclosure = {
@@ -1103,6 +1113,9 @@ const MessageRow = memo(function MessageRow({
     return source && (source.kind === 'channel' || showWebUiAuthor) ? formatUserMessageSource(source) : null
   }, [msg, locale, scoped, showWebUiAuthor])
   const mine = isOwnMessage(msg)
+  const copiedFrom = useMemo(() => notifiedFrom(msg), [msg])
+  const copySource = copiedFrom && !mine ? getUserMessageSource(msg, scoped) : null
+  const copyAuthor = copySource ? formatUserMessageSource(copySource)?.text : undefined
   const otherAuthor = !!userSource && showWebUiAuthor && !mine
   const hasUserAttachments = attachmentCorrelations.size > 0 || imageParts.length > 0 || userAudioParts.length > 0
   const ordinaryContent = msg.role === 'model' && (ordinaryParts.length > 0 || imageParts.length > 0)
@@ -1119,28 +1132,59 @@ const MessageRow = memo(function MessageRow({
   const firstReasoning = usageBadge && !isMobile && !collapsedGroup
     ? visibleModelParts.find(item => item.reasoningRun && !reasoningFolded(item.partIndex))
     : undefined
+  const firstReply = displayedParts.find(item => item.part.text?.trim() && !item.webSearchAction && !item.reasoningRun && !item.part.system
+    && !(contextBlock && item.partIndex === firstTextPartIndex))
   const badgePlacement: UsageBadgePlacement | null = !usageBadge ? null
     : firstReasoning ? (surface === 'all' || belongsToOrdinarySurface(firstReasoning) === (surface === 'ordinary') ? { kind: 'part', partIndex: firstReasoning.partIndex, webSearch: false } : null)
     : surface === 'ordinary' ? null
     : isMobile ? { kind: 'row' }
       : showsToolCalls ? { kind: 'tool' }
-        : showsImages ? { kind: 'row' }
           : (() => {
             const last = displayedParts.filter(item => item.webSearchAction ? !(suppressWebSearchCards && !hasVisibleTextContent) : !item.reasoningRun || !reasoningFolded(item.partIndex)).at(-1)
             const card = last && (last.webSearchAction || last.reasoningRun || contextBlock && last.partIndex === firstTextPartIndex && last.part.text)
-            return last && card ? { kind: 'part', partIndex: last.partIndex, webSearch: !!last.webSearchAction } : { kind: 'row' }
+            if (last && card && !showsImages) return { kind: 'part', partIndex: last.partIndex, webSearch: !!last.webSearchAction }
+            return firstReply ? { kind: 'text', partIndex: firstReply.partIndex } : showsImages ? { kind: 'images' } : { kind: 'row' }
           })()
+  const usageReserve: UsageReserve | undefined = isMobile || !showUsageBadge ? 'none'
+    : !msg.__meta?.streaming || msg.parts.some(part => part.functionCall || part.thinking?.trim()) ? undefined
+      : reasoningRuns.length ? 'tokens' : 'badge'
   const headerBadge = (partIndex: number, webSearch: boolean) => badgePlacement?.kind === 'part' && badgePlacement.partIndex === partIndex && badgePlacement.webSearch === webSearch ? inlineUsageBadge : undefined
   // A user bubble's actions sit beside it, like the assistant card's hover actions (none on phones).
   const userReference = msg.role === 'user' && !hideMetrics ? getMessageReference(sessionId, msg) : null
   const userSentVersion = sentVersionAvailable && !msg.__meta?.queuedPreview
 
+  const userAttachments = msg.role === 'user' ? <AttachmentHistoryGrid correlations={attachmentCorrelations} imageParts={imageParts} audioParts={userAudioParts} pending={msg.__meta?.queuedPreview ? 'queued' : msg.__meta?.optimistic ? 'sending' : false} /> : null
+  const userBody = msg.role === 'user' ? textLikeParts.map((part, partIdx) => {
+    const context = qqGroupContextText(msg.parts, part.text)
+    const key = `user-part-${partIdx}`
+    if (context !== null) return (
+      <blockquote key={key} data-search-surface="user" data-search-part-index={msg.parts.indexOf(part)} className="mb-1 whitespace-pre-wrap break-words border-l-2 border-current pl-2 text-sm opacity-75">{context}</blockquote>
+    )
+    if (part.system && isQuestionAnswerMarker(part.system)) return null
+    if (isStructuredQuestionAnswer(msg.__meta?.questionAnswer) && (!part.system || isWrappedDirectChannelText(part.system))) {
+      return <QuestionAnswerBubble key={key} answer={msg.__meta!.questionAnswer} />
+    }
+    return (
+      <div key={key} className={hasInlineAttachmentFlow ? 'contents' : undefined}>
+        {showUserMessageMetadata && inlineUserWrapperBoundaries?.close === partIdx && <UserWrapperBoundaryBreak afterMetadata={false} />}
+        {part.system
+          && !hasInlineAttachmentFlow
+          && !isWrappedDirectChannelText(part.system)
+          ? <InlineMetaPart systemText={formatStructuredSystemText(part.system)} isUser={true} showUserMessageMetadata={showUserMessageMetadata} />
+          : <UserMessageText part={part} notified={msg.__meta?.notifiedSessions as string[] | undefined} seq={msg.__meta?.temporary || msg.__meta?.queuedPreview ? undefined : msg.__meta?.seq} conversationText={row.literalUserText === undefined ? undefined : getConversationUserPartText(part, row.literalUserText)} showUserMessageMetadata={showUserMessageMetadata} correlations={attachmentCorrelations} inlineFlow={hasInlineAttachmentFlow} searchPartIndex={msg.parts.indexOf(part)} searchSurface={rowSearchTarget?.surface} searchPastedIndex={rowSearchTarget?.pastedIndex} searchReveal={(rowSearchTarget?.surface === 'user' || rowSearchTarget?.surface === 'pasted') && rowSearchTarget.partIndex === msg.parts.indexOf(part)} />}
+        {showUserMessageMetadata && inlineUserWrapperBoundaries?.open === partIdx && <UserWrapperBoundaryBreak afterMetadata />}
+      </div>
+    )
+  }) : null
+
   return (
     <div
       data-search-row={messageKey}
+      data-detail-seq={msg.__meta?.seq}
+      data-queued-preview={msg.__meta?.queuedPreview ? 'true' : undefined}
       data-quote-source={quoteSource(msg)}
       data-chat-history-start-key={nestedDepth === 0 ? getMessageViewportAnchorKey(msg) || undefined : undefined}
-      className={`flex w-full min-w-0 max-w-full ${systemLikeMessage || otherAuthor ? 'justify-start' : (msg.role === 'user' ? 'justify-end' : 'justify-start')} ${groupFirst ? '' : marginClass}`}
+      className={`flex w-full min-w-0 max-w-full ${systemLikeMessage || otherAuthor || copiedFrom ? 'justify-start' : (msg.role === 'user' ? 'justify-end' : 'justify-start')} ${groupFirst ? '' : marginClass}`}
       data-chat-message-anchor-key={suppressAnchor ? undefined : anchorKey}
       data-context-scrollbar-anchor-key={suppressAnchor ? undefined : scrollbarAnchorKey}
       // Conversation shows this row's reasoning badge only while the Activity right before it is open (index.css).
@@ -1148,51 +1192,34 @@ const MessageRow = memo(function MessageRow({
     >
       <div
         className={`min-w-0 ${surface !== 'all' ? 'w-full' : widthClass} ${
-          !systemLikeMessage && msg.role === 'user'
+          !systemLikeMessage && msg.role === 'user' && !copiedFrom
             ? otherAuthor ? 'flex flex-col items-start' : 'flex flex-col items-end'
             : ''
         }`}
       >
-        {row.question ? <AskUserToolCard call={row.question} response={pairedToolResponse?.parts.find(part => part.functionResponse?.tool_use_id === row.question!.id)?.functionResponse} /> : row.communication ? <><SessionMessageCard communication={row.communication} searchReveal={rowSearchTarget?.surface === 'communication'} renderPreview={communicationMarkdown}>{communicationMarkdown(row.communication.message)}</SessionMessageCard><MessageDeliveryNote sentToModel={!!msg.__meta?.sentToModel} delivery={msg.__meta?.delivery} queued={!!msg.__meta?.queuedPreview} align="start" /></> : sessionNotice ? <SystemEventCard notice={sessionNotice} reveal={!!rowSearchTarget} /> : systemLikeMessage ? (
-          <><SystemLikeMessageCard msg={msg} messageKey={messageKey} searchReveal={rowSearchTarget?.surface === 'system'} /><MessageDeliveryNote sentToModel={!!msg.__meta?.sentToModel} delivery={msg.__meta?.delivery} queued={!!msg.__meta?.queuedPreview} align="start" /></>
+        {runtimeSwitch ? <RuntimeSwitchLine info={runtimeSwitch} /> : row.question ? <AskUserToolCard call={row.question} response={msg.conversation?.questionResult
+          ? { name: row.question.name, response: msg.conversation.questionResult }
+          : pairedToolResponse?.parts.find(part => part.functionResponse?.tool_use_id === row.question!.id)?.functionResponse} /> : row.communication ? <><SessionMessageCard communication={row.communication} searchReveal={rowSearchTarget?.surface === 'communication'} renderPreview={communicationMarkdown}>{communicationMarkdown(row.communication.message)}</SessionMessageCard><MessageDeliveryNote sentToModel={!!msg.__meta?.sentToModel} delivery={msg.__meta?.delivery} queued={!!msg.__meta?.queuedPreview} scriptRunId={msg.__meta?.scriptRunId} align="start" /></> : sessionNotice ? <SystemEventCard notice={sessionNotice} reveal={!!rowSearchTarget} /> : systemLikeMessage ? (
+          <><SystemLikeMessageCard msg={msg} messageKey={messageKey} searchReveal={rowSearchTarget?.surface === 'system'} /><MessageDeliveryNote sentToModel={!!msg.__meta?.sentToModel} delivery={msg.__meta?.delivery} queued={!!msg.__meta?.queuedPreview} scriptRunId={msg.__meta?.scriptRunId} align="start" /></>
         ) : msg.role === 'user' ? (
           <>
-          {userSource && (hasUserBody || hasUserAttachments) && <div data-user-message-source data-search-exclude title={userSource.title} className="mb-1 flex max-w-full items-center justify-end gap-1.5 text-right text-fw-small leading-4 text-fw-text-muted">
+          {!copiedFrom && userSource && (hasUserBody || hasUserAttachments) && <div data-user-message-source data-search-exclude title={userSource.title} className="mb-1 flex max-w-full items-center justify-end gap-1.5 text-right text-fw-small leading-4 text-fw-text-muted">
             {userSource.avatarUrl && <img src={userSource.avatarUrl} alt="" referrerPolicy="no-referrer" className="h-4 w-4 shrink-0 rounded-full object-cover" onError={event => { event.currentTarget.hidden = true }} />}
             <span className="min-w-0 [overflow-wrap:anywhere]">{userSource.text}</span>
           </div>}
-          <AttachmentHistoryGrid correlations={attachmentCorrelations} imageParts={imageParts} audioParts={userAudioParts} pending={msg.__meta?.queuedPreview ? 'queued' : msg.__meta?.optimistic ? 'sending' : false} />
+          {!copiedFrom && userAttachments}
           {msg.__meta?.questionAnswer?.viaMessage && <div data-question-answered-by-message className="mb-1 text-right text-xs text-fw-text-muted">{t('timeline.answeredQuestion')}</div>}
-          {hasUserBody && <div data-queued={msg.__meta?.queuedPreview ? 'true' : undefined} className={`${row.literalUserText !== undefined ? 'foxwarm-conversation-user' : ''} foxwarm-user-message-bubble relative min-w-0 max-w-full rounded-lg px-3 py-2 ${otherAuthor ? 'border border-fw-border bg-fw-surface text-fw-text-strong' : 'bg-fw-user-surface text-fw-user-text'}`} data-other-author={otherAuthor || undefined}>
+          {copiedFrom ? <SessionMessageCard communication={{ key: 'mention', direction: 'received', origin: 'mention', peerSessionId: copiedFrom.sessionId, peerSeq: copiedFrom.seq, message: '' }}
+            author={copyAuthor} attachments={userAttachments} searchReveal={!!rowSearchTarget}><div className="foxwarm-message-copy">{userBody}</div></SessionMessageCard>
+          : hasUserBody && <div data-queued={msg.__meta?.queuedPreview ? 'true' : undefined} className={`${row.literalUserText !== undefined ? 'foxwarm-conversation-user' : ''} foxwarm-user-message-bubble relative min-w-0 max-w-full rounded-lg px-3 py-2 ${otherAuthor ? 'border border-fw-border bg-fw-surface text-fw-text-strong' : 'bg-fw-user-surface text-fw-user-text'}`} data-other-author={otherAuthor || undefined}>
             {userReference || userSentVersion ? <div data-search-exclude className={`foxwarm-user-action-buttons absolute bottom-0 ${otherAuthor ? 'left-full ml-1.5' : 'right-full mr-1.5'} flex gap-0.5 opacity-0 transition-opacity`}>
               {userReference && <MessageReferenceButton reference={userReference} />}
               {userReference && <QuoteMessageButton seq={msg.__meta!.seq!} surface=".foxwarm-user-message-bubble" />}
               {userSentVersion && <SentVersionButton targets={sentVersionTargets([{ meta: msg.__meta }])} />}
             </div> : null}
-            {textLikeParts.map((part, partIdx) => {
-              const context = qqGroupContextText(msg.parts, part.text)
-              const key = `user-part-${partIdx}`
-              if (context !== null) return (
-                <blockquote key={key} data-search-surface="user" data-search-part-index={msg.parts.indexOf(part)} className="mb-1 whitespace-pre-wrap break-words border-l-2 border-current pl-2 text-sm opacity-75">{context}</blockquote>
-              )
-              if (part.system && isQuestionAnswerMarker(part.system)) return null
-              if (isStructuredQuestionAnswer(msg.__meta?.questionAnswer) && (!part.system || isWrappedDirectChannelText(part.system))) {
-                return <QuestionAnswerBubble key={key} answer={msg.__meta!.questionAnswer} />
-              }
-              return (
-                <div key={key} className={hasInlineAttachmentFlow ? 'contents' : undefined}>
-                  {showUserMessageMetadata && inlineUserWrapperBoundaries?.close === partIdx && <UserWrapperBoundaryBreak afterMetadata={false} />}
-                  {part.system
-                    && !hasInlineAttachmentFlow
-                    && !isWrappedDirectChannelText(part.system)
-                    ? <InlineMetaPart systemText={formatStructuredSystemText(part.system)} isUser={true} showUserMessageMetadata={showUserMessageMetadata} />
-                    : <CollapsibleUserText part={part} conversationText={row.literalUserText === undefined ? undefined : getConversationUserPartText(part, row.literalUserText)} showUserMessageMetadata={showUserMessageMetadata} correlations={attachmentCorrelations} inlineFlow={hasInlineAttachmentFlow} searchPartIndex={msg.parts.indexOf(part)} searchSurface={rowSearchTarget?.surface} searchPastedIndex={rowSearchTarget?.pastedIndex} searchReveal={(rowSearchTarget?.surface === 'user' || rowSearchTarget?.surface === 'pasted') && rowSearchTarget.partIndex === msg.parts.indexOf(part)} />}
-                  {showUserMessageMetadata && inlineUserWrapperBoundaries?.open === partIdx && <UserWrapperBoundaryBreak afterMetadata />}
-                </div>
-              )
-            })}
+            {userBody}
           </div>}
-          {hasUserBody && <MessageDeliveryNote sentToModel={!!msg.__meta?.sentToModel} delivery={msg.__meta?.delivery} queued={!!msg.__meta?.queuedPreview} clientMessageId={msg.__meta?.queueType === 'user' ? msg.__meta?.clientMessageId : undefined} />}
+          {hasUserBody && <MessageDeliveryNote sentToModel={!!msg.__meta?.sentToModel} delivery={msg.__meta?.delivery} queued={!!msg.__meta?.queuedPreview} scriptRunId={msg.__meta?.scriptRunId} clientMessageId={msg.__meta?.queueType === 'user' ? msg.__meta?.clientMessageId : undefined} />}
           </>
         ) : (
           <div className="flex min-w-0 max-w-full flex-col">
@@ -1223,9 +1250,14 @@ const MessageRow = memo(function MessageRow({
               if (contextBlock && partIndex === firstTextPartIndex && part.text) {
                 return <ContextBlockCard key={`ctx-block-${contextBlock.id}`} sessionId={sessionId} messageKey={messageKey} block={contextBlock} text={part.text} nestedDepth={nestedDepth} renderNestedMessages={renderNestedMessages} searchPartIndex={partIndex} searchReveal={rowSearchTarget?.surface === 'ctx' && rowSearchTarget.partIndex === partIndex} headerEnd={headerBadge(partIndex, false)} />
               }
-              return <AssistantTextCard sessionId={sessionId} reasoningBadges={!hideMetrics && row.reasoningPresentation[partIndex]?.target === 'text' ? row.reasoningPresentation[partIndex]?.badges : undefined} conversation={conversationDetails || row.conversationPartIndex !== undefined} key={`assistant-text-${partIdx}`} text={part.text || ''} message={msg} annotations={getPartWebSearchAnnotations(part)} onOpenCodeCommit={onOpenCodeCommit} onOpenCodeFile={onOpenCodeFile} searchPartIndex={partIndex} searchReveal={rowSearchTarget?.surface === 'model' && rowSearchTarget.partIndex === partIndex} />
+              return <AssistantTextCard usageBadge={badgePlacement?.kind === 'text' && badgePlacement.partIndex === partIndex ? inlineUsageBadge : undefined} usageReserve={conversationDetails || row.conversationPartIndex !== undefined ? 'none' : firstReply?.partIndex === partIndex ? usageReserve : undefined} sessionId={sessionId} reasoningBadges={!hideMetrics && row.reasoningPresentation[partIndex]?.target === 'text' ? row.reasoningPresentation[partIndex]?.badges : undefined} conversation={conversationDetails || row.conversationPartIndex !== undefined} key={`assistant-text-${partIdx}`} text={part.text || ''} message={msg} annotations={getPartWebSearchAnnotations(part)} onOpenCodeCommit={onOpenCodeCommit} onOpenCodeFile={onOpenCodeFile} searchPartIndex={partIndex} searchReveal={rowSearchTarget?.surface === 'model' && rowSearchTarget.partIndex === partIndex} />
             })}
-            {(surface !== 'grouped' || msg.role !== 'model') && <ImageParts imageParts={imageParts} keyPrefix={`message-${messageKey}`} />}
+            {(surface !== 'grouped' || msg.role !== 'model') && (badgePlacement?.kind === 'images'
+              ? <div className="flex items-start gap-3 pr-2">
+                  <div className="min-w-0 flex-1"><ImageParts imageParts={imageParts} keyPrefix={`message-${messageKey}`} /></div>
+                  <div data-image-usage className="mt-2 flex shrink-0">{inlineUsageBadge}</div>
+                </div>
+              : <ImageParts imageParts={imageParts} keyPrefix={`message-${messageKey}`} />)}
             {row.conversationPartIndex === undefined && surface !== 'ordinary' && !collapsedGroup && (interleavedToolGroup && pairedToolResponse ? <InterleavedToolGroup {...toolDisclosure} usageBadge={badgePlacement?.kind === 'tool' ? inlineUsageBadge : undefined} runningTool={runningTool} msg={msg} nextMsg={pairedToolResponse} messageKeyPrefix={messageKey} onOpenCodeFile={onOpenCodeFile} searchTarget={rowSearchTarget} /> : <ToolCallsBlock {...toolDisclosure} usageBadge={badgePlacement?.kind === 'tool' ? inlineUsageBadge : undefined} runningTool={runningTool} toolBatch={toolBatch} msg={msg} onOpenCodeFile={onOpenCodeFile} searchTarget={rowSearchTarget} />)}
             {row.conversationPartIndex === undefined && surface !== 'ordinary' && !collapsedGroup && (interleavedToolGroup ? null : <ToolResponsesBlock {...toolDisclosure} msg={msg} searchTarget={rowSearchTarget} />)}
             {badgePlacement?.kind === 'row' && usageBadge && <ModelUsageAnchor usage={usageBadge.usage} isMobile={isMobile} callCount={usageBadge.callCount} attribution={usageBadge.attribution} sessionId={sessionId} />}
@@ -1248,6 +1280,7 @@ const MessageRow = memo(function MessageRow({
   prev.sessionId === next.sessionId &&
   prev.nestedDepth === next.nestedDepth &&
   prev.hideMetrics === next.hideMetrics &&
+  prev.showUsageBadge === next.showUsageBadge &&
   prev.onOpenCodeFile === next.onOpenCodeFile &&
   prev.onOpenCodeCommit === next.onOpenCodeCommit &&
   (!getContextBlockMetaFromMessage(prev.row.msg) || prev.renderNestedMessages === next.renderNestedMessages)
@@ -1264,6 +1297,16 @@ interface TimelineGroupProps {
 
 const TimelineGroup = memo(function TimelineGroup({ group, rows, rowProps, onToggle }: TimelineGroupProps) {
   const expanded = group.keepExpanded || !rows[0].collapsedGroup
+  // Opens for a call inside it that a timeline step jumps to; the user can fold it again.
+  const reveal = useContext(ExecLinkContext)?.reveal
+  const target = reveal?.row === group.key ? reveal : undefined
+  const landed = useRef<typeof target>()
+  useEffect(() => { if (target) onToggle(group.key, true) }, [target, group.key, onToggle])
+  useLayoutEffect(() => {
+    if (!target || !expanded || landed.current === target) return
+    landed.current = target
+    target.ready()
+  }, [target, expanded])
   const { ref, prepare } = useThreadCardHeightTransition(expanded)
   const expand = useCallback(() => { prepare(); onToggle(group.key, true) }, [group.key, onToggle, prepare])
   const collapse = useCallback(() => { prepare(); onToggle(group.key, false) }, [group.key, onToggle, prepare])
@@ -1352,6 +1395,26 @@ const ConversationUsage = memo(function ConversationUsage({ badge, pendingReques
   </div>
 })
 
+/**
+ * Keeps the details as high as they were while a commit changes them. WebKit can lay out halfway
+ * through, with a tall card gone and its replacement not yet in place, which clamps the scroll
+ * position of a reader in it.
+ */
+class SteadyDetails extends Component<{ region: RefObject<HTMLElement>; page: unknown; children: ReactNode }> {
+  getSnapshotBeforeUpdate(previous: { page: unknown }) {
+    const region = this.props.region.current
+    if (!region || previous.page === this.props.page) return null
+    region.style.minHeight = `${region.getBoundingClientRect().height}px`
+    return region
+  }
+
+  componentDidUpdate(_props: unknown, _state: unknown, region: HTMLElement | null) {
+    region?.style.removeProperty('min-height')
+  }
+
+  render() { return this.props.children }
+}
+
 const TimelineActivity = memo(function TimelineActivity({ row, identityKey, expanded: requested, onToggle, rowProps }: {
   row: TimelineRowView
   identityKey: string
@@ -1363,10 +1426,18 @@ const TimelineActivity = memo(function TimelineActivity({ row, identityKey, expa
   const plain = usePlainPresentation()
   const childView = useChildView()
   const activity = row.activity!
-  const live = !!rowProps.activityLive && !activity.closedAt
-  const plainSteps = useMemo(() => plain ? plainActivitySteps(activity.messages, live) : null, [plain, activity.messages, live])
-  // Simple mode opens an Activity only onto plain steps; without any, its line and preview are all there is.
-  const expandable = !activity.runtimeOnly && plainSteps?.length !== 0
+  const trigger = activity.trigger
+  const openAutomation = useContext(AutomationLinkContext)
+  const position = row.msg.conversation
+  const expandable = plain ? (activity.stepCount ?? activity.called) > 0 : !!activity.draft || activity.detailCount > 0
+  const exec = useContext(ExecLinkContext)?.reveal
+  const target = exec?.row === position?.key ? exec : undefined
+  const [reveal, setReveal] = useState<typeof target>()
+  useEffect(() => {
+    if (!target) return
+    setReveal(target)
+    onToggle(identityKey, true)
+  }, [target, identityKey, onToggle])
   const expanded = requested && expandable
   // Simple mode doesn't name Nodes.
   const switchedNode = plain ? null : activity.switchedNode
@@ -1375,49 +1446,82 @@ const TimelineActivity = memo(function TimelineActivity({ row, identityKey, expa
     {approvals.approved ? <span data-activity-approval="approved" className="inline-flex shrink-0 items-center gap-1"><ShieldCheck size={12} strokeWidth={2} aria-hidden="true" className="shrink-0" />{t('timeline.activity.approved', { count: approvals.approved })}</span> : null}
     {approvals.rejected ? <span data-activity-approval="rejected" className="inline-flex shrink-0 items-center gap-1 text-fw-danger"><ShieldX size={12} strokeWidth={2} aria-hidden="true" className="shrink-0" />{t('timeline.activity.rejected', { count: approvals.rejected })}</span> : null}
   </> : null
-  const { ref, prepare } = useThreadCardHeightTransition(expanded)
+  const [revision, setRevision] = useState(0)
+  const { ref, prepare } = useThreadCardHeightTransition(`${expanded}:${revision}`, 0)
+  const prepareDetails = useCallback(() => { prepare(); setRevision(previous => previous + 1) }, [prepare])
+  const { page, drafts, loading, failed, load } = useConversationDetails(rowProps.sessionId, position, expanded && activity.detailCount > 0, prepareDetails, ref, expanded ? activity.draft : undefined, reveal?.seq)
+  const height = useContext(ThreadCardHeightContext)
+  useLayoutEffect(() => { if (expanded) height?.settleDetails() }, [height, expanded, page])
+  const revealed = !!reveal && page.messages.some(message => message.__meta?.seq === reveal.seq)
+  const execSearch = useMemo(() => {
+    if (!reveal?.execId || !page.messages.some(message => message.__meta?.seq === reveal.seq)) return null
+    const query = `[${reveal.execId}]`
+    const field = projectSessionSearchFields(page.messages, 'detailed').find(item =>
+      item.surface === (reveal.role === 'receipt' ? 'response' : 'system') && item.text.includes(query))
+    return field ? { ...field, query, id: query, offset: field.text.indexOf(query), ordinal: 0 } : null
+  }, [page.messages, reveal])
+  const landed = useRef<typeof target>()
+  useLayoutEffect(() => {
+    if (target && target === reveal && revealed && (!target.execId || execSearch) && landed.current !== target) {
+      landed.current = target
+      target.ready()
+    }
+  }, [target, reveal, revealed, execSearch])
+  const plainSteps = useMemo(() => plain ? page.steps.map(step => ({ ...step, text: plainActivityStepText(step) })) : null, [plain, page.steps])
   const detailsId = useId()
+  const detailsRef = useRef<HTMLDivElement>(null)
   const toggleRef = useRef<HTMLButtonElement>(null)
   const preview = activity.preview
+  const clock = position?.inlineTime !== undefined ? <time className="mr-2 tabular-nums" dateTime={new Date(position.inlineTime).toISOString()}>{formatDateTime(new Date(position.inlineTime), { hour: '2-digit', minute: '2-digit', hourCycle: 'h23' })}</time> : null
   const showPreview = preview && !expanded
-  const previewIndex = preview ? activity.messages.indexOf(preview.message) : -1
-  const previewKey = previewIndex >= 0 ? getMessageStableKey(preview!.message, previewIndex) : undefined
+  const previewKey = preview ? getMessageStableKey(preview.message, 0) : undefined
   const previewSearch = previewKey && rowProps.searchTarget?.rowKey === row.key
     ? { ...rowProps.searchTarget, rowKey: previewKey } : null
   // A background-work view leaves out an Activity with neither steps nor text (its start notice).
-  if (childView && rowProps.nestedDepth === 0 && plainSteps?.length === 0 && !preview) return null
+  if (childView && rowProps.nestedDepth === 0 && !expandable && !preview && !activity.files) return null
   return (
     <div ref={ref} data-timeline-activity data-activity-expanded={expanded}
       data-chat-message-anchor-key={row.anchorKey} data-context-scrollbar-anchor-key={row.scrollbarAnchorKey}
       data-chat-history-start-key={rowProps.nestedDepth === 0 ? getMessageViewportAnchorKey(row.msg) || undefined : undefined}
-      data-chat-history-end-key={getMessageViewportAnchorKey(activity.sources?.at(-1) || activity.messages.at(-1) || row.msg)}
+      data-activity-target={position?.targetSeq} data-activity-key={position?.key} data-live-activity={position?.kind === 'live' || undefined}
       className={`min-w-0 ${row.widthClass} ${row.marginClass}`}>
-      {activity.timer ? <button type="button" data-activity-timer aria-expanded={expandable ? expanded : undefined} aria-controls={expandable ? detailsId : undefined} disabled={!expandable}
-        title={activity.timer} onClick={() => { prepare(); onToggle(identityKey, !expanded) }}
-        className="flex w-full min-w-0 items-center gap-1.5 rounded px-2 py-0.5 text-left text-xs text-fw-text-muted enabled:hover:bg-fw-hover enabled:hover:text-fw-text-strong focus-visible:outline focus-visible:outline-fw-focus-ring">
-        <TimerIcon size={12} strokeWidth={2} aria-hidden="true" className="shrink-0" /><span className="min-w-0 truncate">{t('timeline.activity.timer', { message: activity.timer })}</span>
-      </button> : null}
+      {trigger ? <div className="flex min-w-0 items-center gap-1 text-xs text-fw-text-muted max-md:pt-3" data-activity-trigger={trigger.kind}>
+        <button type="button" data-activity-trigger-toggle aria-expanded={expandable ? expanded : undefined} aria-controls={expandable ? detailsId : undefined} disabled={!expandable}
+          title={trigger.text || undefined} onClick={() => { prepare(); onToggle(identityKey, !expanded) }}
+          className="flex min-w-0 items-center gap-1.5 rounded px-2 py-0.5 text-left enabled:hover:bg-fw-hover enabled:hover:text-fw-text-strong focus-visible:outline focus-visible:outline-fw-focus-ring">
+          {trigger.kind === 'webhook' ? <Webhook size={12} strokeWidth={2} aria-hidden="true" className="shrink-0" /> : <TimerIcon size={12} strokeWidth={2} aria-hidden="true" className="shrink-0" />}
+          <span className="min-w-0 truncate"><span className="font-medium text-fw-text">{t(trigger.kind === 'webhook' ? 'timeline.trigger.webhook' : trigger.once ? 'timeline.trigger.once' : 'timeline.trigger.timer')}</span>{[trigger.kind === 'webhook' ? trigger.id : '', trigger.text].filter(Boolean).map(text => ` · ${text}`).join('')}</span>
+        </button>
+        {openAutomation && !trigger.once ? <button type="button" data-activity-trigger-open onClick={() => openAutomation(trigger)} className="foxwarm-touch-target shrink-0 font-medium text-fw-accent hover:underline">{t(trigger.kind === 'webhook' ? 'timeline.trigger.openWebhook' : 'timeline.trigger.openTimer')}</button> : null}
+      </div> : null}
       <ConversationUsage badge={plain ? null : activity.usage} pendingRequests={activity.pendingRequests || 0} missingRequests={activity.missingRequests || 0} sessionId={rowProps.sessionId}>
-        {!expandable ? <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-0.5 px-2 py-1 text-left text-xs text-fw-text-muted"><span>{activity.summary}</span>{approvalMarks}</div> : <button ref={toggleRef} data-activity-toggle="top" type="button" aria-expanded={expanded} aria-controls={detailsId} aria-label={expanded ? t('timeline.activity.collapse') : t('timeline.activity.expand')}
+        {!expandable ? <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-0.5 px-2 py-1 text-left text-xs text-fw-text-muted"><span>{clock}{activity.summary}</span>{approvalMarks}</div> : <button ref={toggleRef} data-activity-toggle="top" type="button" aria-expanded={expanded} aria-controls={detailsId} aria-label={expanded ? t('timeline.activity.collapse') : t('timeline.activity.expand')}
           className="flex min-w-0 flex-1 items-start gap-2 rounded px-2 py-1 text-left text-xs text-fw-text-muted hover:bg-fw-hover hover:text-fw-text-strong focus-visible:outline focus-visible:outline-fw-focus-ring"
           onClick={() => { prepare(); onToggle(identityKey, !expanded) }}>
           {/* The arrow stays on the first line; what wraps lines up with the summary's start. */}
           <ChevronRight size={13} aria-hidden="true" className={`mt-[1.5px] shrink-0 transition-transform ${expanded ? 'rotate-90' : ''}`} />
-          <span className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-0.5"><span className="min-w-0">{activity.summary}</span>{approvalMarks}
+          <span className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-0.5"><span className="min-w-0">{clock}{activity.summary}</span>{approvalMarks}
           {switchedNode ? <span data-activity-node-switch={switchedNode} className="inline-flex min-w-0 items-center gap-1 font-medium text-fw-accent"><Server size={12} strokeWidth={2} aria-hidden="true" className="shrink-0" /><span className="min-w-0 break-words">{t('timeline.activity.nodeSwitched', { node: switchedNode })}</span></span> : null}
           </span>
         </button>}
       </ConversationUsage>
-      {expanded && <div id={detailsId} tabIndex={-1} role="region" aria-label={t('timeline.activity.details')} className="foxwarm-conversation-process focus:outline-none min-w-0 border-l border-fw-border py-1 pl-2" data-activity-details data-search-row={previewKey ? row.key : undefined} data-search-message-key={previewKey}>
+      {expanded && <div ref={detailsRef} id={detailsId} tabIndex={-1} role="region" aria-label={t('timeline.activity.details')} className="foxwarm-conversation-process focus:outline-none min-w-0 border-l border-fw-border py-1 pl-2" data-activity-details data-search-row={previewKey ? row.key : undefined} data-search-message-key={previewKey}>
+        <SteadyDetails region={detailsRef} page={page}>
+        {page.prev && <button type="button" className="px-2 py-1 text-xs text-fw-accent hover:underline" disabled={loading} onClick={() => void load('earlier')}>{t('timeline.activity.earlier')}</button>}
         {plainSteps
           ? <PlainActivitySteps steps={plainSteps} />
-          : rowProps.renderNestedMessages(activity.messages, identityKey, rowProps.nestedDepth + 1, 'detailed', previewSearch)}
+          : rowProps.renderNestedMessages(drafts.length ? [...page.messages, ...drafts] : page.messages, identityKey, rowProps.nestedDepth + 1, 'detailed', execSearch ?? previewSearch)}
+        {loading && <div aria-busy="true" className="px-2 py-1 text-xs text-fw-text-muted">{t('timeline.activity.loading')}</div>}
+        {failed && <div role="alert" className="px-2 py-1 text-xs text-fw-warning">{t('timeline.activity.failed')} <button type="button" className="text-fw-accent hover:underline" onClick={() => void load(failed)}>{t('common.retry')}</button></div>}
+        {page.next && <button type="button" className="px-2 py-1 text-xs text-fw-accent hover:underline" disabled={loading} onClick={() => void load('later')}>{t('timeline.activity.later')}</button>}
+        </SteadyDetails>
       </div>}
       {expanded && <button type="button" data-activity-toggle="bottom" aria-expanded="true" aria-controls={detailsId} aria-label={t('timeline.activity.collapse')}
         className="mt-1 inline-flex items-center gap-2 rounded px-2 py-1 text-xs text-fw-text-muted hover:bg-fw-hover hover:text-fw-text-strong focus-visible:outline focus-visible:outline-fw-focus-ring"
-        onClick={() => { prepare(); onToggle(identityKey,false); requestAnimationFrame(() => toggleRef.current?.focus({preventScroll:true})) }}>
+        onClick={() => { prepare(); onToggle(identityKey, false); requestAnimationFrame(() => toggleRef.current?.focus({ preventScroll: true })) }}>
         <ChevronRight size={13} className="-rotate-90" aria-hidden="true"/>{t('timeline.activity.collapse')}
       </button>}
+      {activity.files && <TurnFilesLine files={activity.files} isMobile={!!rowProps.isMobile} onOpenCodeFile={rowProps.onOpenCodeFile} onResize={prepareDetails} />}
       {showPreview && <div data-conversation-preview data-search-row={row.key} data-quote-source={quoteSource(preview.message)} className="min-w-0">
         <AssistantTextCard sessionId={rowProps.sessionId} conversation text={preview.message.parts[preview.partIndex].text || ''} message={preview.message} searchPartIndex={preview.partIndex} searchReveal={rowProps.searchTarget?.rowKey === row.key} onOpenCodeCommit={rowProps.onOpenCodeCommit} onOpenCodeFile={rowProps.onOpenCodeFile} />
       </div>}
@@ -1515,7 +1619,7 @@ function buildTimelineImageGallery(messages: readonly Message[], groupedRows: re
   groupedRows.forEach((item, slot) => {
     for (const row of item.rows) {
       if (row.communication || row.question) continue
-      if (row.activity) for (const message of row.activity.sources || row.activity.messages) addMessage(message)
+      if (row.activity) { for (const source of row.msg.conversation?.attachments || []) addMessage(source) }
       else {
         addMessage(row.msg, row.msg.role === 'user' ? undefined : row.conversationPartIndex)
         if (row.pairedToolResponse && row.conversationPartIndex === undefined) addMessage(row.pairedToolResponse)
@@ -1526,7 +1630,7 @@ function buildTimelineImageGallery(messages: readonly Message[], groupedRows: re
   return { entries, keys }
 }
 
-const SessionTimeline = memo(function SessionTimeline({ sessionId, messages, reasoningPresentation, isRunningTool = false, isMobile, timelineView, showInterAgentMessages = true, showCommentary = true, showUsageBadge, showTimeDividers = true, showUserMessageMetadata = false, onOpenCodeFile, onOpenCodeCommit, nestedDepth = 0, searchTarget, historyMessages, contextMessages, currentHistoryMessages, activityDetails, runtimeState, busyStartedAt, liveTiming = true, renderMessageFooter, renderWindow, renderWindowState, openToolBatch: inheritedToolBatch }: ChatTimelineProps) {
+const SessionTimeline = memo(function SessionTimeline({ sessionId, messages, onExpandedLive, reasoningPresentation, isRunningTool = false, isMobile, timelineView, showInterAgentMessages = true, showCommentary = true, showUsageBadge, showTimeDividers = true, showUserMessageMetadata = false, onOpenCodeFile, onOpenCodeCommit, nestedDepth = 0, searchTarget, historyMessages, contextMessages, activityDetails, runtimeState, busyStartedAt, liveTiming = true, beforeQueue, renderMessageFooter, renderWindow, renderWindowState, openToolBatch: inheritedToolBatch }: ChatTimelineProps) {
   const { locale } = useI18n()
   const plainActivity = usePlainPresentation()
   const childView = useChildView()
@@ -1544,8 +1648,8 @@ const SessionTimeline = memo(function SessionTimeline({ sessionId, messages, rea
   const hideMetrics = useMobileChatViewport()
   const [expandedToolGroups, setExpandedToolGroups] = useState<Set<string>>(new Set())
   const [expandedTools, setExpandedTools] = useState<ExpandedTools>(new Map())
+  const [openOutputs] = useState(() => new Set<string>())
   const rowsCacheRef = useRef<TimelineRowsCache | null>(null)
-  const activityMembersRef = useRef(new Map<object | string, string>())
   const [clockTick, setClockTick] = useState(0)
   const hasLinkBases = useHasCodeLinkBases()
   const loadedHistory = contextMessages ?? historyMessages ?? messages
@@ -1558,8 +1662,8 @@ const SessionTimeline = memo(function SessionTimeline({ sessionId, messages, rea
     return extra.length ? [...historyMessages, ...extra] : historyMessages
   }, [contextMessages, historyMessages, messages])
 
-  const openBatchMeta = nestedDepth === 0 ? findOpenToolBatchMeta(messages) : inheritedToolBatch?.meta
-  const openBatchBusy = nestedDepth === 0 ? !!runtimeState?.busy : !!inheritedToolBatch?.busy
+  const openBatchMeta = nestedDepth === 0 || activityDetails ? findOpenToolBatchMeta(messages) : inheritedToolBatch?.meta
+  const openBatchBusy = nestedDepth === 0 || activityDetails ? !!runtimeState?.busy : !!inheritedToolBatch?.busy
   const openToolBatch = useMemo(() => openBatchMeta ? { meta: openBatchMeta, busy: openBatchBusy } : null, [openBatchMeta, openBatchBusy])
 
   const renderNestedMessages = useCallback((nestedMessages: Message[], keyPrefix: string, nextNestedDepth: number, overrideView?: TimelineView, nestedSearchTarget?: SessionSearchMatch | null) => (
@@ -1568,7 +1672,7 @@ const SessionTimeline = memo(function SessionTimeline({ sessionId, messages, rea
       sessionId={sessionId}
       messages={nestedMessages}
       historyMessages={overrideView ? historyMessages || messages : undefined}
-      reasoningPresentation={overrideView ? rowsCacheRef.current?.reasoningPresentation : undefined}
+      runtimeState={overrideView ? runtimeState : undefined}
       isMobile={isMobile}
       timelineView={overrideView || timelineView}
       showInterAgentMessages={showInterAgentMessages}
@@ -1585,10 +1689,10 @@ const SessionTimeline = memo(function SessionTimeline({ sessionId, messages, rea
       nestedDepth={nextNestedDepth}
       openToolBatch={openToolBatch}
     />
-  ), [openToolBatch, timelineView, showInterAgentMessages, showCommentary, historyMessages, messages, isMobile, onOpenCodeCommit, onOpenCodeFile, sessionId, showUsageBadge, showUserMessageMetadata])
+  ), [runtimeState, openToolBatch, timelineView, showInterAgentMessages, showCommentary, historyMessages, messages, isMobile, onOpenCodeCommit, onOpenCodeFile, sessionId, showUsageBadge, showUserMessageMetadata])
 
   const rows = useMemo(() => {
-    const input = { messages, reasoningPresentation, isRunningTool, openToolBatch, timelineView, showInterAgentMessages, communicationPeer, showCommentary, plainActivity, showUsageBadge, showTimeDividers, nestedDepth, activityDetails, historyMessages, currentHistoryMessages, timing: { runtimeState, busyStartedAt, now: historyMessages && nestedDepth === 0 && liveTiming ? Date.now() : undefined }, expandedGroupKeys: expandedToolGroups }
+    const input = { messages, reasoningPresentation, isRunningTool, openToolBatch, timelineView, showInterAgentMessages, communicationPeer, showCommentary, plainActivity, showUsageBadge, showTimeDividers, nestedDepth, activityDetails, historyMessages, liveTiming: !!runtimeState && liveTiming, expandedGroupKeys: expandedToolGroups }
     let result = buildTimelineRows(input, rowsCacheRef.current)
     // A search reveal is transient: include only its owning group without changing manual expansion state.
     if (searchTarget && timelineView === 'grouped' && nestedDepth === 0) {
@@ -1603,30 +1707,18 @@ const SessionTimeline = memo(function SessionTimeline({ sessionId, messages, rea
     }
     rowsCacheRef.current = result.cache
     return result.rows
-  }, [expandedToolGroups, timelineView, showInterAgentMessages, communicationPeer, showCommentary, plainActivity, isRunningTool, openToolBatch, messages, reasoningPresentation, nestedDepth, activityDetails, historyMessages, currentHistoryMessages, clockTick, runtimeState, busyStartedAt, liveTiming, searchTarget, showUsageBadge, showTimeDividers, hideMetrics, locale])
+  }, [expandedToolGroups, timelineView, showInterAgentMessages, communicationPeer, showCommentary, plainActivity, isRunningTool, openToolBatch, messages, reasoningPresentation, nestedDepth, activityDetails, historyMessages, clockTick, runtimeState, busyStartedAt, liveTiming, searchTarget, showUsageBadge, showTimeDividers, hideMetrics, locale])
 
 
-  // A loaded predecessor can change the projected first row without changing the process being read.
-  // Retain its mounted identity (and nested disclosures), while Search keeps canonical row keys.
-  const activityKeys = useMemo(() => {
-    const keys = new Map<string, string>()
-    const members = new Map([...activityMembersRef.current].filter(([key, identity]) => typeof key === 'string' && expandedToolGroups.has(identity)))
-    const used = new Set<string>()
-    for (const row of rows) {
-      if (!row.activity) continue
-      const parts = row.activity.messages.flatMap(message => message.parts.map(part => part.functionCall || part.functionResponse || part))
-      const candidates = new Set([activityMembersRef.current.get(row.key), ...parts.map(part => activityMembersRef.current.get(part))].filter((key): key is string => !!key && !used.has(key)))
-      const identity = [...candidates].find(key => expandedToolGroups.has(key)) || candidates.values().next().value || row.key
-      used.add(identity)
-      keys.set(row.key, identity)
-      members.set(row.key, identity)
-      for (const part of parts) members.set(part, identity)
-    }
-    activityMembersRef.current = members
-    return keys
-  }, [rows, expandedToolGroups])
-
-
+  // A streamed answer or a queued input can follow the open work row.
+  const live = onExpandedLive && rows.findLast(row => row.activity?.draft || row.activity?.dynamic)
+  const liveOpen = !!live
+    && (childMode ? activitiesOpen !== flippedActivities.has(live.key) : expandedToolGroups.has(live.key))
+  useLayoutEffect(() => {
+    if (!onExpandedLive) return
+    onExpandedLive(liveOpen)
+    return () => onExpandedLive(false)
+  }, [liveOpen, onExpandedLive])
   const dynamicTiming = rows.some(row => row.activity?.dynamic)
   useEffect(() => {
     if (!dynamicTiming) return
@@ -1673,41 +1765,43 @@ const SessionTimeline = memo(function SessionTimeline({ sessionId, messages, rea
   }, [handleGroupToggle])
 
   // The last source message of each item, for what follows a turn: files, artifacts, the connection card.
+  const slotMessages = useMemo(() => messages.some(message => message.conversation?.attachments)
+    ? messages.flatMap(message => message.conversation?.attachments ?? [message]) : messages, [messages])
   const itemEnds = useMemo(() => {
     if (nestedDepth > 0 || activityDetails) return []
-    const indices = new Map(messages.map((message, index) => [message, index]))
+    const indices = new Map(slotMessages.map((message, index) => [message, index]))
     return groupedRows.map(item => {
-      const owned = item.rows.flatMap(row => row.activity?.sources || [row.msg]).map(message => indices.get(message)).filter((value): value is number => value !== undefined)
+      const owned = item.rows.map(row => indices.get(row.msg.conversation?.attachments?.at(-1) ?? row.msg)).filter((value): value is number => value !== undefined)
       return owned.length ? Math.max(...owned) : Infinity
     })
-  }, [messages, groupedRows, nestedDepth, activityDetails])
+  }, [slotMessages, groupedRows, nestedDepth, activityDetails])
   const replyFileSlots = useMemo(() => {
     const slots = new Map<number, ReturnType<typeof buildReplyFileGroups>>()
     if (nestedDepth > 0 || activityDetails) return slots
     let slot = -1
-    for (const group of buildReplyFileGroups(messages, sessionId)) {
+    for (const group of buildReplyFileGroups(slotMessages, sessionId)) {
       while (slot + 1 < itemEnds.length && itemEnds[slot + 1] <= group.endIndex) slot++
       slots.set(slot, [...slots.get(slot) || [], group])
     }
     return slots
-  }, [messages, itemEnds, sessionId, nestedDepth, activityDetails])
+  }, [slotMessages, itemEnds, sessionId, nestedDepth, activityDetails])
   const renderReplyFiles = (slot: number) => (replyFileSlots.get(slot) || []).map(group => <ReplyFileGrid key={group.key} files={group.files} />)
 
   const artifactSlots = useMemo(() => {
     const slots = new Map<number, ReturnType<typeof buildArtifactGroups>>()
     if (nestedDepth > 0 || activityDetails) return slots
     let slot = -1
-    for (const group of buildArtifactGroups(messages, sessionId)) {
+    for (const group of buildArtifactGroups(slotMessages, sessionId)) {
       while (slot + 1 < itemEnds.length && itemEnds[slot + 1] <= group.endIndex) slot++
       slots.set(slot, [...slots.get(slot) || [], group])
     }
     return slots
-  }, [messages, itemEnds, sessionId, nestedDepth, activityDetails])
+  }, [slotMessages, itemEnds, sessionId, nestedDepth, activityDetails])
   const renderArtifacts = (slot: number) => (artifactSlots.get(slot) || []).flatMap(group => group.artifacts.map(receipt => <ArtifactView key={`artifact:${receipt.artifactId}:${receipt.revision}`} receipt={receipt} />))
 
   const connectionHost = useContext(ConnectionCardContext)
   const connectionAtLatest = connectionHost && nestedDepth === 0 && !activityDetails ? connectionHost.atLatest : null
-  const connectionNeed = useMemo(() => connectionAtLatest === null ? null : findConnectionNeed(messages, connectionAtLatest), [connectionAtLatest, messages])
+  const connectionNeed = useMemo(() => connectionAtLatest === null ? null : findConnectionNeed(slotMessages, connectionAtLatest), [connectionAtLatest, slotMessages])
   const connectionSlot = connectionNeed ? itemEnds.findLastIndex(end => end <= connectionNeed.endIndex) : null
 
   // The top-level timeline owns the Session's image sequence; nested timelines open into it.
@@ -1737,7 +1831,7 @@ const SessionTimeline = memo(function SessionTimeline({ sessionId, messages, rea
       let first = Infinity
       let last = -1
       for (const row of item.rows) {
-        for (const message of [row.msg, ...(row.activity?.sources || []), ...(row.pairedToolResponse ? [row.pairedToolResponse] : [])]) {
+        for (const message of [row.msg, ...(row.pairedToolResponse ? [row.pairedToolResponse] : [])]) {
           const index = indices.get(message)
           if (index === undefined) continue
           first = Math.min(first, index)
@@ -1775,31 +1869,42 @@ const SessionTimeline = memo(function SessionTimeline({ sessionId, messages, rea
       hiddenAfter: groupedRows.length ? groupedRows.length - 1 - windowEnd : 0,
       mounted: groupedRows.length ? windowEnd - windowStart + 1 : 0,
       firstKey: windowFirstKey,
+      groupAnchor: key => {
+        const index = itemSources?.keys.get(key)
+        if (!itemSources || index === undefined) return
+        const item = itemSources.ranges.findIndex(range => range.first <= index && index <= range.last)
+        if (item < windowStart || item > windowEnd) return
+        return groupedRows[item]?.rows[0].anchorKey
+      },
     }
   })
 
   const activityLive = !!runtimeState && !isRuntimeStateInactiveName(runtimeState.state)
-  const rowProps = { hideMetrics, showWebUiAuthor, conversationDetails: activityDetails, neutralToolSuccess: timelineView === 'grouped', expandedTools, onToolToggle: handleToolToggle, isMobile, showUserMessageMetadata, sessionId, nestedDepth, onOpenCodeFile, onOpenCodeCommit, renderNestedMessages, searchTarget, activityLive }
+  const rowProps = { hideMetrics, showUsageBadge, showWebUiAuthor, conversationDetails: activityDetails, neutralToolSuccess: timelineView === 'grouped', expandedTools, onToolToggle: handleToolToggle, isMobile, showUserMessageMetadata, sessionId, nestedDepth, onOpenCodeFile, onOpenCodeCommit, renderNestedMessages, searchTarget, activityLive }
 
+  const queueStart = beforeQueue ? groupedRows.findIndex(item => item.rows[0].msg.__meta?.queuedPreview) : -1
   const timeline = (
     <div className="foxwarm-chat-timeline min-w-0 max-w-full">
       {windowStart === 0 && renderReplyFiles(-1)}
       {windowStart === 0 && renderArtifacts(-1)}
       {groupedRows.flatMap((item, index) => index < windowStart || index > windowEnd ? [] : [
+        ...(index === queueStart ? [beforeQueue] : []),
         ...(item.rows[0].timeMarker ? [<TimelineTimeSeparator key={`${item.key}-time`} marker={item.rows[0].timeMarker} />] : []),
         item.rows[0].activity
-          ? <TimelineActivity key={activityKeys.get(item.key) || item.key} identityKey={activityKeys.get(item.key) || item.key} row={item.rows[0]} rowProps={rowProps} expanded={childMode ? activitiesOpen !== flippedActivities.has(activityKeys.get(item.key) || item.key) : expandedToolGroups.has(activityKeys.get(item.key) || item.key)} onToggle={childMode ? toggleActivity : handleGroupToggle} />
+          ? <TimelineActivity key={item.key} identityKey={item.key} row={item.rows[0]} rowProps={rowProps} expanded={childMode ? activitiesOpen !== flippedActivities.has(item.key) : expandedToolGroups.has(item.key)} onToggle={childMode ? toggleActivity : handleGroupToggle} />
           : item.group
           ? <TimelineGroup key={item.key} group={item.group} rows={item.rows} rowProps={rowProps} onToggle={handleGroupToggle} />
           : <MessageRow key={item.key} row={item.rows[0]} {...rowProps} />,
         ...renderReplyFiles(index),
         ...renderArtifacts(index),
-        ...(connectionNeed && connectionSlot === index ? [<Suspense key={connectionNeed.key} fallback={null}><ConnectionCard answered={connectionNeed.answered || connectionHost!.queued} /></Suspense>] : []),
+        ...(connectionNeed && connectionSlot === index ? [<Suspense key={connectionNeed.key} fallback={null}><ConnectionCard provider={connectionNeed.provider} repositoryId={connectionNeed.repositoryId} answered={connectionNeed.answered || connectionHost!.queued} /></Suspense>] : []),
       ])}
+      {queueStart < 0 && beforeQueue}
       {windowEnd === groupedRows.length - 1 && renderMessageFooter?.(footerAlignment)}
     </div>
   )
-  const content = ownsImageGallery ? <ImageGalleryContext.Provider value={imageGalleryStore}>{timeline}</ImageGalleryContext.Provider> : timeline
+  const rowsWithOutputs = <OpenOutputsContext.Provider value={openOutputs}>{timeline}</OpenOutputsContext.Provider>
+  const content = ownsImageGallery ? <ImageGalleryContext.Provider value={imageGalleryStore}>{rowsWithOutputs}</ImageGalleryContext.Provider> : rowsWithOutputs
   // Nested timelines read the bases of the enclosing complete timeline.
   return hasLinkBases ? content : <CodeLinkBaseProvider messages={linkBaseMessages}>{content}</CodeLinkBaseProvider>
 })

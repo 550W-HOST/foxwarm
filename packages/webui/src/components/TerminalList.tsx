@@ -1,4 +1,4 @@
-import { X } from 'lucide-react'
+import { SquareTerminal, X } from 'lucide-react'
 import { terminalShellName, type TerminalRegistryRecord } from '../terminalRegistry'
 import { formatAge } from '../i18n'
 import { useI18n } from '../i18n/react'
@@ -13,16 +13,19 @@ export interface TerminalListOptions {
   onRefresh: () => void
 }
 
-/** Number of running terminals beside a Terminal entry, like the Session group counts; nothing at zero or before the first list. */
-export function RunningTerminalCount({ terminals, className = '' }: { terminals: readonly TerminalRegistryRecord[] | null | undefined; className?: string }) {
+/**
+ * Number of running terminals beside an entry, like the Session group counts; nothing at zero or
+ * before the first list. `icon` says what is counted where the entry isn't named Terminal.
+ */
+export function RunningTerminalCount({ terminals, icon, className = '' }: { terminals: readonly TerminalRegistryRecord[] | null | undefined; icon?: boolean; className?: string }) {
   const { t } = useI18n()
   const count = terminals?.length ?? 0
   if (count <= 0) return null
-  const label = t('nodes.terminals.count', { count })
   return (
-    <span data-running-terminal-count={count} title={label} className={`shrink-0 text-xs font-normal tabular-nums text-fw-text-muted ${className}`}>
+    <span data-running-terminal-count={count} className={`inline-flex shrink-0 items-center gap-0.5 text-xs font-normal tabular-nums text-fw-text-muted ${className}`}>
+      {icon && <SquareTerminal className="h-3 w-3" aria-hidden="true" />}
       <span aria-hidden="true">{count}</span>
-      <span className="sr-only">{label}</span>
+      <span className="sr-only">{t('nodes.terminals.count', { count })}</span>
     </span>
   )
 }
@@ -68,7 +71,7 @@ export default function TerminalList({ terminals, openTerminalIds, onOpen, onKil
                 <button
                   type="button"
                   onClick={() => onKill(terminal)}
-                  title={t('nodes.terminals.kill')}
+                  data-tooltip
                   aria-label={t('nodes.terminals.kill')}
                   className="foxwarm-terminal-list-kill inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-md text-fw-text-muted hover:bg-fw-selected hover:text-fw-danger focus:outline-none focus-visible:ring-2 focus-visible:ring-fw-focus-ring/40"
                 >

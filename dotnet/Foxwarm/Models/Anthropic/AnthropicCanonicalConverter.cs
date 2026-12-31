@@ -118,7 +118,7 @@ internal static class AnthropicCanonicalConverter
                         ["name"] = block["name"]?.DeepClone(),
                         ["args"] = parsed.Args.DeepClone(),
                     };
-                    if (parsed.RawArgsText is not null)
+                    if (parsed.RawArgsText is not null && (parsed.ArgsParseError is not null || parsed.Args.ContainsKey("__confirm")))
                         call["rawArgsText"] = parsed.RawArgsText;
                     if (parsed.ArgsParseError is string parseError)
                         call["argsParseError"] = stopReason is null

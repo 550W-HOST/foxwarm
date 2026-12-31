@@ -11,11 +11,11 @@ No. The site only hosts documentation and installers. Foxwarm runs on your own m
 
 ### What does it cost?
 
-Foxwarm is free and open source under the MIT license. You pay your model provider for the tokens you use, or nothing if you run a local model. Add [pricing](/docs/model-options/#per-model-settings) to a model to see an estimated cost for each reply.
+Foxwarm is free and open source under the MIT license. With an API key, you pay your model provider for the tokens you use. If you sign in with ChatGPT, models use your plan's included usage or credits, including for timers and background tasks. A local model costs nothing. Add [pricing](/docs/model-options/#per-model-settings) to a model to see an estimated cost for each reply.
 
 ### Which models can I use?
 
-Any endpoint that speaks the OpenAI Chat Completions, OpenAI Responses or Anthropic Messages format, including local servers and gateways. You can configure several providers and switch per Session. See [Set up your first model](/docs/model-setup/) and [Model options and routing](/docs/model-options/).
+Any endpoint that speaks the OpenAI Chat Completions, OpenAI Responses or Anthropic Messages format, including local servers and gateways. You can also sign in to ChatGPT and [use your plan](/docs/model-setup/#use-your-chatgpt-plan). You can configure several providers and switch per Session. See [Set up your first model](/docs/model-setup/) and [Model options and routing](/docs/model-options/).
 
 ### How is this different from a coding agent in my terminal or editor?
 
@@ -110,6 +110,16 @@ QQ Bot groups need an @mention by default; set `requireMention: false` to handle
 Saving in **Management › Config file** applies Channel changes, access identities and `sessionAutoTitle` immediately. Startup settings, such as the HTTP port, Node providers and semantic search, need a restart. Model changes in **Management › Models** never need one.
 
 With Docker, changing the port also means updating the port mapping (and, with Compose, the healthcheck). See [Docker](/docs/installing/#docker).
+
+### How do I check that everything is in order?
+
+In Full or Simple mode, tell the `main` Agent: "Check Foxwarm." It looks at:
+
+- **Memory:** notes that are outdated, repeated or belong to another Agent.
+- **How it is running:** the version, failed timers and model requests, Channel errors, offline Nodes, disk space and whether there is a backup.
+- **Permissions:** what Agents can do when people other than you can talk to them.
+
+It lists what needs attention, most serious first, along with what it couldn't check. Then it asks which problems to fix and changes nothing before you agree. To get a report every week, ask for that too. On Foxwarm Cloud, the operator looks after the server.
 
 ### How do I update?
 

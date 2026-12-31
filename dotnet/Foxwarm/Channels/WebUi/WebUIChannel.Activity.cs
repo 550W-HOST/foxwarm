@@ -160,11 +160,12 @@ internal sealed partial class WebUIChannel
                 {
                     return ActivityError(error.Message);
                 }
+                using var timing = HttpRequestTrace.Measure("activity");
                 var result = await Task.Run(
                     () => sessions.Activity.Query(query),
                     request.HttpContext.RequestAborted
                 );
-                return Results.Json(result);
+                return HttpRequestTrace.Json(Results.Json(result));
             }
         );
         // The files one Session changed or sent through file tools, or its subtree's with
@@ -175,23 +176,32 @@ internal sealed partial class WebUIChannel
             {
                 IReadOnlyCollection<string> scope;
                 string root;
-                var offset = 0;
+                var reads = new Dictionary<string, ActivityIndex.FileRead>(StringComparer.Ordinal);
                 try
                 {
-                    foreach (var key in request.Query.Keys)
-                        if (key is not ("tree" or "offset"))
-                            throw new ArgumentException("Unknown files query parameter.");
-                    // Paging: each group's files after `offset`, in the same order.
-                    if (
-                        request.Query.TryGetValue("offset", out var rawOffset)
-                        && (
-                            !System.Text.RegularExpressions.Regex.IsMatch(
-                                rawOffset.ToString(),
-                                "^(0|[1-9][0-9]*)$"
-                            ) || !int.TryParse(rawOffset.ToString(), out offset)
-                        )
-                    )
-                        throw new ArgumentException("offset must be a non-negative integer.");
+                    // `<group>` is how many files to list, `<group>Needed` how many the caller needs.
+                    int Whole(string name, int fallback, int min)
+                    {
+                        if (!request.Query.TryGetValue(name, out var raw))
+                            return fallback;
+                        return System.Text.RegularExpressions.Regex.IsMatch(raw.ToString(), "^(0|[1-9][0-9]*)$")
+                            && int.TryParse(raw.ToString(), out var value)
+                            && value >= min
+                            && value <= ActivityIndex.MaxFiles
+                            ? value
+                            : throw new ArgumentException($"{name} must be an integer from {min} to {ActivityIndex.MaxFiles}.");
+                    }
+                    var known = new HashSet<string>(["tree"], StringComparer.Ordinal);
+                    foreach (var group in ArchiveToolEffects.FileGroups)
+                    {
+                        reads[group.Name] = new(
+                            Whole(group.Name, ActivityIndex.DefaultFiles, 1),
+                            Whole(group.Name + "Needed", 0, 0)
+                        );
+                        known.UnionWith([group.Name, group.Name + "Needed"]);
+                    }
+                    if (!known.IsSupersetOf(request.Query.Keys))
+                        throw new ArgumentException("Unknown files query parameter.");
                     var tree = request.Query["tree"].ToString() switch
                     {
                         "" or "0" => false,
@@ -217,7 +227,7 @@ internal sealed partial class WebUIChannel
                     return ActivityError(error.Message);
                 }
                 var result = await Task.Run(
-                    () => sessions.Activity.Files(scope, offset),
+                    () => sessions.Activity.Files(scope, reads),
                     request.HttpContext.RequestAborted
                 );
                 result["sessionId"] = root;
@@ -233,7 +243,7 @@ internal sealed partial class WebUIChannel
                             : null
                     );
                 result["cwdNode"] = cwdNode;
-                return Results.Json(result);
+                return HttpRequestTrace.Json(Results.Json(result));
             }
         );
     }

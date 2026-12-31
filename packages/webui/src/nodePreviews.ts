@@ -3,6 +3,7 @@
 import { t, type PlainMessageKey } from './i18n'
 import { API_BASE_PATH } from './config'
 import type { WebUiNodeTarget } from './nodeTargets'
+import { isLocalPreviewPath, isValidPort, type LocalPage } from './localPages'
 
 export type NodePort = { port: number; family: 'ipv4' | 'ipv6'; processName?: string }
 export type NodePreview = { id: string; node: string; port: number; url: string }
@@ -38,14 +39,20 @@ export function canPreviewNode(node: WebUiNodeTarget, support: NodePreviewSuppor
   return node.id === 'master' ? support.master : Number(node.services['port-tunnel'] || 0) >= 1
 }
 
-export function isValidPort(value: number): boolean {
-  return Number.isInteger(value) && value >= 1 && value <= 65535
-}
 
-/** A local path on the preview host: one leading slash, no scheme-relative or backslash forms. */
-export function isLocalPreviewPath(path: string): boolean {
-  // eslint-disable-next-line no-control-regex
-  return /^\/(?![/\\])/.test(path) && !/[\\\u0000-\u001f\u007f]/.test(path)
+
+// Listeners that aren't web pages, by well-known port or process.
+const OTHER_PORTS = new Set([21, 22, 25, 53, 88, 110, 111, 135, 139, 143, 389, 445, 465, 587, 631, 636, 993, 995, 1433, 1521, 2049, 2375, 2376, 2379, 2380, 3306, 3389, 5353, 5355, 5432, 5672, 5900, 6379, 6432, 9092, 11211, 27017])
+const OTHER_PROCESSES = /^(?:sshd|systemd|rpc|cupsd|postgres|pgbouncer|mysqld|mariadbd|redis|valkey|mongod|memcached|dockerd|containerd|chronyd|avahi|smbd|nmbd|dnsmasq|dnscrypt|unbound|named|exim|master$)/
+
+/** Splits listening ports into likely web pages, those already previewed first, and the others. */
+export function groupNodePorts({ ports, previews, discoverySupported }: NodePorts, shown: number): { pages: NodePort[]; others: NodePort[] } {
+  const previewed = new Set(previews.map(preview => preview.port))
+  // Without a port list, the ports previewed before are what is known.
+  const all: NodePort[] = discoverySupported ? ports : previews.map(preview => ({ port: preview.port, family: 'ipv4' }))
+  const likely = all.filter(item => previewed.has(item.port) || !OTHER_PORTS.has(item.port) && !OTHER_PROCESSES.test(item.processName ?? ''))
+  const pages = [...likely.filter(item => previewed.has(item.port)), ...likely.filter(item => !previewed.has(item.port))].slice(0, shown)
+  return { pages, others: all.filter(item => !pages.includes(item)) }
 }
 
 const HOSTNAME_RE = /^(?=.{1,253}$)[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)+$/
@@ -113,7 +120,8 @@ export async function fetchNodePorts(nodeId: string, signal?: AbortSignal): Prom
     return [{
       port: Number(item.port),
       family: item.family === 'ipv6' ? 'ipv6' as const : 'ipv4' as const,
-      ...(typeof item.processName === 'string' && item.processName ? { processName: item.processName } : {}),
+      // Node.js names its process after its main thread.
+      ...(typeof item.processName === 'string' && item.processName ? { processName: item.processName === 'MainThread' ? 'node' : item.processName } : {}),
     }]
   })
   // A port listening on both families is one entry.
@@ -168,11 +176,12 @@ export function openPendingPreviewWindow(): Window | null {
   return opened
 }
 
-/** Creates or reuses the preview of `port`, then sends `target` to its grant URL. */
-export async function openNodePreview(target: Window, nodeId: string, port: number, existing?: NodePreview): Promise<NodePreview> {
+/** Creates or reuses the preview of `port`, then sends `target` to its grant URL for `page`. */
+export async function openNodePreview(target: Window, nodeId: string, port: number, existing?: NodePreview, page?: Pick<LocalPage, 'path' | 'hash'>): Promise<NodePreview> {
   try {
     const preview = existing ?? await createNodePreview(nodeId, port)
-    const url = await grantNodePreview(preview)
+    // The preview host's redirect keeps the grant URL's fragment.
+    const url = await grantNodePreview(preview, page?.path) + (page?.hash ?? '')
     if (target.closed) return preview
     target.location.replace(url)
     return preview

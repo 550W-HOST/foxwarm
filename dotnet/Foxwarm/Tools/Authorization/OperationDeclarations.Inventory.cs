@@ -47,10 +47,12 @@ internal static partial class OperationDeclarations
     internal static readonly IReadOnlyList<ObligationSite> Inventory =
     [
         Site("Sessions/SessionManager.AgentOps.cs", "SendAsync", 1, Tool, "builtin:send_to_session#primary"),
+        Site("Tools/SessionToolExecutor.NewAgent.cs", "CreateChildWithAgentAsync", 1, Assess, "builtin:create_child_session#primary"),
+        Site(Agent, "ExecuteAgentToolCoreAsync", 1, Tool, "builtin:create_agent#skill-load"),
         Site(
             Agent,
             "ExecuteAgentToolCoreAsync",
-            1,
+            2,
             Tool,
             "builtin:move_session#primary",
             "builtin:delete_session#primary",
@@ -67,6 +69,7 @@ internal static partial class OperationDeclarations
             "builtin:update_agent#primary",
             "builtin:session#primary",
             "builtin:set_session_model#primary",
+            "builtin:set_session_runtime#primary",
             "builtin:set_session_child_model#primary",
             "builtin:set_session_brief#primary",
             "builtin:set_session_compact_threshold#primary",
@@ -187,7 +190,9 @@ internal static partial class OperationDeclarations
             Tool,
             "builtin:node#lifecycle-final"
         ),
-        Site("Sessions/SessionManager.Nodes.cs", "SelectNodeAsync", 1, Tool, "builtin:node#default-cwd"),
+        // Selecting a Node always authorizes this probe. Only an administrator reading the default
+        // directory in the WebUI skips it (`authorize: false`); members can't reach that route.
+        Site("Sessions/SessionManager.Nodes.cs", "DefaultCwdAsync", 1, Tool, "builtin:node#default-cwd"),
         Site("Sessions/SessionManager.Nodes.cs", "RemoveNodeAsync", 1, Tool, "builtin:node_remove#member"),
         Site(Secrets, "AddSecretAsync", 1, File, "builtin:add_secret#file-read"),
         Site(Secrets, "AddSecretAsync", 2, Tool, "builtin:add_secret#delete-file"),
@@ -369,8 +374,8 @@ internal static partial class OperationDeclarations
         (Executor, "ExecuteCoreAsync", "dispatch of the invocation's own call"),
         (
             Executor,
-            "PrepareDirectExecAsync",
-            "the direct exec gate also runs during batch preparation"
+            "PrepareBatchCallAsync",
+            "the invocation gate also runs during batch preparation"
         ),
         (
             "Tools/ToolRegistry.cs",

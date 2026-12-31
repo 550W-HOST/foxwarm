@@ -17,7 +17,8 @@ internal static class ExecOutput
         bool Oversized = false,
         long? Size = null,
         bool Converted = false,
-        string[]? Notes = null
+        string[]? Notes = null,
+        int OmittedLines = 0
     );
 
     internal const string MissingStatusError = "Process exited but no status file was written.";
@@ -207,7 +208,8 @@ internal static class ExecOutput
                 size > FullCaptureBytes,
                 size,
                 converted,
-                excerpt.Notes
+                excerpt.Notes,
+                excerpt.OmittedLines
             );
         }
         catch (Exception error)
@@ -289,14 +291,23 @@ internal static class ExecOutput
             : "unknown";
     }
 
+    // `outcome` receives the display facts of ExecPlacement.AddOutcome beside the model's text.
     internal static async Task<string> Foreground(
         JsonObject entry,
         JsonObject status,
         string? warning,
-        Files? files = null
+        Files? files = null,
+        JsonObject? outcome = null
     )
     {
         var output = await CaptureLog(entry, false, files);
+        if (outcome is not null)
+        {
+            outcome["state"] = entry["stopRequestedAt"] is not null ? "stopped" : "completed";
+            outcome["exitCode"] = status["exitCode"]?.DeepClone();
+            outcome["outputTruncated"] = output.Truncated && !output.Empty;
+            outcome["omittedLines"] = output.OmittedLines;
+        }
         var lines = new List<string>
         {
             "---",
@@ -334,10 +345,17 @@ internal static class ExecOutput
         bool stopped,
         long? now = null,
         string? waitEndedBy = null,
-        Files? files = null
+        Files? files = null,
+        JsonObject? outcome = null
     )
     {
         var output = await CaptureLog(entry, true, files);
+        if (outcome is not null)
+        {
+            // The log still grows, so the lines left out aren't counted.
+            outcome["state"] = "background";
+            outcome["outputTruncated"] = output.Truncated && !output.Empty;
+        }
         var elapsed =
             ExecDuration.Format(
                 (now ?? DateTimeOffset.UtcNow.ToUnixTimeMilliseconds())

@@ -51,8 +51,12 @@ internal sealed record TaskStoreResult(
     JsonObject Payload,
     TaskAssignmentPlan? Assignment = null,
     bool Completed = false,
-    string? CommentOwner = null
+    string? CommentOwner = null,
+    bool Cancelled = false
 );
+
+/// <summary>A Session a Task names: its current ID, or the named one when it is gone, and its former IDs.</summary>
+internal sealed record TaskSessionReference(string Id, IReadOnlyList<string> Aliases);
 
 internal sealed class TaskStore : IDisposable
 {
@@ -62,6 +66,7 @@ internal sealed class TaskStore : IDisposable
     private readonly ITaskRowStore rows;
     private readonly Func<string, string?> resolveAlias;
     private readonly Func<string, IReadOnlyList<string>> aliases;
+    private readonly Func<string[], IReadOnlyDictionary<string, TaskSessionReference>>? resolveMany;
     // A holder can be doing synchronous row I/O. Async callers wait without occupying a worker.
     private readonly Foxwarm.Storage.StoreGate gate = new();
 
@@ -75,9 +80,11 @@ internal sealed class TaskStore : IDisposable
     internal TaskStore(
         ITaskRowStore rows,
         Func<string, string?> resolveAlias,
-        Func<string, IReadOnlyList<string>> aliases
+        Func<string, IReadOnlyList<string>> aliases,
+        Func<string[], IReadOnlyDictionary<string, TaskSessionReference>>? resolveMany = null
     )
     {
+        this.resolveMany = resolveMany;
         this.rows = rows;
         this.resolveAlias = resolveAlias;
         this.aliases = aliases;
@@ -441,7 +448,7 @@ internal sealed class TaskStore : IDisposable
                 work?.Ids
             );
             var rows = db.List(filter, Math.Min(ListLimit, Math.Max(1, limit)), offset);
-            rows = rows.Select(CanonicalReferences).ToList();
+            CanonicalOwners(rows);
             if (work is not null)
                 foreach (var row in rows) work.Project(db, row);
             var total = db.Count(filter);
@@ -560,6 +567,7 @@ internal sealed class TaskStore : IDisposable
         );
         TaskAssignmentPlan? plan = null;
         var completed = false;
+        var cancelled = false;
         string? commentOwner = null;
         var now2 = Now();
         if (action == "claim")
@@ -722,12 +730,13 @@ internal sealed class TaskStore : IDisposable
                     );
                     if (args["reason"] is not null)
                         db.AddNote(taskId, actor!, actorKind, Text(args["reason"])!, now2);
+                    cancelled = true;
                     break;
             }
         }
         var payload = new JsonObject { ["task"] = Public(db, taskId) };
         work?.Project(db, payload["task"]!.AsObject());
-        return new(payload, plan, completed, commentOwner);
+        return new(payload, plan, completed, commentOwner, cancelled);
     }
 
     private JsonObject Details(ITaskRows db, string id, TaskWorkScope? work)
@@ -858,6 +867,41 @@ internal sealed class TaskStore : IDisposable
         return result;
     });
 
+    /// <summary>The unfinished Tasks any of these Sessions owns, as a list shows them.</summary>
+    internal Task<List<JsonObject>> UnfinishedOwnedAsync(IReadOnlyList<string> owners, TaskWorkScope? work, int limit) => Gated(false, db =>
+    {
+        var known = ResolveMany(owners);
+        var references = owners.SelectMany(id => known[id].Aliases.Prepend(known[id].Id)).Distinct(StringComparer.Ordinal).ToArray();
+        var result = db.List(new(null, references, true, work?.Ids), limit);
+        CanonicalOwners(result);
+        foreach (var row in result)
+            work?.Project(db, row);
+        return result;
+    });
+
+    internal bool HasOpenOwnedTasks(string[] sessions)
+    {
+        if (!rows.Exists)
+            return false;
+        using (gate.Enter())
+            return rows.Run(TaskRowAccess.Direct, db => HasOpenOwnedTasks(db, sessions));
+    }
+
+    internal Task<bool> HasOpenOwnedTasksAsync(string[] sessions) =>
+        Gated(false, db => HasOpenOwnedTasks(db, sessions));
+
+    private bool HasOpenOwnedTasks(ITaskRows db, string[] sessions) =>
+        sessions.SelectMany(References).Distinct(StringComparer.Ordinal).Chunk(100)
+            .Any(ids => db.Count(new(null, ids, true)) > 0);
+
+    internal Task<bool> HasDelegatedWorkAsync(string creator) => Gated(false, db =>
+    {
+        var ids = References(creator);
+        return db.List(new(null, ids, false), int.MaxValue).Any(row =>
+            Text(row["createdBySessionId"]) is { } source && ids.Contains(source)
+            && Text(row["ownerSessionId"]) is { } owner && !ids.Contains(owner));
+    });
+
     // Status only, for surfaces that must not expose Task content. Unknown IDs are absent.
     internal IReadOnlyDictionary<string, string> Statuses(IReadOnlyList<string> ids)
     {
@@ -876,6 +920,24 @@ internal sealed class TaskStore : IDisposable
                 }
             );
         return result;
+    }
+
+    // A list names many Sessions, and the hosted catalog answers each read on its own.
+    private void CanonicalOwners(IReadOnlyList<JsonObject> rows)
+    {
+        string[] keys = ["createdBySessionId", "ownerSessionId"];
+        var known = ResolveMany(rows.SelectMany(row => keys.Select(key => Text(row[key]))).OfType<string>());
+        foreach (var row in rows)
+            foreach (var key in keys)
+                if (Text(row[key]) is { } id)
+                    row[key] = known[id].Id;
+    }
+
+    private IReadOnlyDictionary<string, TaskSessionReference> ResolveMany(IEnumerable<string> ids)
+    {
+        var wanted = ids.Distinct(StringComparer.Ordinal).ToArray();
+        return resolveMany?.Invoke(wanted)
+            ?? wanted.ToDictionary(id => id, id => new TaskSessionReference(Canonical(id)!, aliases(Canonical(id)!)), StringComparer.Ordinal);
     }
 
     private JsonObject CanonicalReferences(JsonObject row)
@@ -1082,7 +1144,7 @@ internal sealed class TaskStore : IDisposable
     private static void ValidateUser(JsonObject args)
     {
         var action = Text(args["action"]);
-        if (action is not ("create" or "assign" or "comment"))
+        if (action is not ("create" or "assign" or "comment" or "complete" or "cancel"))
             throw new TaskError("TASK_INVALID_ARGS", "Invalid user task operation.");
         foreach (var key in args.Select(item => item.Key))
         {
@@ -1099,6 +1161,8 @@ internal sealed class TaskStore : IDisposable
                         )
                 : action == "assign"
                     ? key is not ("action" or "taskId" or "ownerSessionId" or "notifySession")
+                : action == "complete" ? key is not ("action" or "taskId" or "result")
+                : action == "cancel" ? key is not ("action" or "taskId" or "reason")
                 : key is not ("action" or "taskId" or "note" or "notifySession")
             )
                 throw new TaskError(
@@ -1118,6 +1182,8 @@ internal sealed class TaskStore : IDisposable
         Limit(args, "description", 20000);
         Limit(args, "taskId", 128);
         Limit(args, "note", 2000);
+        Limit(args, "result", 20000);
+        Limit(args, "reason", 1000);
         if (action == "create" && string.IsNullOrWhiteSpace(Text(args["title"])))
             throw new TaskError("TASK_INVALID_ARGS", "task create requires a non-empty title.");
         if (action != "create" && string.IsNullOrWhiteSpace(Text(args["taskId"])))

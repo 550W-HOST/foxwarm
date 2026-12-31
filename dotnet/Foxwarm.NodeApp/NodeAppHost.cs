@@ -335,7 +335,9 @@ internal sealed class NodeAppHost
                     Open(paths.Logs);
                     break;
                 case NodeAppCommand.DesktopControl:
-                    controller.SetDesktopControl(controller.DesktopControl != true);
+                    if (item.Sharing is { } sharing)
+                        await sharing.Menu.Run(sharing.Item, items => WindowsSharing.Choose(window, items),
+                            prompt => Task.FromResult(Show(NodeAppDialogs.Sharing(prompt)) == NodeAppDialogResult.Accept));
                     break;
                 case NodeAppCommand.StartAtLogin:
                     if (!controller.SetLoginStart(!controller.LoginStartEnabled()))

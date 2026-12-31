@@ -190,8 +190,10 @@ internal sealed class TenantDb
     /// Runs <paramref name="body"/> in the transaction the current flow's body is running in
     /// on this database, or in a read transaction of its own when there is none. For readers
     /// that a transaction body of another store calls (catalog lookups from the Task store).
+    /// <paramref name="snapshot"/> applies to a transaction of its own, for more than one statement.
     /// </summary>
-    internal T ReadOrJoin<T>(Func<PgTx, T> body) => Active is { } running ? body(running.Tx) : Read(body);
+    internal T ReadOrJoin<T>(Func<PgTx, T> body, bool snapshot = false) =>
+        Active is { } running ? body(running.Tx) : Read(body, snapshot);
 
     private Committed<T> WriteCore<T>(Func<PgTx, T> body, PgWriteOptions options)
     {

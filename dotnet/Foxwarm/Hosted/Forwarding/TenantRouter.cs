@@ -56,6 +56,8 @@ internal sealed class TenantRouter(string boot, MeshAuthentication authenticatio
             context.Response.Headers[MeshAuthentication.Rejected] = "1";
             return;
         }
+        if (request.Headers[HttpRequestTrace.MeshHeader].ToString() is { Length: 32 } id && id.All(Uri.IsHexDigit))
+            context.Features.Set(new HttpRequestTrace.Identity(id));
         MeshAuthentication.StripControlHeaders(request.Headers);
         var tenant = await hosts.ResolveAsync(request.Host.Host, context.RequestAborted).ConfigureAwait(false);
         if (tenant is null || tenant.Id != attempt.TenantId || tenant.Slug != attempt.Tenant)
@@ -103,6 +105,7 @@ internal sealed class TenantRouter(string boot, MeshAuthentication authenticatio
     internal async Task PublicAsync(HttpContext context, IHttpForwarder forwarder)
     {
         var request = context.Request;
+        if (hosts.ReservedForPreviews(request.Host.Host)) HttpRequestTrace.MarkProxy();
         MeshAuthentication.StripControlHeaders(request.Headers);
         using var budget = CancellationTokenSource.CreateLinkedTokenSource(context.RequestAborted, stopping.Token);
         budget.CancelAfter(timings.Ttl);
@@ -158,6 +161,7 @@ internal sealed class TenantRouter(string boot, MeshAuthentication authenticatio
                             {
                                 EndHold();
                                 dispatched = true;
+                                HttpRequestTrace.Routed();
                                 await dispatch(local.Generation, context).ConfigureAwait(false);
                             }
                             return;
@@ -177,6 +181,7 @@ internal sealed class TenantRouter(string boot, MeshAuthentication authenticatio
                             }
                             request.Body = body = new ForwardedBody(originalBody, request.ContentLength, reservedBuffer is not null);
                         }
+                        HttpRequestTrace.Routed();
                         var outcome = await transport.DispatchAsync(context, forwarder, route, tenant, budget.Token, EndHold).ConfigureAwait(false);
                         if (outcome == DispatchOutcome.Completed) return;
                         if (body is not null && !body.RewindIfAvailable()) break;

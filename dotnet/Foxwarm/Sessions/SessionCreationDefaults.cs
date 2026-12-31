@@ -28,6 +28,11 @@ internal static class SessionCreationDefaults
         string? parentNode
     ) => explicitNode ?? (targetAgent == parentAgent ? parentNode : null);
 
+    // A chosen working directory as a creation stores it: trimmed, with a blank one as omitted.
+    // It belongs to a Node that may be offline, so nothing else is checked.
+    internal static string? InitialCwd(string? argument) =>
+        argument?.Trim() is { Length: > 0 } cwd ? cwd : null;
+
     // The Node a new Session starts on: its initial Node, else the Agent's effective default,
     // else master.
     internal static string PlacedNode(string? initialNode, string? effectiveAgentDefault) =>

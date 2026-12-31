@@ -3,8 +3,8 @@ import {
   SYSTEM_INSPECTOR_HEADING_CLASS, SYSTEM_INSPECTOR_SECTION_CLASS, SystemInspectorField, SystemOutcomeBadge,
   useLiveSystemRows, useSystemRelativeTime,
 } from './SystemShared'
-import { useCallback, useEffect, useMemo, useState } from 'react'
-import { AlarmClock, Bot, ChevronRight, Code2, ExternalLink, ListFilter, MessageSquare, Pause, Pencil, Play, Plus, Search, Trash2, X } from 'lucide-react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { AlarmClock, Bot, ChevronDown, ChevronRight, Code2, ExternalLink, ListFilter, MessageSquare, Pause, Pencil, Play, Plus, Search, Trash2, X } from 'lucide-react'
 import { API_BASE_PATH } from '../config'
 import { useWebUiMode } from '../webUiMode'
 import { useTimeZoneName } from '../timeZoneNames'
@@ -12,7 +12,10 @@ import FileViewerDialog from './FileViewerDialog'
 import EmptyState from './EmptyState'
 import SaveBar from './SaveBar'
 import { useConfirm } from './ConfirmDialog'
-import { prefillComposer } from '../composerSubmissions'
+import { draftInMain } from '../sessionDraft'
+import { ManagementSectionActions } from '../management/sectionActions'
+import { TIMER_EXAMPLES } from '../timerExamples'
+import ContextMenu from './ContextMenu'
 import Select from './Select'
 import {
   TIMER_OUTCOME_LABELS, TIMER_STATE_OPTIONS, buildTimerUpdate, filterTimers, formatTimerTime, lastTimerRun, orderTimers, timerAction,
@@ -28,6 +31,9 @@ async function timerRequest<T>(path: string, init?: RequestInit): Promise<T> {
   if (!response.ok) throw new Error(payload.error || t('systemTimers.error.request', { status: response.status }))
   return payload as T
 }
+
+export const updateTimer = (timer: TimerRow, body: Record<string, unknown>) =>
+  timerRequest<{ timer: TimerRow }>(`/timers/${encodeURIComponent(timer.id)}`, { method: 'PATCH', body: JSON.stringify({ sessionId: timer.sessionId, ...body }) }).then(payload => payload.timer)
 
 /** `Time zone: UTC−05:00 · New York`, with the IANA name on hover. */
 function TimeZoneLabel({ zone, className }: { zone: string; className?: string }) {
@@ -51,7 +57,7 @@ const timerActionOptions = () => [
 const loadTimers = (sessionId?: string) =>
   timerRequest<{ timers: TimerRow[] }>(`/timers${sessionId ? `?sessionId=${encodeURIComponent(sessionId)}` : ''}`).then(payload => payload.timers || [])
 
-function useTimerList(sessionId?: string) {
+export function useTimerList(sessionId?: string) {
   const load = useCallback(() => loadTimers(sessionId), [sessionId])
   const { rows: timers, setRows: setTimers, loaded, error, reload } = useLiveSystemRows(load, 'timers-changed')
   return { timers, setTimers, loaded, error, reload }
@@ -61,7 +67,7 @@ const ActionIcon = ({ timer }: { timer: TimerRow }) => timerAction(timer) === 't
   ? <Code2 aria-label="ToolScript" className="h-4 w-4 shrink-0 text-fw-special" />
   : <MessageSquare aria-label={t('systemTimers.action.message')} className="h-4 w-4 shrink-0 text-fw-accent" />
 
-function scheduleText(timer: TimerRow, now: number) {
+export function scheduleText(timer: TimerRow, now: number) {
   if (timer.paused) return timer.mode === 'cron' ? t('systemTimers.scheduleText.repeatsPaused', { cron: timer.cron || '' }) : t('systemTimers.scheduleText.oncePaused', { time: timer.at ? formatTimerTime(timer.at, now, timer.timeZone) : '—' })
   if (timer.mode === 'cron') return timer.nextRunAt ? t('systemTimers.scheduleText.repeatsNext', { cron: timer.cron || '', time: formatTimerTime(timer.nextRunAt, now, timer.timeZone) }) : t('systemTimers.scheduleText.repeatsUnscheduled', { cron: timer.cron || '' })
   return timer.at ? t('systemTimers.scheduleText.onceAt', { time: formatTimerTime(timer.at, now, timer.timeZone) }) : t('systemTimers.scheduleText.once')
@@ -73,7 +79,7 @@ function StateBadge({ timer }: { timer: TimerRow }) {
   return state === 'paused' ? <SystemOutcomeBadge tone="warning">{t('systemTimers.state.paused')}</SystemOutcomeBadge> : state === 'scheduled' ? <SystemOutcomeBadge tone="active">{t('systemTimers.state.scheduled')}</SystemOutcomeBadge> : <SystemOutcomeBadge tone="muted">{t('systemTimers.state.notScheduled')}</SystemOutcomeBadge>
 }
 
-function RunBadge({ run }: { run?: TimerRun }) {
+export function RunBadge({ run }: { run?: TimerRun }) {
   useI18n()
   if (!run) return <SystemOutcomeBadge tone="muted">{t('systemTimers.noRuns')}</SystemOutcomeBadge>
   return <SystemOutcomeBadge tone={timerOutcomeTone(run.outcome)} title={run.error}>{TIMER_OUTCOME_LABELS[run.outcome] ? t(TIMER_OUTCOME_LABELS[run.outcome]) : run.outcome}</SystemOutcomeBadge>
@@ -174,8 +180,7 @@ function TimerInspector({ timer, owner, now, onInspectSession, onOpenSession, on
     )
   }
   const update = async (body: Record<string, unknown>) => {
-    const payload = await timerRequest<{ timer: TimerRow }>(`/timers/${encodeURIComponent(timer.id)}`, { method: 'PATCH', body: JSON.stringify({ sessionId: timer.sessionId, ...body }) })
-    onChanged(payload.timer)
+    onChanged(await updateTimer(timer, body))
   }
   const act = async (work: () => Promise<void>) => {
     setBusy(true); setError('')
@@ -240,7 +245,7 @@ function TimerInspector({ timer, owner, now, onInspectSession, onOpenSession, on
           <SystemInspectorField label={t('systemTimers.field.owner')}>
             <span className="flex min-w-0 items-center gap-1">
               <button type="button" onClick={() => onInspectSession(timer.sessionId)} className="min-w-0 truncate text-left text-fw-accent hover:underline" data-system-timer-owner={timer.sessionId}>{owner?.displayName || timer.sessionId}</button>
-              <button type="button" aria-label={t('systemTimers.inspector.openOwner')} title={t('system.sessions.open')} onClick={() => onOpenSession(timer.sessionId)} className="rounded p-0.5 text-fw-text-muted hover:bg-fw-hover hover:text-fw-text"><ExternalLink className="h-3 w-3" /></button>
+              <button type="button" aria-label={t('systemTimers.inspector.openOwner')} data-tooltip={t('system.sessions.open')} onClick={() => onOpenSession(timer.sessionId)} className="rounded p-0.5 text-fw-text-muted hover:bg-fw-hover hover:text-fw-text"><ExternalLink className="h-3 w-3" /></button>
             </span>
           </SystemInspectorField>
           <SystemInspectorField label={t('systemTimers.field.agent')}>{timerOwnerAgent(timer, owner)}</SystemInspectorField>
@@ -296,8 +301,60 @@ function useTimerOwners(timers: TimerRow[]) {
   return owners
 }
 
+// Timers are set up in a Session: main opens with the request, or `/timer`, ready in its composer.
+const timerPrompt = (example?: typeof TIMER_EXAMPLES[number]) => example ? t(example.prompt) : '/timer '
+
+/** The header's New timer: the examples, or `/timer` to write one's own. */
+function NewTimerMenu({ onCreate }: { onCreate: (text: string) => void }) {
+  const [trigger, setTrigger] = useState<HTMLButtonElement | null>(null)
+  // Choosing opens the Session; focus returning to this page would bring it back in front.
+  const chosen = useRef(false)
+  const create = (text: string) => { chosen.current = true; onCreate(text) }
+  return (
+    <ManagementSectionActions>
+      <button type="button" data-system-timers-new aria-label={t('systemTimers.new')} data-tooltip aria-haspopup="menu" aria-expanded={!!trigger}
+        onClick={event => { chosen.current = false; setTrigger(trigger ? null : event.currentTarget) }} className="fw-button fw-button-primary fw-button-compact">
+        <Plus className="h-4 w-4" aria-hidden="true" /><span className="management-action-label">{t('systemTimers.new')}</span><ChevronDown className="management-action-label h-3.5 w-3.5" aria-hidden="true" />
+      </button>
+      <ContextMenu open={!!trigger} anchor={trigger} trigger={trigger} preferredPlacement="bottom-end" title={t('systemTimers.new')} focusOnOpen
+        onClose={() => { setTrigger(null); if (!chosen.current) trigger?.focus({ preventScroll: true }) }}
+        entries={[
+          { key: 'examples', type: 'header', label: t('systemTimers.new.fromExample') },
+          ...TIMER_EXAMPLES.map(example => ({ key: example.id, label: t(example.title), detail: t(example.schedule), onSelect: () => create(timerPrompt(example)) })),
+          { key: 'separator', type: 'separator' },
+          { key: 'own', label: t('systemTimers.new.own'), onSelect: () => create(timerPrompt()) },
+        ]} />
+    </ManagementSectionActions>
+  )
+}
+
+/** No timers yet: the examples as cards. */
+function TimerExamples({ onCreate }: { onCreate: (text: string) => void }) {
+  return (
+    <div className="mx-auto max-w-[720px]" data-system-timers-examples>
+      <EmptyState className="!pb-6" icon={<AlarmClock />} title={t('systemTimers.empty.title')} description={t('systemTimers.empty.text')} />
+      <div className="grid gap-3 sm:grid-cols-2">
+        {TIMER_EXAMPLES.map(example => {
+          const Icon = example.icon
+          return (
+            <button key={example.id} type="button" data-system-timer-example={example.id} onClick={() => onCreate(timerPrompt(example))}
+              className="flex min-w-0 items-start gap-3 rounded-fw-md border border-fw-border bg-fw-surface px-4 py-3 text-left transition-colors duration-fw hover:border-fw-border-strong hover:bg-fw-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-fw-focus-ring">
+              <Icon className="mt-0.5 h-[18px] w-[18px] shrink-0 text-fw-text-muted" aria-hidden="true" />
+              <span className="min-w-0"><span className="block text-fw-ui font-medium text-fw-text-strong">{t(example.title)}</span><span className="mt-0.5 block text-fw-small text-fw-text-muted">{t(example.schedule)} · {t(example.detail)}</span></span>
+            </button>
+          )
+        })}
+      </div>
+      <div className="mt-4 flex justify-center"><button type="button" className="fw-button fw-button-ghost" onClick={() => onCreate(timerPrompt())} data-system-timers-create>{t('systemTimers.new.own')}</button></div>
+    </div>
+  )
+}
+
 export interface SystemTimersProps {
   phone: boolean
+  /** A new value opens this timer's details. */
+  request?: { id: string } | null
+  onRequestShown?: () => void
   /** Shows only this Session's timers when set. */
   sessionFilter: string | null
   onSessionFilterChange: (sessionId: string | null) => void
@@ -305,7 +362,7 @@ export interface SystemTimersProps {
   onOpenSession: (sessionId: string) => void
 }
 
-export default function SystemTimers({ phone, sessionFilter: sessionId, onSessionFilterChange, onInspectSession, onOpenSession }: SystemTimersProps) {
+export default function SystemTimers({ phone, request, onRequestShown, sessionFilter: sessionId, onSessionFilterChange, onInspectSession, onOpenSession }: SystemTimersProps) {
   useI18n()
   const split = useSystemSplit(phone)
   const { timers, loaded, error, reload, setTimers } = useTimerList()
@@ -317,6 +374,8 @@ export default function SystemTimers({ phone, sessionFilter: sessionId, onSessio
   const [agent, setAgent] = useState<string | null>(null)
   const [action, setAction] = useState<TimerAction | null>(null)
   const [state, setState] = useState<TimerStateFilter>('all')
+  // The requested timer no longer exists.
+  const [gone, setGone] = useState(false)
   const [selectedId, setSelectedId] = useState<string | null>(null)
   // Choosing a Session's timers starts from its complete list.
   useEffect(() => {
@@ -327,9 +386,18 @@ export default function SystemTimers({ phone, sessionFilter: sessionId, onSessio
   const agents = useMemo(() => [...new Set(timers.map(timer => timerOwnerAgent(timer, owners[timer.sessionId])))].sort(), [timers, owners])
   const visible = useMemo(() => orderTimers(filterTimers(timers, owners, { query, agent, action, state, sessionId })), [timers, owners, query, agent, action, state, sessionId])
   useEffect(() => {
+    if (!loaded) return
     if (selectedId && visible.some(timer => timer.id === selectedId)) return
     setSelectedId(visible[0]?.id || null)
-  }, [visible, selectedId])
+  }, [visible, selectedId, loaded])
+  // After the default selection, which would otherwise replace it once the list loads.
+  useEffect(() => {
+    if (!request || !loaded) return
+    const found = timers.some(timer => timer.id === request.id)
+    clearFilters(); setGone(!found && !error)
+    if (found) { setSelectedId(request.id); split.open() }
+    onRequestShown?.()
+  }, [request, loaded])
   const selected = timers.find(timer => timer.id === selectedId) || null
   const pausedCount = timers.filter(timer => timer.paused).length
   const failingCount = timers.filter(timer => lastTimerRun(timer)?.outcome === 'failed').length
@@ -341,12 +409,12 @@ export default function SystemTimers({ phone, sessionFilter: sessionId, onSessio
   ].filter(Boolean).join(' · ')
   const filtered = !!(query || agent || action || state !== 'all' || sessionId)
   const clearFilters = () => { setQuery(''); setAgent(null); setAction(null); setState('all'); if (sessionId) onSessionFilterChange(null) }
-  // Timers are set up in a Session: open main with `/timer` ready in its composer.
-  const createInSession = () => { prefillComposer('main', '/timer '); onOpenSession('main') }
+  const create = (text: string) => { void draftInMain(text, onOpenSession) }
   const empty = loaded && !error && timers.length === 0
 
   return (
     <div className={split.narrow ? '' : 'h-full'} data-system-timers>
+      <NewTimerMenu onCreate={create} />
       <SystemSplit split={split} name="timers" backLabel={t('system.section.timers')} detailWidth="minmax(340px,400px)"
         // Search and filters only help once there is something to filter.
         toolbar={empty ? undefined : <div className="space-y-3">
@@ -364,7 +432,7 @@ export default function SystemTimers({ phone, sessionFilter: sessionId, onSessio
           {sessionId ? (
             <span className="inline-flex max-w-full items-center gap-1 rounded-full bg-fw-accent-surface px-2.5 py-1 text-xs text-fw-accent" data-system-timers-session-filter={sessionId}>
               <ListFilter className="h-3 w-3" /><span className="truncate">{t('systemTimers.filter.session', { session: owners[sessionId]?.displayName || sessionId })}</span>
-              <button type="button" aria-label={t('systemTimers.filter.clearSession')} onClick={() => onSessionFilterChange(null)} className="rounded-full p-0.5 hover:bg-fw-hover"><X className="h-3 w-3" /></button>
+              <button type="button" aria-label={t('systemTimers.filter.clearSession')} data-tooltip onClick={() => onSessionFilterChange(null)} className="rounded-full p-0.5 hover:bg-fw-hover"><X className="h-3 w-3" /></button>
             </span>
           ) : null}
         </div>
@@ -373,12 +441,12 @@ export default function SystemTimers({ phone, sessionFilter: sessionId, onSessio
         </div>
       </div>
       {error ? <div role="alert" className="flex items-center justify-between gap-3 rounded-fw-md border border-fw-danger-border bg-fw-danger-surface px-3 py-2 text-fw-control text-fw-danger"><span>{error}</span><button type="button" onClick={() => { void reload() }} className="font-medium underline">{t('systemTimers.retry')}</button></div> : null}
+      {gone ? <p role="status" data-system-gone className="rounded-fw-md border border-fw-border bg-fw-surface-subtle px-3 py-2 text-fw-control text-fw-text-muted">{t('systemTimers.gone')}</p> : null}
         </div>}
         list={<div className="space-y-2" data-system-timer-list>
-          {visible.map(timer => <TimerRowCard key={timer.id} timer={timer} owner={owners[timer.sessionId]} selected={!split.narrow && timer.id === selectedId} now={now} onSelect={() => { setSelectedId(timer.id); split.open() }} />)}
+          {visible.map(timer => <TimerRowCard key={timer.id} timer={timer} owner={owners[timer.sessionId]} selected={!split.narrow && timer.id === selectedId} now={now} onSelect={() => { setGone(false); setSelectedId(timer.id); split.open() }} />)}
           {empty ? (
-            <EmptyState icon={<AlarmClock />} title={t('systemTimers.empty.title')} description={t('systemTimers.empty.text')}
-              action={<button type="button" className="fw-button" onClick={createInSession} data-system-timers-create><Plus className="h-4 w-4" />{t('systemTimers.empty.create')}</button>} />
+            <TimerExamples onCreate={create} />
           ) : loaded && visible.length === 0 && !error ? (
             <EmptyState variant="filtered" title={t('systemTimers.noMatches')}
               action={filtered ? <button type="button" className="fw-button fw-button-ghost fw-button-compact" onClick={clearFilters}>{t('common.clearFilters')}</button> : null} />

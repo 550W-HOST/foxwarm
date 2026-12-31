@@ -13,6 +13,9 @@ internal sealed class OverviewState
     internal const int MaxInFlight = 500;
 
     private readonly Dictionary<string, JsonObject> rows = new(StringComparer.Ordinal);
+
+    // When waiting and failed rows leave the attention window; rows without a limit have no entry.
+    private readonly Dictionary<string, double> leaves = new(StringComparer.Ordinal);
     private readonly HashSet<string> dirty = new(StringComparer.Ordinal);
     private readonly Dictionary<long, JsonObject> attempts = [];
     private readonly Dictionary<long, JsonObject> tools = [];
@@ -48,6 +51,7 @@ internal sealed class OverviewState
     internal void Reset()
     {
         rows.Clear();
+        leaves.Clear();
         dirty.Clear();
         attempts.Clear();
         tools.Clear();
@@ -92,7 +96,7 @@ internal sealed class OverviewState
             {
                 if (rows.Count >= OverviewFeed.MaxRows)
                     break;
-                rows[SessionWait.Text(projected["id"])!] = projected;
+                Keep(SessionWait.Text(projected["id"])!, projected, row);
             }
         Initialized = true;
     }
@@ -361,12 +365,43 @@ internal sealed class OverviewState
         countersChanged = true;
     }
 
+    private void Keep(string id, JsonObject projected, JsonObject source)
+    {
+        rows[id] = projected;
+        if (LeavesAt(projected, source) is double at)
+            leaves[id] = at;
+        else
+            leaves.Remove(id);
+    }
+
+    private static double? LeavesAt(JsonObject projected, JsonObject source)
+    {
+        var state = SessionWait.Text(projected["state"]);
+        var window = AttentionWindow.Current;
+        var lastMessage = LastMessageTime(source);
+        if (state == "llm-failed")
+            return lastMessage + (window.Now - window.Since);
+        return state == "waiting" && !HasOpenRequest(source) && source["meta"]?["wait"] is JsonObject wait
+            ? window.WaitLeavesAt(wait, lastMessage)
+            : null;
+    }
+
+    /// <summary>Marks the waiting and failed rows whose time is over; the next flush reads them again.</summary>
+    internal void ExpireAttention()
+    {
+        var now = AttentionWindow.Current.Now;
+        foreach (var (id, at) in leaves)
+            if (at < now)
+                dirty.Add(id);
+    }
+
     /// <summary>Reads the rows of changed Sessions. A Session that is no longer active leaves.</summary>
     internal void RefreshRows(Func<string, JsonObject?> read)
     {
         foreach (var id in dirty)
         {
-            var projected = read(id) is { } row ? Project(row) : null;
+            var row = read(id);
+            var projected = row is null ? null : Project(row);
             projected ??= new JsonObject
             {
                 ["id"] = id,
@@ -375,15 +410,23 @@ internal sealed class OverviewState
             };
             var active = projected["active"]?.GetValue<bool>() == true;
             if (rows.TryGetValue(id, out var prior) && JsonNode.DeepEquals(prior, projected))
+            {
+                // A new message can move the row's end without changing what it shows.
+                Keep(id, projected, row!);
                 continue;
+            }
             if (active)
             {
                 if (!rows.ContainsKey(id) && rows.Count >= OverviewFeed.MaxRows)
                     continue;
-                rows[id] = projected;
+                Keep(id, projected, row!);
             }
-            else if (!rows.Remove(id) && !Referenced(id))
-                continue;
+            else
+            {
+                leaves.Remove(id);
+                if (!rows.Remove(id) && !Referenced(id))
+                    continue;
+            }
             changedRows.Add(projected);
         }
         dirty.Clear();
@@ -447,6 +490,12 @@ internal sealed class OverviewState
         return slash > 0 ? id[..slash] : "main";
     }
 
+    private static double LastMessageTime(JsonObject row) =>
+        SessionCatalog.Number(row["meta"]?["lastMessageTime"]) ?? 0;
+
+    private static bool HasOpenRequest(JsonObject row) =>
+        SessionCatalog.Number(row["meta"]?["questions"]?["open"]) > 0;
+
     /// <summary>
     /// The Overview row of one visible overlay row: identity, state, model, Node and the
     /// running tool's name and target. Never arguments, messages or queue contents.
@@ -456,6 +505,27 @@ internal sealed class OverviewState
         if (SessionWait.Text(row["id"]) is not { } id)
             return null;
         var runtime = row["_runtimeState"] as JsonObject;
+        var questions = row["meta"]?["questions"];
+        var catalogWait = row["meta"]?["wait"] as JsonObject;
+        var lastMessage = LastMessageTime(row);
+        var window = AttentionWindow.Current;
+        var expired = catalogWait is not null && !HasOpenRequest(row) && !window.ShowsWait(catalogWait, lastMessage);
+        var waiting = HasOpenRequest(row) || catalogWait is not null && !expired;
+        // An old wait leaves the view, but not while the Session compacts or runs background commands.
+        if (
+            expired
+            && SessionWait.Text(runtime?["state"]) == "waiting"
+            && runtime!["compaction"] is null
+            && !SessionCatalog.Flag(row["_compacting"])
+            && !(SessionWait.Number(row["_runningExecs"]) > 0)
+        )
+            runtime = null;
+        var failed = SessionCatalog.Flag(row["meta"]?["llmFailed"]);
+        if ((runtime is null || SessionWait.Text(runtime["state"]) == "idle") && (waiting || failed))
+            runtime = new JsonObject { ["state"] = waiting ? "waiting" : "llm-failed" };
+        var failure = SessionWait.Text(runtime?["state"]) == "llm-failed";
+        if (failure && (SessionCatalog.Flag(row["archived"]) || lastMessage < window.Since))
+            return null;
         var projected = new JsonObject
         {
             ["id"] = id,
@@ -474,7 +544,17 @@ internal sealed class OverviewState
         if (runtime is null)
             return projected;
         projected["state"] = SessionWait.Text(runtime["state"]) ?? "idle";
-        if (SessionWait.Number(runtime["since"]) is double since)
+        if (SessionCatalog.Number(questions?["open"]) > (SessionCatalog.Number(questions?["approvals"]) ?? 0))
+            projected["hasOpenQuestion"] = true;
+        // The turn itself is held; a background script's approval holds nothing.
+        if (
+            SessionCatalog.Flag(runtime["awaitingApproval"])
+            || waiting && SessionCatalog.Number(questions?["approvals"]) > 0 && !SessionCatalog.Flag(row["busy"])
+        )
+            projected["awaitingApproval"] = true;
+        if (failure)
+            projected["since"] = lastMessage;
+        else if (SessionWait.Number(runtime["since"]) is double since)
             projected["since"] = since;
         if (SessionWait.Number(runtime["queueLength"]) is > 0 and var queued)
             projected["queue"] = queued;
@@ -504,7 +584,7 @@ internal sealed class OverviewState
         // An explicit wait's stated reason, already one bounded line. A wait on the user's answer
         // keeps its own label.
         if (
-            runtime["waiting"] is JsonObject wait
+            (runtime["waiting"] ?? catalogWait) is JsonObject wait
             && SessionWait.Text(wait["waitingFor"]) != "question"
             && SessionWait.Text(wait["reason"]) is { } reason
         )

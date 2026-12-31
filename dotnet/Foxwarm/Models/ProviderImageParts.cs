@@ -9,7 +9,7 @@ internal static class ProviderImageParts
 {
     private sealed record Dimensions(int Width, int Height);
 
-    private sealed record OmittedMarker(string? BudgetReason);
+    private sealed record OmittedMarker(string? Reason);
 
     private static readonly ConditionalWeakTable<JsonObject, Dimensions> SentDimensions = new();
     private static readonly ConditionalWeakTable<JsonObject, OmittedMarker> Omitted = new();
@@ -30,11 +30,17 @@ internal static class ProviderImageParts
         Omitted.Add(part, new(oversized ? "oversize" : "budget"));
     }
 
-    internal static bool IsBudgetOmitted(JsonObject part) =>
-        Omitted.TryGetValue(part, out var mark) && mark.BudgetReason is not null;
+    internal static void MarkMissing(JsonObject part)
+    {
+        part.Remove("inlineData");
+        Omitted.Add(part, new("missing"));
+    }
+
+    internal static bool IsLabelOnly(JsonObject part) =>
+        Omitted.TryGetValue(part, out var mark) && mark.Reason is not null;
 
     internal static bool IsUnsupported(JsonObject part) =>
-        Omitted.TryGetValue(part, out var mark) && mark.BudgetReason is null;
+        Omitted.TryGetValue(part, out var mark) && mark.Reason is null;
 
     internal static void SetSentDimensions(JsonObject part, int? width, int? height)
     {
@@ -115,7 +121,7 @@ internal static class ProviderImageParts
         var reference = part["inlineDataRef"] as JsonObject;
         var id = SessionWait.Text(metadata?["imageId"]) ?? SessionWait.Text(reference?["imageId"]);
         var textType = protocol == "responses" ? "input_text" : "text";
-        var reason = omission?.BudgetReason;
+        var reason = omission?.Reason;
         if (!string.IsNullOrEmpty(id) || reason is not null)
         {
             var width = SessionWait.Number(reference?["width"] ?? metadata?["width"]);

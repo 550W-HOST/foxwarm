@@ -149,7 +149,7 @@ const RunningCommands = memo(function RunningCommands({ sessionId, count }: { se
       const anchor = root.current, menu = popup.current
       if (anchor && menu) {
         const viewport = readHorizontalViewportBounds()
-        const chat = anchor.closest<HTMLElement>('.foxwarm-chat-root')?.getBoundingClientRect()
+        const chat = anchor.closest<HTMLElement>('.foxwarm-chat-conversation')?.getBoundingClientRect()
         const clipped = chat ? { left: Math.max(viewport.left, chat.left), right: Math.min(viewport.right, chat.right) } : viewport
         const bounds = clipped.right > clipped.left ? clipped : viewport
         const anchorRect = anchor.getBoundingClientRect()

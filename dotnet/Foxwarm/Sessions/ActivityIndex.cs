@@ -28,7 +28,11 @@ internal interface IActivityStore
     event Action<bool>? ActivityCommitted;
     Task BackfillActivityAsync(int batchSize, Action changed, CancellationToken token);
     JsonObject ActivityCoverage();
-    void ReadFileEffects(IReadOnlyCollection<string> sessions, string[] tools, Action<System.Data.Common.DbDataReader> aggregate);
+    /// <summary>Passes the scope's successful rows of these tools, newest first, until <paramref name="take"/> declines.</summary>
+    void ReadFileEffects(IReadOnlyCollection<string> sessions, string[] tools, Func<System.Data.Common.DbDataReader, bool> take);
+    void ReadPeriodFiles(IReadOnlyCollection<string> sessions, string[] tools, long from, long until, Action<System.Data.Common.DbDataReader> take);
+    /// <summary>Passes one Session's successful rows of these tools within a sequence range, newest first.</summary>
+    void ReadTurnEffects(string session, long first, long last, string[] tools, Action<System.Data.Common.DbDataReader> take);
     List<(long Time, string Key, JsonObject Row)> ReadActivity(ActivityQuery query, int limit);
 }
 
@@ -338,6 +342,7 @@ internal sealed partial class ActivityIndex : IAsyncDisposable
             return;
         var (low, high) = await PrepareAsync(token).ConfigureAwait(false);
         using var source = OpenRead();
+        await CreateFileIndexesAsync(source, token).ConfigureAwait(false);
         if (!Volatile.Read(ref verified))
         {
             var check = System.Diagnostics.Stopwatch.GetTimestamp();
@@ -535,6 +540,43 @@ internal sealed partial class ActivityIndex : IAsyncDisposable
             known.Add((0, seq, null));
             return null;
         }
+    }
+
+    // Indexes of an installation that had activity rows before they existed, built after start.
+    // Building holds the Archive writer, so the table is first read into the OS cache beside the
+    // writer, and each index is its own write.
+    private async Task CreateFileIndexesAsync(SqliteConnection source, CancellationToken token)
+    {
+        if (!ArchiveToolEffects.TableExists(source, null, ArchiveToolEffects.Table))
+            return;
+        var missing = ArchiveToolEffects
+            .FileGroups.Where(group =>
+                Scalar(source, null, "SELECT 1 FROM sqlite_master WHERE type='index' AND name=$name", ("$name", group.Index))
+                    is null
+            )
+            .ToArray();
+        if (missing.Length == 0)
+            return;
+        var started = System.Diagnostics.Stopwatch.GetTimestamp();
+        Scalar(source, null, $"SELECT count(refs) FROM {ArchiveToolEffects.Table} NOT INDEXED");
+        foreach (var group in missing)
+        {
+            token.ThrowIfCancellationRequested();
+            await WriteAsync(
+                    (connection, transaction) =>
+                    {
+                        using var command = connection.CreateCommand();
+                        command.Transaction = transaction;
+                        command.CommandText = group.IndexSql;
+                        return command.ExecuteNonQuery();
+                    },
+                    token
+                )
+                .ConfigureAwait(false);
+        }
+        Console.WriteLine(
+            $"Activity file indexes built: elapsedMs={MainPhaseTimeline.ElapsedMilliseconds(started)}."
+        );
     }
 
     /// <summary>

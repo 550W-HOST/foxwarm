@@ -26,6 +26,14 @@ public sealed partial class AcpRuntimeTests
         var snapshot = fixture.Owner.Entry.Snapshot();
         var result = new List<JsonObject>();
         long? before = null;
+        // Find in Chat reads exactly the rows Chat pages through.
+        var examined = 0;
+        do
+        {
+            var found = WebUiSessionFind.Find(fixture.Owner.Archive, snapshot, "x", false, before, default, 150);
+            examined += found["examined"]!.GetValue<int>();
+            before = found["nextBeforeSeq"]?.GetValue<long>();
+        } while (before is not null);
         while (true)
         {
             var page = WebUiContinuousHistory.ReadAcp(
@@ -41,6 +49,12 @@ public sealed partial class AcpRuntimeTests
                 break;
             before = Seq(messages[0]);
         }
+        Assert.Equal(result.Count, examined);
+        var source = new WebUiHistorySource(fixture.Owner.Archive, snapshot);
+        Assert.Equal(result.Select(Seq), source.Rows(1, snapshot.NextMessageSeq - 1, false, default).Select(item => item.Seq));
+        var pageRows = new ConversationHistory(fixture.Owner.Archive, snapshot).Page(new(), new())!["rows"]!.AsArray();
+        var visible = result.Select(Seq).ToHashSet();
+        Assert.All(pageRows, row => Assert.Contains(row!["seq"]!.GetValue<long>(), visible));
         return result.ToArray();
     }
 

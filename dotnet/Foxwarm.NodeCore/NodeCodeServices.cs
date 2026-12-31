@@ -15,9 +15,12 @@ internal static class NodeCodeServices
         args ??= new();
         if (service == "vscode-fs")
         {
-            var path = AbsolutePath(args["path"], "path", allowVirtualRoot: true);
+            var home = operation == "read-directory" && Text(args, "path") == CodeFileOperations.HomeDirectory;
+            var path = home ? CodeFileOperations.HomeDirectory : AbsolutePath(args["path"], "path", allowVirtualRoot: true);
             try
             {
+                if (home)
+                    return CodeFileOperations.ReadHomeDirectory();
                 switch (operation)
                 {
                     case "stat":
@@ -25,6 +28,7 @@ internal static class NodeCodeServices
                     case "read-directory":
                         return CodeFileOperations.ReadDirectory(path);
                     case "read-file":
+                        NodePathPolicy.Require(path, Text(args, "expectedPath"), path);
                         return Content(
                             await CodeFileOperations.ReadFileAsync(path, CancellationToken.None)
                         );

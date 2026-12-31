@@ -3,7 +3,7 @@ import { create } from 'zustand'
 import { API_BASE_PATH } from './config'
 import { t } from './i18n/core'
 import { describeExecutionNodeProblem, isEditorWorkspaceNode, parseAgentDefaultNode, parseWebUiNodeTargets, type WebUiNodeTarget } from './nodeTargets'
-import { parseNodePreviewSupport, type NodePreviewSupport } from './nodePreviews'
+import { canPreviewNode, parseNodePreviewSupport, type NodePreviewSupport } from './nodePreviews'
 import { recordDirectoryMasterNode } from './masterNode'
 import { webUiRealtime } from './realtime'
 
@@ -85,6 +85,14 @@ export function useNodeDirectoryUpdates(enabled: boolean) {
       onMessage: message => { if (message.type === 'nodes-changed') requestNodeDirectoryRefresh() },
     })
   }, [enabled])
+}
+
+/** The Node when its ports can be previewed right now, from the page directory; otherwise null. */
+export function usePreviewNode(nodeId: string | null | undefined): WebUiNodeTarget | null {
+  return useNodeDirectoryState(state => {
+    const node = nodeId && state.previewSupport.enabled ? state.nodes.find(item => item.id === nodeId) : undefined
+    return node && canPreviewNode(node, state.previewSupport) ? node : null
+  })
 }
 
 /**

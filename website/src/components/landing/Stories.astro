@@ -1,0 +1,160 @@
+---
+// Three short stories played in a drawing of the WebUI. Each `data-at` lists the seconds an element is shown
+// (scripts/storyClock.ts), so any moment can be shown directly. The markup is the last picture of each story:
+// that is what readers see without scripting or with reduced motion.
+import UiIcon from '../stories/UiIcon.astro';
+import View from '../stories/View.astro';
+import Sidebar from '../stories/Sidebar.astro';
+import Card from '../stories/Card.astro';
+import Activity from '../stories/Activity.astro';
+import Status from '../stories/Status.astro';
+import { demoLinks, featuresPath, type Lang } from '../../i18n/home';
+import { storiesZh } from '../../i18n/stories.zh';
+import { storiesEn } from '../../i18n/stories.en';
+import { featuresZh } from '../../i18n/features.zh';
+import { featuresEn } from '../../i18n/features.en';
+import '../../styles/webui-stories.css';
+
+interface Props { lang: Lang }
+const { lang } = Astro.props;
+const t = lang === 'en' ? storiesEn : storiesZh;
+const features = lang === 'en' ? featuresEn : featuresZh;
+const { ui, handOff, away, recall } = t;
+const tokens = (count: string) => `${count} ${ui.tokens}`;
+const scenes = [
+  { id: 'hand-off', t: handOff, demo: demoLinks.team, duration: 15.5, cursor: [[1.6, 'send', 2.9], [5.2, 'child', 6.4], [9.2, 'parent', 10.4]] },
+  { id: 'away', t: away, demo: demoLinks.question, duration: 15, cursor: [[5, 'reply', 6.4]] },
+  { id: 'recall', t: recall, demo: demoLinks.memory, duration: 15.5, cursor: [[5.2, 'send', 6.2], [9.4, 'message', 10.8]] }
+] as const;
+const timing = ({ duration, cursor }: typeof scenes[number]) => JSON.stringify({ duration, cursor });
+// Stories the features page answers and this section doesn't.
+const questions = [features.interrupt, features.watch].map(({ id }, i) => ({ id, title: features.home.questions[i] }));
+---
+<section class="chapter container stories" id="stories" aria-labelledby="stories-title" data-stories>
+  <h2 id="stories-title">{t.title}</h2>
+  <div class="story-tabs">
+    {scenes.map((scene, i) => <button type="button" data-story-tab={i} aria-current={i === 0 ? 'true' : undefined}>{scene.t.tab}</button>)}
+  </div>
+  <div class="story-panels">
+    <article class="scene scene-hand-off is-current" data-scene={timing(scenes[0])}>
+      <h3>{handOff.tab}</h3>
+      <div class="story-stage" aria-hidden="true">
+        <div class="w-window">
+          <Sidebar ui={ui} session={handOff.session} others={handOff.others} child={{ title: handOff.child, at: '4.5-', open: '6.5-10.5', spot: 'child' }} />
+          <div class="w-main">
+            <View ui={ui} title={handOff.session} id="tidepool/proration-v2" node="master" at="0-6.5,10.5-" draft={{ text: handOff.ask, type: '.5-2.6', at: '.5-3' }}>
+              <p class="w-time" data-at="3-">14:02</p>
+              <p class="w-user" data-at="3-">{handOff.ask}</p>
+              <Status at="3.3-4.4">{ui.requesting}</Status>
+              <Activity text={handOff.started} tokens={tokens('9.4K')} at="4.4-" />
+              <Card dir="to" label={ui.to} session={handOff.child} at="4.4-" spot="child">{handOff.brief}</Card>
+              <Status at="4.8-11.3" kind="waiting">{ui.waitingReply}</Status>
+              <Card dir="from" label={ui.from} session={handOff.child} at="11.3-">{handOff.report}</Card>
+              <Status at="11.6-12.6">{ui.requesting}</Status>
+              <Activity text={handOff.finished} tokens={tokens('10K')} at="12.6-" />
+              <p class="w-reply" data-at="12.6-">{handOff.reply}</p>
+            </View>
+            <View ui={ui} title={handOff.child} id="tidepool/proration-v2_fix" node="build-box" at="6.5-10.5" parent={{ title: handOff.session, spot: 'parent' }}>
+              <Card dir="from" label={ui.from} session={handOff.session}>{handOff.brief}</Card>
+              <Status at="6.5-8.7">{ui.running('exec', 'build-box')}</Status>
+              <Activity text={handOff.worked} tokens={tokens('57.7K')} at="8.7-" />
+              <Card dir="to" label={ui.to} session={handOff.session} at="8.7-">{handOff.report}</Card>
+            </View>
+          </div>
+        </div>
+        <span class="story-where" data-at="6.5-10.5" data-off>{handOff.where[0]}</span>
+        <span class="story-cursor" data-cursor></span>
+      </div>
+      <p class="story-text">{handOff.body} <a class="more" href={scenes[0].demo}>{t.demo} ↗</a></p>
+      <p class="visually-hidden">{handOff.description}</p>
+    </article>
+
+    <article class="scene scene-away" data-scene={timing(scenes[1])}>
+      <h3>{away.tab}</h3>
+      <div class="story-stage" aria-hidden="true">
+        <div class="w-window" data-active="3-">
+          <div class="w-main">
+            <View ui={ui} title={away.session} id="tidepool/changelog" node="master" answer="2.4-7.3">
+              <p class="w-time">09:30</p>
+              <div class="w-from"><small>Telegram</small><p class="w-user">{away.ask}</p></div>
+              <Status at="0-2.4">{ui.running('read')}</Status>
+              <div class="w-swap"><div class="w-card is-waiting" data-at="2.4-7.3" data-off><UiIcon name="ask" /><b>{ui.questionWaiting}</b> · {ui.answerBelow}</div>
+              <div class="w-card is-answered" data-at="7.3-"><div class="w-card-head"><UiIcon name="ask" />{ui.forYou}<i>{ui.outcome}</i></div><small>{away.question}</small><strong>{away.answer}</strong></div></div>
+              <Activity text={away.checking} tokens={tokens('31.2K')} at="2.4-" />
+              <Status at="2.4-7.3" kind="waiting">{ui.waiting}</Status>
+              <div class="w-from" data-at="7.3-"><small>Telegram</small><small>{ui.answered}</small><p class="w-user">{away.answer}</p></div>
+              <Status at="7.7-11.4">{ui.running('edit')}</Status>
+              <Activity text={away.finished} tokens={tokens('12.8K')} at="11.4-" />
+              <p class="w-reply" data-at="11.4-">{away.reply}</p>
+              <div class="w-dock" slot="dock" data-at="2.4-7.3" data-off>
+                <div class="w-dock-head"><UiIcon name="ask" size={16} />{ui.openQuestion}</div>
+                <div class="w-dock-body">
+                  <p>{away.question}</p>
+                  {away.options.map(([label, detail], i) => <div class="w-option"><i></i><span>{label}<small>{detail}</small></span><kbd>{i + 1}</kbd></div>)}
+                  <div class="w-dock-foot"><span>{ui.skip}</span><b>{ui.submit}</b></div>
+                </div>
+              </div>
+            </View>
+          </div>
+        </div>
+        <div class="story-phone" data-at="3-">
+          <div class="chat-head"><i>T</i><span><b>{away.chat}</b><small data-at="0-7.6,11.8-">{away.bot}</small><small class="is-over" data-at="7.6-11.8" data-off>{away.typing}</small></span></div>
+          <div class="chat-scroll" data-scroll><div class="chat-flow" data-flow>
+            <p class="chat-you">{away.ask}</p>
+            <p class="chat-bot" data-at="3.5-">{away.question}{away.options.map(([label, detail], i) => <><br />{i + 1}) {label} — {detail}</>)}</p>
+            <p class="chat-you" data-at="6.5-">{away.answer}</p>
+            <p class="chat-bot" data-at="11.8-">{away.reply}</p>
+          </div></div>
+          <div class="chat-input"><span><em data-at="0-5.6,6.5-">{away.chatPlaceholder}</em><b class="is-over" data-at="5.6-6.5" data-off>{away.answer}</b></span><i data-spot="reply"><UiIcon name="plane" size={18} /></i></div>
+        </div>
+        <span class="story-where" data-at="0-7.3" data-off>{away.where[0]}</span>
+        <span class="story-where" data-at="7.3-">{away.where[1]}</span>
+        <span class="story-where is-phone" data-at="3-">{away.phone}</span>
+        <span class="story-cursor" data-cursor></span>
+      </div>
+      <p class="story-text">{away.body} <a class="more" href={scenes[1].demo}>{t.demo} ↗</a></p>
+      <p class="visually-hidden">{away.description}</p>
+    </article>
+
+    <article class="scene scene-recall" data-scene={timing(scenes[2])}>
+      <h3>{recall.tab}</h3>
+      <div class="story-stage" aria-hidden="true">
+        <div class="w-window">
+          <Sidebar ui={ui} session={recall.session} others={recall.others} />
+          <div class="w-main">
+            <View ui={ui} title={recall.session} id="tidepool/support" node="master" draft={{ text: recall.ask, type: '4.4-5.9', at: '4.4-6.3' }} jump="10.9">
+              <p class="w-time" data-target>{recall.then}</p>
+              <p class="w-user" data-active="10.9-">{recall.decision}</p>
+              <Activity text={recall.decided[0]} tokens={tokens('21.4K')} />
+              <p class="w-reply">{recall.decided[1]}</p>
+              {recall.between.map(([time, ask, work, reply]) => <div class="w-past" data-at="3.2-"><p class="w-time">{time}</p><p class="w-user">{ask}</p><Activity text={work} tokens={tokens('14K')} /><p class="w-reply">{reply}</p></div>)}
+              <p class="w-time" data-at="6.3-">{recall.now}</p>
+              <p class="w-user" data-at="6.3-">{recall.ask}</p>
+              <Status at="6.6-8.4">{ui.running('recall')}</Status>
+              <Activity text={recall.searched} tokens={tokens('16.1K')} at="8.4-" />
+              <p class="w-reply" data-at="8.4-">{recall.reply[0]}<b class="w-link" data-spot="message">{recall.reply[1]}</b>{recall.reply[2]}</p>
+            </View>
+          </div>
+        </div>
+        <span class="story-where" data-at="0-3.2" data-off>{recall.where[0]}</span>
+        <span class="story-where" data-at="3.2-10.9" data-off>{recall.where[1]}</span>
+        <span class="story-where" data-at="10.9-">{recall.where[2]}</span>
+        <span class="story-cursor" data-cursor></span>
+      </div>
+      <p class="story-text">{recall.body} <a class="more" href={scenes[2].demo}>{t.demo} ↗</a></p>
+      <p class="visually-hidden">{recall.description}</p>
+    </article>
+  </div>
+  <div class="story-controls">
+    <button type="button" class="rec-toggle" data-story-toggle data-play={t.play} data-pause={t.pause} hidden>
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path class="rec-icon-pause" d="M8.5 5.5v13M15.5 5.5v13" /><path class="rec-icon-play" d="M8 5.5v13l10.5-6.5z" /></svg>
+      <span>{t.play}</span>
+    </button>
+    <small>{t.note}</small>
+  </div>
+  <p class="story-more">{t.more.body}{questions.map(item => <a class="more" href={`${featuresPath(lang)}#${item.id}`}>{item.title}</a>)}<a class="more" href={featuresPath(lang)}>{t.more.all} →</a></p>
+</section>
+
+<script>
+  import '../../scripts/stories';
+</script>

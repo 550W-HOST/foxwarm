@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { Download, File, FileAudio, FileVideo, Image as ImageIcon } from 'lucide-react'
 import { buildAgentFileDownloadUrl, buildPathDownloadUrl, requestAgentFileDownloadUrl, requestPathDownloadUrl, triggerBrowserDownload } from './downloadShared'
 import type { ReplyFile } from './replyFiles'
@@ -50,6 +50,8 @@ function ReplyFileTile({ file }: { file: ReplyFile }) {
   const image = isSafeImagePreviewMime(file.mimeType)
   const resource = replyFileResource(file)
   const previewUrl = resource.previewUrl
+  // Where the Agent has the file it sent; an Agent-store copy has no path to quote.
+  const noteSource = useMemo(() => file.downloadPath ? { file: file.downloadPath, node: file.downloadNodeId ?? 'master' } : undefined, [file.downloadPath, file.downloadNodeId])
   useEffect(() => { mounted.current = true; return () => { mounted.current = false; request.current?.abort() } }, [])
   const download = async () => {
     if (request.current) return
@@ -74,11 +76,11 @@ function ReplyFileTile({ file }: { file: ReplyFile }) {
       <span className="block truncate px-2 pt-1 text-xs text-fw-text-strong">{file.fileName}</span>
       <span className="block truncate px-2 pb-1.5 pt-0.5 text-[11px] text-fw-text-muted">{[type, formatFileSize(file.sizeBytes)].filter(Boolean).join(' · ')}</span>
     </button>
-    <button type="button" disabled={pending} className="reply-file-download reply-file-icon-button" aria-label={t('timeline.files.download', { name: file.fileName })} title={t('timeline.files.download', { name: file.fileName })} onClick={() => { void download() }}><Download size={15} /></button>
+    <button type="button" disabled={pending} className="reply-file-download reply-file-icon-button" aria-label={t('timeline.files.download', { name: file.fileName })} data-tooltip onClick={() => { void download() }}><Download size={15} /></button>
     {error && <div role="alert" className="px-2 pb-2 text-[11px] text-fw-warning">{error}</div>}
     {preview && (image
-      ? <ImagePreviewDialog title={file.fileName} mimeType={file.mimeType} src={previewUrl} galleryItem={replyFileGalleryKey(file)} downloadError={error} downloadPending={pending} onDownload={() => { void download() }} onClose={() => setPreview(false)} />
-      : <FileViewerDialog title={file.fileName} content={{ kind: 'file', url: resource.url, size: file.sizeBytes, mimeType: file.mimeType, ...(media ? { previewUrl } : {}) }} downloadError={error} downloadPending={pending} onDownload={() => { void download() }} onClose={() => setPreview(false)} />)}
+      ? <ImagePreviewDialog title={file.fileName} mimeType={file.mimeType} src={previewUrl} galleryItem={replyFileGalleryKey(file)} downloadError={error} downloadPending={pending} onDownload={() => { void download() }} noteSource={noteSource} onClose={() => setPreview(false)} />
+      : <FileViewerDialog title={file.fileName} content={{ kind: 'file', url: resource.url, size: file.sizeBytes, mimeType: file.mimeType, ...(media ? { previewUrl } : {}) }} downloadError={error} downloadPending={pending} onDownload={() => { void download() }} noteSource={noteSource} onClose={() => setPreview(false)} />)}
   </div>
 }
 

@@ -1,12 +1,13 @@
-import { useEffect, useLayoutEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent } from 'react'
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type PointerEvent as ReactPointerEvent } from 'react'
+import { X } from 'lucide-react'
 import './SystemOverview.css'
 import { webUiRealtime, type WebUiRealtimeStatus } from '../realtime'
 import { useI18n } from '../i18n/react'
 import WaitReasonText from './WaitReasonText'
 import { formatAge, formatCount, formatPhraseDuration } from '../i18n/format'
-import type { ActivityFilters } from '../activity'
+import { loadActivity, type ActivityFilters } from '../activity'
 import {
-  OverviewStore, inputViews, mcpViews, nodeViews, overviewChoreography, overviewHalos, overviewPulses, overviewRelations, overviewStandingMarks, overviewWires,
+  OverviewStore, RECENT_LIMIT, inputViews, mcpViews, nodeViews, overviewChoreography, overviewHalos, overviewPulses, overviewRelations, overviewStandingMarks, overviewWires,
   providerViews, recentAt, routeViews, rowActivity, sessionGroups, shortSessionId, toolTargetName, wireRelated,
   type IdleLine, type NodeKind, type OverviewEvent, type OverviewRecent, type RowActivity, type RowView,
 } from '../overview'
@@ -14,6 +15,11 @@ import { OverviewFlowEngine, layoutWires, measureAnchors, resolveAnchor, type An
 
 type Translate = ReturnType<typeof useI18n>['t']
 type Mode = 'wide' | 'stacked' | 'list'
+/** Rows of the latest list: at least 3 in a pane it fills, a fixed 5 on phones. */
+const LATEST_MIN_ROWS = 3
+const LATEST_PHONE_ROWS = 5
+/** With fewer entries than this the list is this high at most, not a large empty box. */
+const LATEST_SPARSE_ROWS = 8
 
 const INPUT_STATUS = {
   running: 'systemOverview.input.status.running',
@@ -39,13 +45,14 @@ function policyText(t: Translate, rules: { available?: boolean; defaultAction?: 
 
 export interface SystemOverviewProps {
   phone?: boolean
+  onShowTimeline: (sessionId?: string) => void
   onOpenSession: (sessionId: string) => void
   /** Shows the Session in Management › Sessions when it is loaded there, otherwise opens it. */
   onInspectSession: (sessionId: string) => void
   onShowAgent: (agent: string) => void
   onShowNodes: () => void
   onShowSection: (section: 'webhooks' | 'timers' | 'usage') => void
-  onShowActivity: (filters: ActivityFilters) => void
+  onShowActivity: (filters: ActivityFilters, period?: 'recent') => void
 }
 
 /** Management unmounts Overview when hidden; a background browser page can keep it mounted. */
@@ -148,7 +155,7 @@ function Glyph({ mark, x, y }: { mark: 'ask'; x: number; y: number }) {
   return <g className={`ov-mark ov-mark-${mark}`} transform={`translate(${x.toFixed(1)} ${y.toFixed(1)})`}><circle r={8} /><text y={3.5}>?</text></g>
 }
 
-export default function SystemOverview({ phone, onOpenSession, onInspectSession, onShowAgent, onShowNodes, onShowSection, onShowActivity }: SystemOverviewProps) {
+export default function SystemOverview({ phone, onShowTimeline, onOpenSession, onInspectSession, onShowAgent, onShowNodes, onShowSection, onShowActivity }: SystemOverviewProps) {
   const { t } = useI18n()
   const stageRef = useRef<HTMLDivElement>(null)
   const wiresRef = useRef<SVGSVGElement>(null)
@@ -165,6 +172,15 @@ export default function SystemOverview({ phone, onOpenSession, onInspectSession,
   // relations are highlighted in that order before the followed Session's.
   const [hovered, setHovered] = useState<string | null>(null)
   const [focused, setFocused] = useState<string | null>(null)
+  // Where the followed Session's trace goes: the shorter column when it was selected, so that it
+  // fills space instead of making the diagram taller.
+  const [traceSide, setTraceSide] = useState<'sessions' | 'hubs'>('hubs')
+  const sessionsRef = useRef<HTMLDivElement>(null)
+  const hubsRef = useRef<HTMLDivElement>(null)
+  // The diagram keeps this height while the latest list is held, so the list doesn't move either,
+  // but not while keyboard focus is in the diagram: it could be on a row the height hides.
+  const [heldHeight, setHeldHeight] = useState<number | null>(null)
+  const [pastLoaded, setPastLoaded] = useState(false)
   const [expanded, setExpanded] = useState<ReadonlySet<string>>(() => new Set())
   const [size, setSize] = useState({ width: 0, height: 0 })
   const [geometry, setGeometry] = useState<OverviewGeometry | null>(null)
@@ -177,18 +193,27 @@ export default function SystemOverview({ phone, onOpenSession, onInspectSession,
   useEffect(() => {
     if (!visible) return
     store.reset(); pending.current = []; engineRef.current?.clear()
+    setPastLoaded(false)
     setVersion(value => value + 1)
+    const request = new AbortController()
+    let first = true
     const unsubscribe = webUiRealtime.subscribeOverview({
       onMessage: frame => {
         const time = Date.now()
         const events = store.apply(frame, time)
         if (frame.type === 'overview-snapshot') { pending.current = []; engineRef.current?.clear() } else pending.current.push(...events)
+        if (first && frame.type === 'overview-snapshot') {
+          first = false
+          // Without the earlier calls the list starts with what finishes from now on.
+          loadActivity({ kind: 'all' }, null, RECENT_LIMIT, request.signal).then(page => store.setPast(page.items, frame), () => {})
+            .then(() => { if (!request.signal.aborted) setPastLoaded(true) })
+        }
         setNow(time)
         setVersion(value => value + 1)
       },
       onStatus: next => setStatus(next),
     })
-    return () => { unsubscribe(); pending.current = []; engineRef.current?.clear() }
+    return () => { request.abort(); unsubscribe(); pending.current = []; engineRef.current?.clear() }
   }, [visible, store])
 
   // Durations tick once a second while something runs; lingers end on their own timer. Idle,
@@ -198,11 +223,11 @@ export default function SystemOverview({ phone, onOpenSession, onInspectSession,
     const time = Date.now()
     const running = store.models.size + store.tools.size + store.asks.size + store.rows.size > 0
     const expiry = store.nextExpiry(time)
-    const delay = Math.min(running ? 1000 : Infinity, expiry !== null ? expiry - time + 30 : Infinity, store.recent.length ? 30_000 : Infinity)
+    const delay = Math.min(running ? 1000 : Infinity, expiry !== null ? expiry - time + 30 : Infinity, store.recent.length || store.past.length ? 30_000 : Infinity)
     if (!Number.isFinite(delay)) return
     const timer = window.setTimeout(() => { const next = Date.now(); store.prune(next); setNow(next) }, Math.max(50, delay))
     return () => window.clearTimeout(timer)
-  }, [visible, version, now, store])
+  }, [visible, version, now, store, pastLoaded])
 
   useEffect(() => {
     const stage = stageRef.current
@@ -305,7 +330,13 @@ export default function SystemOverview({ phone, onOpenSession, onInspectSession,
   const rules = topology.rules || {}
   const statusLabel = status === 'connected' ? t('systemOverview.live') : status === 'reconnecting' ? t('systemOverview.reconnecting') : t('systemOverview.connecting')
   const policy = policyText(t, topology.rules)
-  const select = (sessionId: string) => setSelected(current => current === sessionId ? null : sessionId)
+  const select = (sessionId: string) => {
+    if (!selected) setTraceSide((sessionsRef.current?.offsetHeight || 0) < (hubsRef.current?.offsetHeight || 0) ? 'sessions' : 'hubs')
+    setSelected(selected === sessionId ? null : sessionId)
+  }
+  // In one column the trace follows the Sessions, near the row that was selected.
+  const traceIn = mode === 'list' ? 'sessions' : traceSide
+  const trace = selected ? <SelectedTrace t={t} store={store} sessionId={selected} now={now} onOpen={onOpenSession} onInspect={onInspectSession} onTimeline={onShowTimeline} onClose={() => setSelected(null)} /> : null
   const related = (key: string) => relations ? relations.has(key) : undefined
   // Hover with a mouse or keyboard focus links a row; touch only selects.
   const linkHandlers = (key: string) => {
@@ -333,11 +364,26 @@ export default function SystemOverview({ phone, onOpenSession, onInspectSession,
 
   const anchorPoint = (keys: string[], side: 'l' | 'r' | 't' | 'b') => geometry ? resolveAnchor(geometry.anchors, { keys, side }) : null
 
+  const counts = <div>
+    <div className="ov-kicker text-right">{t('systemOverview.lastMinutes', { minutes: windowMinutes })}</div>
+    <div className="ov-big" data-overview-counters>
+      <button type="button" onClick={() => onShowSection('usage')} title={t('systemOverview.counter.openUsage')}><b>{formatCount(counters.modelRequests || 0)}</b><span>{t('systemOverview.counter.modelRequests')}</span></button>
+      <button type="button" onClick={() => onShowActivity({ kind: 'all' }, 'recent')} title={t('systemOverview.counter.openActivity')}><b>{formatCount(counters.toolCalls || 0)}</b><span>{t('systemOverview.counter.toolCalls')}</span></button>
+      <button type="button" data-alert={(counters.providerErrors || 0) > 0} onClick={() => onShowSection('usage')} title={t('systemOverview.counter.openUsage')}><b>{formatCount(counters.providerErrors || 0)}</b><span>{t('systemOverview.counter.providerErrors')}</span></button>
+      <button type="button" data-alert={(counters.denied || 0) > 0} onClick={() => onShowActivity({ kind: 'all', outcome: 'denied' }, 'recent')} title={t('systemOverview.counter.openActivity')}><b>{formatCount(counters.denied || 0)}</b><span>{t('systemOverview.counter.denied')}</span></button>
+    </div>
+    <div className="ov-secondary">{t('systemOverview.counter.secondary', {
+      asked: formatCount(counters.asked || 0),
+      inputs: t('systemOverview.counter.inputs', { count: counters.inputs || 0, value: formatCount(counters.inputs || 0) }),
+      messages: t('systemOverview.counter.messages', { count: counters.messages || 0, value: formatCount(counters.messages || 0) }),
+    })}</div>
+  </div>
+
   return <div className="ov-root" data-mode={mode} data-system-overview data-overview-ready={store.ready || undefined} data-linked={relations ? '' : undefined}>
     <div className="flex items-center justify-between gap-3">
       <span className="ov-status" data-status={status} role="status"><span className="ov-live-dot" />{statusLabel}</span>
     </div>
-    <div ref={stageRef} className="ov-stage" role="group" aria-label={t('systemOverview.diagram')}>
+    <div ref={stageRef} className="ov-stage" style={heldHeight === null ? undefined : { height: heldHeight, overflowY: 'clip' }} onFocus={event => { if (event.target.matches(':focus-visible')) setHeldHeight(null) }} role="group" aria-label={t('systemOverview.diagram')}>
       {mode !== 'list' && <svg ref={wiresRef} className="ov-layer ov-wires" aria-hidden="true">
         {geometry && [...geometry.wires.values()].map(wire => <path key={wire.spec.id} d={wire.d} className={`ov-wire${wire.spec.tone ? ' ov-tone-' + wire.spec.tone : ''}`} data-state={wire.spec.state} data-wire={wire.spec.id} data-related={relations ? wireRelated(wire.spec, relations) : undefined} />)}
       </svg>}
@@ -358,8 +404,12 @@ export default function SystemOverview({ phone, onOpenSession, onInspectSession,
       </section>
 
       <section className="ov-main">
-        <div className="ov-main-label"><b className="ov-strong">{t('systemOverview.mainServer')}</b><span>{t('systemOverview.sessionCount', { count: view.groups.total })}</span></div>
-        <div className="ov-sessions">
+        <div className="ov-main-label">
+          <b className="ov-strong">{t('systemOverview.mainServer')}</b>
+          <span>{t('systemOverview.sessionCount', { count: view.groups.total })}</span>
+          <button type="button" className="ov-link" data-overview-timeline onClick={() => onShowTimeline()}>{t('system.section.timeline')}</button>
+        </div>
+        <div ref={sessionsRef} className="ov-sessions">
           <span className="sr-only" data-ov-anchor="sessions" />
           {!store.ready ? <div className="ov-empty">{t('systemOverview.loading')}</div> : null}
           {view.groups.agents.map(group => <section key={group.agent} className="ov-card ov-agent" data-folded={group.folded || undefined} data-overview-agent={group.agent}>
@@ -381,9 +431,10 @@ export default function SystemOverview({ phone, onOpenSession, onInspectSession,
             {view.groups.quiet.map((agent, index) => <span key={agent.agent}>{index ? '· ' : ''}<b className="ov-strong">{agent.agent}</b> <span className="ov-subtle">{formatCount(agent.sessions)}</span></span>)}
             <span className="ov-subtle">· {t('systemOverview.quiet')}</span>
           </div> : null}
+          {traceIn === 'sessions' ? trace : null}
         </div>
 
-        <div className="ov-hubs">
+        <div ref={hubsRef} className="ov-hubs">
           <section className="ov-card ov-hub" aria-label={t('systemOverview.models')}>
             <header data-ov-anchor="models">
               <b>{t('systemOverview.models')}</b>
@@ -418,7 +469,7 @@ export default function SystemOverview({ phone, onOpenSession, onInspectSession,
                 {policy ? <span className="ov-muted" title={policy}>{policy}</span> : null}
               </div>
               {rules.agentLayers ? <div className="ov-rline"><span className="ov-dot" data-status="ok" /><span>{t('systemOverview.rules.agents')}</span><span className="ov-grow" /><span className="ov-muted">{t('systemOverview.rules.agentCount', { count: rules.agentLayers })}</span></div> : null}
-              <button type="button" className="ov-counts-row text-left" title={t('systemOverview.rules.open')} onClick={() => onShowActivity({ kind: 'all', outcome: 'denied' })}>
+              <button type="button" className="ov-counts-row text-left" title={t('systemOverview.counter.openActivity')} onClick={() => onShowActivity({ kind: 'all' }, 'recent')}>
                 <span><b>{formatCount(counters.toolCalls || 0)}</b>{t('systemOverview.rules.allowed')}</span>
                 <span className="ov-asked"><b>{formatCount(counters.asked || 0)}</b>{t('systemOverview.rules.asked')}</span>
                 <span className="ov-denied"><b>{formatCount(counters.denied || 0)}</b>{t('systemOverview.rules.denied')}</span>
@@ -431,7 +482,7 @@ export default function SystemOverview({ phone, onOpenSession, onInspectSession,
             <span className="ov-dot" /><b className="ov-strong">{t('systemOverview.builtin')}</b><span className="ov-muted truncate">{t('systemOverview.builtin.detail')}</span>
           </div>
 
-          <SelectedTrace t={t} store={store} sessionId={selected} now={now} onOpen={onOpenSession} onInspect={onInspectSession} onClose={() => setSelected(null)} />
+          {!selected ? <div className="ov-card ov-hint">{t('systemOverview.trace.hint')}</div> : traceIn === 'hubs' ? trace : null}
         </div>
       </section>
 
@@ -480,41 +531,74 @@ export default function SystemOverview({ phone, onOpenSession, onInspectSession,
     </div>
 
     <div className="ov-band">
-      <div className="min-w-0">
-        <div className="ov-kicker">{t('systemOverview.latest')}</div>
-        {store.recent.length ? <ul>{store.recent.slice(0, 3).map((item, index) => {
+      {/* In one column the counters come first, so that the list below them can end where it ends. */}
+      {mode === 'list' ? counts : null}
+      <LatestList t={t} items={store.latest()} skew={store.skew} now={now} loading={!store.ready || !pastLoaded} phone={phone} onOpenSession={onOpenSession} onShowAll={() => onShowActivity({ kind: 'all' })}
+        onHold={held => setHeldHeight(held && stageRef.current && !stageRef.current.querySelector(':focus-visible') ? stageRef.current.offsetHeight : null)} />
+      {mode === 'list' ? null : counts}
+    </div>
+  </div>
+}
+
+/**
+ * What finished last. In a pane the list takes the height the diagram leaves and shows as many
+ * whole rows as fit; it never scrolls by itself. While the mouse is on it or a row has keyboard
+ * focus it is held: it shows what it showed then, and `onHold` lets the diagram above keep still.
+ */
+function LatestList({ t, items, skew, now, loading, phone, onOpenSession, onShowAll, onHold }: { t: Translate; items: OverviewRecent[]; skew: number; now: number; loading: boolean; phone?: boolean; onOpenSession: (id: string) => void; onShowAll: () => void; onHold: (held: boolean) => void }) {
+  const listRef = useRef<HTMLUListElement>(null)
+  const [fit, setFit] = useState(LATEST_MIN_ROWS)
+  const [pointed, setPointed] = useState(false)
+  const [focused, setFocused] = useState(false)
+  const [held, setHeld] = useState<OverviewRecent[] | null>(null)
+  useLayoutEffect(() => {
+    const list = listRef.current
+    if (!list || phone) return
+    const measure = () => setFit(Math.max(LATEST_MIN_ROWS, Math.floor((list.clientHeight + 0.5) / parseFloat(getComputedStyle(list).getPropertyValue('--ov-latest-row')))))
+    measure()
+    const observer = new ResizeObserver(measure)
+    observer.observe(list)
+    return () => observer.disconnect()
+  }, [phone])
+  const hold = pointed || focused
+  useLayoutEffect(() => {
+    setHeld(hold ? items : null)
+    onHold(hold)
+    // Held is what was shown when the hold began.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [hold])
+  // A focused row that no longer fits leaves without a blur event.
+  useEffect(() => { if (focused && !listRef.current?.contains(document.activeElement)) setFocused(false) }, [focused, fit])
+  const shown = (held ?? items).slice(0, phone ? LATEST_PHONE_ROWS : fit)
+  return <section className="ov-latest" aria-label={t('systemOverview.latest')} data-phone={phone || undefined} data-overview-held={held ? '' : undefined}>
+    <header>
+      <span className="ov-kicker">{t('systemOverview.latest')}</span>
+      {held && shown.length ? <span className="ov-subtle">{t('systemOverview.latest.paused')}</span> : null}
+      <button type="button" className="ov-link ml-auto" data-overview-latest-all onClick={onShowAll}>{t('systemOverview.latest.all')}</button>
+    </header>
+    <div className="ov-card ov-latest-card" style={{ '--ov-latest-rows': Math.max(LATEST_SPARSE_ROWS, (held ?? items).length) } as CSSProperties}>
+      <ul ref={listRef} onPointerEnter={event => { if (event.pointerType === 'mouse') setPointed(true) }} onPointerLeave={() => setPointed(false)}
+        onFocus={event => { if (event.target.matches(':focus-visible')) setFocused(true) }} onBlur={event => { if (!event.currentTarget.contains(event.relatedTarget)) setFocused(false) }}>
+        {shown.map((item, index) => {
           const { tone, text } = latestText(t, item)
-          const at = recentAt(item) + store.skew
           return <li key={index} data-overview-latest={item.kind}>
             <button type="button" onClick={() => onOpenSession(item.sessionId)} title={t('systemOverview.latest.open', { session: item.sessionId })}>
-              <span className="ov-when">{formatAge(at, now)}</span>
+              <span className="ov-when">{formatAge(recentAt(item) + skew, now)}</span>
               <span className={`ov-dot ov-tone-${tone}`} />
               <span className="ov-entry"><b className="ov-strong">{item.sessionId}</b> · {text}</span>
             </button>
           </li>
-        })}</ul> : <p className="mt-1 text-fw-text-muted">{t('systemOverview.latest.none')}</p>}
-      </div>
-      <div>
-        <div className="ov-kicker text-right">{t('systemOverview.lastMinutes', { minutes: windowMinutes })}</div>
-        <div className="ov-big" data-overview-counters>
-          <button type="button" onClick={() => onShowSection('usage')} title={t('systemOverview.counter.openUsage')}><b>{formatCount(counters.modelRequests || 0)}</b><span>{t('systemOverview.counter.modelRequests')}</span></button>
-          <button type="button" onClick={() => onShowActivity({ kind: 'all' })} title={t('systemOverview.counter.openActivity')}><b>{formatCount(counters.toolCalls || 0)}</b><span>{t('systemOverview.counter.toolCalls')}</span></button>
-          <button type="button" data-alert={(counters.providerErrors || 0) > 0} onClick={() => onShowSection('usage')} title={t('systemOverview.counter.openUsage')}><b>{formatCount(counters.providerErrors || 0)}</b><span>{t('systemOverview.counter.providerErrors')}</span></button>
-          <button type="button" data-alert={(counters.denied || 0) > 0} onClick={() => onShowActivity({ kind: 'all', outcome: 'denied' })} title={t('systemOverview.counter.openActivity')}><b>{formatCount(counters.denied || 0)}</b><span>{t('systemOverview.counter.denied')}</span></button>
-        </div>
-        <div className="ov-secondary">{t('systemOverview.counter.secondary', {
-          asked: formatCount(counters.asked || 0),
-          inputs: t('systemOverview.counter.inputs', { count: counters.inputs || 0, value: formatCount(counters.inputs || 0) }),
-          messages: t('systemOverview.counter.messages', { count: counters.messages || 0, value: formatCount(counters.messages || 0) }),
-        })}</div>
-      </div>
+        })}
+      </ul>
+      {!shown.length && !loading ? <p className="ov-latest-none" data-overview-latest-none>{t('systemOverview.latest.none')}</p> : null}
     </div>
-  </div>
+  </section>
 }
 
 // Row activities that mean work in progress, with the trace state they show.
 const OVERLAY_STATES = {
   ask: { tone: 'ask', label: 'systemOverview.state.approval' },
+  failed: { tone: 'err', label: 'systemOverview.state.failed' },
   model: { tone: 'model', label: 'systemOverview.state.requesting' },
   tool: { tone: 'tool', label: 'systemOverview.state.running' },
   compacting: { tone: 'model', label: 'systemOverview.state.running' },
@@ -533,8 +617,7 @@ function IdleTargets({ t, group, idle, offline = 0, onClick, title }: { t: Trans
     : <div className="ov-idle" data-ov-idle={group}>{parts}</div>
 }
 
-function SelectedTrace({ t, store, sessionId, now, onOpen, onInspect, onClose }: { t: Translate; store: OverviewStore; sessionId: string | null; now: number; onOpen: (id: string) => void; onInspect: (id: string) => void; onClose: () => void }) {
-  if (!sessionId) return <div className="ov-card ov-hint">{t('systemOverview.trace.hint')}</div>
+function SelectedTrace({ t, store, sessionId, now, onOpen, onInspect, onTimeline, onClose }: { t: Translate; store: OverviewStore; sessionId: string; now: number; onOpen: (id: string) => void; onInspect: (id: string) => void; onTimeline: (id: string) => void; onClose: () => void }) {
   const feedNow = store.feedNow(now)
   const models = [...store.models.values()].filter(flight => flight.sessionId === sessionId)
   const tools = [...store.tools.values()].filter(flight => flight.sessionId === sessionId)
@@ -591,6 +674,7 @@ function SelectedTrace({ t, store, sessionId, now, onOpen, onInspect, onClose }:
       lines.push({ tone: 'err', text: t(last.status === 'rejected' ? 'systemOverview.latest.rejected' : last.status === 'expired' ? 'systemOverview.latest.expired' : 'systemOverview.latest.cancelled', { tool: last.tool.name }) })
     }
   }
+  if (state.tone === 'idle' && row?.awaitingApproval) state = { tone: 'ask', label: t('systemOverview.state.approval') }
   if (state.tone === 'idle' && row?.state === 'waiting') state = row.waitReason ? { tone: 'wait', label: row.waitReason, wait: t('systemOverview.state.waiting') } : { tone: 'wait', label: t('systemOverview.state.waiting') }
   if (!lines.length) lines.push({ tone: 'idle', text: t('systemOverview.trace.idle'), pending: true })
   return <section className="ov-card ov-hub ov-trace" aria-label={t('systemOverview.trace.label')} data-overview-trace={sessionId}>
@@ -599,12 +683,13 @@ function SelectedTrace({ t, store, sessionId, now, onOpen, onInspect, onClose }:
       {state.wait
         ? <span className={`ov-right ov-pill ov-tone-${state.tone}`} data-wait-reason title={`${state.wait} · ${state.label}`}><WaitReasonText kind={state.wait} reason={state.label} className="min-w-0 truncate" /></span>
         : <span className={`ov-right ov-pill ov-tone-${state.tone}`}>{state.label}</span>}
+      <button type="button" className="ov-trace-close fw-button fw-button-ghost fw-button-compact fw-button-icon" data-overview-trace-action="close" aria-label={t('systemOverview.trace.close')} data-tooltip={t('systemOverview.trace.close')} onClick={onClose}><X className="h-3.5 w-3.5" aria-hidden="true" /></button>
     </header>
     <ol>{lines.map((line, index) => <li key={index} data-pending={line.pending || undefined}><span className={`ov-dot ov-tone-${line.tone}`} /><span>{line.text}</span></li>)}</ol>
     <div className="ov-trace-actions">
       <button type="button" className="ov-link" data-overview-trace-action="open" onClick={() => onOpen(sessionId)}>{t('systemOverview.trace.open')}</button>
+      <button type="button" className="ov-link" data-overview-trace-action="timeline" onClick={() => onTimeline(sessionId)}>{t('systemOverview.trace.timeline')}</button>
       <button type="button" className="ov-link" data-overview-trace-action="inspect" onClick={() => onInspect(sessionId)}>{t('systemOverview.trace.inspect')}</button>
-      <button type="button" className="ov-link ml-auto" data-overview-trace-action="close" onClick={onClose}>{t('systemOverview.trace.close')}</button>
     </div>
   </section>
 }

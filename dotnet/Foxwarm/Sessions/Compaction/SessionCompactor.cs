@@ -4,11 +4,14 @@ using Foxwarm.Models;
 
 namespace Foxwarm.Sessions;
 
+internal enum CompactOutcome { Committed, Empty, Cancelled, Failed }
+
 internal sealed record CompactAdmission(
     bool AlreadyPending,
     bool Started,
     bool Background,
-    bool BackgroundUnavailable
+    bool BackgroundUnavailable,
+    Task<CompactOutcome>? Completion = null
 );
 
 internal sealed partial class SessionCompactor
@@ -49,7 +52,9 @@ internal sealed partial class SessionCompactor
         internal readonly TaskCompletionSource PipelineDone = new(
             TaskCreationOptions.RunContinuationsAsynchronously
         );
-        internal readonly TaskCompletionSource Completion = new(
+        internal CancellationTokenRegistration StopRegistration;
+        internal bool Empty;
+        internal readonly TaskCompletionSource<CompactOutcome> Completion = new(
             TaskCreationOptions.RunContinuationsAsynchronously
         );
         internal readonly string OperationId = Guid.NewGuid().ToString("N");
@@ -59,6 +64,7 @@ internal sealed partial class SessionCompactor
         internal int? Round;
         internal JsonObject? Retry;
         internal bool PruneTools;
+        internal bool OmitTail;
         internal bool BypassBusyPrewarm;
         internal volatile bool DrainedFastThread;
         internal Prewarm? Warming;
@@ -172,7 +178,7 @@ internal sealed partial class SessionCompactor
                 }
                 run.Cancellation.Dispose();
                 run.PipelineDone.TrySetResult();
-                run.Completion.TrySetResult();
+                run.Completion.TrySetResult(CompactOutcome.Failed);
                 lifetimes.TryRemove(run, out _);
                 throw;
             }
@@ -244,10 +250,23 @@ internal sealed partial class SessionCompactor
                 {
                     Report(error);
                 }
+            run.StopRegistration.Dispose();
             run.Cancellation.Dispose();
-            run.Completion.TrySetResult();
+            run.Completion.TrySetResult(run.Committed ? CompactOutcome.Committed
+                : run.Cancellation.IsCancellationRequested ? CompactOutcome.Cancelled
+                : run.Empty ? CompactOutcome.Empty : CompactOutcome.Failed);
             lifetimes.TryRemove(run, out _);
         }
+    }
+
+    private static void RequestStop(CompactRun run)
+    {
+        try
+        {
+            run.Cancellation.Cancel();
+            run.Warming?.Cancel();
+        }
+        catch (ObjectDisposedException) { }
     }
 
     public async Task<(bool Cancelled, bool TooLate)> StopAsync(Action? requested = null)
@@ -258,12 +277,7 @@ internal sealed partial class SessionCompactor
             run = active;
         if (run is null)
             return (false, false);
-        try
-        {
-            run.Cancellation.Cancel();
-            run.Warming?.Cancel();
-        }
-        catch (ObjectDisposedException) { }
+        RequestStop(run);
         if (!run.Committed)
             requested?.Invoke();
         await run.PipelineDone.Task;
@@ -283,14 +297,16 @@ internal sealed partial class SessionCompactor
     public Task<CompactAdmission> StartManualAsync(
         string? guidance = null,
         double? keepPercent = null,
-        SessionEntry? sourceTurn = null
-    ) => StartAsync(guidance, keepPercent, idle: false, sourceTurn);
+        SessionEntry? sourceTurn = null,
+        CancellationToken stopStandalone = default
+    ) => StartAsync(guidance, keepPercent, idle: false, sourceTurn, stopStandalone);
 
     private async Task<CompactAdmission> StartAsync(
         string? guidance,
         double? keepPercent,
         bool idle,
-        SessionEntry? sourceTurn = null
+        SessionEntry? sourceTurn = null,
+        CancellationToken stopStandalone = default
     )
     {
         ExternalRuntimeState.RequireFoxwarm(hosted, "Foxwarm context compaction");
@@ -313,7 +329,8 @@ internal sealed partial class SessionCompactor
         lock (gate)
             run = hosted.Entry.WithState(state =>
             {
-                if (hosted.Entry.TurnsPaused)
+                if (hosted.Entry.TurnsPaused || hosted.Entry.HistoryMutation
+                    || ExternalRuntimeState.IsExternal(state.AuthorityEnvelope))
                     return null;
                 snapshot = state.Snapshot();
                 var idleDue = idle ? IdleCandidate(snapshot, catalog, LastIdleRequest(snapshot)) : null;
@@ -345,7 +362,7 @@ internal sealed partial class SessionCompactor
         if (background)
         {
             _ = ProduceBackgroundAsync(run, guidance);
-            return new(false, true, true, false);
+            return new(false, true, true, false, run.Completion.Task);
         }
         var entry = hosted.Entry;
         if (!entry.TryClaimProcessor())
@@ -355,6 +372,8 @@ internal sealed partial class SessionCompactor
             return new(false, false, false, true);
         }
         run.OwnsProcessor = true;
+        // A foreground caller owns only this run, including any wait for a tenant slot.
+        run.StopRegistration = stopStandalone.Register(() => RequestStop(run));
         var claimed = false;
         var handedOff = false;
         try
@@ -396,7 +415,7 @@ internal sealed partial class SessionCompactor
             run.PhaseLease = hosted.BeginCompactPhase();
             _ = RunStandaloneAsync(run, guidance);
             handedOff = true;
-            return new(false, true, false, false);
+            return new(false, true, false, false, run.Completion.Task);
         }
         finally
         {
@@ -458,17 +477,14 @@ internal sealed partial class SessionCompactor
     {
         if (result.ContextCompacted)
             return true;
-        var total = UsageTotal(result);
-        if (total <= 0)
-            return false;
         var catalog = models.Capture();
-        if (
-            total
-            <= hosted.Entry.WithState(state =>
-                SessionModelSettings.EffectiveThreshold(state.AuthorityEnvelope, catalog)
-            )
-        )
+        if (!NeedsThresholdMaintenance(result, catalog))
             return false;
+        return await StartThresholdAsync(catalog, required);
+    }
+
+    private async Task<bool> StartThresholdAsync(HostModels catalog, bool required)
+    {
         var snapshot = hosted.Entry.Snapshot();
         var background = SupportsBackground(SessionWait.Text(snapshot.AuthorityEnvelope["model"]), catalog);
         var run = Begin(snapshot, catalog, catalog.CompactKeepFraction, background, false, "threshold");
@@ -518,10 +534,32 @@ internal sealed partial class SessionCompactor
     }
 
     internal bool NeedsThresholdMaintenance(ChatResult result) =>
-        UsageTotal(result)
-        > hosted.Entry.WithState(state =>
-            SessionModelSettings.EffectiveThreshold(state.AuthorityEnvelope, models)
-        );
+        NeedsThresholdMaintenance(result, models.Capture());
+
+    private bool NeedsThresholdMaintenance(ChatResult result, HostModels catalog)
+    {
+        var total = UsageTotal(result);
+        if (total <= 0 || result.ContextCompacted)
+            return false;
+        var (threshold, model, history) = hosted.Entry.WithState(state => (
+            SessionModelSettings.EffectiveThreshold(state.AuthorityEnvelope, catalog),
+            SessionWait.Text(state.AuthorityEnvelope["model"]),
+            state.History.Snapshot()
+        ));
+        if (total > threshold)
+            return true;
+        // Estimates can start background work, but never introduce a synchronous wait.
+        if (result.UnmeasuredFrom is not long from || !SupportsBackground(model, catalog))
+            return false;
+        var rate = ProviderAudioParts.TokensPerSecondForModel(catalog, catalog.Resolve(model));
+        for (var i = history.Count - 1; i >= 0 && history[i].Sequence >= from; i--)
+        {
+            total += CompactPlannerHistory.EstimatedTokens(history[i].ToJson(), rate);
+            if (total > threshold)
+                return true;
+        }
+        return false;
+    }
 
     private static double UsageTotal(ChatResult result)
     {
@@ -561,44 +599,16 @@ internal sealed partial class SessionCompactor
             });
             if (committed)
                 return;
-            if (!NeedsThresholdMaintenance(result))
+            if (!NeedsThresholdMaintenance(result, catalog))
                 return;
-            var applied = await AutoAfterTurnAsync(result, required: overLimit);
-            if (!overLimit)
+            var required = overLimit && UsageTotal(result) > hosted.Entry.WithState(state =>
+                SessionModelSettings.EffectiveThreshold(state.AuthorityEnvelope, catalog));
+            var applied = await StartThresholdAsync(catalog, required);
+            if (!required)
                 return;
             AssertCanContinue();
-            if (applied)
+            if (applied || await WaitForPendingAsync(token) == CompactOutcome.Committed)
                 return;
-            CompactRun? pending;
-            lock (gate)
-            {
-                pending = active;
-                // Only the hard-limit waiter needs the plan immediately. A normal
-                // threshold crossing can continue against the old history during prefill.
-                if (pending is { Background: true, Ready: false })
-                {
-                    pending.BypassBusyPrewarm = true;
-                    pending.Warming?.Cancel();
-                }
-            }
-            if (pending is not null)
-            {
-                // Readiness/completion releases the wait; the exact owner applies it below.
-                // The normal turn token interrupts only this wait, never the planner.
-                AssertCanContinue();
-                var phaseLease = hosted.BeginCompactPhase();
-                try
-                {
-                    await pending.PlanningSettled.Task.WaitAsync(token);
-                    AssertCanContinue();
-                    if (await SafePointAsync(propagateFailure: true) == true)
-                        return;
-                }
-                finally
-                {
-                    hosted.EndCompactPhase(phaseLease);
-                }
-            }
             throw new ModelPreparationException(
                 $"Context compaction did not complete, so this turn stopped before another provider request (previous usage {UsageTotal(result)}, limit {limit})."
             );
@@ -632,6 +642,108 @@ internal sealed partial class SessionCompactor
         }
     }
 
+    private async Task<CompactOutcome> WaitForPendingAsync(CancellationToken token, bool recovering = false)
+    {
+        CompactRun? pending;
+        lock (gate)
+        {
+            pending = active;
+            if (pending is { Background: true, Ready: false })
+            {
+                pending.BypassBusyPrewarm = true;
+                pending.Warming?.Cancel();
+            }
+        }
+        if (pending is null)
+            return CompactOutcome.Failed;
+        // Stop interrupts this wait, not the planner. The foreground owner must
+        // apply a ready plan itself, so never wait for its commit signal here.
+        var phaseLease = hosted.BeginCompactPhase();
+        try
+        {
+            await pending.PlanningSettled.Task.WaitAsync(token);
+            token.ThrowIfCancellationRequested();
+            if (hosted.Entry.WithState(state => state.Stopping || state.Meta["runQueuedAfterStop"]?.GetValue<bool>() == true))
+                throw new OperationCanceledException(token);
+            if (await SafePointAsync(propagateFailure: true, recovering: recovering) == true)
+                return CompactOutcome.Committed;
+            return pending.Empty ? CompactOutcome.Empty : CompactOutcome.Failed;
+        }
+        finally
+        {
+            hosted.EndCompactPhase(phaseLease);
+        }
+    }
+
+    // One instance per ordinary request, including its immediate retries. A fresh
+    // Continue or user input starts a new request with its own two opportunities.
+    internal sealed class ContextRecovery(SessionCompactor owner)
+    {
+        private bool attempted;
+        private bool exhausted;
+
+        internal async Task<bool> TryRecoverAsync(CancellationToken token)
+        {
+            if (exhausted)
+                return false;
+            var entry = owner.hosted.Entry;
+            if (entry.FastThread is { Parallel: true } fast)
+                await fast.DrainForCompactionAsync(owner);
+            token.ThrowIfCancellationRequested();
+            if (!attempted)
+            {
+                attempted = true;
+                try
+                {
+                    var outcome = await owner.CompactRejectedAsync(token);
+                    if (outcome != CompactOutcome.Empty)
+                        return outcome == CompactOutcome.Committed;
+                }
+                catch (ModelRequestException error) when (error.ContextRejected)
+                {
+                    // Even the shortened plan did not fit. The last batch can still
+                    // be reduced without a provider or a successful summary.
+                }
+                token.ThrowIfCancellationRequested();
+            }
+            exhausted = true;
+            var result = await owner.PruneToolsAsync(entry.Snapshot(), token, 0, automatic: false, lastBatch: true);
+            return result.Committed;
+        }
+    }
+
+    private async Task<CompactOutcome> CompactRejectedAsync(CancellationToken token)
+    {
+        var catalog = models.Capture();
+        var run = Begin(hosted.Entry.Snapshot(), catalog, catalog.CompactKeepFraction, false, false, "threshold");
+        try
+        {
+            if (run is null)
+                return await WaitForPendingAsync(token, recovering: true);
+            run.OmitTail = true;
+            run.StopRegistration = token.Register(() => RequestStop(run));
+            run.DrainedFastThread = hosted.Entry.FastThread?.TakeFastDrain() == true;
+            run.PhaseLease = hosted.BeginCompactPhase();
+            await PlanAndApplyAwaitedAsync(run, null);
+        }
+        catch (OperationCanceledException) when (run?.Cancellation.IsCancellationRequested == true) { }
+        catch (CompactionSnapshotIncompatibleException) { }
+        catch (Exception error) when (error is not (OperationCanceledException or ModelRequestException { ContextRejected: true }))
+        {
+            Report(error);
+        }
+        finally
+        {
+            if (run is not null)
+            {
+                run.PipelineDone.TrySetResult();
+                await FinishAsync(run);
+            }
+        }
+        token.ThrowIfCancellationRequested();
+        return run is null ? CompactOutcome.Failed : await run.Completion.Task;
+    }
+
     private static double KeepTokens(
         SessionSnapshot snapshot,
         IReadOnlyList<JsonObject> history,
@@ -647,7 +759,7 @@ internal sealed partial class SessionCompactor
     private static bool SupportsBackground(string? model, HostModels catalog) =>
         !ModelRoutingFingerprint.False(catalog.Resolve(model).Configuration["asyncCompact"]);
 
-    internal static bool Ordinary(QueueItem item) => item.Type != QueueItemType.CompactCommit;
+    internal static bool Ordinary(QueueItem item) => item.Type != QueueItemType.CompactCommit && item.ScriptRunId is null;
 
     private async Task PreparePlanAsync(CompactRun run, string? guidance)
     {
@@ -689,7 +801,10 @@ internal sealed partial class SessionCompactor
                         && !CompactCandidateBuilder.Visible(row)
                     )
         )
+        {
+            run.Empty = true;
             return;
+        }
         run.Plan =
             !candidates.HasWork && candidates.Preserved.Count == 0
                 ? new CompactPlan([], new HashSet<long>(), new HashSet<long>())
@@ -787,7 +902,7 @@ internal sealed partial class SessionCompactor
     }
 
     // null means no completed job; false means an unapplied job; true means a commit.
-    public async Task<bool?> ApplyCompletedAsync(bool propagateFailure = false)
+    public async Task<bool?> ApplyCompletedAsync(bool propagateFailure = false, bool recovering = false)
     {
         // The ordinary owner drains the second writer before required maintenance.
         // Leave an optional ready plan in place until both writers have settled.
@@ -815,6 +930,11 @@ internal sealed partial class SessionCompactor
             if (run.Plan is not null)
                 await ApplyAsync(run);
         }
+        catch (ModelRequestException error) when (recovering && error.ContextRejected)
+        {
+            // The ordinary request can still recover by pruning the last batch.
+            throw;
+        }
         catch (OperationCanceledException) when (run.Cancellation.IsCancellationRequested) { }
         catch (CompactionSnapshotIncompatibleException) { }
         catch (Exception error)
@@ -837,9 +957,9 @@ internal sealed partial class SessionCompactor
         return run.Committed;
     }
 
-    public async Task<bool?> SafePointAsync(bool propagateFailure = false)
+    public async Task<bool?> SafePointAsync(bool propagateFailure = false, bool recovering = false)
     {
-        var committed = await ApplyCompletedAsync(propagateFailure);
+        var committed = await ApplyCompletedAsync(propagateFailure, recovering);
         try
         {
             await hosted.Entry.SaveLane.RemoveCompactWakeAsync(staleOnly: true);
@@ -869,6 +989,10 @@ internal sealed partial class SessionCompactor
         try
         {
             await PreparePlanAsync(run, guidance);
+        }
+        catch (ModelRequestException error) when (run.OmitTail && error.ContextRejected)
+        {
+            throw;
         }
         catch (AuthorityCommittedException) when (run.Committed)
         {

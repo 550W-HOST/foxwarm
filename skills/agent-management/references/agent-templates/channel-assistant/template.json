@@ -1,0 +1,14 @@
+{
+  "agentId": "channel-assistant",
+  "icon": "messages-square",
+  "permissions": "channelAssistant",
+  "directory": true,
+  "field": {
+    "id": "purpose",
+    "required": true
+  },
+  "needs": [
+    "node",
+    "channel"
+  ]
+}

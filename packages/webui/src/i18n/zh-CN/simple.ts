@@ -118,7 +118,7 @@ const zh: Translation<typeof en> = {
   'simple.settings.chatAppsEmpty': '还没有接入聊天软件。',
   'simple.settings.modelsDescription': '选择回答你的模型',
   'simple.settings.appearanceDescription': '界面模式、语言和主题',
-  'simple.settings.notificationsDescription': '在此浏览器中提醒新回复和提问',
+  'simple.settings.notificationsDescription': '提问、审批和工作完成提醒',
   'simple.menu.chatApps': '聊天软件',
 }
 

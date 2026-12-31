@@ -92,16 +92,68 @@ internal sealed partial class PgArchiveStore : IActivityStore
         }
     }
 
-    public void ReadFileEffects(IReadOnlyCollection<string> sessions, string[] tools, Action<System.Data.Common.DbDataReader> aggregate) =>
+    // Each Session's newest keys from the group's partial index, merged; only the merged page
+    // reads the table. Literal tool names let the planner match the index's condition.
+    internal static string FileEffectsSql(ArchiveToolEffects.FileGroup group, bool later) => $"""
+        SELECT e.session_id,e.seq,e.started_at,e.tool,e.node,e.refs,e.agent,e.part,e.sub
+        FROM (SELECT k.* FROM unnest($1::text[]) AS s(id) CROSS JOIN LATERAL (
+                SELECT session_id,seq,part,sub,started_at FROM archive_tool_effects
+                WHERE session_id=s.id AND {group.Predicate}{(later ? " AND started_at<=$3 AND (started_at,seq,session_id,part,sub)<($3,$4,$5,$6,$7)" : "")}
+                ORDER BY started_at DESC,seq DESC,part DESC,sub DESC LIMIT $2) k
+            ORDER BY k.started_at DESC,k.seq DESC,k.session_id DESC,k.part DESC,k.sub DESC LIMIT $2) k
+        JOIN archive_tool_effects e ON e.session_id=k.session_id AND e.seq=k.seq AND e.part=k.part AND e.sub=k.sub
+        ORDER BY k.started_at DESC,k.seq DESC,k.session_id DESC,k.part DESC,k.sub DESC
+        """;
+
+    public void ReadFileEffects(IReadOnlyCollection<string> sessions, string[] tools, Func<System.Data.Common.DbDataReader, bool> take) =>
         database.Read(tx =>
         {
-            using var command = tx.Command("""
-                SELECT session_id,seq,started_at,tool,node,refs,agent FROM archive_tool_effects
-                WHERE session_id=ANY($1) AND outcome='ok' AND refs IS NOT NULL AND tool=ANY($2)
-                ORDER BY session_id,seq,part,sub
-                """, sessions.ToArray(), tools);
+            var group = ArchiveToolEffects.FileGroups.Single(group => group.Tools.SequenceEqual(tools));
+            var ids = sessions.ToArray();
+            object?[]? after = null;
+            // Batches double from a few rows, which answer the usual read.
+            for (var batch = 8; ; batch = Math.Min(batch * 2, 512))
+            {
+                using var command = tx.Command(FileEffectsSql(group, after is not null), after is null ? [ids, batch] : [ids, batch, .. after]);
+                using var reader = command.ExecuteReader();
+                var read = 0;
+                while (reader.Read())
+                {
+                    read++;
+                    after = [reader.GetInt64(2), reader.GetInt64(1), reader.GetString(0), reader.GetInt32(7), reader.GetInt32(8)];
+                    if (!take(reader))
+                        return 0;
+                }
+                if (read < batch)
+                    return 0;
+            }
+        });
+
+    public void ReadPeriodFiles(IReadOnlyCollection<string> sessions, string[] tools, long from, long until, Action<System.Data.Common.DbDataReader> take) =>
+        database.Read(tx =>
+        {
+            using var command = tx.Command($"""
+                SELECT max(session_id),max(seq),max(started_at),'',node,refs,agent FROM archive_tool_effects
+                WHERE session_id=ANY($1) AND {ArchiveToolEffects.FilePredicate(tools)} AND started_at BETWEEN $2 AND $3
+                GROUP BY node,agent,refs ORDER BY 3 DESC,2 DESC
+                """, [sessions.ToArray(), from, until]);
             using var reader = command.ExecuteReader();
-            aggregate(reader);
+            while (reader.Read())
+                take(reader);
+            return 0;
+        });
+
+    public void ReadTurnEffects(string session, long first, long last, string[] tools, Action<System.Data.Common.DbDataReader> take) =>
+        database.Read(tx =>
+        {
+            using var command = tx.Command($"""
+                SELECT session_id,seq,started_at,tool,node,refs,agent FROM archive_tool_effects
+                WHERE session_id=$1 AND seq BETWEEN $2 AND $3 AND {ArchiveToolEffects.FilePredicate(tools)}
+                ORDER BY seq DESC,part DESC,sub DESC
+                """, [session, first, last]);
+            using var reader = command.ExecuteReader();
+            while (reader.Read())
+                take(reader);
             return 0;
         });
 

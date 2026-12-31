@@ -12,13 +12,29 @@ const list = (id, response) => ({ role: 'tool', parts: [{ functionResponse: { na
 const none = id => list(id, { connections: [], reason: 'none' })
 
 test('the card follows the turn of the latest result and knows whether anything is left to continue', () => {
-  assert.deepEqual(findConnectionNeed([user('publish'), none('a'), said('stopped'), event], true), { key: 'connection:a', endIndex: 3, answered: false })
-  assert.deepEqual(findConnectionNeed([user('publish'), none('a'), said('stopped'), user('later'), said('ok')], true), { key: 'connection:a', endIndex: 2, answered: true })
+  assert.deepEqual(findConnectionNeed([user('publish'), none('a'), said('stopped'), event], true), { provider: 'cloudflare', key: 'connection:a', endIndex: 3, answered: false })
+  assert.deepEqual(findConnectionNeed([user('publish'), none('a'), said('stopped'), user('later'), said('ok')], true), { provider: 'cloudflare', key: 'connection:a', endIndex: 2, answered: true })
   assert.equal(findConnectionNeed([user('publish'), none('a'), user('again'), none('b')], true).key, 'connection:b')
   assert.equal(findConnectionNeed([none('a'), list('b', { connections: [{ id: 'c' }] })], true).answered, true)
 })
 
+test('a working fallback to another service replaces a missing connection within the same turn', () => {
+  const github = list('b', { provider: 'github', connections: [{ id: 'g' }] })
+  assert.equal(findConnectionNeed([none('a'), github, said('done')], true), null)
+  assert.equal(findConnectionNeed([{ role: 'tool', parts: [...none('a').parts, ...github.parts] }], true), null)
+  assert.equal(findConnectionNeed([none('a'), user('next'), github], true).answered, true)
+})
+
+test('an available service does not hide a failed command on another service', () => {
+  const failed = { role: 'tool', parts: [{ functionResponse: { name: 'functions.exec', tool_use_id: 'a',
+    response: { provider: 'github', code: 'connection_unavailable', reason: 'paused', repositoryId: '31' } } }] }
+  const fallback = list('b', { connections: [{ id: 'c' }] })
+  assert.deepEqual(findConnectionNeed([failed, fallback], true), {
+    provider: 'github', repositoryId: '31', key: 'connection:a', endIndex: 1, answered: false,
+  })
+})
+
 test('a window that stops before the latest message offers nothing to continue and never ends the turn early', () => {
   assert.equal(findConnectionNeed([user('publish'), none('a'), said('stopped')], false), null)
-  assert.deepEqual(findConnectionNeed([user('publish'), none('a'), said('stopped'), user('later')], false), { key: 'connection:a', endIndex: 2, answered: true })
+  assert.deepEqual(findConnectionNeed([user('publish'), none('a'), said('stopped'), user('later')], false), { provider: 'cloudflare', key: 'connection:a', endIndex: 2, answered: true })
 })

@@ -4,6 +4,19 @@ namespace Foxwarm;
 
 internal static class EcmaNumber
 {
+    private const double MaxSafeInteger = 9007199254740991;
+
+    // Tool results and arguments carry 64-bit IDs that binary64 would round. Integers past
+    // the safe range keep their digits; every other number has its JSON.stringify form.
+    public static bool KeepsDigits(string literal, double value) =>
+        Math.Abs(value) > MaxSafeInteger && literal.IndexOfAny(['.', 'e', 'E']) < 0;
+
+    public static string FormatLiteral(string literal, double value) =>
+        KeepsDigits(literal, value) ? literal : Format(value);
+
+    public static string FormatInteger(IFormattable value) =>
+        value.ToString(null, CultureInfo.InvariantCulture);
+
     public static string Format(double value)
     {
         if (!double.IsFinite(value))

@@ -63,11 +63,9 @@ export default {
   'sessionList.children.unknown': 'Unknown children',
   'sessionList.children.active': '{count} active',
   'sessionList.children.loading': 'Loading child sessions…',
-  'sessionList.children.loadingMore': 'Loading more child sessions…',
   'sessionList.children.loadFailed': 'Failed to load child sessions',
   'sessionList.children.retry': 'Failed to load child sessions. Retry',
   'sessionList.children.retryMore': 'Failed to load more child sessions. Retry',
-  'sessionList.children.retryNotLoaded': 'Child sessions are not loaded. Retry',
 
   'sessionList.menu.pin': 'Pin to top',
   'sessionList.menu.unpin': 'Unpin from top',
@@ -107,7 +105,7 @@ export default {
   'sessionList.archive.body': 'Archive “{name}”?',
   'sessionList.archive.descendants': { one: 'Also archive {count} descendant session (all levels)', other: 'Also archive {count} descendant sessions (all levels)' },
   'sessionList.archive.archiving': 'Archiving...',
-  'sessionList.archive.confirmMany': 'Archive {count} sessions',
+  'sessionList.archive.confirmMany': { one: 'Archive {count} session', other: 'Archive {count} sessions' },
   'sessionList.archive.confirm': 'Archive session',
 
   'sessionList.error.archive': 'Failed to archive session: {error}',

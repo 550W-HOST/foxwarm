@@ -16,7 +16,14 @@ const fixture = await createHostFixture('tool-batches', {
 const call = (id, name, args) => ({ type: 'function_call', call_id: id, name, arguments: JSON.stringify(args) })
 const exec = (id, command) => call(id, 'exec', { command, summary: id, timeout: 60 })
 const read = (id, filePath) => call(id, 'read', { filePath })
+const hold = 'until test -f release; do sleep 0.05; done'
 const batches = {
+  MIXED: [
+    read('before', 'note.txt'),
+    ...['left', 'right'].map(id => call(id, 'run_script', { summary: id, code: `return call_tool('exec', {'command': '${hold}', 'timeout': 30})` })),
+    exec('command', hold),
+    read('after', 'note.txt'),
+  ],
   FIRST: [exec('dup-a', 'echo first'), read('dup-b', 'note.txt')],
   AGAIN: [exec('dup-a', 'sleep 1; echo again'), read('dup-b', 'note.txt')],
   OPEN: [exec('open-a', 'sleep 4; echo a'), read('open-b', 'note.txt'), exec('open-c', 'sleep 1.5; echo c')],
@@ -98,12 +105,29 @@ try {
     height: Math.round(card.getBoundingClientRect().height * 10) / 10,
   })))
 
+  await check('mixed', async () => {
+    const session = await create('tool-mixed')
+    await open(session, 'detailed')
+    await session.send('RUN-MIXED')
+    try {
+      // Running subcalls replace the script status line with a live tag on each card.
+      await until(async () => page.$$eval('[data-chat-timeline="committed"] .foxwarm-tool-card', list =>
+        list.map(card => card.querySelector('[data-tool-status]')?.dataset.toolStatus
+          ?? (card.querySelector('.animate-pulse + [data-tool-tag-tone]')?.textContent)).join() === 'done,exec,exec,running,pending'
+      ), 'mixed tool statuses')
+    } finally {
+      await writeFile(join(fixture.work, 'release'), '')
+    }
+    await session.settled('MIXED-DONE')
+    await until(async () => (await cards()).every(card => !card.status), 'mixed batch settled')
+  })
+
   await check('truncated', async () => {
     const session = await create('tool-cut', 'cut/wire')
     await open(session, 'detailed')
     await session.send('RUN-CUT')
-    const running = await until(async () => { const list = await cards(); return list.some(card => card.status === 'running') && list }, 'cut batch running')
-    assert.deepEqual(running.map(card => card.status), ['running', 'running', 'pending'], 'statuses while the cut batch runs')
+    // The cards appear, and the first two calls start, one after another.
+    await until(async () => (await cards()).map(card => card.status).join() === 'running,running,pending', 'statuses while the cut batch runs')
     assert((await page.$eval('[data-chat-timeline="committed"]', node => node.textContent)).includes('output limit'), 'the notice stays visible')
     await session.settled('CUT-DONE'); await sleep(800)
     assert.deepEqual((await cards()).map(card => card.status).filter(Boolean), [], 'no status once the Session is idle')
@@ -159,7 +183,7 @@ try {
     await session.send('RUN-AGAIN'); await session.settled('AGAIN-DONE'); await sleep(500)
     const later = frames.slice(start)
     const published = later.findIndex(frame => frame.startsWith('{"type":"message"') && frame.includes('"functionCall"'))
-    const cleared = later.findIndex(frame => frame.includes('tool-call-snapshot') && frame.includes('"finishedCallIds":[]'))
+    const cleared = later.findIndex(frame => frame.includes('tool-call-snapshot') && frame.includes('"finishedCalls":{}'))
     assert(published >= 0 && cleared >= 0, `frames seen: published ${published}, cleared ${cleared} of ${later.length}`)
     assert(cleared < published, `the finished IDs are cleared before the new call shows: cleared ${cleared}, published ${published}`)
   })

@@ -1,14 +1,14 @@
 // The Sidebar's Nodes menu: Node rows with Code and Terminal actions, pending approvals, running
 // terminals and the way to System › Nodes. The expanded Sidebar's navigation row and the collapsed
 // rail open the same popover.
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type ReactNode, type RefObject } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from 'react'
 import { createPortal } from 'react-dom'
 import { ExternalLink, Network, Plus } from 'lucide-react'
 import { MENU_SURFACE_CLASS } from './ContextMenu'
 import NodeLaunchActions, { type NodeLaunchHandlers } from './NodeLaunchActions'
 import NodeOnboardingModal, { useNodePendingApprovals } from './NodeOnboardingModal'
 import NodePendingList from './NodePendingList'
-import { NodeTargetStatus } from './StatusBadge'
+import { moveNodeMenuFocus, NodeMenuFilter, NodeMenuRow, useSteadyNodeRows } from './NodeMenuList'
 import TerminalList, { type TerminalListOptions } from './TerminalList'
 import { getNodeTargetAvailability, type WebUiNodeTarget } from '../nodeTargets'
 import { filterNodeLaunchTargets, nodeLaunchDefaultPath, orderNodeLaunchTargets, type NodeLaunchContext } from '../nodeLaunch'
@@ -18,6 +18,7 @@ import { usePrimaryPointerCoarse } from '../pointerQueries'
 import { listenForFocusIntoFrame, MENU_VIEWPORT_GUTTER } from './menuPositioning'
 import { t } from '../i18n'
 import { useI18n } from '../i18n/react'
+import { tooltip } from '../tooltip'
 
 export type NodePendingApprovals = ReturnType<typeof useNodePendingApprovals>
 
@@ -27,7 +28,7 @@ export interface NodesMenuOptions extends NodeLaunchHandlers {
   /** The first Node directory load has completed or failed; until then the current Node, if missing, is loading. */
   nodeTargetsLoaded: boolean
   onRefreshNodeTargets: () => void
-  /** The current Session's Node and cwd: its Node is listed first and opens at the cwd. */
+  /** The current Session's Node and cwd: its Node is listed first among the online or offline ones and opens at the cwd. */
   current: NodeLaunchContext
   openInNewWindow: boolean
   onOpenInNewWindowChange: (enabled: boolean) => void
@@ -110,7 +111,8 @@ function NodesPopover({ options, anchorRef, placement, onClose, onOpenOnboarding
   const [draftPath, setDraftPath] = useState('')
   const [pathError, setPathError] = useState('')
   const currentNode = options.current.nodeId
-  const rows = useMemo(() => filterNodeLaunchTargets(orderNodeLaunchTargets(options.nodeTargets, currentNode, options.nodeTargetsLoaded), query), [options.nodeTargets, options.nodeTargetsLoaded, currentNode, query])
+  const ordered = useMemo(() => orderNodeLaunchTargets(options.nodeTargets, currentNode, options.nodeTargetsLoaded), [options.nodeTargets, options.nodeTargetsLoaded, currentNode])
+  const rows = filterNodeLaunchTargets(useSteadyNodeRows(ordered, options.nodeTargetsLoaded), query)
   const pendingTotal = options.pending.error ? 0 : options.pending.total
   const watchPending = options.pending.watch
   useEffect(() => watchPending(), [watchPending])
@@ -173,16 +175,6 @@ function NodesPopover({ options, anchorRef, placement, onClose, onOpenOnboarding
   }
   const openCustomTerminal = (node: WebUiNodeTarget) => launch.onOpenTerminal(node.id, draftPath.trim() || '/')
 
-  // Up and Down move between the filter and the Node names.
-  const moveFocus = (event: ReactKeyboardEvent<HTMLDivElement>) => {
-    if (event.key !== 'ArrowDown' && event.key !== 'ArrowUp') return
-    const stops = [filterRef.current, ...panelRef.current!.querySelectorAll<HTMLElement>('[data-nodes-row-name]')].filter((item): item is HTMLElement => !!item)
-    const index = stops.indexOf(document.activeElement as HTMLElement)
-    if (index < 0) return
-    event.preventDefault()
-    stops[(index + (event.key === 'ArrowDown' ? 1 : stops.length - 1)) % stops.length].focus()
-  }
-
   const sectionClass = 'border-t border-fw-border px-2 py-2'
   return createPortal(
     <div
@@ -191,49 +183,25 @@ function NodesPopover({ options, anchorRef, placement, onClose, onOpenOnboarding
       aria-label={t('nodes.title')}
       tabIndex={-1}
       data-nodes-popover
-      onKeyDown={moveFocus}
+      onKeyDown={moveNodeMenuFocus}
       className={`fixed z-[80] flex max-h-[min(640px,calc(100dvh-16px))] flex-col overflow-hidden focus:outline-none ${MENU_SURFACE_CLASS}`}
       style={{ width: `min(${POPOVER_WIDTH}px, calc(100vw - ${MENU_VIEWPORT_GUTTER * 2}px))`, ...(position ? { left: position.left, top: position.top } : { left: 0, top: 0, visibility: 'hidden' }) }}
     >
       {pendingTotal > 0 || pendingShown ? <NodePendingList variant="menu" pending={options.pending} onNodesChanged={options.onNodesChanged} onShowAll={onOpenOnboarding} /> : null}
-      <div className="shrink-0 p-2">
-        <input
-          ref={filterRef}
-          type="search"
-          value={query}
-          onChange={event => setQuery(event.target.value)}
-          placeholder={t('nodes.filter')}
-          aria-label={t('nodes.filter')}
-          data-nodes-filter
-          className="w-full rounded-lg border border-fw-border-strong bg-fw-surface px-2.5 py-1.5 text-sm text-fw-text-strong placeholder:text-fw-text-muted focus:outline-none focus:ring-2 focus:ring-fw-focus-ring/40 dark:bg-fw-canvas"
-        />
-      </div>
+      <NodeMenuFilter value={query} onChange={setQuery} inputRef={filterRef} />
       <div className="min-h-0 flex-1 overflow-y-auto">
         {options.nodeTargetsError ? <p role="alert" className="px-3 pb-2 text-xs text-fw-danger">{options.nodeTargetsError}</p> : null}
-        <ul className="px-1 pb-1" data-nodes-list>
+        <ul className="px-1 pb-1 pt-0.5" data-nodes-list>
           {rows.map(node => {
             const isCurrent = node.id === currentNode
             const path = nodeLaunchDefaultPath(node.id, options.current)
-            const name = node.displayName || node.id
-            const fullName = name === node.id ? node.id : `${name} (${node.id})`
             const open = editing === node.id
             return (
               <li key={node.id} data-nodes-row={node.id} data-current={isCurrent || undefined} className="rounded-lg">
-                <div className="fw-panel-row flex min-w-0 items-center gap-1.5 pr-1">
-                  <button
-                    type="button"
-                    data-nodes-row-name
-                    aria-expanded={open}
-                    onClick={() => toggleEditor(node)}
-                    title={fullName}
-                    className="flex min-w-0 flex-1 items-center gap-1.5 rounded-lg px-2 py-1.5 text-left focus:outline-none focus-visible:ring-2 focus-visible:ring-fw-focus-ring/40"
-                  >
-                    <span className="min-w-0 truncate text-sm font-medium text-fw-text-strong">{name}</span>
-                    {isCurrent ? <span data-nodes-current className="shrink-0 rounded bg-fw-accent-surface px-1.5 py-px text-[10px] font-medium text-fw-accent dark:bg-fw-accent-surface-strong/40">{t('nodes.currentSession')}</span> : null}
-                  </button>
-                  <span className="shrink-0 text-[11px]"><NodeTargetStatus node={node} /></span>
+                <NodeMenuRow node={node} aria-expanded={open} onClick={() => toggleEditor(node)}
+                  tag={isCurrent ? <span data-nodes-current className="shrink-0 rounded-fw-tag bg-fw-accent-surface px-1.5 py-px text-fw-caption font-medium text-fw-accent dark:bg-fw-accent-surface-strong/40">{t('nodes.currentSession')}</span> : null}>
                   <NodeLaunchActions node={node} path={path} {...launch} />
-                </div>
+                </NodeMenuRow>
                 {open ? (
                   <div className="mx-2 mb-2 mt-1 space-y-2" data-nodes-row-editor={node.id}>
                     <label className="block text-xs font-medium text-fw-text-muted">
@@ -253,7 +221,7 @@ function NodesPopover({ options, anchorRef, placement, onClose, onOpenOnboarding
                         return (
                           <button key={action} type="button" data-nodes-path-open={action}
                             aria-disabled={!availability.available || undefined}
-                            title={availability.available ? undefined : availability.reason}
+                            {...tooltip({ detail: availability.available ? undefined : availability.reason })}
                             onClick={() => { if (availability.available) { if (action === 'code') openCustomCode(node); else openCustomTerminal(node) } }}
                             className="rounded-lg border border-fw-border-strong px-2.5 py-1.5 text-xs font-medium text-fw-text-strong hover:bg-fw-hover aria-disabled:cursor-not-allowed aria-disabled:opacity-50 aria-disabled:hover:bg-transparent">
                             {action === 'code' ? t('nodes.openCode') : t('nodes.newTerminal')}

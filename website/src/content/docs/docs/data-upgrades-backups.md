@@ -43,6 +43,18 @@ A live instance needs a SQLite-consistent online backup. A simpler option is to 
 
 To back up or move a single Agent, see [Export and convert an Agent](/docs/agent-transfers/).
 
+## Upgrading from 0.13 or earlier
+
+If you restrict any Agents with rules, check two things before you upgrade:
+
+- **Whether restricted Agents can change rules.** After the upgrade, an Agent that can change the instance rules, even by default, can clear its own rules and its creators'. Check restricted Agents, especially those that serve external guests, and adjust their rules as described in [Keep a restricted Agent restricted](/docs/access-control/#keep-a-restricted-agent-restricted).
+- **Absolute directories in rules.** After the upgrade they apply on every matching Node, not just `master`. Add `node: { exact: master }` to rules meant for `master` alone. Update resident Node clients too; otherwise directory conditions match only deny and ask rules, not allow rules.
+
+Other changes:
+
+- **ToolScript run records** are deleted automatically 30 days after a run ends, including records from before the upgrade. Save any output you want to keep first.
+- **Desktop control** has three settings instead of a switch. Computers that had it on stay at **Entire desktop**, and those that had it off stay **Off**. To [share by window](/docs/nodes/#share-windows), update the app on that computer too.
+
 ## Update a release installation
 
 Make a consistent backup before updating an important instance, then run from the parent of the program directory:
@@ -52,9 +64,18 @@ Make a consistent backup before updating an important instance, then run from th
 .\foxwarm\foxwarmctl.cmd update      # Windows
 ```
 
-`update` downloads the release for the same package type and verifies its checksum. The new release first checks the existing data while the old one keeps running; a blocking problem leaves the installed release unchanged. Foxwarm is then stopped (ended after 60 seconds if it has not exited), the new release is selected, Foxwarm starts again if it was running and the previous release is removed. Add a version, such as `update 0.13.0`, to install a specific release that publishes the same package type, or `--package FILE` (`-Package FILE` on Windows) to use a downloaded package. Rerunning the installer on an existing installation also updates it and keeps its data directory, but starts Foxwarm at the end even if it was stopped; add `--no-start` (`-NoStart` on Windows) to keep it stopped.
+`update` downloads the release for the same package type and verifies its checksum. The new release first checks the existing data while the old one keeps running; a blocking problem leaves the installed release unchanged. Foxwarm is then stopped (ended after 60 seconds if it has not exited), the new release is selected, Foxwarm starts again if it was running and the previous release is removed. Add a version, such as `update 0.14.0`, to install a specific release that publishes the same package type, or `--package FILE` (`-Package FILE` on Windows) to use a downloaded package. Rerunning the installer on an existing installation also updates it and keeps its data directory, but starts Foxwarm at the end even if it was stopped; add `--no-start` (`-NoStart` on Windows) to keep it stopped.
 
 The self-contained Linux package was replaced by the native package in 0.9.4. An installation of it switches to the native package and keeps its data when it updates to 0.9.4 with `update 0.9.4`; a plain `update` fails once a later release is the newest. To go directly to a later release, rerun the installer once instead (with the same `--dir`, if you used one). See [moving from the self-contained Linux package](/docs/installing/#moving-from-the-self-contained-linux-package). The self-contained macOS and Windows packages were replaced by the native packages in 0.9.6 the same way: `update` to 0.9.6 switches such an installation to native, and after 0.9.6 rerunning the installer does. Rerunning the installer with `--native` or `--framework-dependent` (`-Native` or `-FrameworkDependent` on Windows), or with a downloaded package of the other type, switches any installation between those two packages.
+
+To go back to 0.13, first do the following while 0.14 is still running:
+
+- If you switched a Session's [runtime](/docs/webui/#switch-a-sessions-runtime) and it hasn't replied since, switch it back. 0.13 can't open a Session whose switch isn't finished.
+- Change the permissions of Agents that use **Read-only**. 0.13 can't read those rules, so it refuses all of their tool calls.
+- Remove from `models.yaml` the provider with `service: chatgpt` and any default model or alias that points to it, or 0.13 can't read the model configuration.
+- If you connected an editor, open `config.yaml` and find its identity. Under `surfaces.acp`, remove `device`, and remove `modelSelection` and `usage` or set them to `false`. Otherwise `update 0.13.0` stops with `Upgrade inspection failed: InvalidDataException`, and 0.14 stays installed.
+
+0.13 ignores saved [approval rules](/docs/access-control/#skip-repeated-approvals) and asks each time again.
 
 To go back from 0.13 to 0.12, first remove from `config.yaml` any identity with `role: member` or an `acp` surface, because 0.12 doesn't start with them. In `models.yaml`, remove `live`, and `maxRequestImages` and `maxRequestImageBytes` under `defaults`. Sessions keep working, but lose their link to a [brief](/docs/webui/#session-brief); the brief's file stays.
 

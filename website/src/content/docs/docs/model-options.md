@@ -182,6 +182,8 @@ webSearch: true
 imageGeneration: true
 ```
 
+You can also switch web search in the WebUI: in **Management › Models**, open the provider's **Provider settings**, change **Web search**, then choose **Save models**. The switch is there when the API type is Responses or Anthropic Messages. A new connection made by signing in to ChatGPT has it on; existing providers keep their setting.
+
 Enable only what your endpoint supports. Foxwarm rejects image generation on other provider types. These are the provider's own tools; they are separate from MCP servers and do not run on a Node.
 
 Both accept an object for finer control:

@@ -10,13 +10,19 @@ import { createServer } from 'node:http'
 import { once } from 'node:events'
 import { mkdir, readFile, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
-import { createHostFixture, until } from './mainHostFixture.mjs'
+import { chooseManagementSection, createHostFixture, until } from './mainHostFixture.mjs'
+import { catalog } from './i18nCatalog.mjs'
 import { screenshotDir } from './screenshots.mjs'
 
 const shots = screenshotDir(import.meta.url) || ''
 const locale = process.env.FOXWARM_PROPOSALS_LOCALE || 'en'
 const theme = process.env.FOXWARM_PROPOSALS_THEME || 'light'
 const suffix = `${locale}${theme === 'dark' ? '-dark' : ''}`
+const t = await catalog('proposals', locale)
+const checkCounts = (text, created, matched) => {
+  assert.equal(text.includes(t.text('proposals.run.new', { count: created })), created > 0, text)
+  assert.equal(text.includes(t.text('proposals.run.matched', { count: matched })), matched > 0, text)
+}
 const fixture = await createHostFixture('proposals', {
   onPage: page => {
     void page.setViewport({ width: 1440, height: 900, deviceScaleFactor: 1 })
@@ -25,7 +31,8 @@ const fixture = await createHostFixture('proposals', {
   },
 })
 const failures = [], reviews = []
-let holdReviews = false
+let reviewMode = 'proposals', releaseReview
+const providerError = 'Your credit balance is too low. Check your billing settings and add credits before trying again. Request ID: review-' + 'W'.repeat(80)
 const textOf = item => (item.content || []).map(part => part.text || '').join('')
 const final = text => [{ type: 'message', role: 'assistant', content: [{ type: 'output_text', text }] }]
 const route = id => '/api/sessions/' + encodeURIComponent(id)
@@ -47,14 +54,23 @@ const provider = createServer(async (request, response) => {
   try {
     let raw = ''; for await (const chunk of request) raw += chunk
     const body = JSON.parse(raw), input = body.input.filter(item => item.role === 'user').map(textOf).join('\n')
+    if (input.includes('Review for lasting lessons.') && reviewMode === 'providerError') {
+      await releaseReview.promise
+      response.writeHead(400, { 'content-type': 'application/json' })
+      response.end(JSON.stringify({ error: { message: providerError } }))
+      return
+    }
     response.writeHead(200, { 'content-type': 'text/event-stream' })
     const complete = output => { if (!response.writableEnded) { response.write('data: ' + JSON.stringify({ type: 'response.completed', response: { id: 'proposals-' + Date.now(), output, usage: { input_tokens: 90, output_tokens: 6 } } }) + '\n\n'); response.end() } }
     if (input.includes('Review for lasting lessons.')) {
       reviews.push(body)
       // The second review waits until it is cancelled.
-      if (holdReviews) { request.on('close', () => response.end()); return }
-      await new Promise(done => setTimeout(done, shots ? 1500 : 300))
-      complete(final('```json\n' + JSON.stringify({ proposals }) + '\n```'))
+      if (reviewMode === 'hold') { request.on('close', () => response.end()); return }
+      if (reviewMode === 'none') await releaseReview.promise
+      else await new Promise(done => setTimeout(done, shots ? 1500 : 300))
+      const answer = reviewMode === 'match' ? { proposals: [{ ...proposals[2], evidence: ['msg#3-4'] }] }
+        : reviewMode === 'none' ? { proposals: [], none: 'No lasting lessons.' } : { proposals }
+      complete(final(reviewMode === 'invalid' ? 'Invalid review' : '```json\n' + JSON.stringify(answer) + '\n```'))
       return
     }
     if (input.includes('PROP-TASK:shared') && body.tools?.length && !body.input.some(item => item.call_id === 'file-shared')) {
@@ -70,12 +86,13 @@ const provider = createServer(async (request, response) => {
 provider.listen(0, '127.0.0.1'); await once(provider, 'listening')
 
 let page
-const shot = async name => {
+const shotOn = async (target, name) => {
   if (!shots) return
   await mkdir(shots, { recursive: true })
   await new Promise(done => setTimeout(done, 250))
-  await page.screenshot({ path: join(shots, `${name}-${suffix}.png`) })
+  await target.screenshot({ path: join(shots, `${name}-${suffix}.png`), captureBeyondViewport: false })
 }
+const shot = name => shotOn(page, name)
 const click = async selector => { await page.waitForSelector(selector, { visible: true }); await page.click(selector) }
 const textIn = selector => page.$eval(selector, node => node.textContent || '')
 const stored = async id => (await fixture.api('GET', '/api/proposals/' + id)).body.proposal
@@ -92,7 +109,9 @@ try {
   }
   assert.equal((await fixture.api('POST', '/api/sessions', { agentId: 'harbor-docs', sessionId: 'build' })).status, 200)
   const send = async key => {
-    assert.equal((await fixture.api('POST', route(SESSION) + '/message', { text: 'PROP-TASK:' + key + ' Preview the new install page.' })).status, 202)
+    // Give the phone a scrollable history before its review bar opens.
+    const steps = key === 'two' ? '\n' + Array.from({ length: 24 }, (_, i) => `${i + 1}. Preview example ${i + 1}.`).join('\n') : ''
+    assert.equal((await fixture.api('POST', route(SESSION) + '/message', { text: 'PROP-TASK:' + key + ' Preview the new install page.' + steps })).status, 202)
     await until(async () => {
       const history = (await fixture.api('GET', route(SESSION) + '/history')).body
       return !history.session.busy && history.messages.some(row => row.parts?.some(part => part.text === 'Done: ' + key))
@@ -136,6 +155,11 @@ try {
   await page.waitForSelector('[data-session-review-show]', { visible: true, timeout: 30000 })
   // The finished review's result is the one per-Session read.
   assert.equal(reviewReads.length, 1, reviewReads.join(', '))
+  const firstRun = (await fixture.api('GET', route(SESSION) + '/review')).body.runs[0]
+  assert.equal(firstRun.outcome?.reason, 'completed')
+  assert.equal(firstRun.proposals, 3)
+  checkCounts(await textIn('[data-session-review-result="done"]'), 3, 0)
+  assert.equal(await textIn('[data-session-review-show]'), t.text('proposals.run.viewNew'))
   await shot('03-review-finished')
   await click('[data-session-review-show]')
   await page.waitForSelector('[data-proposal-run-filter]', { visible: true })
@@ -211,15 +235,16 @@ try {
 
   // A second review started here shows in another tab, and there again after a reload while it
   // runs; that tab cancels it, and both show the outcome.
-  holdReviews = true
+  reviewMode = 'hold'
   const before = reviews.length
   await send('two')
   const other = await page.browser().newPage()
-  await other.setViewport({ width: 1440, height: 900 })
+  await other.setViewport({ width: 390, height: 844, isMobile: true, hasTouch: true })
+  await other.emulateMediaFeatures([{ name: 'prefers-color-scheme', value: theme }])
   recordReads(other, 'other')
   const openOther = async () => {
     await other.goto(fixture.origin + '/#tab/chat:' + SESSION, { waitUntil: 'networkidle0' })
-    await other.waitForSelector(`[data-session-id="${SESSION}"]`, { visible: true })
+    await other.waitForSelector('[data-mobile-chat-header]', { visible: true })
   }
   await openOther()
   // A background tab doesn't render; each step brings its page to the front.
@@ -227,27 +252,167 @@ try {
   await page.click(`[data-session-id="${SESSION}"]`, { button: 'right' })
   await click('[data-context-menu-key="review"]')
   await page.waitForSelector('[data-session-review-cancel]', { visible: true })
+  assert.equal(await page.$eval('[data-session-review]', el => getComputedStyle(el).marginTop), '0px')
   await until(async () => reviews.length === before + 1, 'second review request')
   await other.bringToFront()
   await other.waitForSelector('[data-session-review="running"]', { visible: true })
   await openOther()
   await other.waitForSelector('[data-session-review="running"]', { visible: true })
+  const checkPhoneBar = async () => {
+    await other.waitForFunction(() => {
+      const messages = document.querySelector('.foxwarm-chat-messages')
+      return messages.scrollHeight - messages.clientHeight - messages.scrollTop <= 2
+    })
+    const geometry = await other.evaluate(() => {
+      const bar = document.querySelector('[data-session-review]')
+      const header = document.querySelector('[data-mobile-chat-header]').getBoundingClientRect()
+      const messages = document.querySelector('.foxwarm-chat-messages')
+      return { top: bar.getBoundingClientRect().top, headerBottom: header.bottom,
+        overflow: bar.scrollWidth - bar.clientWidth, bottomGap: messages.scrollHeight - messages.clientHeight - messages.scrollTop }
+    })
+    assert(geometry.top >= geometry.headerBottom && geometry.top <= geometry.headerBottom + 16, JSON.stringify(geometry))
+    assert(geometry.overflow <= 1 && geometry.bottomGap <= 2, JSON.stringify(geometry))
+  }
+  await checkPhoneBar()
+  await shotOn(other, '03-review-phone-running')
   await other.click('[data-session-review-cancel]')
   await other.waitForSelector('[data-session-review-result="cancelled"]', { visible: true, timeout: 30000 })
   await page.bringToFront()
   await page.waitForSelector('[data-session-review-result="cancelled"]', { visible: true, timeout: 30000 })
-  await other.close()
   const status = (await fixture.api('GET', route(SESSION) + '/review')).body
   assert.equal(status.running, false); assert.equal(status.runs[0].status, 'cancelled')
+  assert.equal(status.runs[0].outcome?.reason, 'cancelled')
+  checkCounts(await textIn('[data-session-review-result="cancelled"]'), 0, 0)
 
-  // The Agent's settings show both runs.
+  // A rejected final answer leaves the range available and shows the reason in both views.
+  reviewMode = 'invalid'
+  await page.click(`[data-session-id="${SESSION}"]`, { button: 'right' })
+  await click('[data-context-menu-key="review"]')
+  await page.waitForSelector('[data-session-review-result="failed"]', { visible: true })
+  const failed = (await fixture.api('GET', route(SESSION) + '/review')).body
+  assert.equal(failed.reviewedThrough, status.reviewedThrough)
+  assert.equal(failed.runs[0].outcome?.reason, 'invalidFormat')
+  assert.ok(failed.runs[0].outcome?.diagnostic)
+  const failedText = await textIn('[data-session-review-result="failed"]')
+  assert(failedText.includes(t.text('proposals.run.reason.invalidFormat')))
+  assert(!failedText.includes(failed.runs[0].outcome.diagnostic))
+  await shot('03-review-failed')
+  reviewMode = 'match'
+
+  // A later review that repeats a rejected proposal creates nothing and reports the match.
+  await page.click(`[data-session-id="${SESSION}"]`, { button: 'right' })
+  await click('[data-context-menu-key="review"]')
+  await page.waitForSelector('[data-session-review-result="done"]', { visible: true, timeout: 30000 })
+  const matchedRun = (await fixture.api('GET', route(SESSION) + '/review')).body.runs[0]
+  assert.equal(matchedRun.outcome?.reason, 'completed')
+  assert.equal(matchedRun.outcome?.matched, 1)
+  assert.equal(matchedRun.proposals, 0)
+  const matchedText = await textIn('[data-session-review-result="done"]')
+  checkCounts(matchedText, 0, 1)
+  await shot('03-review-matched')
+  // An explicit range also lets us repeat a completed review in the second tab.
+  await other.bringToFront()
+  const repeatReview = async (mode, result) => {
+    reviewMode = mode
+    releaseReview = Promise.withResolvers()
+    assert.equal((await fixture.api('POST', route(SESSION) + '/review', { range: 'msg#1-2' })).status, 200)
+    await other.waitForSelector('[data-session-review="running"]', { visible: true })
+    await page.bringToFront()
+    await page.waitForSelector('[data-session-review="running"]', { visible: true })
+    await other.bringToFront()
+    // The bar goes from running to the result without leaving in between, which would move the conversation.
+    await other.evaluate(() => {
+      window.reviewBarLeft = false
+      window.reviewBarWatch = new MutationObserver(() => { if (!document.querySelector('[data-session-review]')) window.reviewBarLeft = true })
+      window.reviewBarWatch.observe(document.body, { childList: true, subtree: true })
+    })
+    releaseReview.resolve()
+    await other.waitForSelector(`[data-session-review-result="${result}"]`, { visible: true })
+    assert.equal(await other.evaluate(() => { window.reviewBarWatch.disconnect(); return window.reviewBarLeft }), false)
+    await checkPhoneBar()
+    return (await fixture.api('GET', route(SESSION) + '/review')).body.runs[0]
+  }
+  const errorRun = await repeatReview('providerError', 'failed')
+  assert.equal(errorRun.outcome.reason, 'failed')
+  assert(errorRun.outcome.diagnostic.includes('credit balance'))
+  const phoneError = await other.$eval('[data-session-review-result="failed"]', el => ({
+    text: el.textContent, width: el.scrollWidth - el.clientWidth, height: el.clientHeight, full: el.scrollHeight,
+  }))
+  assert(phoneError.text.includes(errorRun.outcome.diagnostic))
+  assert(phoneError.width <= 1 && phoneError.height <= 255, JSON.stringify(phoneError))
+  if (phoneError.full > phoneError.height) {
+    assert(await other.$eval('[data-session-review-result="failed"]', el => {
+      el.scrollTop = el.scrollHeight
+      const reachedEnd = el.scrollTop + el.clientHeight >= el.scrollHeight - 1
+      el.scrollTop = 0
+      return reachedEnd
+    }))
+  }
+  await shotOn(other, '03-review-phone-error')
+  await page.bringToFront()
+  await page.waitForFunction(message => document.querySelector('[data-session-review-result="failed"]')?.textContent.includes(message), {}, errorRun.outcome.diagnostic)
+  await shot('03-review-provider-error')
+  await other.bringToFront()
+  const emptyRun = await repeatReview('none', 'done')
+  assert.equal(await other.$eval('[data-session-review-result="done"]', el => el.textContent), t.text('proposals.review.none'))
+  await shotOn(other, '03-review-phone-none')
+  await other.close()
+  await page.bringToFront()
+  await page.waitForFunction(expected => document.querySelector('[data-session-review-result="done"]')?.textContent === expected, {}, t.text('proposals.review.none'))
+  await shot('03-review-none')
+  reviewMode = 'hold'
+
+  // The Agent's settings show the same reasons as the bar.
   await click('[data-sidebar-nav="proposals"]')
   await click('[data-proposal-status="accepted"]')
   await page.waitForSelector(`[data-proposal-row="${build}"]`, { visible: true })
   await click('[data-proposal-settings-open]')
   await page.waitForSelector('[data-proposal-agent-panel] [data-proposal-runs]', { visible: true })
-  assert.equal(await page.$$eval('[data-proposal-run]', rows => rows.length), 2)
+  assert.equal(await page.$$eval('[data-proposal-run]', rows => rows.length), 6)
+  const rowDetail = run => `[data-proposal-run-id="${run.id}"] .proposals-run-detail`
+  assert.equal(await textIn(rowDetail(emptyRun)), t.text('proposals.review.none'))
+  assert((await textIn(rowDetail(errorRun))).includes(errorRun.outcome.diagnostic))
+  assert(await page.$eval(rowDetail(errorRun), el => el.scrollWidth <= el.clientWidth + 1 && el.scrollHeight <= el.clientHeight + 1))
+  const reason = rowDetail(failed.runs[0])
+  assert((await textIn(reason)).includes(t.text('proposals.run.reason.invalidFormat')))
+  assert(!(await textIn(reason)).includes(failed.runs[0].outcome.diagnostic))
+  assert(await page.$eval(reason, el => el.scrollHeight <= el.clientHeight + 1))
+  const matchedDetail = rowDetail(matchedRun)
+  checkCounts(await textIn(matchedDetail), 0, 1)
+  // A completed fact run without work must explain why the proposal count is zero.
+  await click('[data-proposal-facts-run]')
+  const facts = await until(async () => {
+    const run = (await fixture.api('GET', '/api/proposals/agents/harbor-docs')).body.runs.find(run => run.kind === 'facts' && run.status === 'done')
+    return run?.outcome ? run : null
+  }, 'fact run')
+  const factDetail = `[data-proposal-run-id="${facts.id}"] .proposals-run-detail`
+  await page.waitForSelector(factDetail, { visible: true })
+  assert.equal(facts.proposals, 0)
+  assert.equal(facts.outcome.reason, 'noFacts')
+  assert.equal(facts.outcome.reviewed, 0)
+  assert.equal(facts.outcome.pending, 0)
+  assert.equal(facts.outcome.matched, 0)
+  const factText = await textIn(factDetail)
+  assert.equal(factText, t.text('proposals.run.reason.noFacts'))
   await shot('08-agent-settings')
+  if (shots) {
+    const phonePage = await page.browser().newPage()
+    await phonePage.setViewport({ width: 390, height: 844, deviceScaleFactor: 2, isMobile: true, hasTouch: true })
+    await phonePage.emulateMediaFeatures([{ name: 'prefers-color-scheme', value: theme }])
+    await phonePage.evaluateOnNewDocument(value => localStorage.setItem('foxwarm_locale_v1', value), locale)
+    await phonePage.goto(fixture.origin, { waitUntil: 'networkidle0' })
+    await phonePage.waitForSelector('#mobile-tab-manage', { visible: true })
+    await phonePage.click('#mobile-tab-manage')
+    await chooseManagementSection(phonePage, 'proposals')
+    await phonePage.waitForSelector('[data-proposals-view][aria-busy="false"] [data-proposals-empty]', { visible: true })
+    await phonePage.waitForSelector('[data-proposal-settings-open]', { visible: true })
+    await phonePage.click('[data-proposal-settings-open]')
+    await phonePage.waitForSelector(matchedDetail, { visible: true })
+    assert.equal(await phonePage.$eval(factDetail, el => el.textContent), factText)
+    await shotOn(phonePage, '08-agent-settings-phone')
+    await phonePage.close()
+    await page.bringToFront()
+  }
   await send('shared')
   await click('[data-proposal-status="open"]')
   const group = '[data-proposal-group="@skills"]'
@@ -277,7 +442,7 @@ try {
   await page.click(`[data-session-id="${notes}"]`, { button: 'right' })
   await click('[data-context-menu-key="review"]')
   await page.waitForSelector('[data-session-review="warning"] [data-session-review-enable]', { visible: true })
-  assert.equal(await textIn('[data-session-review="warning"] span'), 'Review is off for main.')
+  assert.equal(await textIn('[data-session-review="warning"] span'), t.text('proposals.review.off', { agent: 'main' }))
   await shot('09-main-review-off')
   await click('[data-session-review-enable]')
   await page.waitForSelector('[data-session-review="running"]', { visible: true, timeout: 30000 })

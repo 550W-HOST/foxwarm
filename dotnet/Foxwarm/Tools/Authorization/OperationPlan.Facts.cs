@@ -17,6 +17,7 @@ internal sealed partial record OperationPlan
         "compact_session",
         "refresh_session_snapshot",
         "set_session_model",
+        "set_session_runtime",
         "set_session_child_model",
         "set_session_brief",
         "set_session_compact_threshold",
@@ -54,6 +55,7 @@ internal sealed partial record OperationPlan
         return when switch
         {
             "file-source" => ["code"],
+            "external-runtime" => ["runtime"],
             "granted-run" => ["runId"],
             "skill-grant-probe" => ["probes"],
             "file-action" => ["action"],
@@ -61,7 +63,8 @@ internal sealed partial record OperationPlan
             "agent-scope" => ["sessionId", "vector_query", "scope", "agentName"],
             "default-cwd-probe" => ["action", "nodeId"],
             "legacy-node" => ["edits", "replaceAll", "oldTextEnd"],
-            "source-exists" or "source-missing" => ["sourceSessionId"],
+            "source-exists" => ["sourceSessionId"],
+            "source-missing" => ["sourceSessionId", "createMainSession"],
             "agent-main-created" => ["createMainSession", "convertSession"],
             "move-memory" => ["createAgent", "createAgentInheritMemory"],
             _ => [],
@@ -106,19 +109,21 @@ internal sealed partial record OperationPlan
             "secret-name" => ["name"],
             "file-channel" => ["channelTargetId"],
             "channel-target" => ["channelTargetId"],
-            "prospective-child" => ["agentName"],
+            "prospective-child" => ["agentName", "newAgent"],
             "prospective-session" => ["agentName", "parentSessionId"],
             "creation-runtime" => ["runtime"],
+            "runtime-agent" or "runtime-node" or "runtime-parent" or "runtime-kind" => ["sessionId"],
             "node-target" or "node-target?" => ["nodeId", "parentNode", "providerId"],
             "select-node" => ["nodeId", "none"],
             "provider-node" => ["nodeId", "providerId"],
             "target-session" or "timer-owner" => ["sessionId"],
-            "agent-or-caller" => ["agentName"],
+            "agent-or-caller" => ["agentName", "newAgent"],
             "skill-agent" => ["agentName"],
             "skill-grant-agent" => ["grant"],
             "named-agent" => ["agentName"],
             "timer-kind" => ["action"],
-            "placement" or "child-node" or "session-node" => ["node", "agentName"],
+            "child-node" => ["node", "agentName", "newAgent"],
+            "placement" or "session-node" => ["node", "agentName"],
             "recall-mode" => ["vector_query"],
             "session-scope" => ["scope"],
             "has-secret-questions" => ["questions"],
@@ -170,7 +175,6 @@ internal sealed partial record OperationPlan
             case "recall-mode":
             case "timer-kind":
             case "timer-owner":
-            case "agent-or-caller":
             case "skill-agent":
             case "named-agent":
             case "has-secret-questions":
@@ -206,15 +210,19 @@ internal sealed partial record OperationPlan
                 return ("ChannelRegistry.FileDeliveryTarget, then the transport's canonical conversation", ["ChannelTarget"]);
             case "channel-target":
                 return ("ChannelRegistry.CanonicalTarget (the transport's canonical conversation)", ["ChannelTarget"]);
+            case "agent-or-caller":
             case "prospective-child":
-                return ("SessionCreationDefaults (prospective Session)", []);
+                return ("SessionCreationDefaults and new Agent allocation", ["NewChildAgentName"]);
             case "prospective-session":
                 return ("SessionCreationDefaults (prospective Session), parent by catalog", ["CanonicalSession"]);
             case "creation-runtime":
                 return ("SessionCreationDefaults.Runtime", []);
+            case "runtime-agent" or "runtime-node" or "runtime-parent" or "runtime-kind":
+                return ("existing Session placement and parent", ["RuntimeTarget"]);
             case "source-node":
                 return ("source Session's Agent default Node", ["SessionAgent", "AgentDefaultNode"]);
             case "child-node":
+                return ("child placement", ["NewChildAgentName", "AgentDefaultNode", "InstallDefaultNode"]);
             case "session-node":
                 return ("creation Node default", ["AgentDefaultNode"]);
             case "move-agent":

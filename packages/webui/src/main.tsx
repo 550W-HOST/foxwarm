@@ -1,7 +1,10 @@
 import { setScopedChatDefault } from './chatPreferences'
 import { enterMember, isMember, sameAccess, ScopedWebUiContext, type MemberAccess } from './memberAccess'
+import { capturePushArrival } from './pushArrival'
+import { PersonalNotifications } from './components/PersonalNotifications'
 import { discardSignInLinks, renewAuthenticatedBrowserCookie, watchBrowserLogin } from './browserAuth'
 import { accountLoginId, setAccountLogin } from './accountLogin'
+import { setPendingOwner } from './pendingStore'
 import { webUiRealtime } from './realtime'
 import { Component, lazy, StrictMode, Suspense, useEffect, useState, type ReactNode } from 'react'
 import { createRoot } from 'react-dom/client'
@@ -15,8 +18,10 @@ import { isStandaloneWebUi } from './updateReload'
 import { initializeWindowFrame } from './windowFrame'
 import { installWindowShortcuts } from './workbenchShortcuts'
 import { installModalFocusTrap } from './modalFocus'
+import { installTooltips } from './tooltip'
 import { markIosStandaloneViewport, syncViewportHeight } from './viewportHeight'
 import { API_BASE_PATH } from './config'
+import { installHttpDiagnostics } from './httpDiagnostics'
 import { BootReadySignal, markBootReady } from './components/FoxLoaders'
 import { isPreviewEnterPath } from './nodePreviews'
 import { useI18n } from './i18n/react'
@@ -41,6 +46,7 @@ initializeThemeRuntime()
 initializeWindowFrame()
 installWindowShortcuts()
 installModalFocusTrap()
+installTooltips()
 
 // A file dropped where nothing takes it would replace the WebUI with that file.
 const unhandledFileDrag = (event: DragEvent) => !event.defaultPrevented && !!event.dataTransfer?.types.includes('Files')
@@ -63,9 +69,10 @@ delete window.foxwarmBoot?.connection
 setConnectionFlowTopic(connectionArrival?.topic)
 const previewEnter = isPreviewEnterPath(window.location.pathname)
 const embeddedTarget = parseFoxwarmEmbeddedTarget(window.location.search)
-const popupTarget = parseFoxwarmPopupTarget(window.location.search)
+const popupTarget = parseFoxwarmPopupTarget(window.location.search, window.location.hash)
 // The standalone page's mode root signals boot readiness itself, once the chosen app has mounted.
 const modeRoot = !popupTarget && !embeddedTarget
+if (modeRoot && !previewEnter) capturePushArrival()
 const content = popupTarget
   ? <PopupWebUiApp target={popupTarget} />
   : embeddedTarget?.kind === 'sidebar'
@@ -77,6 +84,8 @@ const content = popupTarget
       : embeddedTarget?.kind === 'setup'
         ? <EmbeddedSetupApp target={embeddedTarget} />
     : <WebUiModeRoot />
+
+installHttpDiagnostics(API_BASE_PATH)
 
 type AuthSession = MemberAccess | { role: 'webui' | 'guest'; sessionIds: string[] } | { role: 'admin' }
 
@@ -92,7 +101,10 @@ function AuthenticatedWebUiRoot() {
     }).then(data => {
       if (!active) return
       discardSignInLinks()
+      setPendingOwner(data)
       if (data?.role !== 'admin') setScopedChatDefault(data?.sendKeyDefault)
+      // Whose browser log this is: what another account left is dropped.
+      if (typeof data?.role === 'string') window.foxwarmLog?.setOwner(`${data.role}:${data.accountId ?? data.identityId ?? ''}`)
       if (Array.isArray(data?.sessionIds) && (data.role === 'webui' && typeof data.identityId === 'string' || data.role === 'guest' && typeof data.accountId === 'string')) {
         renewAuthenticatedBrowserCookie()
         if (modeRoot) rememberBootRoot('identity')
@@ -145,6 +157,7 @@ function AuthenticatedWebUiRoot() {
     {previewEnter ? <PreviewEnterApp role={auth.role} /> : auth.role === 'member' ? <WebUiModeRoot /> : auth.role !== 'admin' ? <WebUiIdentityApp auth={auth} /> : content}
     {(previewEnter || auth.role !== 'member' && (auth.role !== 'admin' || !modeRoot)) && <BootReadySignal />}
     {isStandaloneWebUi() && <BuildUpdateNotice />}
+    {modeRoot && !previewEnter && auth.role === 'member' && <PersonalNotifications />}
     {/* Its own boundary: it opens over the page the user started from. */}
     {connectionArrival && auth.role === 'admin' && !previewEnter && <Suspense fallback={null}><ConnectionReturnDialog arrival={connectionArrival} /></Suspense>}
   </ScopedWebUiContext.Provider>
@@ -168,11 +181,18 @@ void initializeLocale().finally(() => createRoot(document.getElementById('root')
   </StrictMode>,
 ))
 
-// Unregister any existing service workers
+// Leave other registrations (including Code webviews) alone. Old installations
+// can still have the network-first worker at this exact mount.
 if ('serviceWorker' in navigator) {
-  navigator.serviceWorker.getRegistrations().then((registrations) => {
-    registrations.forEach((registration) => {
-      registration.unregister()
-    })
-  })
+  const root = new URL('./', location.href)
+  void navigator.serviceWorker.getRegistration(root).then(async reg => {
+    if (reg?.scope === root.href && reg.active?.scriptURL === new URL('sw.js', root).href) {
+      await reg.unregister()
+    }
+    if ('caches' in window) {
+      for (const name of await caches.keys()) {
+        if (/^foxwarm-webui-v\d+$/.test(name)) await caches.delete(name)
+      }
+    }
+  }).catch(() => {})
 }

@@ -6,8 +6,36 @@ using Foxwarm.Storage;
 
 namespace Foxwarm.Sessions;
 
+internal sealed record SessionListSnapshot(
+    SessionCatalog Catalog, JsonObject[] Local, string Revision, HostModels Models
+) : IDisposable
+{
+    public void Dispose() => Catalog.Dispose();
+}
+
 internal sealed partial class SessionManager
 {
+    internal async Task<SessionListSnapshot?> OpenListSnapshotAsync()
+    {
+        if (Catalog is not SessionCatalog file) return null;
+        // Resolve the document before pinning a WAL snapshot. The bounded file queries
+        // then run synchronously and release the reader before writing the HTTP body.
+        HostModels configuration;
+        using (HttpRequestTrace.Measure("models"))
+            configuration = await models.CaptureAsync().ConfigureAwait(false);
+        var reader = file.OpenListSnapshot();
+        try
+        {
+            lock (presentationGate)
+                return new(reader, LocalProjections(), reader.Revision + ":" + volatileSequence, configuration);
+        }
+        catch
+        {
+            reader.Dispose();
+            throw;
+        }
+    }
+
     private readonly object presentationGate = new();
     private readonly Dictionary<string, JsonObject> localVisible = new(StringComparer.Ordinal);
     private long volatileSequence;
@@ -15,7 +43,7 @@ internal sealed partial class SessionManager
     {
         get
         {
-            var persisted = Catalog.Revision;
+            var persisted = Catalog is SessionCatalog file ? file.PublishedRevision : Catalog.Revision;
             lock (presentationGate)
                 return persisted + ":" + volatileSequence;
         }
@@ -42,35 +70,31 @@ internal sealed partial class SessionManager
             {
                 "agent",
                 "aliases",
-                "parentSessionId",
-                "displayName",
-                "archived",
-                "pinned",
                 "currentNode",
                 "acpBinding",
                 "cwd",
                 "runtime",
                 "externalRuntime",
                 "model",
-                "effort",
-                "childModelDefault",
-                "childEffortDefault",
                 "vectorIndexPosition",
                 "stats",
                 "verbose",
                 "briefPath",
-                "compactThresholdTokens",
-                "compactPrewarm",
             }
         )
             SessionCatalog.Copy(snapshot.AuthorityEnvelope, raw, key);
+        foreach (var field in SessionDisplayFields.Root)
+            SessionCatalog.Copy(snapshot.AuthorityEnvelope, raw, field.Key);
         var meta = new JsonObject
         {
-            ["lastMessageTime"] = snapshot.Meta["lastMessageTime"]?.DeepClone(),
             ["messageCount"] = snapshot.History.Count,
         };
         SessionCatalog.Copy(snapshot.Meta, meta, "lastChannel");
         SessionCatalog.Copy(snapshot.Meta, meta, "llmFailed");
+        SessionCatalog.Copy(snapshot.Meta, meta, SessionSaveLane.Listeners);
+        foreach (var field in SessionDisplayFields.Nested)
+            if (field.Type == SessionDisplayFields.Kind.ZeroDefault || snapshot.Meta.ContainsKey(field.Key))
+                meta[field.Key] = snapshot.Meta[field.Key]?.DeepClone();
         if (SessionCatalog.WaitProjection(snapshot.Meta["wait"]) is { } wait)
             meta["wait"] = wait;
         if (SessionQuestions.Projection(snapshot.Meta) is { } questions)
@@ -80,7 +104,11 @@ internal sealed partial class SessionManager
         raw["stopping"] = snapshot.Stopping;
         if (snapshot.BusyStartedAt is { } started)
             raw["busyStartedAt"] = started;
-        raw["queueLength"] = snapshot.Queue.Count(SessionCompactor.Ordinary);
+        // Copies still to deliver count as work, so a restart loads their Session.
+        var notifies = NotifiedSessions.Count(snapshot.Meta);
+        raw["queueLength"] = snapshot.Queue.Count(item => item.Type != QueueItemType.CompactCommit) + notifies;
+        if (notifies == 0 && snapshot.Queue.Count > 0 && !snapshot.Queue.Any(item => item.Trigger))
+            raw["passiveQueue"] = true;
         var excerpt = SessionReplyExcerpt.FromHistory(snapshot.History);
         if (excerpt is not null)
             raw["lastReplyExcerpt"] = excerpt;
@@ -190,8 +218,7 @@ internal sealed partial class SessionManager
         return new(
             T(row["id"])!,
             T(row["agent"]) ?? "main",
-            T(row["parentSessionId"]),
-            T(row["displayName"]),
+            SessionDisplayFields.Capture(row, row["meta"], catalog: true),
             SessionCatalog.Flag(row["busy"]),
             SessionCatalog.Flag(row["stopping"]),
             SessionCatalog.Number(row["busyStartedAt"]) is { } start ? (long)start : null,
@@ -199,21 +226,13 @@ internal sealed partial class SessionManager
             (int)N(row["meta"]?["messageCount"]),
             0,
             0,
-            SessionCatalog.Number(row["meta"]?["lastMessageTime"]) ?? 0,
-            SessionCatalog.Flag(row["archived"]),
-            SessionCatalog.Flag(row["pinned"]),
             ExternalRuntimeState.IsExternalKind(T(row["runtime"]))
                 ? T(row["externalRuntime"]?["model"])
                 : T(row["model"]),
-            T(row["effort"]),
             SessionCatalog.Number(row["stats"]?["totalCachedTokens"]) ?? 0,
             SessionCatalog.Number(row["stats"]?["totalInputTokens"]) ?? 0,
             SessionCatalog.Number(row["stats"]?["totalOutputTokens"]) ?? 0,
             SessionCatalog.WaitProjection(row["meta"]?["wait"]),
-            T(row["childModelDefault"]),
-            T(row["childEffortDefault"]),
-            SessionCatalog.Number(row["compactThresholdTokens"]),
-            T(row["compactPrewarm"]),
             Cost: SessionCatalog.Number(row["stats"]?["totalCost"]),
             LlmFailed: SessionCatalog.Flag(row["meta"]?["llmFailed"]),
             Runtime: T(row["runtime"]) ?? "foxwarm",
@@ -238,13 +257,10 @@ internal sealed partial class SessionManager
     {
         if (main is null)
             return value;
+        SessionDisplayFields.OverlayMain(value.Display, main);
         return value with
         {
             Agent = SessionCatalog.Text(main["agent"])!,
-            ParentSessionId = SessionCatalog.Text(main["parentSessionId"]),
-            DisplayName = SessionCatalog.Text(main["displayName"]),
-            Archived = SessionCatalog.Flag(main["archived"]),
-            Pinned = SessionCatalog.Flag(main["pinned"]),
             Brief = main["brief"] as JsonObject,
             LastReplyExcerpt =
                 value.LastReplyExcerpt
@@ -278,7 +294,6 @@ internal sealed partial class SessionManager
         {
             ["id"] = meta.Id,
             ["agent"] = meta.Agent,
-            ["parentSessionId"] = meta.ParentSessionId,
             ["busy"] = meta.Busy,
             ["stopping"] = meta.Stopping,
             ["busyStartedAt"] = meta.BusyStartedAt,
@@ -286,14 +301,8 @@ internal sealed partial class SessionManager
             ["runtime"] = meta.Runtime,
             ["externalRuntime"] = meta.ExternalRuntime?.DeepClone(),
             ["model"] = meta.Model,
-            ["effort"] = meta.Effort,
-            ["childModelDefault"] = meta.ChildModel,
-            ["childEffortDefault"] = meta.ChildEffort,
-            ["compactThresholdTokens"] = meta.CompactThreshold,
-            ["compactPrewarm"] = meta.CompactPrewarm,
             ["meta"] = new JsonObject
             {
-                ["lastMessageTime"] = meta.LastMessageTime,
                 ["messageCount"] = meta.MessageCount,
                 ["wait"] = meta.Wait?.DeepClone(),
                 ["questions"] = meta.Questions?.DeepClone(),
@@ -312,13 +321,7 @@ internal sealed partial class SessionManager
         };
         if (meta.Cost is double cost)
             projected["stats"]!["totalCost"] = cost;
-        // Signature contains only list-visible bounded data, never messages or queue bodies.
-        if (meta.Effort is null)
-            projected.Remove("effort");
-        if (meta.ChildEffort is null)
-            projected.Remove("childEffortDefault");
-        if (meta.CompactPrewarm is null)
-            projected.Remove("compactPrewarm");
+        SessionDisplayFields.WriteLocal(meta.Display, projected);
         projected = SessionCatalog
             .Project(projected)
             .AlsoRuntimeFlags(owner.ToolActive, owner.Compacting);
@@ -374,10 +377,6 @@ internal sealed partial class SessionManager
                 "runtime",
                 "externalRuntime",
                 "model",
-                "effort",
-                "childModelDefault",
-                "childEffortDefault",
-                "compactPrewarm",
                 "currentNode",
                 "cwd",
                 "lastReplyExcerpt",
@@ -386,11 +385,15 @@ internal sealed partial class SessionManager
             signature[field] = SessionCatalog.Text(row[field]);
         foreach (var field in new[] { "busy", "stopping", "_toolActive", "_compacting" })
             signature[field] = SessionCatalog.Flag(row[field]);
-        signature["compactThresholdTokens"] = SessionCatalog.Number(row["compactThresholdTokens"]);
+        foreach (var field in SessionDisplayFields.All)
+            if (field.InSignature)
+            {
+                var source = field.From == SessionDisplayFields.Source.Meta ? row["meta"] : row;
+                signature[field.Key] = field.Read(source?[field.Key], catalog: true);
+            }
         signature["busyStartedAt"] = SessionCatalog.Number(row["busyStartedAt"]);
         signature["queueLength"] = SessionCatalog.Number(row["queueLength"]) ?? 0;
-        foreach (var field in new[] { "messageCount", "lastMessageTime" })
-            signature[field] = SessionCatalog.Number(row["meta"]?[field]) ?? 0;
+        signature["messageCount"] = SessionCatalog.Number(row["meta"]?["messageCount"]) ?? 0;
         foreach (
             var field in new[] { "totalCachedTokens", "totalInputTokens", "totalOutputTokens" }
         )
@@ -419,21 +422,33 @@ internal sealed partial class SessionManager
         return render is null ? [] : render(models.Capture());
     }
 
-    internal async Task<JsonObject[]> CatalogPresentationsAsync(string[]? ids, bool includeLocal)
+    internal async Task<JsonObject[]> CatalogPresentationsAsync(
+        string[]? ids, bool includeLocal, SessionListSnapshot? view = null
+    )
     {
-        var render = await Catalog.QueryAsync(() => PreparePresentations(ids, includeLocal)).ConfigureAwait(false);
-        return render is null ? [] : render(await models.CaptureAsync().ConfigureAwait(false));
+        Func<HostModels, JsonObject[]>? render;
+        using (HttpRequestTrace.Measure("prepare"))
+            render = await (view?.Catalog ?? Catalog).QueryAsync(() => PreparePresentations(ids, includeLocal, view)).ConfigureAwait(false);
+        if (render is null) return [];
+        HostModels snapshot;
+        using (HttpRequestTrace.Measure("models"))
+            snapshot = view?.Models ?? await models.CaptureAsync().ConfigureAwait(false);
+        using (HttpRequestTrace.Measure("build"))
+            return render(snapshot);
     }
 
     // Collect catalog and archive data first. Rendering uses the model configuration, which
     // can read its own tenant documents; it must run outside the catalog transaction and gate.
-    private Func<HostModels, JsonObject[]>? PreparePresentations(string[]? ids, bool includeLocal)
+    private Func<HostModels, JsonObject[]>? PreparePresentations(
+        string[]? ids, bool includeLocal, SessionListSnapshot? view = null
+    )
     {
+        var catalog = view?.Catalog ?? Catalog;
         var all = new Dictionary<string, JsonObject>(StringComparer.Ordinal);
-        var rows = ids is null ? Catalog.List() : ids.Distinct(StringComparer.Ordinal).Chunk(200).SelectMany(Catalog.GetMany);
+        var rows = ids is null ? catalog.List() : ids.Distinct(StringComparer.Ordinal).Chunk(200).SelectMany(catalog.GetMany);
         foreach (var row in rows)
             all[SessionCatalog.Text(row["id"])!] = row;
-        var current = LocalProjections();
+        var current = view?.Local ?? LocalProjections();
         var currentMain = new Dictionary<string, JsonObject>(all, StringComparer.Ordinal);
         if (includeLocal)
             foreach (
@@ -442,7 +457,7 @@ internal sealed partial class SessionManager
                     .Where(id => !currentMain.ContainsKey(id))
                     .Chunk(200)
             )
-            foreach (var row in Catalog.GetMany(chunk))
+            foreach (var row in catalog.GetMany(chunk))
                 currentMain[SessionCatalog.Text(row["id"])!] = row;
         foreach (var local in current)
         {
@@ -461,15 +476,17 @@ internal sealed partial class SessionManager
         var subtreeTimes = new Dictionary<string, double>(StringComparer.Ordinal);
         foreach (var chunk in all.Keys.Chunk(200))
         {
-            foreach (var pair in Catalog.SubtreeTimes(chunk))
+            foreach (var pair in catalog.SubtreeTimes(chunk))
                 subtreeTimes[pair.Key] = pair.Value;
-            foreach (var pair in Catalog.Scopes(chunk))
+            foreach (var pair in catalog.Scopes(chunk))
                 scopes[pair.Key] = pair.Value;
-            foreach (var pair in Catalog.ChildCounts(chunk))
+            foreach (var pair in catalog.ChildCounts(chunk))
                 childCounts[pair.Key] = pair.Value;
         }
+        var archive = HttpRequestTrace.Measure("archive");
         var sequences = Storage.Archive.SequenceCounts(all.Keys.ToArray());
-        var ancestry = PresentationAncestry(all, current);
+        archive.Dispose();
+        var ancestry = PresentationAncestry(all, current, catalog);
         return snapshot => all
             .Values.Select(row =>
             {
@@ -513,7 +530,8 @@ internal sealed partial class SessionManager
 
     private Dictionary<string, SessionMetadata> PresentationAncestry(
         Dictionary<string, JsonObject> supplied,
-        JsonObject[] current
+        JsonObject[] current,
+        ISessionCatalogStore catalog
     )
     {
         var records = new Dictionary<string, JsonObject>(supplied, StringComparer.Ordinal);
@@ -537,13 +555,13 @@ internal sealed partial class SessionManager
             var next = new List<string>();
             foreach (var chunk in pending.Where(seen.Add).Chunk(200))
             {
-                var resolved = Catalog.ResolveMany(chunk);
+                var resolved = catalog.ResolveMany(chunk);
                 var ids = resolved
                     .Values.Select(row => SessionCatalog.Text(row["sessionId"]))
                     .OfType<string>()
                     .Distinct(StringComparer.Ordinal)
                     .ToArray();
-                foreach (var row in Catalog.GetMany(ids))
+                foreach (var row in catalog.GetMany(ids))
                 {
                     var id = SessionCatalog.Text(row["id"])!;
                     if (local.TryGetValue(id, out var hot))
@@ -577,12 +595,13 @@ internal sealed partial class SessionManager
     /// owner's live values, from one catalog read and no projection. The model keys follow the
     /// presentation: the effective model key (the default when none is set) and the child default.
     /// </summary>
-    internal async Task<SessionSearchRow[]> SearchRowsAsync()
+    internal async Task<SessionSearchRow[]> SearchRowsAsync(SessionListSnapshot? view = null)
     {
-        var local = LocalProjections()
+        var local = (view?.Local ?? LocalProjections())
             .ToDictionary(row => SessionCatalog.Text(row["id"])!, StringComparer.Ordinal);
-        var rows = await Catalog.QueryAsync(() => Catalog.List()).ConfigureAwait(false);
-        var catalog = await models.CaptureAsync().ConfigureAwait(false);
+        var store = view?.Catalog ?? Catalog;
+        var rows = await store.QueryAsync(() => store.List()).ConfigureAwait(false);
+        var catalog = view?.Models ?? await models.CaptureAsync().ConfigureAwait(false);
         var agentNames = new Dictionary<string, string?>(StringComparer.Ordinal);
         string? AgentName(string agent) =>
             agentNames.TryGetValue(agent, out var name) ? name : agentNames[agent] = agents.DisplayName(agent);
@@ -592,8 +611,8 @@ internal sealed partial class SessionManager
                 var row = main;
                 if (local.TryGetValue(SessionCatalog.Text(main["id"])!, out var hot))
                 {
-                    SessionCatalog.OverlayMain(hot, main);
-                    row = hot;
+                    row = view is null ? hot : (JsonObject)hot.DeepClone();
+                    SessionCatalog.OverlayMain(row, main);
                 }
                 var meta = Metadata(row);
                 var external = ExternalRuntimeState.IsExternalKind(meta.Runtime);
@@ -616,7 +635,7 @@ internal sealed partial class SessionManager
                     meta.ParentSessionId,
                     meta.Archived,
                     meta.LastMessageTime,
-                    AgentName(agent), meta.Pinned, meta.Busy, meta.QueueLength > 0,
+                    AgentName(agent), meta.Pinned, SessionRuntimeState.Running(row), meta.QueueLength > 0,
                     (SessionCatalog.Number(meta.Questions?["open"]) ?? 0) > 0, meta.MessageCount == 0
                 );
             })
@@ -648,6 +667,8 @@ internal sealed partial class SessionManager
             foreach (var (owner, row) in changed)
                 if (IsCurrentOwner(owner))
                     owner.PublishStateChanged(row);
+            foreach (var id in change.ChangedIds)
+                Overview.SessionChanged(id);
         }
         catch (Exception error)
         {

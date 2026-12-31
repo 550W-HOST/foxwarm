@@ -1,6 +1,7 @@
 // System › Activity (SystemActivity) and the labels of activity.ts.
 export default {
   'systemActivity.periodLabel': 'Activity period',
+  'systemActivity.period.recent': '15 minutes',
   'systemActivity.period.day': '24 hours',
   'systemActivity.period.week': '7 days',
   'systemActivity.period.month': '30 days',

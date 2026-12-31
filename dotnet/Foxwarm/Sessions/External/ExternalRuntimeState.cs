@@ -3,7 +3,7 @@ using System.Text.RegularExpressions;
 
 namespace Foxwarm.Sessions;
 
-// Runtime selection is creation-only. Version 2 uses the existing old-reader refusal gate.
+// Creation and idle runtime switches share the same selectors. Version 2 uses the existing old-reader refusal gate.
 // An external runtime replaces only the model loop of an ordinary Main-owned Session.
 //
 // A creation selects `foxwarm`, `claude-code` (the built-in Claude Code runtime) or the name of
@@ -134,6 +134,7 @@ internal static partial class ExternalRuntimeState
     internal static bool CanContinue(JsonObject envelope, bool queued = false) =>
         queued
         || Interrupted(envelope)
+        || SessionCatalog.Flag(envelope["externalRuntime"]?[RuntimeTransfer.Continue])
         || (SessionWait.Number(envelope["externalRuntime"]?["lastUserSeq"]) ?? 0)
             > (SessionWait.Number(envelope["externalRuntime"]?["submittedThroughSeq"]) ?? 0);
 
@@ -172,6 +173,8 @@ internal static partial class ExternalRuntimeState
         "authMethod",
         "thoughtLevel",
         "submittedThroughSeq",
+        RuntimeTransfer.Pending,
+        RuntimeTransfer.Continue,
         "lastUserSeq",
         "lastResult",
     ];
@@ -232,7 +235,8 @@ internal static partial class ExternalRuntimeState
         }
         foreach (
             var key in allowed.Where(key =>
-                key is not ("status" or "submittedThroughSeq" or "lastUserSeq" or "lastResult")
+                key is not ("status" or "submittedThroughSeq" or "lastUserSeq" or "lastResult"
+                    or RuntimeTransfer.Pending or RuntimeTransfer.Continue)
             )
         )
             if (
@@ -249,7 +253,8 @@ internal static partial class ExternalRuntimeState
         if (SessionWait.Text(checkpoint["status"]) == "new")
         {
             if (
-                checkpoint.Any(pair => pair.Key is not ("status" or "lastUserSeq" or "runtimeName"))
+                checkpoint.Any(pair => pair.Key is not ("status" or "lastUserSeq" or "runtimeName"
+                    or RuntimeTransfer.Pending or RuntimeTransfer.Continue))
             )
                 throw SessionAuthorityErrors.Invalid(
                     "A new external context cannot carry a previous checkpoint."
@@ -305,6 +310,16 @@ internal static partial class ExternalRuntimeState
             )
         )
             throw SessionAuthorityErrors.Invalid("Invalid external latest-user sequence.");
+        if (checkpoint.ContainsKey(RuntimeTransfer.Pending)
+            && (SessionWait.Number(checkpoint[RuntimeTransfer.Pending]) is not double boundary
+                || boundary < 0 || boundary != Math.Truncate(boundary)
+                || boundary >= SessionWait.Number(root["nextMessageSeq"])
+                || (SessionWait.Number(checkpoint["submittedThroughSeq"]) ?? 0) != 0
+                || SessionWait.Text(checkpoint["status"]) is not ("new" or "running")))
+            throw SessionAuthorityErrors.Invalid("Invalid pending runtime handoff.");
+        if (checkpoint.ContainsKey(RuntimeTransfer.Continue)
+            && (!checkpoint.ContainsKey(RuntimeTransfer.Pending) || !SessionCatalog.Flag(checkpoint[RuntimeTransfer.Continue])))
+            throw SessionAuthorityErrors.Invalid("Invalid runtime handoff continuation.");
         if (checkpoint.ContainsKey("lastResult") && checkpoint["lastResult"] is not JsonObject)
             throw SessionAuthorityErrors.Invalid("Invalid external result metadata.");
     }

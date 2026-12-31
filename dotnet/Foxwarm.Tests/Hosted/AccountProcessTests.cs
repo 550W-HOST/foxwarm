@@ -372,11 +372,12 @@ public sealed class AccountProcessTests
         var guestId = (string)auth["accountId"]!;
         Assert.Equal(chat, (string?)Assert.Single((await Api(guest, "/sessions")).Json["sessions"]!.AsArray())!["id"]);
         Assert.Equal(200, (await Api(guest, $"/sessions/{chat}/history")).Status);
+        Assert.Empty((await Api(guest, $"/sessions/{chat}/history/find?query=nowhere")).Json["matches"]!.AsArray());
         Assert.Equal(200, (await Api(guest, $"/sessions/{chat}/questions")).Status);
         foreach (var denied in new[] { members, connections, "/setup/status", "/setup/secrets", "/setup/authorization", "/agents", "/agent-transfers",
             "/models", "/commands", "/tasks", "/timers", "/webhooks", "/proposals", "/usage", "/platform-usage", "/nodes",
             "/previews", "/vscode-web/fs/workspace-roots", "/vscode-web/fs/read-file", "/terminals", "/terminals/stream", "/asr/stream",
-            "/webui/logs", "/webui/settings", "/history/search", "/session-list/sidebar", $"/sessions/{other}/history",
+            "/webui/logs", "/webui/settings", "/history/search", "/session-list/sidebar", $"/sessions/{other}/history", $"/sessions/{other}/history/find?query=a",
             $"/sessions/{other}/stream", $"/sessions/{chat}/state", $"/sessions/{chat}/approvals/example" })
             Assert.True((await Api(guest, denied)).Status == 403, denied);
         foreach (var denied in new[] { "/sessions", "/upload?sessionId=" + other, "/previews/grant", "/download/sign", members + "/invites",

@@ -142,11 +142,20 @@ internal abstract class ExternalSessionDriver(
         // A long run only needs the submitted sequence and instruction snapshot from here.
         Snapshot = Snapshot with
         {
-            History = SessionHistory.Empty,
+            History = Checkpoint.ContainsKey(RuntimeTransfer.Pending) ? Snapshot.History : SessionHistory.Empty,
         };
         Checkpoint["submittedThroughSeq"] ??= 0;
         Checkpoint["status"] = "running";
-        await SaveCheckpointAsync();
+        try
+        {
+            await SaveCheckpointAsync();
+        }
+        catch (AuthorityCommittedException)
+        {
+            Checkpoint = previousCheckpoint;
+            await SaveCheckpointAsync();
+            throw;
+        }
         ExternalRuntimeRun? run = null;
         run = manager.RuntimeCredentials.Issue(
             owner,
@@ -172,13 +181,20 @@ internal abstract class ExternalSessionDriver(
                 run.Require();
                 if (ToolCallRefusal() is { } refusal)
                     return McpInboundCatalog.Error(refusal);
+                var parsed = FunctionCallArguments.Parse(args);
+                var call = new JsonObject
+                {
+                    ["id"] = "runtime-" + Guid.NewGuid().ToString("N"),
+                    ["name"] = name,
+                    ["args"] = parsed.Args,
+                };
+                if (parsed.ArgsParseError is { } error)
+                {
+                    call["argsParseError"] = error;
+                    call["rawArgsText"] = parsed.RawArgsText;
+                }
                 var result = await host.ExecuteRuntimeToolAsync(
-                    new JsonObject
-                    {
-                        ["id"] = "runtime-" + Guid.NewGuid().ToString("N"),
-                        ["name"] = name,
-                        ["args"] = args.DeepClone(),
-                    },
+                    call,
                     requestToken,
                     textOnly: PrefersStructuredContent
                 );
@@ -267,9 +283,9 @@ internal abstract class ExternalSessionDriver(
 
     private async Task<List<JsonObject>> InputAsync(CancellationToken token)
     {
-        var frontier = SessionWait.Number(Checkpoint["submittedThroughSeq"]) ?? 0;
+        var frontier = RuntimeTransfer.Frontier(Checkpoint);
         var messages = Snapshot
-            .History.Where(row => row.Sequence > frontier && row.Role == "user")
+            .History.Where(row => row.Sequence > frontier && row.Role == "user" && row.IsModelVisible)
             .Select(row => row.ToJson())
             .ToArray();
         var inputParts = new List<JsonObject>();
@@ -296,7 +312,8 @@ internal abstract class ExternalSessionDriver(
         // A settings notice alone is not input: it accompanies Continue or waits for input.
         if (inputParts.Count == notices)
         {
-            if (!ExternalRuntimeState.Interrupted(Snapshot.AuthorityEnvelope))
+            if (!ExternalRuntimeState.Interrupted(Snapshot.AuthorityEnvelope)
+                && !SessionCatalog.Flag(Checkpoint[RuntimeTransfer.Continue]))
                 throw new ExternalRuntimeException("No unsubmitted input is available.");
             inputParts.Add(TextInput(ContinueText));
         }
@@ -425,16 +442,29 @@ internal abstract class ExternalSessionDriver(
     // Records the input frontier before the input is written: from here its outcome is unknown.
     protected async Task MarkSubmittedAsync()
     {
+        var handoff = Checkpoint.Remove(RuntimeTransfer.Pending);
+        Checkpoint.Remove(RuntimeTransfer.Continue);
         Checkpoint["submittedThroughSeq"] = Snapshot.NextMessageSeq - 1;
-        await SaveCheckpointAsync();
+        try
+        {
+            await SaveCheckpointAsync(handoff ? Snapshot.HistoryVersion : null);
+            Snapshot = Snapshot with { History = SessionHistory.Empty };
+        }
+        catch (AuthorityCommittedException)
+        {
+            // The frontier was published. Never let interruption restore the old checkpoint.
+            InputMayBeAccepted = true;
+            throw;
+        }
         InputMayBeAccepted = true;
     }
 
-    protected Task SaveCheckpointAsync() =>
+    protected Task SaveCheckpointAsync(long? expectedVersion = null) =>
         host.AppendHistoryMessageStrictAsync(
             null,
             externalRuntime: Checkpoint,
-            acpControls: AcpControls
+            acpControls: AcpControls,
+            expectedVersion: expectedVersion
         );
 
     // Runs one observation inside the run lane, after tool calls admitted before it.

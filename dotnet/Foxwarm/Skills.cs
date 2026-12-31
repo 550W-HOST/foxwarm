@@ -41,8 +41,11 @@ internal enum SkillAccess
     Run,
 }
 
+// One New agent template as its files, by name.
+internal sealed record AgentTemplateSource(string Id, bool Shared, IReadOnlyDictionary<string, string> Files);
+
 // Knowledge discovery only: entry documents are loaded on demand, never executable tool registration.
-internal sealed partial class Skills(AgentCatalog agents, string globalRoot, bool masterNode = true)
+internal sealed partial class Skills(AgentCatalog agents, string globalRoot, bool masterNode = true, bool githubConnections = false)
 {
     // Beside the Agent folders, in the installation namespace. '@' cannot occur in an Agent name.
     internal const string SharedDirectory = "@skills";
@@ -97,7 +100,8 @@ internal sealed partial class Skills(AgentCatalog agents, string globalRoot, boo
         !masterNode && rootType == "global" ? MasterNodeResources.GetValueOrDefault(name) : null;
 
     private bool Unavailable(string name, string rootType) =>
-        !masterNode && rootType == "global" && MasterNodeSkills.Contains(name);
+        rootType == "global" && (!masterNode && MasterNodeSkills.Contains(name)
+            || !githubConnections && name == "github-repository");
 
     // The Agent whose skills the skill tool reads: agentName, trimmed, else the caller's. The
     // handler and the operation plan (`skill-agent`) both use it.
@@ -156,6 +160,37 @@ internal sealed partial class Skills(AgentCatalog agents, string globalRoot, boo
         return Directory.Exists(root) && !PhysicalSkillFiles.Instance.IsLink(root)
             ? (root, PhysicalSkillFiles.Instance)
             : null;
+    }
+
+    private const string AgentTemplates = "agent-templates";
+    private static readonly string[] AgentTemplateFiles = ["template.json", "en.md", "zh-CN.md"];
+
+    // New agent's templates: the built-in ones, files of the bundled agent-management skill, and
+    // the installation's own in @skills/agent-templates/<id>/. The WebUI reads both alike and
+    // says what is wrong with one it can't use.
+    internal async Task<IReadOnlyList<AgentTemplateSource>> AgentTemplatesAsync()
+    {
+        var result = await ReadAgentTemplatesAsync(PhysicalSkillFiles.Instance,
+            Path.Combine(globalRoot, "agent-management", "references", AgentTemplates), shared: false);
+        if (SharedRoot() is { } root)
+            result.AddRange(await ReadAgentTemplatesAsync(root.Files, Path.Combine(root.Directory, AgentTemplates), shared: true));
+        return result;
+    }
+
+    private static async Task<List<AgentTemplateSource>> ReadAgentTemplatesAsync(ISkillFiles source, string directory, bool shared)
+    {
+        var result = new List<AgentTemplateSource>();
+        if (!source.DirectoryExists(directory) || source.IsLink(directory))
+            return result;
+        foreach (var entry in source.Entries(directory).Where(entry => entry is { IsDirectory: true, IsLink: false }).OrderBy(entry => entry.Name, StringComparer.Ordinal))
+        {
+            var files = new Dictionary<string, string>();
+            foreach (var name in AgentTemplateFiles)
+                if (Path.Combine(entry.FullPath, name) is var path && source.FileExists(path) && !source.IsLink(path))
+                    files[name] = await source.ReadAllTextAsync(path);
+            result.Add(new(entry.Name, shared, files));
+        }
+        return result;
     }
 
     // Locate the load to authorize before inspecting a proposed new file. Discovery stops

@@ -106,6 +106,9 @@ test('static WebUI demo boots from the snapshot and stays read-only', { timeout:
         await page.waitForNetworkIdle({ idleTime: 200, timeout: 10000 }).catch(() => {})
         if (view === 'conversation' && id === 'tidepool/fix-ci') {
           await page.waitForSelector('.foxwarm-turn-rail-tick', { visible: true })
+          await page.click('[data-activity-toggle="top"]')
+          await page.waitForSelector('[data-activity-details] [data-search-row]')
+          assert.equal(await page.$('[data-activity-details] [role=alert]'), null)
         }
       }
     }
@@ -114,13 +117,22 @@ test('static WebUI demo boots from the snapshot and stays read-only', { timeout:
     for (const id of showcase) await openFromLink(page, id)
 
     // Both forms of the Sessions Timeline replay the recorded activity.
-    await page.evaluate(() => { location.hash = '#tab/manage:sessions' })
-    await page.waitForSelector('[data-sessions-view="timeline"]', { visible: true })
-    await page.click('[data-sessions-view="timeline"]')
+    await page.evaluate(() => { location.hash = '#tab/manage:timeline' })
+    await page.waitForSelector('[data-waterfall-row="session"]')
+    await page.click('[data-timeline-view="columns"]')
     await page.waitForSelector('[data-sequence-row]')
-    await page.click('[data-timeline-view="waterfall"]')
-    await page.waitForSelector('[data-waterfall-row="call"]')
     await page.waitForNetworkIdle({ idleTime: 200, timeout: 10000 }).catch(() => {})
+    await page.evaluate(() => localStorage.clear())
+
+    // A completed Task opens with its result.
+    await page.evaluate(() => { location.hash = '#tab/manage:tasks' })
+    await page.waitForSelector('[data-tasks-view] [data-task-scope="history"]', { visible: true })
+    await page.click('[data-tasks-view] [data-task-scope="history"]')
+    await page.waitForSelector('[data-tasks-view] [data-task-row] button', { visible: true })
+    await page.click('[data-tasks-view] [data-task-row] button')
+    await page.waitForFunction(() => document.querySelector('[data-task-details]')?.textContent.includes('Rounding audit complete.'), { timeout: 10000 })
+    await page.waitForNetworkIdle({ idleTime: 200, timeout: 10000 }).catch(() => {})
+    assert.equal(await page.$('[data-task-details] [role=alert]'), null)
     await page.evaluate(() => localStorage.clear())
 
     // Phones: a first visit lists the showcase first; the Flat list (the WebUI's phone
@@ -190,8 +202,8 @@ test('static WebUI demo boots from the snapshot and stays read-only', { timeout:
 
     // The Session panel reads the subtree from the recorded rows and question views.
     await page.evaluate(() => { location.hash = '#tab/chat:tidepool/release' })
-    await page.waitForSelector('[data-status-session-panel]')
-    await page.click('[data-status-session-panel]')
+    await page.waitForSelector('[data-session-panel-toggle]')
+    await page.click('[data-session-panel-toggle]')
     // Both children have finished, so they sit behind "Show finished".
     await page.waitForSelector('[data-session-panel="tidepool/release"] [data-session-panel-finished]', { timeout: 10000 })
     await page.click('[data-session-panel-finished]')
@@ -199,7 +211,7 @@ test('static WebUI demo boots from the snapshot and stays read-only', { timeout:
     assert.ok(await page.$('[data-session-panel-child="tidepool/release_prorate-audit"]'))
     await page.evaluate(() => { location.hash = '#tab/chat:gallery/questions' })
     await page.waitForSelector('[data-session-panel="gallery/questions"] [data-session-panel-own-requests]', { timeout: 10000 })
-    await page.click('[data-status-session-panel]')
+    await page.click('[data-session-panel-toggle]')
     await page.waitForFunction(() => !document.querySelector('[data-session-panel]'))
 
     // Overview shows the recorded moment as a quiet installation: Agents and their Sessions

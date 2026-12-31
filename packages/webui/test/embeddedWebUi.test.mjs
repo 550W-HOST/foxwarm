@@ -21,8 +21,15 @@ await esbuild.build({
   logLevel: 'silent',
 })
 
-const { parseFoxwarmEmbeddedTarget, postFoxwarmEmbedHostMessage, readFoxwarmActiveTargetMessage, readFoxwarmFocusModelsMessage, readFoxwarmVisibleSessionIdsMessage } = await import(pathToFileURL(bundledPath).href)
+const { parseFoxwarmEmbeddedTarget, postFoxwarmEmbedHostMessage, readFoxwarmActiveTargetMessage, readFoxwarmFocusModelsMessage, readFoxwarmShowAgentMessage, readFoxwarmVisibleSessionIdsMessage } = await import(pathToFileURL(bundledPath).href)
 const nonce = '0123456789abcdef0123456789abcdef'
+
+test('reads the Agent page to show from a nonce-bound message', () => {
+  const message = { channel: 'foxwarm-webui-host', version: 1, nonce, type: 'show-agent', agent: 'reader-2', tab: 'rules' }
+  assert.deepEqual(readFoxwarmShowAgentMessage(message, nonce), { agent: 'reader-2', tab: 'rules' })
+  assert.deepEqual(readFoxwarmShowAgentMessage({ ...message, tab: 'other' }, nonce), { agent: 'reader-2', tab: 'overview' })
+  for (const bad of [{ ...message, nonce: 'x' }, { ...message, type: 'focus-models' }, { ...message, agent: '../x' }, { ...message, agent: undefined }, null]) assert.equal(readFoxwarmShowAgentMessage(bad, nonce), null)
+})
 
 test('parses only fixed sidebar, chat, Agents, and Setup embed targets with a bridge nonce', () => {
   assert.deepEqual(parseFoxwarmEmbeddedTarget(`?foxwarmEmbed=sidebar&foxwarmEmbedNonce=${nonce}`), { kind: 'sidebar', nonce })

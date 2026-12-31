@@ -1,7 +1,7 @@
 import { isMember } from '../memberAccess'
 import MobilePageHeader from './MobilePageHeader'
 import type { TimelineView } from '../chatPreferences'
-import { WorkbenchHeaderDragArea, WorkbenchPaneControls, WorkbenchTabClose, WorkbenchTabIcon, useWorkbenchTabHeader, WorkbenchTabHeaderProvider, type WorkbenchTabHeaderValue } from './WorkbenchTabHeader'
+import { useBelowTabStrip } from './WorkbenchPaneContext'
 import { useCallback, useEffect, useId, useMemo, useRef, useState, type FormEvent, type ReactNode } from 'react'
 import { ChevronDown, ClipboardList, CornerDownRight, History, Layers, LoaderCircle, MessageSquareText, Search, TextSearch, X } from 'lucide-react'
 import { matchPages, pagesLead } from '../pageCatalog'
@@ -74,7 +74,7 @@ function Section({ id, label, aside, children }: { id: string; label: string; as
  * runs the message search. The tab shows full result cards with Open at message and scope chips
  * for an Agent or one Session; the mobile page shows compact hits and the recent lists.
  */
-export default function SearchView({ visible = true, mobileHome = false, tabId, isMobile, timelineView, showUsageBadge, showUserMessageMetadata, agents, onBack, onOpenSession, onOpenMessage, onOpenTask, initialDraft, onDraftChange, onSearchStarted, onTitleChange, submitNonce, header }: {
+export default function SearchView({ visible = true, mobileHome = false, tabId, isMobile, timelineView, showUsageBadge, showUserMessageMetadata, agents, onBack, onOpenSession, onOpenMessage, onOpenTask, initialDraft, onDraftChange, onSearchStarted, onTitleChange, submitNonce }: {
   visible?: boolean
   mobileHome?: boolean
   tabId?: string
@@ -95,11 +95,9 @@ export default function SearchView({ visible = true, mobileHome = false, tabId, 
   onTitleChange?: (title: string) => void
   /** Each new value submits `initialDraft` (a search handed over by global search). */
   submitNonce?: number
-  header?: WorkbenchTabHeaderValue | null
 }) {
   useI18n()
-  const inheritedHeader = useWorkbenchTabHeader()
-  const tabHeader = header === undefined ? inheritedHeader : header
+  const belowTabStrip = useBelowTabStrip()
   const instanceId = useId().replace(/[^a-zA-Z0-9_-]/g, '')
   const queryInputRef = useRef<HTMLInputElement>(null)
   const agentChipRef = useRef<HTMLButtonElement>(null)
@@ -111,7 +109,7 @@ export default function SearchView({ visible = true, mobileHome = false, tabId, 
   const [query, setQuery] = useState(initialDraft?.query || '')
   const [agentName, setAgentName] = useState(initialDraft?.agentName || '')
   const [sessionId, setSessionId] = useState(initialDraft?.sessionId || '')
-  const [scopeSession, setScopeSession] = useState<Session | null>(null)
+  const [scopeSession, setScopeSession] = useState<{ requestedId: string; session: Session | null } | null>(null)
   const [agentMenuOpen, setAgentMenuOpen] = useState(false)
   const [sessionPickerOpen, setSessionPickerOpen] = useState(false)
   const [results, setResults] = useState<SearchResult[]>([])
@@ -130,12 +128,12 @@ export default function SearchView({ visible = true, mobileHome = false, tabId, 
     return parsed?.kind === 'task' && !onOpenTask ? null : parsed
   }
   const parsed = useMemo(() => asReference(trimmed), [trimmed, !onOpenTask])
-  const reference = useReferenceCheck(parsed, sessionId || null)
+  const reference = useReferenceCheck(parsed, sessionId || null, visible)
   const [more, setMore] = useState({ query: '', limit: SESSION_PAGE })
   const sessionLimit = more.query === trimmed ? more.limit : SESSION_PAGE
   // Sessions as you type, within the Agent scope; not for a reference or within one Session.
   const sessionsShown = !parsed && !sessionId
-  const sessions = useSessionSearch(sessionsShown ? trimmed : '', sessionLimit, SESSION_PAGE, agentName ? { agent: agentName } : {})
+  const sessions = useSessionSearch(sessionsShown ? trimmed : '', sessionLimit, SESSION_PAGE, agentName ? { agent: agentName } : {}, visible)
   // Read again each time the page shows: Sessions opened meanwhile come first.
   const recent = useRecentSessions(undefined, RECENT_SHOWN, mobileHome && visible)
   const agentNames = useMemo(() => agentDisplayNames(agents), [agents])
@@ -153,12 +151,12 @@ export default function SearchView({ visible = true, mobileHome = false, tabId, 
     if (!searched && externalQuery && externalQuery !== query) setQuery(externalQuery)
   }, [externalQuery])
 
-  // The Session chip names its Session.
+  // The Session chip names its Session, by ID until the name is read.
   useEffect(() => {
     if (!sessionId) { setScopeSession(null); return }
-    if (scopeSession?.id === sessionId) return
+    if (scopeSession?.requestedId === sessionId) return
     const controller = new AbortController()
-    void readSessionsById([sessionId], controller.signal).then(([session]) => { if (!controller.signal.aborted) setScopeSession(session) }, () => {})
+    void readSessionsById([sessionId], controller.signal).then(([session]) => { if (!controller.signal.aborted) setScopeSession({ requestedId: sessionId, session }) }, () => {})
     return () => controller.abort()
   }, [sessionId])
 
@@ -231,16 +229,27 @@ export default function SearchView({ visible = true, mobileHome = false, tabId, 
     // Mobile hits answer the text they were searched for: editing drops them and stops their search.
     if (mobileHome && (compact.status !== 'idle' || loading)) invalidate()
   }
-  const chooseAgent = (agent: string) => {
-    setAgentName(agent)
-    // A Session belongs to one Agent: a new Agent scope replaces the Session scope.
-    setSessionId('')
-    draft({ agentName: agent, sessionId: '' })
+  // What the shown message results answer: the last text submitted here, not a later edit of the box.
+  const submittedQuery = useRef('')
+  // A search already submitted runs again in a new scope, so its results, their count and the
+  // Sessions always belong to the chips. The old results go at once, and each change drops the
+  // search before it, also while that one still waits for the search status.
+  const chooseScope = (scope: { agentName: string; sessionId: string }) => {
+    if (scope.agentName === agentName && scope.sessionId === sessionId) return
+    setAgentName(scope.agentName)
+    setSessionId(scope.sessionId)
+    draft(scope)
+    // A reference that names its Session shows the same messages in every scope.
+    const reference = asReference(submittedQuery.current)
+    if (!submittedQuery.current || reference && (reference.kind === 'task' || reference.sessionId)) return
+    invalidate()
+    setLoading(true)
+    void run({ query: submittedQuery.current, ...scope })
   }
+  // A Session belongs to one Agent: a new Agent scope replaces the Session scope.
+  const chooseAgent = (agent: string) => chooseScope({ agentName: agent, sessionId: '' })
   const chooseSession = (id: string | null) => {
-    setSessionId(id || '')
-    if (id) setAgentName('')
-    draft({ sessionId: id || '', ...(id ? { agentName: '' } : {}) })
+    chooseScope({ agentName: id ? '' : agentName, sessionId: id || '' })
     setSessionPickerOpen(false)
   }
   // The picker's callback stays the same across renders, as its effects expect.
@@ -318,6 +327,7 @@ export default function SearchView({ visible = true, mobileHome = false, tabId, 
       else if (!reference || reference.status === 'checking') pendingOpen.current = value
       return
     }
+    submittedQuery.current = value
     // Unless message search was ready, read its state again first: it may have come back. If it
     // is off or down, the mobile hint under the box already says so; the tab says it where results
     // go, instead of sending a request that can only fail. An unreadable state lets the server answer.
@@ -564,7 +574,7 @@ export default function SearchView({ visible = true, mobileHome = false, tabId, 
   }
 
   const agentLabel = agentName ? agentNames.get(agentName) || agentName : t('historySearch.scope.all')
-  const sessionLabel = sessionId ? (scopeSession ? sessionName(scopeSession) : sessionId) : t('historySearch.scope.all')
+  const sessionLabel = sessionId ? (scopeSession?.requestedId === sessionId && scopeSession.session ? sessionName(scopeSession.session) : sessionId) : t('historySearch.scope.all')
   const chipClass = 'inline-flex max-w-[16rem] items-center gap-1.5 rounded-full border border-fw-border bg-fw-surface px-3 py-1 text-sm hover:bg-fw-hover'
   const box = <div className={mobileHome ? 'relative' : 'flex items-center gap-2 rounded-xl border border-fw-border bg-fw-surface py-1.5 pl-3 pr-1.5 focus-within:border-fw-accent-border'}>
     {!mobileHome && <Search className="h-5 w-5 shrink-0 text-fw-text-muted" aria-hidden="true" />}
@@ -573,21 +583,17 @@ export default function SearchView({ visible = true, mobileHome = false, tabId, 
       aria-label={mobileHome && catalog ? t('globalSearch.placeholderPages') : t('globalSearch.placeholder')} placeholder={mobileHome && catalog ? t('globalSearch.placeholderPages') : t('globalSearch.placeholder')}
       className={mobileHome ? 'mobile-header-search w-full pr-11 [&::-webkit-search-cancel-button]:hidden' : 'min-w-0 flex-1 bg-transparent py-1 text-base text-fw-text-strong outline-none placeholder:text-fw-text-muted [&::-webkit-search-cancel-button]:hidden'} />
     {mobileHome
-      ? query && <button type="button" aria-label={t('historySearch.clear')} onClick={() => { edit(''); queryInputRef.current?.focus() }} className="absolute right-0 top-0 inline-flex h-11 w-11 items-center justify-center text-fw-text-muted"><X size={18} /></button>
+      ? query && <button type="button" aria-label={t('historySearch.clear')} data-tooltip onClick={() => { edit(''); queryInputRef.current?.focus() }} className="absolute right-0 top-0 inline-flex h-11 w-11 items-center justify-center text-fw-text-muted"><X size={18} /></button>
       : <button type="submit" disabled={loading} data-search-submit className="inline-flex shrink-0 items-center gap-1.5 rounded-lg bg-fw-accent px-3 py-1.5 text-sm text-fw-accent-text disabled:opacity-50"><Search size={16} aria-hidden="true" /> {t('historySearch.submit')}</button>}
   </div>
 
   const view = (
     <div className="foxwarm-content-gutter h-full min-h-0 overflow-y-auto bg-fw-canvas py-5 text-fw-text" data-history-search-view data-history-tab-id={tabId}>
       <div className="foxwarm-content-column space-y-5">
-        {!mobileHome && <WorkbenchHeaderDragArea className="flex items-center gap-3">
-          {tabHeader ? <>
-            <WorkbenchTabClose className="rounded p-1 text-fw-text-muted hover:bg-fw-hover" iconClassName="h-5 w-5" />
-            <WorkbenchTabIcon className="inline-flex items-center text-fw-text-muted"><Search className="h-5 w-5" /></WorkbenchTabIcon>
-          </> : onBack && <button type="button" onClick={onBack} className="rounded px-2 py-1 hover:bg-fw-hover">{t('common.back')}</button>}
+        {!mobileHome && !belowTabStrip && <div className="flex items-center gap-3">
+          {onBack && <button type="button" onClick={onBack} className="rounded px-2 py-1 hover:bg-fw-hover">{t('common.back')}</button>}
           <h2 className="text-lg font-semibold text-fw-text-strong">{t('historySearch.title')}</h2>
-          <WorkbenchPaneControls />
-        </WorkbenchHeaderDragArea>}
+        </div>}
         {!mobileHome && <form id={`search-form-${instanceId}`} onSubmit={submit} className="space-y-3">
           {box}
           <div className="flex flex-wrap items-center gap-2">
@@ -628,7 +634,7 @@ export default function SearchView({ visible = true, mobileHome = false, tabId, 
               const session = resultSessions.get(result.sessionId)
               const anchor = result.anchorSeq
               return <SearchResultCard key={`${result.key}:${index}`} result={result} session={session} agentName={session?.agent ? agentNames.get(session.agent) : undefined}
-                isMobile={isMobile} timelineView={timelineView} showUsageBadge={showUsageBadge} showUserMessageMetadata={showUserMessageMetadata}
+                isMobile={isMobile} timelineView={timelineView} query={submittedQuery.current} showUsageBadge={showUsageBadge} showUserMessageMetadata={showUserMessageMetadata}
                 onLoad={direction => void load(result.key, direction)} onOpenSession={onOpenSession}
                 onOpenMessage={anchor && onOpenMessage ? () => onOpenMessage(session?.sessionId || result.sessionId, anchor, result.kind === 'block' && result.blockId ? `B#${result.blockId}` : undefined) : undefined} />
             })}
@@ -644,5 +650,5 @@ export default function SearchView({ visible = true, mobileHome = false, tabId, 
     </MobilePageHeader>
     {view}
   </div> : view
-  return header === undefined ? mobileView : <WorkbenchTabHeaderProvider value={header}>{mobileView}</WorkbenchTabHeaderProvider>
+  return mobileView
 }

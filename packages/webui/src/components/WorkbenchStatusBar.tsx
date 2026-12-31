@@ -1,7 +1,6 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
-import { CirclePlay, ClipboardList, Clock3, Server, ChartPie, PanelBottom, PanelRight } from 'lucide-react'
-import { workbenchShortcutLabel } from '../workbenchShortcuts'
+import { CirclePlay, ClipboardList, Clock3, Server, ChartPie, PanelBottom } from 'lucide-react'
 import { makeApiUrl } from '../config'
 import type { WebUiNodeTarget } from '../nodeTargets'
 import type { Session } from './SessionListCore'
@@ -11,12 +10,13 @@ import { useLocalDay, useUsageReport } from '../useUsageReport'
 import { formatUsdCost, formatUsdCostCompact } from '../usageCost'
 import { usageQuery, usageRange, type UsagePeriod } from '../usageOverview'
 import { getSessionRuntimeSummary, getSessionWaitReason } from '../sessionRuntimeState'
-import { statusBarWaiting, statusBarWaitingSummary } from '../statusBarWaiting'
+import { statusBarWaiting } from '../statusBarWaiting'
 import { listenForFocusIntoFrame } from './menuPositioning'
 import WaitReasonText from './WaitReasonText'
 import { formatCompactCount } from '../i18n/format'
 import { useI18n } from '../i18n/react'
 import { sessionDisplayTitle } from '../sessionTitle'
+import { tooltip } from '../tooltip'
 
 export const TASK_COUNTS_EVENT = 'foxwarm-task-counts'
 type TaskCounts = { open: number; active: number }
@@ -122,7 +122,7 @@ export function useTaskCounts(enabled: boolean, activityKey?: string) {
   return tasks
 }
 
-export default function WorkbenchStatusBar({ tasks, onOpenTask, running, sessions, nodes, currentSession, currentSessionId, onOpenTasks, onOpenNodes, onOpenOverview, onOpenSessions, onOpenUsage, onToggleTerminal, terminalVisible = false, terminalNotice, onToggleSessionPanel, briefUnread, sessionPanelOpen = false }: {
+export default function WorkbenchStatusBar({ tasks, onOpenTask, running, sessions, nodes, currentSession, currentSessionId, onOpenTasks, onOpenNodes, onOpenOverview, onOpenSessions, onOpenUsage, onToggleTerminal, terminalVisible = false, terminalNotice }: {
   tasks: TaskCounts | null; onOpenTask: (id: string) => void
   running: number; sessions: readonly Session[]; nodes: readonly WebUiNodeTarget[]
   currentSession?: Session; currentSessionId?: string
@@ -136,8 +136,6 @@ export default function WorkbenchStatusBar({ tasks, onOpenTask, running, session
   onToggleTerminal?: () => void; terminalVisible?: boolean
   /** Set when no Node can host a terminal: the terminal button explains how to get one instead. */
   terminalNotice?: string
-  /** The Session panel toggle at the right end, mirroring the Terminal panel toggle. */
-  onToggleSessionPanel?: () => void; sessionPanelOpen?: boolean; briefUnread?: boolean
 }) {
   const { t } = useI18n()
   const [open, setOpen] = useState<StatusSection | null>(null)
@@ -211,15 +209,14 @@ export default function WorkbenchStatusBar({ tasks, onOpenTask, running, session
     if (open === 'terminal' && !terminalNotice) setOpen(null)
   }, [open, terminalNotice])
 
-  const { waiting, awaitingApproval } = statusBarWaiting(sessions)
-  const runningShown = Math.max(0, running - awaitingApproval.length)
+  const waiting = statusBarWaiting(sessions)
   const onlineNodes = nodes.filter(node => node.online === true).length
   const label = open === 'terminal' ? t('workbench.status.terminalPanel') : open === 'total-usage' ? t('workbench.status.totalUsage') : open === 'session-usage' ? t('workbench.status.sessionUsage') : open === 'waiting' ? t('workbench.status.waitingSessions') : open === 'tasks' ? t('workbench.status.tasks') : t('workbench.status.nodes')
   const openSection = (section: StatusSection, element: HTMLButtonElement) => {
     triggerRef.current = element; setOpen(current => current === section ? null : section)
   }
   const itemProps = (section: StatusSection, title: string) => ({
-    type: 'button' as const, className: 'foxwarm-status-item', title, 'aria-label': title,
+    type: 'button' as const, className: 'foxwarm-status-item', 'data-tooltip': title, 'aria-label': title,
     'aria-expanded': open === section, 'aria-haspopup': 'dialog' as const,
     'data-active': open === section || undefined,
     onClick: (event: React.MouseEvent<HTMLButtonElement>) => openSection(section, event.currentTarget),
@@ -232,22 +229,16 @@ export default function WorkbenchStatusBar({ tasks, onOpenTask, running, session
       <div className="flex h-full items-center gap-0.5">
         {onToggleTerminal && terminalNotice && <button {...itemProps('terminal', t('workbench.status.toggleTerminal'))} data-status-terminal-panel
           onClick={event => { const opening = open !== 'terminal'; openSection('terminal', event.currentTarget); if (opening) onToggleTerminal() }}><PanelBottom aria-hidden="true" /><span>{t('workbench.status.terminalPanel')}</span></button>}
-        {onToggleTerminal && !terminalNotice && <button type="button" className="foxwarm-status-item" title={terminalVisible ? t('workbench.status.hideTerminal') : t('workbench.status.showTerminal')} aria-label={t('workbench.status.toggleTerminal')} aria-expanded={terminalVisible} data-active={terminalVisible || undefined} data-status-terminal-panel onClick={() => { setOpen(null); onToggleTerminal() }}><PanelBottom aria-hidden="true" /><span>{t('workbench.status.terminalPanel')}</span></button>}
-        <button type="button" className="foxwarm-status-item" data-status-running title={t('workbench.status.runningOverview', { count: runningShown })} aria-label={t('workbench.status.runningOverview', { count: runningShown })}
-          onClick={() => { setOpen(null); onOpenOverview() }}><CirclePlay aria-hidden="true" /><span>{t('workbench.status.running')}</span><span>{runningShown}</span></button>
+        {onToggleTerminal && !terminalNotice && <button type="button" className="foxwarm-status-item" data-tooltip={terminalVisible ? t('workbench.status.hideTerminal') : t('workbench.status.showTerminal')} aria-label={t('workbench.status.toggleTerminal')} aria-expanded={terminalVisible} data-active={terminalVisible || undefined} data-status-terminal-panel onClick={() => { setOpen(null); onToggleTerminal() }}><PanelBottom aria-hidden="true" /><span>{t('workbench.status.terminalPanel')}</span></button>}
+        <button type="button" className="foxwarm-status-item" data-status-running aria-label={t('workbench.status.runningOverview', { count: running })} data-tooltip
+          onClick={() => { setOpen(null); onOpenOverview() }}><CirclePlay aria-hidden="true" /><span>{t('workbench.status.running')}</span><span>{running}</span></button>
         <button {...itemProps('waiting', t('workbench.status.waitingTitle', { count: waiting.length }))}><Clock3 aria-hidden="true" /><span>{t('workbench.status.waiting')}</span><span>{waiting.length}</span></button>
         {tasks && <button {...itemProps('tasks', t('workbench.status.tasksTitle', { active: tasks.active, open: tasks.open }))}><ClipboardList aria-hidden="true" /><span>{t('workbench.status.tasks')}</span><span data-status-task-counts>{t('workbench.status.taskCounts', { active: tasks.active, open: tasks.open })}</span></button>}
       </div>
       <div className="foxwarm-status-usage-group flex h-full items-center gap-0.5">
-        {!totalUnavailable && <button {...itemProps('total-usage', t('workbench.status.totalTokens'))} title={totalUsage?.cost !== undefined ? t('workbench.status.totalTokensCost', { period: totalPeriodLabel, cost: formatUsdCost(totalUsage.cost) }) : t('workbench.status.totalTokensPeriod', { period: totalPeriodLabel })}><ChartPie aria-hidden="true" /><span data-status-usage-label>{totalPeriodLabel}</span><span>{totalUsage?.cost !== undefined ? formatUsdCostCompact(totalUsage.cost) : usageValue(totalUsage)}</span></button>}
+        {!totalUnavailable && <button {...itemProps('total-usage', t('workbench.status.totalTokens'))} {...tooltip({ name: totalUsage?.cost !== undefined ? t('workbench.status.totalTokensCost', { period: totalPeriodLabel, cost: formatUsdCost(totalUsage.cost) }) : t('workbench.status.totalTokensPeriod', { period: totalPeriodLabel }), describe: true })}><ChartPie aria-hidden="true" /><span data-status-usage-label>{totalPeriodLabel}</span><span>{totalUsage?.cost !== undefined ? formatUsdCostCompact(totalUsage.cost) : usageValue(totalUsage)}</span></button>}
         {currentSessionId && <button {...itemProps('session-usage', t('workbench.status.sessionTokens'))}><ChartPie aria-hidden="true" /><span>{t('workbench.status.session')}</span><span>{usageValue(currentSession?.tokenUsage)}</span></button>}
         <button {...itemProps('nodes', t('workbench.status.nodesTitle', { online: onlineNodes, total: nodes.length }))}><Server aria-hidden="true" /><span>{t('workbench.status.nodes')}</span><span>{onlineNodes}/{nodes.length}</span></button>
-        {onToggleSessionPanel && <button type="button" className="foxwarm-status-item relative" data-status-session-panel aria-pressed={sessionPanelOpen}
-          title={t(sessionPanelOpen ? 'sessionPanel.hideShortcut' : briefUnread ? 'sessionPanel.showShortcutBrief' : 'sessionPanel.showShortcut', { shortcut: workbenchShortcutLabel('toggle-session-panel') })}
-          aria-label={sessionPanelOpen ? t('sessionPanel.hide') : t(briefUnread ? 'sessionPanel.showBrief' : 'sessionPanel.show')} data-active={sessionPanelOpen || undefined}
-          onClick={() => { setOpen(null); onToggleSessionPanel() }}><PanelRight aria-hidden="true" />
-          {!sessionPanelOpen && briefUnread && <span data-status-brief-dot aria-hidden="true" className="pointer-events-none absolute right-[5px] top-[4px] h-[7px] w-[7px] rounded-full border border-fw-surface bg-fw-accent" />}
-        </button>}
       </div>
     </footer>
     {open && createPortal(<div ref={popupRef} role="dialog" aria-label={label} tabIndex={-1} data-workbench-status-popup className={`foxwarm-status-popup${open === 'nodes' ? ' foxwarm-status-popup-node-directory' : ''}`} style={{ left: position?.left ?? 8, bottom: position?.bottom ?? 32, visibility: position ? 'visible' : 'hidden' }}>
@@ -274,7 +265,7 @@ export default function WorkbenchStatusBar({ tasks, onOpenTask, running, session
           const reason = getSessionWaitReason(session)
           return <div key={session.id} className="flex min-w-0 items-center justify-between gap-3 py-1"><span className="truncate" title={session.id}>{sessionDisplayTitle(session)}</span>{reason
             ? <span className="flex min-w-0 max-w-[60%] text-fw-small text-fw-text-muted" title={`${getSessionRuntimeSummary(session)} · ${reason}`}><WaitReasonText kind={getSessionRuntimeSummary(session)} reason={reason} data-status-wait-reason="" className="min-w-0 truncate" /></span>
-            : <span className="min-w-0 truncate text-fw-small text-fw-text-muted" data-status-wait-summary="">{statusBarWaitingSummary(session)}</span>}</div>
+            : <span className="min-w-0 truncate text-fw-small text-fw-text-muted" data-status-wait-summary="">{getSessionRuntimeSummary(session)}</span>}</div>
         })}{!waiting.length && <div className="py-1 text-fw-text-muted">{t('workbench.status.noLoadedSessions')}</div>}</div>
       </>}
       {open === 'tasks' && <>

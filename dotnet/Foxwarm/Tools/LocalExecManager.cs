@@ -66,6 +66,9 @@ internal sealed partial class LocalExecManager : IAsyncDisposable
     {
         internal ExecObservation Observation { get; init; } = new();
 
+        // The stated summary as written, not persisted: admission masks secrets, then shortens it.
+        internal string? Purpose { get; init; }
+
         internal JsonObject ToJson()
         {
             var value = new JsonObject
@@ -120,6 +123,9 @@ internal sealed partial class LocalExecManager : IAsyncDisposable
     {
         internal string? Cwd;
         internal Task<JsonObject?>? Poll;
+
+        // When reconciliation last asked, as a Stopwatch timestamp.
+        internal long? ScheduledPoll;
     }
 
     internal LocalExecManager(
@@ -566,7 +572,11 @@ internal sealed partial class LocalExecManager : IAsyncDisposable
                     hardCancellation
                 );
             // The call's stated purpose, kept for the running-command list.
-            record = record with { Summary = ToolActivity.CaptionSummary("exec", args) };
+            record = record with
+            {
+                Summary = ToolActivity.CaptionSummary("exec", args),
+                Purpose = ToolActivity.StatedSummary("exec", args),
+            };
             await TrackAsync(() => pending[record.Id] = record);
         }
         finally
@@ -620,6 +630,7 @@ internal sealed partial class LocalExecManager : IAsyncDisposable
         try
         {
             var entry = record.ToJson();
+            var outcome = new JsonObject();
             var text = status is null
                 ? await ExecOutput.BackgroundOutput(
                     entry,
@@ -628,9 +639,11 @@ internal sealed partial class LocalExecManager : IAsyncDisposable
                     ct.IsCancellationRequested || hardCancellation.IsCancellationRequested,
                     Now(),
                     cancellationSource?.Invoke(),
-                    files
+                    files,
+                    outcome
                 )
-                : await ExecOutput.Foreground(entry, status, warning, files);
+                : await ExecOutput.Foreground(entry, status, warning, files, outcome);
+            ExecPlacement.AddOutcome(placement, outcome);
             if (status is not null && await ReadFinishedCwdAsync(record) is string finalCwd)
             {
                 placement["finalCwd"] = finalCwd;

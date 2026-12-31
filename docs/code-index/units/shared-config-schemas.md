@@ -1,11 +1,13 @@
 # Unit: Shared config schemas
 
-Files: packages/shared/src/configSchemas.ts, packages/shared/src/toolAuthorizationPolicySchema.ts, packages/shared/src/toolAuthorizationPolicySchema.fixtures.json
+Files: packages/shared/src/configSchemas.ts, packages/shared/src/modelFields.json, packages/shared/src/toolAuthorizationPolicySchema.ts, packages/shared/src/toolAuthorizationPolicySchema.fixtures.json
 Secondary files: packages/shared/src/agentRulesSchema.ts, packages/shared/src/index.ts, packages/shared/package.json, packages/webui/src/yamlConfigSchemas.ts, packages/vscode-web/foxwarm-fs/src/configSchemas.ts
 
 ## Purpose
 
 Owns pure, public-safe Draft-07 schema objects for Foxwarm Models and App configuration and the global tool authorization policy so build-time browser consumers reuse one definition without exposing runtime configuration data. The application schema includes optional Vector connection/enablement, startup-only session/vector worker placement, trusted executable Node-provider definitions, the bounded session-worker idle setting, and the vector-maintenance boolean/object toggle.
+
+`modelFields.json` supplies ordinary leaf settings to the editor schemas, Setup’s known provider fields and the [Main server resolver](./model-configuration.md). The Main server embeds it at build time. Add ordinary switches under `behavior`: the outermost scope, standard value, built-in shadow check, routing fingerprint inclusion and editor schema travel together. Under `behavior`, only new boolean fields get automatic server validation. Validate numbers and enums explicitly in `HostModels.ValidateDefaults`. `inputs` have explicit endpoint, account or built-in sources. Keep field order stable within each group: virtual validation reports the first forbidden setting. Rebuild the Code extension for changes to either schema source.
 
 ## Key exports
 
@@ -22,6 +24,8 @@ The package exports these through `@foxwarm/shared/configSchemas`; browser bundl
 
 ## Behavior
 
+`APP_CONFIG_SCHEMA` includes the startup-only, default-off [`toolCallConfirmation`](./tools-registry.md#model-confirmation) boolean.
+
 - Models advertise the positive integer [request image limits](../threads/image-blob-lifecycle.md#d-image-request-budget) `maxRequestImageBytes` and `maxRequestImages` under `defaults`, concrete providers and models. Both fields are forbidden on virtual providers.
 
 - Objects contain descriptions, types, current and retained legacy spellings where intentionally exposed, and permissive unknown-property behavior; they contain no configuration values or credentials. Concrete model/provider entries document first-class effort capabilities/default and optional OpenAI Responses `webSearch` and hosted `imageGeneration` boolean/object settings (including the separate-mode `api: responses | images` backend selector and the optional Images API `pricing` with `input`, `imageInput` and `output` rates) while virtual routing entries reject provider request settings. The app schema exposes the current compaction keep and threshold percentages but not legacy `compactPercent`; it also documents `vector:false` or an object with `enabled`/absolute API-root `baseUrl` plus default-off `lexicalIndex` and `hybridSearch` booleans, the default-false live-applied `sessionAutoTitle` boolean, the optional live-applied `agentDefaultNode` string, marks `llm.ollamaBaseUrl` legacy, retains the explicit boolean/object form for `vectorMaintenance`, and defines strict executable Node-provider definitions with bounded trusted fields. The removed `llm.thinkingBudget` key is no longer suggested. The general shorthand contract is [D-config-feature-toggle-shorthand](./model-configuration.md#d-config-feature-toggle-shorthand).
@@ -29,7 +33,7 @@ The package exports these through `@foxwarm/shared/configSchemas`; browser bundl
 - Channel entries keep common properties at the base and add only the current managed type's platform properties through permissive Draft-07 conditions. The explicit trimmed `type` wins; a missing or whitespace-only type on a canonical `telegram`, `matrix`, `wework`, `weixin`, or `qqbot` key uses the same key fallback as runtime normalization. Missing/unknown custom types and existing foreign fields remain editable because entry objects still allow additional properties; these branches guide completion and applicable value diagnostics rather than making the object union strict.
 - No schema endpoint, remote reference, file association, editor model URI, or dynamic completion logic lives here.
 - WebUI owns its in-memory URI/file-match wrappers and unsaved-document completion provider. Code's filesystem extension owns exact authoritative master-URI association and supplies serialized local content to Red Hat YAML.
-- The app schema offers the optional [Node preview domain](./node-previews.md) with the label and length bounds of `PreviewDomain.Read`. The hosted-profile Setup editor selects a separate application schema URI that removes and refuses `claudeCode`, `acpRuntimes`, `otlp` and `previewDomain`; file mode and the operator profile retain the full schema. Hosted Code has no master configuration URI to associate.
+- The app schema offers the optional [Node preview domain](./node-previews.md) with the label and length bounds of `PreviewDomain.Read`. The hosted-profile Setup editor (`capabilities.localRuntimes: false`) selects a separate application schema URI that removes and refuses `claudeCode`, `acpRuntimes`, `otlp` and `previewDomain`; file mode and the operator profile retain the full schema. Hosted Code has no master configuration URI to associate.
 
 The authorization schema includes static `skillRunGrants` beside either rule source. Agent-local rule schemas continue to describe rule layers.
 

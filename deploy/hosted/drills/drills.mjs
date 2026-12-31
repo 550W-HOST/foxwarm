@@ -412,7 +412,7 @@ export async function rolling(env, context, { next = 'N+1' } = {}) {
   log(`rolling: ${served.requests} requests, ${served.failed} failed${served.failed ? ' ' + JSON.stringify(served.failures) : ''}, slowest ${served.slowestMs} ms`)
   // A standby holds a connection until an owner is reachable, and the new owner's port stays
   // open through the takeover (D-hosted-standby-endpoints): no request is lost.
-  assert(served.failed === 0, `no request fails during the rollout, not ${served.failed}`)
+  assert(served.failed === 0, `no request fails during the rollout: ${JSON.stringify(service.samples.filter(sample => !sample.ok).slice(0, 5))}`)
   return { handovers, served }
 }
 

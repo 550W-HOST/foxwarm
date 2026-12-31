@@ -60,6 +60,35 @@ async function reloadWith(page, gate, mode, ready) {
   await page.waitForSelector(ready)
 }
 
+test('a Sidebar refresh keeps the next root page requested while its response is pending', async () => {
+  const { fixture, gate: currentGate } = await start('session-list-root-refresh')
+  try {
+    for (let i = 0; i < 51; i++) {
+      const created = await fixture.api('POST', '/api/sessions', { agentId: 'main', sessionId: `root-${i}` })
+      assert.equal(created.status, 200)
+    }
+    const page = await fixture.openApp(), gate = currentGate()
+    await page.setViewport({ width: 1280, height: 900 })
+    const more = `${LIST} [data-session-continuation-owner="roots"]`
+    await page.waitForSelector(more)
+    const sidebar = request => new URL(request.url()).pathname.endsWith(gate.path)
+    const limit = request => new URL(request.url()).searchParams.get('limit')
+    gate.mode = 'hold'
+    gate.match = url => url.searchParams.get('limit') === '100' && !gate.held.length
+    const pending = page.waitForRequest(request => sidebar(request) && limit(request) === '100')
+    await page.click(more)
+    await pending
+    // A new root invalidates the list while the user's continuation is still on the wire.
+    const refresh = page.waitForRequest(sidebar)
+    await createSession(fixture, 'new-root', 'New root')
+    assert.equal(limit(await refresh), '100')
+    await page.waitForSelector(`${LIST} [data-session-id="new-root"]`)
+    await page.waitForSelector(more, { hidden: true })
+    assert.equal((await rowIds(page)).filter(id => id.startsWith('root-')).length, 51)
+    await gate.release()
+  } finally { await fixture.cleanup() }
+})
+
 test('the mobile Sessions home: loading, real empty, failed first load and kept rows', async () => {
   const { fixture, gate: currentGate } = await start('session-list-loading-mobile')
   const errors = []

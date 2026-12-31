@@ -435,7 +435,12 @@ internal sealed partial class MainTimers
     {
         var entry = new JsonObject { ["at"] = firedAt };
         if (!TimerArguments.Script(captured))
+        {
             entry["outcome"] = delivered ? "delivered" : "failed";
+            // The Session that got the message; a new-Session timer creates one per run.
+            if (Text(outcome?["sessionId"]) is { } sessionId)
+                entry["sessionId"] = sessionId;
+        }
         else
         {
             var status = Text(outcome?["status"]);

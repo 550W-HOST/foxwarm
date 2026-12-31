@@ -5,6 +5,7 @@ import { createServer } from 'node:http'
 import { once } from 'node:events'
 import test from 'node:test'
 import { createHostFixture, sleep, until } from './mainHostFixture.mjs'
+import { waitForWebUiReady } from './webuiReadiness.mjs'
 
 const route = id => '/api/sessions/' + encodeURIComponent(id)
 const composer = id => `[data-chat-session-id="${id}"] [contenteditable="true"]`
@@ -43,9 +44,15 @@ async function startHost(name) {
   const model = scriptedModel()
   const baseUrl = await model.start()
   const host = await createHostFixture(name)
-  await host.start()
-  await host.save({ default: 'local/wire', providers: { local: { providerType: 'openai-responses', baseUrl, models: ['wire'] } } })
-  await host.api('POST', '/api/webui/settings', { mode: 'full' })
+  try {
+    await host.start()
+    await host.save({ default: 'local/wire', providers: { local: { providerType: 'openai-responses', baseUrl, models: ['wire'] } } })
+    await host.api('POST', '/api/webui/settings', { mode: 'full' })
+  } catch (error) {
+    await host.cleanup()
+    await model.stop()
+    throw error
+  }
   return { host, model }
 }
 
@@ -80,6 +87,8 @@ test('Enter runs a whole slash command and applies a suggestion otherwise; /sess
     await page.waitForFunction(selector => document.querySelector(selector)?.dataset.slashCommandKeys === 'run', {}, `${overlay} [data-slash-command-keys]`)
     await page.keyboard.press('Enter')
     await until(async () => await composerText(page, 'main') === '', 'Enter runs /session list')
+    // Until the send is answered, Enter leaves the next one in the composer.
+    await page.waitForSelector('[data-chat-session-id="main"] form[aria-busy="true"]', { hidden: true })
     await page.waitForFunction(() => document.querySelector('[data-chat-session-id="main"] [data-chat-timeline="committed"]')?.textContent.includes('main'))
 
     // A suggestion chosen with the arrow keys is applied by Enter, and Tab always applies.
@@ -234,22 +243,36 @@ test('New topic in Simple mode does not reuse another empty Session that holds a
 
     await host.api('POST', '/api/webui/settings', { mode: 'simple' })
     await page.reload({ waitUntil: 'domcontentloaded' })
+    await waitForWebUiReady(page)
     const current = () => page.evaluate(() => document.querySelector('[data-simple-app] .foxwarm-chat-root')?.dataset.chatSessionId ?? null)
     const first = await until(current, 'Simple mode opens a topic')
     assert.notEqual(first, drafty, 'the first topic is not the Session holding the draft')
     await page.click('[data-simple-new-topic]')
-    await sleep(500)
+    // The button is disabled until the topic is open, which may mean creating it first.
+    await page.waitForSelector('[data-simple-new-topic]:not([disabled])')
     const next = await until(current, 'New topic opens a topic')
     assert.notEqual(next, drafty)
     assert.equal(await page.$eval('[data-simple-app] [contenteditable="true"]', node => node.textContent), '', 'no foreign draft in the new topic')
     assert.equal(await page.evaluate(key => JSON.parse(localStorage.getItem(key)).segments[0].text, 'composer_draft_v1_' + drafty), 'half-written thought', 'the draft stays with its Session')
 
     // /session new opens the new Session as the topic.
+    const sent = []
+    page.on('request', request => { if (request.url().endsWith('/message')) sent.push(['sent', request.url().split('/api/')[1], request.postData()]) })
+    page.on('response', async response => { if (response.url().endsWith('/message')) sent.push(['answered', response.status(), await response.text().catch(() => '')]) })
     await page.click('[data-simple-app] [contenteditable="true"]')
     await page.keyboard.type('/session new')
     await page.keyboard.press('Enter')
-    const newTopic = await until(async () => { const id = await current(); return id && id !== next ? id : null }, '/session new opens a new topic')
+    const newTopic = await until(async () => { const id = await current(); return id && id !== next ? id : null }, '/session new opens a new topic').catch(async error => {
+      console.error('/session new: ' + JSON.stringify({ next, sent, page: await page.evaluate(() => ({
+        topic: document.querySelector('[data-simple-app] .foxwarm-chat-root')?.dataset.chatSessionId,
+        composer: document.querySelector('[data-simple-app] [contenteditable="true"]')?.textContent,
+        focus: document.activeElement?.outerHTML.slice(0, 160),
+        menu: document.querySelector('[data-slash-command-overlay]')?.textContent.slice(0, 200) ?? null,
+      })) }))
+      throw error
+    })
     assert.notEqual(newTopic, drafty)
+    await page.waitForFunction(id => document.activeElement?.isContentEditable && document.activeElement.closest(`[data-chat-session-id="${id}"]`), {}, newTopic)
     assert.ok((await host.api('GET', '/api/sessions')).body.sessions.some(row => row.id === newTopic && !row.parentSessionId))
 
     // A Session of another Agent is no topic: the topic stays and the reply names the Session.

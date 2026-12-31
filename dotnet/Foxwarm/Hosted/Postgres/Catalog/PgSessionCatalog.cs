@@ -68,9 +68,14 @@ internal sealed partial class PgSessionCatalog(TenantDb database)
 
     private static readonly string InsertSql =
         $"INSERT INTO session_catalog({string.Join(',', Fields)}) VALUES({string.Join(',', Fields.Select((_, index) => "$" + (index + 1)))})";
-    private static readonly string UpsertSql = InsertSql
+    private static readonly string UpsertSql = UpsertStatement(false);
+    private static readonly string PublishSql = UpsertStatement(true);
+
+    private static string UpsertStatement(bool preserveTopology) => InsertSql
         + " ON CONFLICT (tenant_id, session_id) DO UPDATE SET "
-        + string.Join(',', Fields.Skip(1).Select(field => field + "=excluded." + field));
+        + string.Join(',', Fields.Skip(1)
+            .Where(field => !preserveTopology || field != "parent_session_id")
+            .Select(field => field + "=excluded." + field));
 
     // Holders run synchronous Npgsql I/O: async paths wait with HoldAsync (hosted-database.md).
     private readonly Foxwarm.Storage.StoreGate gate = new();
@@ -138,8 +143,8 @@ internal sealed partial class PgSessionCatalog(TenantDb database)
     // Exact reads without the gate get their own transaction, or join the transaction another
     // store's body runs in on this database (the Task store canonicalizing references); the
     // gate holder's join its own.
-    private T Exact<T>(Func<PgTx, T> body) =>
-        QueryTransaction is { } snapshot ? body(snapshot) : database.ReadOrJoin(body);
+    private T Exact<T>(Func<PgTx, T> body, bool snapshot = false) =>
+        QueryTransaction is { } query ? body(query) : database.ReadOrJoin(body, snapshot);
 
     // Caller holds the gate and runs no transaction. `raise` decides from the body's result
     // whether this write raises the revision; without it every write does.
@@ -277,18 +282,15 @@ internal sealed partial class PgSessionCatalog(TenantDb database)
         var storable = StorableIds(ids);
         if (storable.Length == 0)
             return [];
-        using (ReadGate())
-        {
-            var rows = Read(tx =>
+        var byId = Exact(tx =>
                 Rows(
                     tx,
                     $"SELECT {Columns} FROM session_catalog WHERE session_id = ANY($1)",
                     TextArray(storable)
                 )
-            );
-            var byId = rows.ToDictionary(row => Text(row["id"])!, StringComparer.Ordinal);
-            return ids.Where(byId.ContainsKey).Select(id => byId[id]).ToArray();
-        }
+            )
+            .ToDictionary(row => Text(row["id"])!, StringComparer.Ordinal);
+        return ids.Where(byId.ContainsKey).Select(id => byId[id]).ToArray();
     }
 
     public JsonObject[] List(int limit = int.MaxValue, int offset = 0)
@@ -303,6 +305,12 @@ internal sealed partial class PgSessionCatalog(TenantDb database)
                     )
                 )
                 .ToArray();
+    }
+
+    public JsonObject[] AgentSessions(string agent)
+    {
+        using (ReadGate())
+            return Read(tx => Rows(tx, $"SELECT {Columns} FROM session_catalog WHERE agent=$1", agent)).ToArray();
     }
 
     public JsonObject[] BriefRows()
@@ -322,6 +330,29 @@ internal sealed partial class PgSessionCatalog(TenantDb database)
                     )
                 )
                 .ToArray();
+    }
+
+    // AttentionWindow.ShowsWait over a row: $1 is the window's start, $2 is now.
+    private const string ShownWaitSql = """
+        (wait_present
+         AND (last_message_time>=$1
+              OR metadata_json::json#>'{meta,wait,waitExecIds}' IS NOT NULL
+              OR (metadata_json::json#>>'{meta,wait,startedAt}')::float8+(metadata_json::json#>>'{meta,wait,timeoutSeconds}')::float8*1000>=$2))
+        """;
+
+    public JsonObject[] WaitAndFailureRows(AttentionWindow window, int limit)
+    {
+        using (ReadGate())
+            return Read(tx => Rows(tx,
+                $"""
+                SELECT {Columns} FROM session_catalog
+                WHERE {ShownWaitSql} OR (archived=0 AND last_message_time>=$1 AND metadata_json::json->'meta'->>'llmFailed'='true')
+                ORDER BY wait_present DESC, recent_rank,session_id LIMIT $3
+                """,
+                (double)window.Since,
+                (double)window.Now,
+                (long)limit
+            )).ToArray();
     }
 
     public JsonObject[] AgentRoots(string agent, int limit, bool? empty = null)
@@ -424,21 +455,12 @@ internal sealed partial class PgSessionCatalog(TenantDb database)
                 .ToArray();
     }
 
-    IReadOnlyList<(JsonObject Row, string? Parent)> ICatalogRowView.ResolvedRows()
+    IEnumerable<(string Parent, string Id, bool Archived)> ICatalogRowView.ResolvedChildren(string[] parents)
     {
-        // The parent reference resolves as Resolve does: the exact Session, else a unique alias.
-        using var command = Command(Current, 
-            $"SELECT {Columns},CASE WHEN s.parent_reference IS NULL OR s.parent_reference='' THEN NULL "
-                + "WHEN EXISTS(SELECT 1 FROM session_catalog e WHERE e.session_id=s.parent_reference) THEN s.parent_reference "
-                + "ELSE (SELECT CASE WHEN count(*)=1 THEN min(a.session_id) END FROM "
-                + "(SELECT session_id FROM session_alias WHERE alias=s.parent_reference ORDER BY session_id LIMIT 2) a) END "
-                + "FROM session_catalog s ORDER BY s.session_id"
-        );
+        using var command = Command(Current, SessionCatalogRules.ChildrenSql("= ANY($1)"), TextArray(parents));
         using var reader = command.ExecuteReader();
-        var rows = new List<(JsonObject, string?)>();
         while (reader.Read())
-            rows.Add((ReadRow(reader), reader.IsDBNull(5) ? null : reader.GetString(5)));
-        return rows;
+            yield return (reader.GetString(0), reader.GetString(1), reader.GetInt64(2) == 1);
     }
 
     // ---- Writing ------------------------------------------------------------------------
@@ -457,7 +479,7 @@ internal sealed partial class PgSessionCatalog(TenantDb database)
 
     private static object? Value(double? value) => value is { } number ? number : null;
 
-    internal static void Insert(PgTx tx, JsonObject row, bool createOnly=false)
+    internal static void Insert(PgTx tx, JsonObject row, bool createOnly = false, bool preserveTopology = false)
     {
         var id = Text(row["id"])!;
         var meta = row["meta"] as JsonObject;
@@ -498,7 +520,9 @@ internal sealed partial class PgSessionCatalog(TenantDb database)
             Value(SessionCatalog.Number(questions?["approvals"])),
             waitId is JsonValue wait && wait.GetValueKind() == JsonValueKind.String,
         };
-        tx.Execute(createOnly ? InsertSql : UpsertSql, values);
+        tx.Execute(createOnly ? InsertSql : preserveTopology ? PublishSql : UpsertSql, values);
+        if (preserveTopology)
+            return;
         if (!createOnly) tx.Execute("DELETE FROM session_alias WHERE session_id=$1", id);
         var aliases = row["aliases"]!.AsArray().Select(alias => Text(alias)!).ToArray();
         if (aliases.Length > 0)
@@ -525,21 +549,14 @@ internal sealed partial class PgSessionCatalog(TenantDb database)
         foreach (var row in records)
         {
             var id = Text(row["id"])!;
-            references.Add(id);
-            if (Text(row["parentSessionId"]) is { } parentReference)
-                references.Add(parentReference);
-            references.UnionWith(
-                Strings(tx, "SELECT alias FROM session_alias WHERE session_id=$1", id)
-            );
-            Insert(tx, row);
-            foreach (var alias in row["aliases"]!.AsArray())
-                references.Add(Text(alias)!);
+            using var command = Command(tx, SessionCatalogRules.TopologySql("$1"), id);
+            Insert(tx, row, preserveTopology: SessionCatalogRules.PreserveTopology(command, row, references));
         }
         NormalizeParents(tx, references);
     }
 
-    // Re-resolves the canonical parent of every row whose raw reference is one of
-    // `references`: the exact Session, else a unique alias owner, never the row itself.
+    // Resolve written rows and references to changed IDs or aliases, not siblings.
+    // The exact Session wins, else a unique alias owner, never the row itself.
     private void NormalizeParents(PgTx tx, HashSet<string> references)
     {
         var storable = StorableIds(references);
@@ -552,7 +569,7 @@ internal sealed partial class PgSessionCatalog(TenantDb database)
                     + "WHEN EXISTS(SELECT 1 FROM session_catalog e WHERE e.session_id=s.parent_reference) THEN s.parent_reference "
                     + "ELSE (SELECT CASE WHEN count(*)=1 THEN min(a.session_id) END FROM "
                     + "(SELECT session_id FROM session_alias WHERE alias=s.parent_reference ORDER BY session_id LIMIT 2) a) END "
-                    + "FROM session_catalog s WHERE s.parent_reference = ANY($1) ORDER BY s.session_id",
+                    + "FROM session_catalog s WHERE s.session_id = ANY($1) OR s.parent_reference = ANY($1) ORDER BY s.session_id",
                 TextArray(storable)
             )
         )
@@ -639,8 +656,13 @@ internal sealed partial class PgSessionCatalog(TenantDb database)
     private bool WriteAuthority(PgTx tx, JsonObject authority, bool allowInsert)
     {
         if (Get(Text(authority["id"])!) is { } main)
+        {
+            // OverlayMain keeps the raw parent and aliases; retain their resolved topology.
             SessionCatalog.OverlayMain(authority, main);
-        else if (!allowInsert)
+            Insert(tx, SessionCatalog.Project(authority), preserveTopology: true);
+            return true;
+        }
+        if (!allowInsert)
             throw new InvalidOperationException("Session catalog membership is no longer current.");
         WriteRows(tx, [SessionCatalog.Project(authority)]);
         return true;
@@ -740,6 +762,17 @@ internal sealed partial class PgSessionCatalog(TenantDb database)
 
     public void NotifyIdentityChanged() => Changed?.Invoke();
 
+    public int ArchiveDescendantCount(IReadOnlyList<string> requested)
+    {
+        using (ReadGate())
+            return Read(_ =>
+                SessionCatalogRules.UnarchivedDescendants(
+                    this,
+                    requested.Select(id => SessionCatalog.Text(SessionCatalogRules.RequiredMain(this, id)["id"])!).ToArray()
+                ).Length
+            );
+    }
+
     public DeleteSelection SelectDeletion(string requested, bool recursive)
     {
         using (ReadGate())
@@ -824,6 +857,9 @@ internal sealed partial class PgSessionCatalog(TenantDb database)
             SessionCatalogRules.Archive(this, requested, archived, descendants, singleCommand)
         );
 
+    public PresentationChange ArchiveMany(IReadOnlyList<string> requested, bool archived, bool descendants = false) =>
+        CommitPresentation(() => SessionCatalogRules.ArchiveMany(this, requested, archived, descendants));
+
     public PresentationChange Pin(string requested, bool pinned) =>
         CommitPresentation(() => SessionCatalogRules.Pin(this, requested, pinned));
 
@@ -845,6 +881,9 @@ internal sealed partial class PgSessionCatalog(TenantDb database)
         CommitPresentationAsync(() =>
             SessionCatalogRules.Archive(this, requested, archived, descendants, singleCommand)
         );
+
+    public Task<PresentationChange> ArchiveManyAsync(IReadOnlyList<string> requested, bool archived, bool descendants = false) =>
+        CommitPresentationAsync(() => SessionCatalogRules.ArchiveMany(this, requested, archived, descendants));
 
     public Task<PresentationChange> PinAsync(string requested, bool pinned) =>
         CommitPresentationAsync(() => SessionCatalogRules.Pin(this, requested, pinned));

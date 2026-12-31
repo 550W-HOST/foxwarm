@@ -1,4 +1,5 @@
 using System.Text.Json.Nodes;
+using Foxwarm.Channels.WebUi;
 using Foxwarm.Models;
 using Foxwarm.Sessions;
 using Foxwarm.Tools;
@@ -179,6 +180,87 @@ public sealed class ActivityIndexTests
             ),
         ]);
         return f;
+    }
+
+    [Fact]
+    public async Task Turn_files_group_by_range_name_new_files_and_skip_what_was_only_read()
+    {
+        await using var f = await Fixture.Create();
+        File.WriteAllText(Path.Combine(f.Work, "guide.md"), "old");
+        await f.TurnAsync(
+            [
+                Call("a", "write", new() { ["filePath"] = "notes.md", ["content"] = "one" }),
+                Call("b", "write", new() { ["filePath"] = "guide.md", ["content"] = "new", ["overwrite"] = true }),
+            ],
+            [
+                Call("c", "edit", new() { ["filePath"] = "notes.md", ["oldText"] = "one", ["newText"] = "two" }),
+                Call("d", "read", new() { ["filePath"] = "guide.md" }),
+                Call("e", "write", new() { ["filePath"] = "guide.md", ["content"] = "refused" }),
+            ]
+        );
+        var tools = f.Owner.Entry.WithState(state => state.History.Snapshot())
+            .Where(row => row.Role == "tool").Select(row => row.Sequence!.Value).ToArray();
+        var read = f.Manager.Activity.TurnFiles(f.Owner.Id);
+        var both = Assert.Single(read([(1, tools[1])]))!;
+        Assert.Equal(2, (int)both["count"]!);
+        var items = both["items"]!.AsArray().ToDictionary(item => Path.GetFileName((string)item!["path"]!), item => item!.AsObject());
+        Assert.True((bool)items["notes.md"]["created"]!);
+        Assert.False(items["guide.md"].ContainsKey("created"));
+        Assert.Equal("master", (string?)items["guide.md"]["nodeId"]);
+        // Each range has its own files, and a range without changes has none.
+        var split = read([(1, tools[0]), (tools[0] + 1, tools[1]), (tools[1] + 1, tools[1] + 9)]);
+        Assert.Equal([2, 1], split.Take(2).Select(turn => (int)turn!["count"]!));
+        Assert.Null(split[2]);
+        // Every tool row names the turn it ran in, and the turn is over.
+        Assert.Equal([tools[0], tools[0]], f.Owner.Entry.WithState(state => state.History.Snapshot())
+            .Where(row => row.Role == "tool").Select(row => ConversationFiles.TurnStart(row.ToJson())!.Value));
+        Assert.Null(f.Owner.Entry.TurnStart);
+    }
+
+    [Fact]
+    public async Task A_sent_file_hides_only_the_same_file_from_what_its_turn_changed()
+    {
+        await using var f = await Fixture.Create();
+        foreach (var folder in new[] { "en", "zh" })
+            Directory.CreateDirectory(Path.Combine(f.Work, folder));
+        await f.TurnAsync(
+            [
+                Call("a", "write", new() { ["filePath"] = "en/index.html", ["content"] = "one" }),
+                Call("b", "write", new() { ["filePath"] = "zh/index.html", ["content"] = "two" }),
+            ]
+        );
+        var tool = f.Owner.Entry.WithState(state => state.History.Snapshot()).Single(row => row.Role == "tool").Sequence!.Value;
+        var paths = (f.Manager.Activity.TurnFiles(f.Owner.Id)([(1, tool)])[0]!["items"]!.AsArray()).Select(item => (string)item!["path"]!).ToArray();
+        Assert.Equal(2, paths.Length);
+        void Send(long seq, string path) => f.Owner.Archive.WriteMessages([ArchiveMessageRecord.Create(f.Owner.Id, "main", seq, 1000, new JsonObject
+        {
+            ["role"] = "tool", ["__meta"] = new JsonObject { ["seq"] = seq, ["timestamp"] = 1000 },
+            ["parts"] = new JsonArray(new JsonObject { ["functionResponse"] = new JsonObject
+            {
+                ["name"] = "send_file", ["tool_use_id"] = "s" + seq,
+                ["response"] = new JsonObject { ["output"] = "sent", ["fileDelivery"] = new JsonObject { ["fileName"] = "index.html", ["downloadPath"] = path, ["downloadNodeId"] = "master" } },
+            } }),
+        })]);
+        Send(tool + 100, "/elsewhere/index.html");
+        Assert.Equal(2, (int)f.Manager.Activity.TurnFiles(f.Owner.Id)([(1, tool + 100)])[0]!["count"]!);
+        Send(tool + 101, paths[0]);
+        var left = f.Manager.Activity.TurnFiles(f.Owner.Id)([(1, tool + 101)])[0]!;
+        Assert.Equal(paths[1], (string?)Assert.Single(left["items"]!.AsArray())!["path"]);
+
+        // A period has the calls started in it, both ends included, and applies the same rule.
+        var now = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
+        var period = f.Manager.Activity.PeriodFiles([f.Owner.Id], 1000, now);
+        Assert.Equal([paths[0], "/elsewhere/index.html"], period["sent"]!.AsArray().Select(file => (string)file!["path"]!));
+        var changed = Assert.Single(period["changed"]!.AsArray())!.AsObject();
+        Assert.Equal(paths[1], (string?)changed["path"]);
+        Assert.True((bool)changed["created"]!);
+        Assert.False((bool)period["sentMore"]! || (bool)period["changedMore"]!);
+        var early = f.Manager.Activity.PeriodFiles([f.Owner.Id], 1000, 1000);
+        Assert.Equal(2, early["sent"]!.AsArray().Count);
+        Assert.Empty(early["changed"]!.AsArray());
+        var late = f.Manager.Activity.PeriodFiles([f.Owner.Id], 1001, now);
+        Assert.Empty(late["sent"]!.AsArray());
+        Assert.Equal(2, late["changed"]!.AsArray().Count);
     }
 
     [Fact]

@@ -835,7 +835,8 @@ public sealed class ResponsesEventAccumulator
     {
         var source = sourceNode as JsonObject ?? new JsonObject();
         var detail = source["error"] as JsonObject ?? source;
-        var message = String(detail, "message") ?? String(source, "message") ?? label;
+        var message = String(detail, "message") ?? String(source, "message")
+            ?? String(source, "error") ?? SessionWait.Text(sourceNode) ?? label;
         return new OpenAiResponsesTerminalException(
             kind,
             message,

@@ -4,10 +4,10 @@ using Foxwarm.Nodes;
 
 namespace Foxwarm.CliNode;
 
-// Serves only the fixed Code/Terminal service frames over a pipe that the caller already owns
+// Serves only fixed Node service frames over a pipe that the caller already owns
 // (for example `docker exec -i` or `ssh` carried by a Node Provider). Whoever can start this
 // process and hold its pipe is the administrator's own channel, so there is no pairing, token,
-// model-tool or exec surface here. The first stdout line is a readiness line that states the
+// general tool-call or exec surface here. The first stdout line is a readiness line that states the
 // services this process serves; after it, both directions carry NDJSON `node_service_*` frames.
 internal sealed class NodeStdioHost(Stream input, Stream output)
 {
@@ -42,13 +42,15 @@ internal sealed class NodeStdioHost(Stream input, Stream output)
         }
     }
 
-    internal static JsonObject Services()
+    internal static JsonObject Services(BrowserHost browser)
     {
         var declared = NodeClient.Capabilities()["services"] as JsonObject ?? new();
         var services = new JsonObject();
         foreach (var name in ServiceNames)
             if (declared[name] is JsonNode version)
                 services[name] = version.DeepClone();
+        if (browser.MissingRuntime() is null)
+            services[BrowserHost.Service] = 1;
         return services;
     }
 
@@ -60,15 +62,17 @@ internal sealed class NodeStdioHost(Stream input, Stream output)
             pty = new NodePtyService(stateDirectory);
         }
         var dispatches = new List<Task>();
+        await using var browser = new BrowserHost(BrowserHost.DefaultBundlePath()) { ProviderService = true };
+        var browserCalls = new System.Collections.Concurrent.ConcurrentDictionary<string, CancellationTokenSource>();
         var previousPty = Task.CompletedTask;
         try
         {
             if (pty is not null)
                 pty.Connect(owner, detail => Send(Event("vscode-pty", detail)));
-            var served = Services();
+            var served = Services(browser);
             if (served.ContainsKey(PortTunnelProtocol.Service))
                 tunnels = new NodePortTunnel(Send);
-            await Send(new JsonObject { ["type"] = "node_stdio_ready", ["services"] = Services() });
+            await Send(new JsonObject { ["type"] = "node_stdio_ready", ["services"] = served });
             var reader = new NdjsonLineReader(input, FrameLimit);
             while (!stop.IsCancellationRequested)
             {
@@ -82,12 +86,30 @@ internal sealed class NodeStdioHost(Stream input, Stream output)
                     frame is null
                     || type is not ("node_service_request" or "node_service_command")
                     || service is null
-                    || !ServiceNames.Contains(service)
-                    || service == PortTunnelProtocol.Service && tunnels is null
+                    || !served.ContainsKey(service)
                 )
                 {
                     Console.Error.WriteLine("Unsupported frame on the stdio service channel.");
                     return 2;
+                }
+                // Register before scheduling: the next frame can cancel a request immediately.
+                CancellationTokenSource? call = null;
+                var requestId = NodeServiceDispatch.Text(frame, "requestId") ?? "";
+                if (service == BrowserHost.Service)
+                {
+                    if (type == "node_service_command")
+                    {
+                        if (NodeServiceDispatch.Text(frame, "operation") != "cancel"
+                            || frame["args"] is not JsonObject args
+                            || NodeServiceDispatch.Text(args, "requestId") is not { } id)
+                            return 2;
+                        if (browserCalls.TryGetValue(id, out var pending))
+                            pending.Cancel();
+                        continue;
+                    }
+                    call = new CancellationTokenSource();
+                    if (requestId.Length == 0 || !browserCalls.TryAdd(requestId, call))
+                        return 2;
                 }
                 // Stream frames keep their arrival order; handling one only queues work.
                 if (type == "node_service_command" && service == PortTunnelProtocol.Service)
@@ -104,7 +126,16 @@ internal sealed class NodeStdioHost(Stream input, Stream output)
                         await previous;
                     }
                     catch (Exception) { }
-                    await NodeServiceDispatch.Dispatch(frame, pty, owner, Send, tunnels);
+                    try
+                    {
+                        await NodeServiceDispatch.Dispatch(frame, pty, owner, Send, tunnels,
+                            browser: browser, token: call?.Token ?? default);
+                    }
+                    finally
+                    {
+                        if (call is not null)
+                            browserCalls.TryRemove(requestId, out _);
+                    }
                 });
                 if (service == "vscode-pty")
                     previousPty = task;
@@ -129,6 +160,8 @@ internal sealed class NodeStdioHost(Stream input, Stream output)
         }
         finally
         {
+            foreach (var call in browserCalls.Values)
+                call.Cancel();
             pty?.Disconnect(owner);
             if (tunnels is not null)
                 await tunnels.DisposeAsync();

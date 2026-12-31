@@ -1,17 +1,34 @@
 ---
 name: foxwarm-maintenance
-description: "Foxwarm release and source updates and restarts, data layout, backup and restore boundaries, and upgrade checks. Use when updating an installation or assessing changes to its storage and persisted data."
+description: "Look after a Foxwarm installation: check its health (memory, failures, backups, permissions), update or restart it, back up and restore its data, or change Foxwarm's own code. Use when the user asks to check, diagnose or update Foxwarm (检查一下 Foxwarm)."
 ---
 
 # Foxwarm Maintenance
 
-This skill covers installation details that are specific to Foxwarm. A release
-installation has `runtime/current/release.json` and `foxwarmctl` in its program
-directory; a source installation is a Git checkout. Use the matching update
-procedure below. Use an
+This skill covers installation details that are specific to Foxwarm. Use an
 installation's own runbook for custom deployment, backup destinations and
 retention. Inspect its actual configuration rather than assuming a process
 manager, repository layout, or remote.
+
+When the user asks you to check Foxwarm, follow [Checkup](references/CHECKUP.md).
+
+## How it was installed
+
+Find this out before updating or restarting. `state/main.lock` in the data root
+holds Main's PID; on Linux and macOS, `ps -ww -o args= -p <pid>` shows its
+program and `--installation-root`, the program directory. On Windows Main keeps
+that file locked; `.\foxwarmctl.cmd status` in the program directory shows the
+release and whether it runs.
+
+| Installation | Recognize it by | Update |
+| --- | --- | --- |
+| Release package | `foxwarmctl` and `runtime/current/release.json` in the program directory | `foxwarmctl update`; see [Upgrades](#upgrades-and-runtime-changes) |
+| Docker | Main is `/app/Foxwarm`, data in `/data` | On the host, by the user: pull the image and recreate the container with the same data mount and options. You can't do it from inside the container |
+| Desktop app | Data in `%LOCALAPPDATA%\Foxwarm\Desktop\data` or `~/Library/Application Support/Foxwarm/Desktop/data` | By the user: Windows, run the new setup; macOS, quit and replace `Foxwarm.app` |
+| Source | The program directory is a Git checkout | [Source Updates](references/SOURCE-UPDATES.md) |
+
+Tell the user what will happen, including the restart, and get their agreement
+before an update or restart. Their Sessions pause until Main is back.
 
 ## Data layout and ownership
 
@@ -94,3 +111,47 @@ and environment. A source update, successful build, and running replacement are
 separate facts. Report which happened. Confirm the intended runtime payload and
 data root after restart. Source edits alone do not update resources already
 collected into a running payload, such as the WebUI and native helpers.
+
+## Changing Foxwarm itself
+
+For a lasting change to Foxwarm's own code, suggest a Project lead Agent from
+the `agent-management` skill, working in a separate source checkout. Never edit
+the checkout or program directory that is running.
+
+1. Clone `https://github.com/550W-HOST/foxwarm.git` (or copy the running
+   checkout with `git clone`) and check the
+   [prerequisites](references/SOURCE-UPDATES.md#prerequisites). Its `AGENTS.md`
+   and `docs/code-index/overview.md` are where to start reading.
+2. Give the trial its own data directory, port and tmux session. In
+   `<trial-data>/state/config.yaml`:
+
+   ```yaml
+   bot:
+     httpPort: 3101
+     httpHost: 127.0.0.1
+   ```
+
+   Then, in the new checkout:
+
+   ```bash
+   env -u MCP_CONFIG_PATH FOXWARM_DATA_DIR=<trial-data> FOXWARM_TMUX_SESSION=foxwarm-trial npm start
+   ```
+
+   Use the same `env …` prefix for every `npm start`, `npm run restart` and
+   `npm run stop` of the trial. Without it the trial can use the running
+   installation's data directory, tmux session or MCP configuration. On Windows,
+   set and remove these variables in PowerShell first and use the `:windows`
+   scripts in [Source Updates](references/SOURCE-UPDATES.md). Don't copy the live `config.yaml`: two instances
+   with the same channel credentials compete for messages. The sign-in token is
+   in `<trial-data>/state/token`.
+3. Test there and commit. Then ask the user before updating the running
+   installation, and back up its data root first. A source installation pulls
+   the commit and restarts as in [Source Updates](references/SOURCE-UPDATES.md).
+   For a release package, build one in the checkout, for example
+   `node scripts/release/package.mjs --build-assets --output dist --target linux-x64`
+   (other targets: `docs/releasing.md`), and run
+   `./foxwarmctl update --package FILE --force` in the program directory
+   (Windows: `.\foxwarmctl.cmd update -Package FILE -Force`). A later `update` to
+   a different version replaces your build; to return to the published release of
+   the same version, run `update` with `--force` (`-Force`). For Docker, the user
+   builds the image from the checkout.

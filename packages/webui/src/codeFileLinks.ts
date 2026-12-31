@@ -151,6 +151,10 @@ export function computeLinkBases(messages: Iterable<Message>): Map<Message, stri
   let current = ''
   for (const message of messages) {
     if (message.role === 'model') bases.set(message, current)
+    if (message.conversation?.linkBase) {
+      const base = linkBaseAfter({ __meta: message.conversation.linkBase } as FunctionResponse)
+      if (base !== undefined) current = encodeLinkBase(base ?? undefined)
+    }
     for (const part of message.parts || []) {
       const base = part.functionResponse ? linkBaseAfter(part.functionResponse) : undefined
       if (base !== undefined) current = encodeLinkBase(base ?? undefined)

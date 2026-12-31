@@ -10,10 +10,12 @@ internal sealed class NodeFileTransfer(NodePaths paths)
         string raw,
         string agent,
         bool restrict,
-        string? sessionCwd = null
+        string? sessionCwd = null,
+        string? expected = null
     )
     {
         var path = paths.Transfer(raw, agent, restrict, sessionCwd);
+        NodePathPolicy.Require(path, expected, raw);
         if (NativeFileKind.Read(path) != "file")
             throw new InvalidDataException("Not a file: " + raw);
         var bytes = await File.ReadAllBytesAsync(path);
@@ -37,10 +39,12 @@ internal sealed class NodeFileTransfer(NodePaths paths)
         string data,
         bool overwrite,
         bool restrict,
-        string? sessionCwd = null
+        string? sessionCwd = null,
+        string? expected = null
     )
     {
         var path = paths.Transfer(raw, agent, restrict, sessionCwd);
+        NodePathPolicy.RequireEntry(path, expected, raw);
         var existed = NodeFileTools.Exists(path);
         var existsMessage = $"File already exists: {raw}. Use overwrite=true to replace it.";
         if (existed && !overwrite)

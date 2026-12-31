@@ -15,6 +15,8 @@ internal sealed partial class DesktopWindow
 {
     private Flyout? openMenu;
     private bool dialogOpen;
+    // A sharing confirmation open on this window; closing the window cancels it before hiding.
+    private ContentDialog? pendingConfirmation;
 
     private ElementTheme Theme => frame.Dark ? ElementTheme.Dark : ElementTheme.Light;
 
@@ -234,7 +236,9 @@ internal sealed partial class DesktopWindow
             shell.SwitchTo(this, shell.Instances.Add(url));
     }
 
-    internal async Task<bool> ConfirmStopAsync(string detail)
+    internal Task<bool> ConfirmStopAsync(string detail) => ConfirmAsync("Stop the local instance?", detail, "Stop", "Cancel");
+
+    internal async Task<bool> ConfirmAsync(string title, string detail, string accept, string cancel)
     {
         if (Content.XamlRoot is null || dialogOpen || Ending)
             return false;
@@ -242,19 +246,22 @@ internal sealed partial class DesktopWindow
         {
             XamlRoot = Content.XamlRoot,
             RequestedTheme = Theme,
-            Title = "Stop the local instance?",
+            Title = title,
             Content = new TextBlock { Text = detail, TextWrapping = TextWrapping.Wrap },
-            PrimaryButtonText = "Stop",
-            CloseButtonText = "Cancel",
+            PrimaryButtonText = accept,
+            CloseButtonText = cancel,
             DefaultButton = ContentDialogButton.Close,
         };
         dialogOpen = true;
+        pendingConfirmation = dialog;
         try
         {
             return await dialog.ShowAsync() == ContentDialogResult.Primary;
         }
         finally
         {
+            if (pendingConfirmation == dialog)
+                pendingConfirmation = null;
             dialogOpen = false;
         }
     }

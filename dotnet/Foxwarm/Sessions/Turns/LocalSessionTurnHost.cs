@@ -75,6 +75,7 @@ public sealed partial class LocalSessionTurnHost
         var version = entry.MarkBusy(continuing, out var previousLlmFailed);
         if (version == 0)
             return false;
+        entry.ClearTurnInputs();
         try
         {
             await entry.SaveLane.SaveStrictAsync().ConfigureAwait(false);
@@ -105,6 +106,12 @@ public sealed partial class LocalSessionTurnHost
             )
             .ConfigureAwait(false);
         NoteInitiator(appended);
+        foreach (var item in items)
+        {
+            var exec = SessionWait.Text(item.OpenFields?["execId"]);
+            if (!item.Withdrawn && (item.SourceSessionId is not null || exec is not null))
+                entry.TurnReports.Add((item.SourceSessionId, exec));
+        }
         entry.InvokeQueuedCommitted(entry.Snapshot(), appended);
         entry.Foreground.Inputs(items, ForegroundEventKind.Committed, appended);
         if (appended.Count > 0)
@@ -201,6 +208,7 @@ public sealed partial class LocalSessionTurnHost
                             )
                         )
                         {
+                            result = result with { UnmeasuredFrom = entry.WithState(state => state.NextMessageSeq) };
                             await ContinueAfterResultAsync(result, registered.Token);
                             continue;
                         }
@@ -239,6 +247,7 @@ public sealed partial class LocalSessionTurnHost
                         var appended = await AppendHistoryMessageStrictAsync(assistant, usage);
                         result.FinalizeHistory(appended, entry.RecordBestEffortFailure);
                         batchAssistant = appended[^1];
+                        result = result with { UnmeasuredFrom = CompactCandidateBuilder.Number(batchAssistant["__meta"]?["seq"]) + 1 };
                         if (calls.Count == 0)
                             entry.Foreground.Answer(result);
                         if (entry.AssistantCommitted is { } present)
@@ -285,6 +294,8 @@ public sealed partial class LocalSessionTurnHost
                                 .ConfigureAwait(false);
                             continue;
                         }
+                        // Input already queued starts another turn below.
+                        entry.TurnStart = null;
                         await FinalizeAssistantControlsAsync(assistant).ConfigureAwait(false);
                         // Held when-idle input is released by the runner once nothing else is queued.
                         if (
@@ -325,8 +336,9 @@ public sealed partial class LocalSessionTurnHost
                     if (tools is SessionToolExecutor batchTools)
                         batchTools.BeginBatch(batchAssistant, result);
                     var toolParts = await ExecuteToolBatchAsync(
-                            ToolCallControls.Plan(calls),
-                            registered.Token
+                            ToolCallControls.Plan(calls, ConfirmModelCalls),
+                            registered.Token,
+                            budgetResults: true
                         )
                         .ConfigureAwait(false);
 
@@ -359,13 +371,15 @@ public sealed partial class LocalSessionTurnHost
                             ["time"] = ArchiveBlockRecord.LocalTimestamp(completedAt, entry.State.Clock.Zone),
                             ["durationMs"] = duration,
                         };
-                    StampInitiator(toolParts);
+                    StampTurn(toolParts);
                     if (paired && tools is SessionToolExecutor { EndingRequested: true })
                         await Fast!.StopAsync();
                     var toolMessage = new JsonObject { ["role"] = "tool", ["parts"] = toolParts };
                     var canonicalTools = paired
                         ? await FinishParallelAsync("ordinary", assistant, toolMessage, result)
                         : await AppendHistoryMessageStrictAsync(toolMessage);
+                    if (paired)
+                        result = result with { UnmeasuredFrom = CompactCandidateBuilder.Number(canonicalTools[^1]["__meta"]?["seq"]) };
                     entry.StructuredProgress?.Invoke(
                         new(
                             "tool-calls-finish",
@@ -443,6 +457,7 @@ public sealed partial class LocalSessionTurnHost
         finally
         {
             entry.Steering = null;
+            entry.TurnStart = null;
             entry.ProviderContinuationPending = false;
             try
             {
@@ -518,14 +533,18 @@ public sealed partial class LocalSessionTurnHost
         JsonObject? message,
         JsonObject? usage = null,
         JsonObject? externalRuntime = null,
-        JsonObject? acpControls = null
+        JsonObject? acpControls = null,
+        long? expectedVersion = null
     )
     {
         if (message is not null && store is ISessionAuthority persistent)
             await persistent.Images.ExternalizeMessageAsync(message);
         var rows = await entry
             .SaveLane.CommitCanonicalAppendWithResultAsync(state =>
-                PrepareCanonicalAppend(
+            {
+                if (expectedVersion is not null && expectedVersion != state.HistoryVersion)
+                    throw new ExternalRuntimeException("History changed before submission. Continue to prepare a new handoff.");
+                return PrepareCanonicalAppend(
                     state,
                     message is null ? [] : [message],
                     [],
@@ -535,12 +554,14 @@ public sealed partial class LocalSessionTurnHost
                     usage,
                     externalRuntime,
                     acpControls
-                )
-            )
+                );
+            })
             .ConfigureAwait(false);
         entry.InvokeCommitted(entry.Snapshot());
         return rows;
     }
+
+    private bool ConfirmModelCalls => tools is SessionToolExecutor { Manager.ToolCallConfirmation: true };
 
     private static IReadOnlyList<JsonObject> ExtractFunctionCalls(JsonObject assistant)
     {
@@ -666,7 +687,7 @@ public sealed partial class LocalSessionTurnHost
     /// The turn ended idle (a final answer or an ended turn without a wait), so held when-idle
     /// input is released in the same save and the post-release trigger runs it.
     /// </param>
-    public async Task ReleaseBusyAsync(bool llmFailed = false, bool releaseHeld = false)
+    public async Task ReleaseBusyAsync(bool llmFailed = false, bool releaseHeld = false, Exception? turnError = null)
     {
         var releaseForeground = entry.CaptureForegroundRelease?.Invoke();
         var beforeLlmFailed = false;
@@ -722,6 +743,10 @@ public sealed partial class LocalSessionTurnHost
         entry.InvokeCommitted(entry.Snapshot());
         if (markedLlmFailed && entry.TurnFailed is { } turnFailed)
             await turnFailed().ConfigureAwait(false);
+        else if (entry.TurnEnded is { } ended && entry.WithState(s => !s.Stopping &&
+            (turnError is not null || releaseHeld && SessionWait.Current(s.Meta) is null
+                && !s.Queue.Any(SessionTurnRunner.Deliverable))))
+            await ended(turnError).ConfigureAwait(false);
     }
 
     // Undoes an uncommitted release: each released item that is still queued becomes held again.
@@ -755,7 +780,7 @@ public sealed partial class LocalSessionTurnHost
             // A call may stop its segment, but cannot consume unrelated waiting work.
             return entry.Foreground.StoppingDelegatedWork
                 ? state.Queue.Where(item => item.SentToModel).ToArray()
-                : state.Queue.ToArray();
+                : state.Queue.Where(item => item.ScriptRunId is null).ToArray();
         });
         foreach (var item in items.Where(item => item.Type != QueueItemType.CompactCommit))
             SessionIngress.EnsureSupportedForRunner(item);
@@ -785,7 +810,7 @@ public sealed partial class LocalSessionTurnHost
     )
     {
         var available = finalizing
-            ? state.Queue.ToArray()
+            ? state.Queue.Where(item => item.ScriptRunId is null).ToArray()
             : state.Queue.Where(SessionTurnRunner.Deliverable).ToArray();
         // Input a user withdrew or replaced after selection is skipped; the replacement stays queued.
         selectedItems = selectedItems.Where(item => !item.Withdrawn).ToArray();
@@ -878,6 +903,14 @@ public sealed partial class LocalSessionTurnHost
         // Display-only deliveries a background run made after its hand-off.
         if (item.OpenFields?["sessionMessages"] is JsonArray deliveries)
             meta["sessionMessages"] = deliveries.DeepClone();
+        // Display-only: the timer or webhook whose script sent this message.
+        if (item.OpenFields?["automation"] is JsonObject automation)
+            meta["automation"] = automation.DeepClone();
+        // Display-only: the other Sessions this message went to, or the message this copy came from.
+        if (item.OpenFields?[NotifiedSessions.Field]?["sessions"] is JsonArray notified)
+            meta[NotifiedSessions.Targets] = notified.DeepClone();
+        if (item.OpenFields?[NotifiedSessions.Source] is JsonObject notifiedBy)
+            meta[NotifiedSessions.Source] = notifiedBy.DeepClone();
         // Administrator-only evidence of who sent WebUI input; scoped projections remove it.
         if (item.OpenFields?["sender"] is JsonObject sender)
         {
@@ -949,6 +982,7 @@ public sealed partial class LocalSessionTurnHost
         var startsForeground = !finalizing && selectedItems.Any(SessionCompactor.Ordinary);
         if (startsForeground)
             stagedMeta.Remove("llmFailed");
+        var notifies = NotifiedSessions.Stage(stagedMeta, selectedItems, capturedNextSeq);
         var stagedEnvelope = (JsonObject)state.AuthorityEnvelope.DeepClone();
         if (externalRuntime is not null)
             stagedEnvelope["externalRuntime"] = externalRuntime.DeepClone();
@@ -977,6 +1011,8 @@ public sealed partial class LocalSessionTurnHost
                     );
             if (latestUser > 0)
                 stagedEnvelope["externalRuntime"]!["lastUserSeq"] = latestUser;
+            else
+                stagedEnvelope["externalRuntime"]!.AsObject().Remove("lastUserSeq");
         }
         if (usage is not null)
         {
@@ -1060,6 +1096,8 @@ public sealed partial class LocalSessionTurnHost
                 live.NextMessageSeq = nextSeq;
                 live.HistoryVersion = stagedHistoryVersion;
                 live.Meta["messageCount"] = live.History.Count;
+                if (notifies)
+                    live.Meta[NotifiedSessions.Pending] = stagedMeta[NotifiedSessions.Pending]!.DeepClone();
                 if (startsForeground)
                     live.Meta.Remove("llmFailed");
                 if (ExternalRuntimeState.IsExternal(stagedEnvelope))
@@ -1094,7 +1132,10 @@ public sealed partial class LocalSessionTurnHost
                     live.Stopping = false;
                 }
             }
-        );
+        )
+        {
+            Notifies = notifies,
+        };
     }
 
     private static bool IsZeroNumber(JsonNode? node)
@@ -1112,12 +1153,29 @@ public sealed partial class LocalSessionTurnHost
         return false;
     }
 
+    /// <summary>
+    /// A turn ended with its final answer: a reply it leaves for the user becomes the Session's
+    /// latest result. The next save, at the latest the one that releases the Session, keeps it.
+    /// </summary>
+    internal long? RecordResult() =>
+        entry.WithState<long?>(state =>
+        {
+            if (state.Stopping || !SessionTurnResult.IsNew(state, entry.TurnInputs)) return null;
+            var now = clock();
+            state.Meta[SessionTurnResult.Field] = now;
+            return now;
+        });
+
     // Audit record of who started the turn, kept on each of its tool rows.
     private void NoteInitiator(IReadOnlyList<JsonObject> rows)
     {
         foreach (var row in rows)
+        {
+            if (SessionWait.Text(row["role"]) == "user")
+                entry.TurnInputs.Add(row);
             if (Initiator(row) is { } initiator)
                 entry.ActivityInitiator = initiator;
+        }
     }
 
     private static ToolEffectInitiator? Initiator(JsonObject row) =>
@@ -1138,8 +1196,14 @@ public sealed partial class LocalSessionTurnHost
         return null;
     }
 
-    private void StampInitiator(JsonArray parts)
+    private void StampTurn(JsonArray parts)
     {
+        if (parts.OfType<JsonObject>().Select(part => part["functionResponse"]).OfType<JsonObject>().FirstOrDefault() is { } first)
+        {
+            var own = first["__meta"] as JsonObject ?? new JsonObject();
+            own[Foxwarm.Channels.WebUi.ConversationFiles.Field] = entry.WithState(state => entry.TurnStart ??= state.NextMessageSeq);
+            first["__meta"] = own;
+        }
         if (CurrentInitiator() is not { } initiator)
             return;
         foreach (

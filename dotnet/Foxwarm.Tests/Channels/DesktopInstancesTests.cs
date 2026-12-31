@@ -1,3 +1,5 @@
+using Foxwarm.DesktopControl;
+
 namespace Foxwarm.Tests;
 
 public sealed class DesktopInstancesTests
@@ -98,22 +100,28 @@ public sealed class DesktopInstancesTests
     public void Allow_desktop_control_is_on_unless_the_file_turns_it_off_and_survives_a_reload()
     {
         // A file from before the setting, and a value that isn't a boolean, leave it on.
-        Assert.True(DesktopInstances.Parse("{\"selected\":\"local\",\"remotes\":[]}").DesktopControl);
-        Assert.True(DesktopInstances.Parse("{\"desktopControl\":\"no\"}").DesktopControl);
-        Assert.False(DesktopInstances.Parse("{\"desktopControl\":false}").DesktopControl);
+        Assert.True(DesktopInstances.Parse("{\"selected\":\"local\",\"remotes\":[]}").Access.Mode == DesktopMode.All);
+        Assert.True(DesktopInstances.Parse("{\"desktopControl\":\"no\"}").Access.Mode == DesktopMode.All);
+        Assert.False(DesktopInstances.Parse("{\"desktopControl\":false}").Access.Mode == DesktopMode.All);
         var root = Path.Combine(Path.GetTempPath(), "foxwarm-desktop-instances-" + Guid.NewGuid().ToString("N"));
         try
         {
             var instances = DesktopInstances.Load(root);
-            Assert.True(instances.DesktopControl);
+            Assert.True(instances.Access.Mode == DesktopMode.All);
             Assert.True(instances.CreateDesktopTools(new DesktopToolsTests.FakeDriver()).Enabled);
-            instances.SetDesktopControl(false);
+            var tools = instances.CreateDesktopTools(new DesktopToolsTests.FakeDriver());
+            tools.ChangeAccess(_ => new(DesktopMode.Selected) { Apps = [new("example.app", "Example")] });
+            var selected = DesktopInstances.Load(root);
+            Assert.Equal(DesktopMode.Selected, selected.Access.Mode);
+            Assert.Equal("example.app", Assert.Single(selected.Access.Apps).Id);
+            Assert.False((bool)System.Text.Json.Nodes.JsonNode.Parse(File.ReadAllText(Path.Combine(root, DesktopInstances.FileName)))!["desktopControl"]!);
+            tools.ChangeAccess(a => a with { Mode = DesktopMode.Off });
             var loaded = DesktopInstances.Load(root);
-            Assert.False(loaded.DesktopControl);
+            Assert.False(loaded.Access.Mode == DesktopMode.All);
             Assert.False(loaded.CreateDesktopTools(new DesktopToolsTests.FakeDriver()).Enabled);
             // Other changes keep it.
             loaded.Add(Lab);
-            Assert.False(DesktopInstances.Load(root).DesktopControl);
+            Assert.False(DesktopInstances.Load(root).Access.Mode == DesktopMode.All);
         }
         finally
         {

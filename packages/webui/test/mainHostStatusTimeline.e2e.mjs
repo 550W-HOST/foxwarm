@@ -124,10 +124,10 @@ test('Conversation shows timer sources, approval outcomes and file links; the st
     // A timer-started turn: its timer line leads the reply and opens the Activity.
     await send('WP:timer Remind me to check the nightly build.')
     await said('The nightly build passed.')
-    const timer = `${CHAT} [data-activity-timer]`
+    const timer = `${CHAT} [data-activity-trigger-toggle]`
     await page.waitForSelector(timer)
-    assert.equal(await page.$eval(timer, element => element.textContent), 'Timer · Check the nightly build')
-    const activity = `${CHAT} [data-timeline-activity]:has([data-activity-timer])`
+    assert.equal(await page.$eval(timer, element => element.textContent), 'One-time timer · Check the nightly build')
+    const activity = `${CHAT} [data-timeline-activity]:has([data-activity-trigger])`
     assert.equal(await page.$eval(activity, element => element.dataset.activityExpanded), 'false')
     await page.click(timer)
     await page.waitForFunction(selector => document.querySelector(selector)?.dataset.activityExpanded === 'true', {}, activity)
@@ -140,18 +140,19 @@ test('Conversation shows timer sources, approval outcomes and file links; the st
     await page.waitForSelector(decision('approve'))
     await page.waitForFunction(() => document.querySelectorAll('[data-question-dock] [data-dock-item="approval"]').length === 2)
     assert.equal(await page.$eval(decision('reject'), button => button.textContent), 'Reject this call')
-    assert.equal(await page.$eval(decision('approve'), button => button.textContent), 'Approve this call (1/2)')
+    assert.equal(await page.$eval(decision('approve'), button => button.textContent), 'Approve this call (1 left after this)')
     const counts = () => page.$eval('[data-workbench-status-bar]', bar => ({
       running: bar.querySelector('[data-status-running]')?.textContent,
       waiting: [...bar.querySelectorAll('button')].find(button => button.getAttribute('aria-label')?.startsWith('Waiting in loaded sessions'))?.textContent,
     }))
-    await until(async () => (await counts()).waiting === 'Waiting1', 'one Session waits for approval')
-    assert.deepEqual(await counts(), { running: 'Running0', waiting: 'Waiting1' })
+    // The running count comes from a summary that can arrive after the Session's own row.
+    await until(async () => { const { running, waiting } = await counts(); return running === 'Running0' && waiting === 'Waiting1' }, 'one Session waits for approval and none runs')
     await page.click('[data-question-dock] [data-dock-item="approval"]:nth-of-type(2)')
-    await page.waitForFunction(selector => document.querySelector(selector)?.textContent === 'Approve this call (2/2)', {}, decision('approve'))
+    await page.waitForSelector('[data-question-dock] [data-dock-item="approval"]:nth-of-type(2)[aria-selected="true"]')
     await shot(page, 'approval-batch-second')
+    await page.waitForSelector(decision('reject') + ':enabled')
     await page.click(decision('reject'))
-    await page.waitForFunction(() => document.querySelectorAll('[data-question-dock] [data-dock-item="approval"]').length === 0 && document.querySelector('[data-question-dock] [data-approval-decision="approve"]')?.textContent === 'Approve')
+    await page.waitForFunction(() => document.querySelectorAll('[data-question-dock] [data-dock-item="approval"]').length === 0 && document.querySelector('[data-question-dock] [data-approval-decision="approve"]')?.textContent === 'Approve once')
     await sleep(1500)
     // One approval left: still waiting, not running.
     assert.deepEqual(await counts(), { running: 'Running0', waiting: 'Waiting1' })
@@ -172,7 +173,7 @@ test('Conversation shows timer sources, approval outcomes and file links; the st
     await waitForWebUiReady(page)
     await page.evaluate(id => window.foxwarmTest.switchToSession(id), SESSION)
     await page.waitForSelector(timer)
-    assert.equal(await page.$eval(timer, element => element.textContent), '定时器 · Check the nightly build')
+    assert.equal(await page.$eval(timer, element => element.textContent), '一次性定时器 · Check the nightly build')
     assert.deepEqual(await page.$$eval(marks, items => items.map(item => item.textContent)), ['已批准 1 项', '已驳回 1 项'])
     await shot(page, 'conversation-desktop-zh-dark')
     await page.setViewport({ width: 390, height: 844, deviceScaleFactor: 2, isMobile: true, hasTouch: true })

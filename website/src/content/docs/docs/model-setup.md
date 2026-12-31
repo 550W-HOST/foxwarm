@@ -11,7 +11,7 @@ Open the WebUI using the installer's login URL. If you need to recover it, follo
 
 ## Add a provider
 
-First-run setup shows **Connect a model**:
+First-run setup shows **Connect a model**. To use a ChatGPT plan, see [Use your ChatGPT plan](#use-your-chatgpt-plan). With an API key or a local server:
 
 1. **Service.** Pick a hosted service such as OpenAI, Anthropic, Google Gemini, DeepSeek, OpenRouter or xAI; **More services** lists further providers. Under **On this computer**, Ollama and LM Studio point at their usual local addresses, and **Other service** takes any compatible endpoint. A listed service fills in its address and API type.
 2. **Base URL and API type** (Other service only). Enter the API base, for example `https://api.example.com/v1`, and choose **Chat Completions**, **Responses**, **Responses over WebSocket** or **Anthropic Messages**. To reach a listed service through a proxy or gateway, use **Other service** with that address.
@@ -21,16 +21,28 @@ First-run setup shows **Connect a model**:
 
 **Advanced** sets the provider name and, for a listed service, the API type. **Adds to your configuration** previews the YAML that will be written. Select **Save and continue**. First-run setup will not finish while the API key is still a placeholder or missing for a hosted service that needs one.
 
+### Use your ChatGPT plan
+
+When the page shows **Use your ChatGPT plan**, you don't need an API key:
+
+1. Choose **Continue with ChatGPT**, sign in to ChatGPT on the page that opens and allow Foxwarm to use your plan.
+2. Foxwarm continues on its own when you finish. If the browser stops at a page that can't be reached, choose **Browser didn't come back? Paste the address** and paste that page's full address.
+3. Choose the models and the default model, then select **Save and continue**.
+
+These models use the usage included in your plan or your credits, and so do timers and background tasks that run on them. Review usage and set limits in ChatGPT settings.
+
+### Choose a mode
+
 Next, Foxwarm asks whether you want **Simple** or **Full** mode. Simple is one conversation where longer work runs in the background; Full is the complete workspace with several conversations, files, terminals and every setting. You can switch at any time: in Simple mode from the **Foxwarm** menu at the bottom left of the sidebar, in Full mode from the gear button's menu at the top of the sidebar.
 
 ## Change models later
 
 Model settings live in **Management › Models**. In Simple mode, open the **Foxwarm** menu at the bottom left of the sidebar and choose **Model**. In Full mode, choose **Manage** at the top of the sidebar, then **Models**.
 
-- **Add provider** connects another service, with the same form as first-run setup.
-- Each provider lists its models with their context and output limits, reasoning effort, input types and prices. **Add models**, **Test connection** and **Provider settings** are under the list.
+- **Add provider** connects another service, or signs in to ChatGPT to use your plan, with the same steps as first-run setup.
+- Each provider lists its models with their context and output limits, reasoning effort, input types and prices. **Add models**, **Test connection** and **Provider settings** are under the list. For a provider that uses Responses or Anthropic Messages, **Provider settings** has a **Web search** switch.
 - **Default model and aliases** sets the default model, the **Advisor** model and short alias names.
-- **Save models** applies the changes to the next request.
+- **Save models** applies the changes to the next request. If you change the default model while Sessions or timers follow it, Foxwarm first shows how many are affected, the old and new model and any known prices; choose **Save** to confirm. Sessions and timers with a model of their own don't change.
 
 **Test connection** checks that Foxwarm can reach the provider with its key, by listing the provider's models, and names any model IDs you configured that aren't in the list. Some services don't offer a list. For those, Foxwarm sends a short test request to the provider's first model, which may cost a little; the other models aren't tested, and a mistyped ID shows up when you send a message with it.
 
@@ -69,7 +81,7 @@ A new installation turns on `sessionAutoTitle: true` in `state/config.yaml`, whi
 
 When first-run setup saves the model configuration, Foxwarm creates the `main` Agent's default Session `main` and opens it after you choose a mode. It starts with a prepared welcome in your browser's language (English or Chinese; other languages get English), so it appears even before the provider has answered anything. Reply to it with a small question or with the name you want to be called. That first reply is a simple live check of the provider connection. You can then try a scoped file or shell task in a directory you are comfortable giving the Agent access to.
 
-Installations that already have Sessions, and later model saves, do not create or change any Session. To start another conversation, choose **New topic** at the top of the sidebar in Simple mode, or **New session** (the **+** button) in Full mode.
+Installations that already have Sessions, and later model saves, do not create a Session. Sessions without a model of their own follow the new default model. To start another conversation, choose **New topic** at the top of the sidebar in Simple mode, or **New session** (the **+** button) in Full mode.
 
 The bundled `about-foxwarm` Skill can explain concepts and point to deeper features after model setup is complete.
 

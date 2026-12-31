@@ -19,19 +19,23 @@ export function nodeLaunchDefaultPath(nodeId: string, context: NodeLaunchContext
   return cwd || '/'
 }
 
+/** Online Nodes first, then the others; in each group the current Session's Node first, then list order. */
+export function orderNodeRows(nodes: readonly WebUiNodeTarget[], currentNodeId: string | null): WebUiNodeTarget[] {
+  const rank = (node: WebUiNodeTarget) => (node.online ? 0 : 2) + (node.id === currentNodeId ? 0 : 1)
+  return [...nodes].sort((left, right) => rank(left) - rank(right))
+}
+
 /**
- * Node rows in menu order: the current Session's Node first, then the rest in directory order. A
+ * Node rows in menu order (`orderNodeRows`). A
  * current Node missing from the directory stays listed rather than being replaced: as loading until
  * the first directory load has settled (`directoryLoaded`), then as unavailable.
  */
 export function orderNodeLaunchTargets(nodes: readonly WebUiNodeTarget[], currentNodeId: string | null | undefined, directoryLoaded = true): WebUiNodeTarget[] {
-  if (currentNodeId === null) return [...nodes]
+  if (currentNodeId === null) return orderNodeRows(nodes, null)
   const current = normalizeNodeId(currentNodeId || 'master')
   // Code and Terminal can't open in an editor project, so the menu doesn't list it.
-  if (isEditorWorkspaceNode(nodes, current)) return [...nodes]
-  const all = preserveSelectedNodeTarget(nodes, current, !directoryLoaded)
-  const first = all.find(node => node.id === current)
-  return first ? [first, ...all.filter(node => node !== first)] : all
+  if (isEditorWorkspaceNode(nodes, current)) return orderNodeRows(nodes, null)
+  return orderNodeRows(preserveSelectedNodeTarget(nodes, current, !directoryLoaded), current)
 }
 
 /** Case-insensitive match on a Node's display name or ID. */

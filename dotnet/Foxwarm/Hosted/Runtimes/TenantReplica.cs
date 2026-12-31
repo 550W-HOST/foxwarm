@@ -338,6 +338,7 @@ internal sealed class TenantReplica
             server.AddServerHeader = false;
         });
         var app = builder.Build();
+        if (!mesh) app.Use(HttpRequestTrace.FrontAsync);
         // Reserve the operator authority and paths before either tenant listener resolves or admits a request.
         app.Use((context, next) =>
         {

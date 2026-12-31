@@ -5,6 +5,8 @@ Secondary files: `dotnet/Foxwarm/Sessions/SessionManager.AgentOps.cs`, `dotnet/F
 
 ## Purpose
 
+An archived `llm-retry` notice yields one `llm` error at its timestamp, with the recorded model ID and no notice text. The immutable archive contains the first failed attempt; later attempts update the active notice at the same sequence. Neither a final outcome nor a retry count can be recovered reliably from that row. See the [timeline presentation](./webui-session-waterfall.md#behavior).
+
 Implements [D-session-delivery-seq](../threads/session-sequence-view.md#d-session-delivery-seq) and the read-only projection behind [D-session-sequence-projection](../threads/session-sequence-view.md#d-session-sequence-projection).
 
 ## Function index
@@ -30,6 +32,10 @@ Implements [D-session-delivery-seq](../threads/session-sequence-view.md#d-sessio
 ## Route
 
 `POST /api/session-sequence` takes either a page request, `before` (a cursor returned as `next`; omitted for the newest page) and `limit` (rows, default 400, max 2000), or a live request, `after` (Session ID to last `seq`) with `since` (ms) and `eventLimit` (rows per Session). `sessionIds` (up to 1000) restricts either to those Sessions. Responses carry `mode` (`page`/`incremental`), `sessions` (lane rows with display fields, `firstSeq`/`lastSeq`/`maxSeq`, `createdAt` (first own row), `startedAt`), `peers`, `events` (`llm` items with bounded assistant text, `phase`, `modelId`, recorded `usage` and `partial`, `tool` items with tool name (a `ctl` call's concrete target), `label` when it differs (a `ctl` command's path, from `CtlParser.DisplayName`; the row keeps a `ctl` call's command up to 4,000 characters and its values up to 8 KiB for this, and a longer call is shown as `ctl`), argument preview, status/error, call position, `deliverySeq` and subcalls), `links` (`kind`, `key`, `from`/`to` endpoints with lane, `sessionId`, anchor `seq`/`call`/`sub`, `sentAt`, `consumedAt`, `pairing`, `state`, `pending`, Task reference), `cursors`, `tasks` (administrators) and `elapsedMs`; pages add `range`, `next` and `hasMore`. Invalid input, including `before` combined with `after`, returns `SESSION_SEQUENCE_INVALID`.
+
+Lane rows carry the Session's whole `tokenUsage` for the waterfall's total.
+
+A tool event whose call was held for an approval carries `approval` `{start, end}`, the request and decision times (`approvalStart` / `approvalEnd` in the archive projections); its own `start` and `end` leave the wait out.
 
 ## Measurements
 

@@ -82,6 +82,27 @@ public sealed class SessionIngress
             delivery: delivery
         );
 
+    internal Task<bool> EnqueueWebSendAsync(
+        string sessionId, QueueItem item, WebSend send, Action? check, QueueDelivery delivery
+    ) => EnqueueCoreAsync(sessionId, item,
+        (entry, admitted) => entry.SaveLane.AdmitWebSendAsync(admitted, send, check), delivery: delivery);
+
+    /// <summary>A copy of a user's message from another Session; repeats of <paramref name="receipt"/> do nothing.</summary>
+    internal async Task EnqueueNotifiedAsync(string sessionId, QueueItem item, string receipt, Action beforeAdmission)
+    {
+        try
+        {
+            await EnqueueCoreAsync(sessionId, item,
+                (entry, admitted) => entry.SaveLane.AdmitNotifiedAsync(admitted, receipt, beforeAdmission));
+        }
+        catch (AuthorityCommittedException error)
+        {
+            var entry = registry.GetRequired(sessionId);
+            entry.RecordBestEffortFailure(error);
+            TriggerIfRunnable(sessionId, entry);
+        }
+    }
+
     internal Task EnqueueExternalAsync(string sessionId, QueueItem item, Action beforeAdmission) =>
         EnqueueCoreAsync(
             sessionId,
@@ -135,13 +156,14 @@ public sealed class SessionIngress
         item = WithDelivery(item, delivery, trigger);
         var entry = registry.GetRequired(sessionId);
         var admitted = await admit(entry, item).ConfigureAwait(false);
-        if (
-            admitted
-            && !entry.WithState(state => state.Busy || state.Stopping)
-            && registry.HasRunnableWork(entry)
-        )
-            registry.Trigger(sessionId);
+        if (admitted) TriggerIfRunnable(sessionId, entry);
         return admitted;
+    }
+
+    private void TriggerIfRunnable(string sessionId, SessionEntry entry)
+    {
+        if (!entry.WithState(state => state.Busy || state.Stopping) && registry.HasRunnableWork(entry))
+            registry.Trigger(sessionId);
     }
 
     /// <summary>

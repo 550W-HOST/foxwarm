@@ -18,7 +18,7 @@ internal sealed partial class WebUIChannel
                     return Results.NotFound(new JsonObject { ["error"] = "Session not found" });
                 var view = sessions.QuestionsView(hosted);
                 view["sessionId"] = hosted.Id;
-                MarkDecidableApprovals(request, view);
+                MarkDecidableRequests(request, view);
                 return Results.Ok(JsonData.WebNode(view));
             }
         );
@@ -52,6 +52,10 @@ internal sealed partial class WebUIChannel
                     if (use is null)
                         return Results.NotFound(new JsonObject { ["error"] = "Session not found" });
                     hosted = use.Owner;
+                    if (request.HttpContext.Features.Get<BrowserPrincipal>() is not { Administrator: true }
+                        && hosted.Entry.WithState(state => SessionQuestions.Find(state.Meta, questionId) is { } record
+                            && SessionQuestions.DesktopAccess(record) is not null))
+                        return Results.StatusCode(403);
                     await sessions.AnswerQuestionAsync(
                         hosted,
                         questionId,

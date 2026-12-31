@@ -12,6 +12,13 @@ internal sealed partial class SessionToolExecutor
         CancellationToken token
     )
     {
+        ToolOutputGuard.SavedOutput Remember(ToolOutputGuard.SavedOutput saved)
+        {
+            if (invocation.Value is { } call)
+                call.SavedOutput = saved;
+            return saved;
+        }
+
         try
         {
             var name = "result-" + Guid.NewGuid().ToString("N") + ".txt";
@@ -42,7 +49,7 @@ internal sealed partial class SessionToolExecutor
                 await sessions.AuthorizeAgentFolderFileAsync(hosted, folderPath, "write", token);
                 hosted.Entry.RequireIdentityAuthority();
                 await sessions.AgentStore.WriteAsync(hosted.Agent, path, Encoding.UTF8.GetBytes(text), 0, token);
-                return new(folderPath, AgentStorePaths.Endpoint, NodeSelected: sessions.CurrentNode(hosted) != "master");
+                return Remember(new(folderPath, AgentStorePaths.Endpoint, NodeSelected: sessions.CurrentNode(hosted) != "master"));
             }
             if (node == "master")
             {
@@ -66,8 +73,10 @@ internal sealed partial class SessionToolExecutor
                         throw;
                 }
                 if (node == "master")
-                    return await ToolOutputGuard.SaveLocalAsync(text, workspace, name);
+                    return Remember(await ToolOutputGuard.SaveLocalAsync(text, workspace, name));
             }
+            // A resident Node writes the relative path in the Agent directory, not the Session's.
+            using var spill = ToolApprovalScope.EnterFiles(hosted, node, null);
             await sessions.AuthorizeNodeFileAsync(hosted, node, path, "read", files, token);
             await sessions.AuthorizeNodeFileAsync(hosted, node, path, "write", files, token);
             if (sessions.NodeProviders.IsProviderNode(node))
@@ -89,7 +98,7 @@ internal sealed partial class SessionToolExecutor
                     false,
                     token
                 );
-                return new(path, node, true, cwd);
+                return Remember(new(path, node, true, cwd));
             }
             var saved = await sessions.WriteNodeFileAsync(
                 hosted,
@@ -100,7 +109,7 @@ internal sealed partial class SessionToolExecutor
                 files,
                 token
             );
-            return new(saved, node);
+            return Remember(new(saved, node));
         }
         catch (ToolAuthorizationUnavailableException)
         {

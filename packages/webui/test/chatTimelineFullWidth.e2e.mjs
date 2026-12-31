@@ -60,6 +60,16 @@ before(async () => {
         row('user', [{ system: '<foxwarm-message type="channel" channelType="webui">\\nThanks\\n</foxwarm-message>' }]),
       )
     }
+    if (params.has('folds')) {
+      messages.length = 0
+      const direct = body => row('user', [{ system: '<foxwarm-message type="channel" channelType="webui">\\n' + body + '\\n</foxwarm-message>' }])
+      messages.push(
+        direct('<quote msg="1">Earlier words</quote>AFTER-QUOTE'), direct('<quote msg="1">Earlier words</quote>\\nAFTER-QUOTE-LINE'),
+        direct('<pasted-text>pasted words</pasted-text>AFTER-PASTE'), direct('<ref node="laptop"/> AFTER-MENTION'),
+        direct('<attachment-ref ref="attachment1" /> AFTER-ATTACHMENT'), direct('<quote msg="1">Earlier words</quote>' + 'LONG-LINE\\n'.repeat(9)),
+        row('user', [{ system: '<foxwarm-message type="inter-agent" sourceSessionId="fixture/worker">\\nLONG-EVENT\\n' + 'event line\\n'.repeat(30) + 'END-EVENT\\n</foxwarm-message>' }]),
+      )
+    }
     if (params.has('media')) {
       const media = (type, sender, descriptor, part) => row('user', [
         { system: '<foxwarm-message type="channel" channelType="' + type + '" sender="' + sender + '">' },
@@ -97,9 +107,41 @@ before(async () => {
       }
       window.searchText = () => projectSessionSearchFields(messages, params.get('view')).map(field => field.text).join('\\n')
     }
+    // Static prepared Conversation rows. Activity facts, usage and attribution are declared explicitly.
+    const simpleUsers = params.has('media') || params.has('sources') || params.has('folds')
+    const conversationRows = simpleUsers
+      ? messages.map(message => ({ key: message.__meta.seq + ':0:user:0', kind: 'user', seq: message.__meta.seq, lastSeq: message.__meta.seq, literalUserText: true, message }))
+      : [
+          { key: '1:0:user:0', kind: 'user', seq: 1, lastSeq: 1, literalUserText: true, message: messages[0] },
+          { key: '2:0:activity:0', kind: 'activity', seq: 2, lastSeq: 6, partIndex: 0, role: 'model', timestamp: messages[1].__meta.timestamp,
+            activity: { detailCount: 4, called: 2, created: 0, sent: 0, received: 0, requestFailed: false, pendingRequests: 0, missingRequests: 0,
+              usage: { usage: { cachedTokens: 243000, inputTokens: 1900, outputTokens: 160 }, callCount: 3,
+                attribution: { models: ['local/wire (high)', 'local/wire (high)', 'local/wire (high)'],
+                  timestamps: [messages[1].__meta.timestamp, messages[3].__meta.timestamp, messages[5].__meta.timestamp],
+                  apiDurationsMs: [4000, 4000, 4000], messageSeqs: [2, 4, 6], textRedaction: [null, null, null] } },
+              complete: true, workedShown: true, workedMs: 12000, waitedMs: 0, elapsedMs: 14000, dynamic: false } },
+          { key: '6:0:text:0', kind: 'text', seq: 6, lastSeq: 6, partIndex: 0,
+            message: { role: 'model', __meta: { seq: 6, timestamp: messages[5].__meta.timestamp, modelId: 'local/wire', effort: 'high' }, parts: [{ text: messages[5].parts[0].text }] } },
+          { key: '7:0:communication:0', kind: 'communication', seq: 7, lastSeq: 7, role: 'user', timestamp: messages[6].__meta.timestamp,
+            communication: { key: 'received', direction: 'received', peerSessionId: 'fixture/worker', message: 'SYSTEM-CARD: the worker finished its part.' } },
+          { key: '8:0:user:0', kind: 'user', seq: 8, lastSeq: 8, literalUserText: true, message: messages[7] },
+          { key: '9:0:question:0', kind: 'question', seq: 9, lastSeq: 9, partIndex: 0,
+            message: { role: 'model', __meta: { seq: 9, timestamp: messages[8].__meta.timestamp, modelId: 'local/wire', effort: 'high' }, parts: [{ functionCall: messages[8].parts[0].functionCall }] } },
+          { key: '10:0:activity:0', kind: 'activity', seq: 10, lastSeq: 10, partIndex: 0, role: 'tool', timestamp: messages[9].__meta.timestamp,
+            activity: { detailCount: 1, called: 1, created: 0, sent: 0, received: 0, requestFailed: false, pendingRequests: 0, missingRequests: 0 } },
+          { key: '11:0:text:0', kind: 'text', seq: 11, lastSeq: 11, partIndex: 0,
+            message: { role: 'model', __meta: { seq: 11, timestamp: messages[10].__meta.timestamp }, parts: [{ text: messages[10].parts[0].text }] } },
+        ]
+    if (params.has('foldedInput')) conversationRows[1].role = 'user'
     const session = { id: 'fixture/width', busy: false, runtimeState: { state: 'idle', busy: false, queueLength: 0 }, queueLength: 0, messageCount: messages.length, historyVersion: 1 }
+    const conversationTail = { session, queueLength: 0, queuedMessages: [],
+      controls: { isEmpty: false, turnIncomplete: false, latestUserInputAt: [...messages].reverse().find(message => message.role === 'user')?.__meta?.timestamp ?? null },
+      confirmedIds: [] }
+    const conversationResponse = (url, page) => Response.json(new URL(url, location.href).searchParams.get('tail') === '1' ? { ...page, tail: conversationTail } : page)
     window.fetch = async input => {
       const url = String(input)
+      if (url.includes('/history/conversation/details')) return Response.json({ error: 'Missing activity' }, { status: 404 })
+      if (url.includes('/history/conversation')) return conversationResponse(url, { historyVersion: 1, latestSeq: messages.at(-1).__meta.seq, hasEarlier: false, hasLater: false, rows: conversationRows })
       return Response.json(url.includes('/history') ? { session, messages, queuedMessages: [], queueLength: 0, historyVersion: 1 }
         : url.includes('/models') ? { models: [] }
         : url.includes('/asr/status') ? { configured: false, available: false } : {})
@@ -115,7 +157,7 @@ before(async () => {
       }) }
     }
     window.WebSocket = Socket
-    setLocalePreference(params.get('lang') || 'en').then(() => createRoot(document.getElementById('root')).render(<Chat historyMode="active" sessionId="fixture/width" canonicalSessionId="fixture/width" sessionDisplayName="Full width" timelineView={params.get('view') || 'detailed'} fullWidth={params.get('fullWidth') !== 'false'} />))
+    setLocalePreference(params.get('lang') || 'en').then(() => createRoot(document.getElementById('root')).render(<Chat sessionId="fixture/width" canonicalSessionId="fixture/width" sessionDisplayName="Full width" timelineView={params.get('view') || 'detailed'} fullWidth={params.get('fullWidth') !== 'false'} />))
   `
   const bundle = await build({ stdin: { contents: source, resolveDir: webui, sourcefile: 'chat-full-width-fixture.tsx', loader: 'tsx' }, bundle: true, format: 'iife', platform: 'browser', target: 'chrome120', write: false, define: { 'process.env.NODE_ENV': JSON.stringify('test') }, logLevel: 'silent' })
   server = createServer((_request, response) => {
@@ -171,6 +213,21 @@ test('non-user messages fill the timeline width; user bubbles keep the 80% cap (
   assert.ok(near(user.right, timeline.right) && user.width <= timeline.width * 0.8 + 1, JSON.stringify({ user, timeline }))
 })
 
+for (const width of [1200, 390]) test(`an Activity that starts with a folded input keeps its usage at the right edge (${width}px)`, async () => {
+  await page.setViewport({ width, height: 1000 })
+  await page.goto(`${fixtureUrl}/?view=conversation&foldedInput=1`)
+  await page.waitForSelector('[data-timeline-activity] [data-conversation-usage-toggle]')
+  const { activity, usage, bubble } = await page.evaluate(() => {
+    const box = element => { const { left, right, width } = element.getBoundingClientRect(); return { left, right, width } }
+    const activity = document.querySelector('[data-timeline-activity]')
+    return { activity: box(activity), usage: box(activity.querySelector('[data-conversation-usage-toggle]')), bubble: box(document.querySelector('.foxwarm-user-message-bubble')) }
+  })
+  const timeline = await timelineBox()
+  assert.ok(near(activity.left, timeline.left) && near(activity.right, timeline.right), JSON.stringify({ activity, timeline }))
+  assert.ok(near(usage.right, timeline.right, 10), JSON.stringify({ usage, timeline }))
+  assert.ok(near(bubble.right, timeline.right) && bubble.width <= timeline.width * 0.8 + 1, JSON.stringify({ bubble, timeline }))
+})
+
 test('a long channel sender stays in the user column on a phone; plain WebUI input has no source', async () => {
   await page.setViewport({ width: 390, height: 844 })
   await page.goto(`${fixtureUrl}/?view=conversation&sources=1`)
@@ -210,6 +267,23 @@ for (const view of ['conversation', 'grouped', 'detailed']) test(`channel source
   if (shots) await page.screenshot({ path: join(shots, `${view}-channel-media.png`), captureBeyondViewport: false })
 })
 
+for (const [view, lang] of [['grouped', 'en'], ['detailed', 'zh-CN'], ['conversation', 'en']]) test(`a message starting with a quote or chip never folds; one from the system still does (${view})`, async () => {
+  await page.setViewport({ width: 820, height: 1400 })
+  await page.goto(`${fixtureUrl}/?view=${view}&folds=1&lang=${lang}`)
+  await page.waitForFunction(() => document.querySelector('[data-chat-timeline="committed"]')?.textContent.includes('LONG-EVENT'))
+  await wait(300)
+  if (shots) await page.screenshot({ path: join(shots, `${view}-folds.png`), captureBeyondViewport: false })
+  for (const text of ['AFTER-QUOTE', 'AFTER-QUOTE-LINE', 'AFTER-PASTE', 'AFTER-MENTION', 'AFTER-ATTACHMENT', 'LONG-LINE']) {
+    const buttons = await (await rowWith(text)).$$eval('button', nodes => nodes.map(node => node.textContent))
+    assert(!buttons.some(label => /Show more|展开/.test(label)), `${text}: ${buttons}`)
+  }
+  if (view === 'conversation') return
+  const height = async () => (await rowWith('LONG-EVENT')).evaluate(node => node.getBoundingClientRect().height)
+  const folded = await height()
+  await (await (await rowWith('LONG-EVENT')).$('[aria-expanded="false"]')).click(); await wait(500)
+  assert(await height() > folded + 60)
+})
+
 test('escaped history and authored examples stay literal, including within QQ platform context', async () => {
   await page.goto(`${fixtureUrl}/?view=conversation&media=1&examples=1`)
   await page.waitForSelector('.foxwarm-user-message-bubble blockquote')
@@ -230,7 +304,7 @@ test('a Conversation reply fills the timeline width', async () => {
   assert.ok(near(reply[0].left, timeline.left) && near(reply[0].right, timeline.right), JSON.stringify({ reply, timeline }))
 })
 
-for (const width of [1200, 800]) test(`each request badge sits on a header line of its response or under a plain reply (Detailed, ${width}px)`, async () => {
+for (const width of [1200, 800]) test(`each request badge sits on a header line of its response or a plain reply's first line (Detailed, ${width}px)`, async () => {
   await mount('detailed', width)
   // One badge per usage-bearing request, each with its API duration.
   assert.deepEqual(await page.$$eval('[data-chat-timeline="committed"] [data-usage-badge]', badges => badges.map(badge => badge.querySelector('[data-usage-timing-kind="api"]')?.textContent)), ['4s', '4s', '4s', '4s'])
@@ -280,19 +354,19 @@ for (const width of [1200, 800]) test(`each request badge sits on a header line 
     return { inHeader: header.contains(badge), last: header.lastElementChild.contains(badge), rows: row.querySelectorAll('[data-usage-badge-anchor]').length, label: header.querySelector('span.truncate').getBoundingClientRect().right <= badge.getBoundingClientRect().left }
   })
   assert.deepEqual(ask, { inHeader: true, last: true, rows: 0, label: true })
-  // A plain reply's badge sits in a right-aligned row under the card.
+  // A plain reply's badge ends its first line.
   const reply = await (await rowWith('PLAIN-REPLY')).evaluate(row => {
     const card = row.querySelector('.foxwarm-assistant-message-card') || row.querySelector('[data-search-surface="model"]')
     const badge = row.querySelector('[data-usage-badge]').getBoundingClientRect()
     const box = card.getBoundingClientRect()
-    return { badgeTop: badge.top, badgeRight: badge.right, cardBottom: box.bottom, cardRight: box.right }
+    return { badgeTop: badge.top, badgeBottom: badge.bottom, badgeRight: badge.right, cardTop: box.top, cardRight: box.right }
   })
-  assert.ok(reply.badgeTop >= reply.cardBottom - 1 && near(reply.badgeRight, reply.cardRight, 6), JSON.stringify(reply))
+  assert.ok(reply.badgeTop > reply.cardTop && reply.badgeBottom < reply.cardTop + 34 && near(reply.badgeRight, reply.cardRight - 8), JSON.stringify(reply))
   if (shots) {
     const tool = await rowWith('npm run build')
     const box = await tool.boundingBox()
     await page.screenshot({ path: join(shots, `detailed-tool-badge-${width}.png`), clip: { x: box.x - 16, y: box.y - 8, width: box.width + 32, height: box.height + 16 } })
-    // The reply's hover toolbar sits on the card's top edge, clear of the badge row below.
+    // The reply's hover toolbar sits on the card's top edge, above the badge.
     const replyRow = await rowWith('PLAIN-REPLY')
     await replyRow.evaluate(element => element.scrollIntoView({ block: 'center', behavior: 'instant' }))
     await replyRow.hover()

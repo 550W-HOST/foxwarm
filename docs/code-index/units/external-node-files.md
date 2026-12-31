@@ -17,7 +17,7 @@ Connects whole-file transfer to actual copy, remote ToolScript source, image exp
 
 ## Authorization and path contract
 
-Copy/image/send use their real builtin identities, not additional ordinary `node:read`/`node:write` grants. Their actual endpoint facts and all/any Node-policy semantics are canonical in [authorization](./tool-authorization.md#policy-selectors-and-authoritative-facts). Copy supplies independent source and target path facts before opening the source and writing the destination: Main resolves its own paths with the captured Session cwd (when master is the current Node) or the caller's Agent directory, and remote paths remain unresolved. A migrated legacy isolated Agent's generated layer limits copies to its own Main directory and its bound Node.
+Copy/image/send use their real builtin identities, not additional ordinary `node:read`/`node:write` grants. Their actual endpoint facts and all/any Node-policy semantics are canonical in [authorization](./tool-authorization.md#policy-selectors-and-authoritative-facts). Copy supplies independent source and target path facts before opening the source and writing the destination: Main resolves its own paths with the captured Session cwd (when master is the current Node) or the caller's Agent directory, and a remote path is resolved by its Node when a [directory rule](./remote-directory-rules.md) needs it. A migrated legacy isolated Agent's generated layer limits copies to its own Main directory and its bound Node.
 
 `send_file` and `image_write_to_file` stay in the default model declarations whatever the current Node, rules or connection state; their `node` argument is checked when the call resolves and authorizes, before any staging or Node request. See [Node-independent default declarations](./tools-registry.md#d-tools-node-independent-default-declarations).
 
@@ -26,6 +26,8 @@ ToolScript captures source Node/cwd before starter authorization, and binds star
 `SessionManager.ReadResidentSourceAsync` is shared by ToolScript, artifact publication and compaction plan input. Remote source first executes canonical programmatic `read` so official CLI approval or rejection settles before content is used. As in the Source resident adapter, a string `content` with `truncated:false`, nonnegative safe-integer `sizeBytes` and equal numeric `selectedBytes` is complete and is used directly, without rereading a possibly changed or removed file. Actual UTF-8 bytes are charged before encoding; reported sizes do not determine that charge. Incomplete, image and display-only replies retain the correlated complete-file transfer: the approved resolved path sidecar supplies its target, with captured-cwd fallback for older peers. Display output never substitutes for source content. ToolScript retains its existing materialization budget and strict UTF-8 decoding of the resulting bytes; complete text follows the Source reader's prior decoding.
 
 Source selection does not freeze nested tools' live-owner routing. Main source retains ordinary read policy. Administrator attachment ingress uses the actual target owner and staging/path checks, not a fabricated model caller.
+
+Transfers carry the authorized location, and the Node [checks it again](./remote-directory-rules.md#recheck-before-the-effect).
 
 ## Transport and failure contract
 

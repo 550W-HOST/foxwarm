@@ -30,6 +30,7 @@ internal interface IHttpAuthentication
     );
 
     byte[]? LoginDigest(HttpContext context);
+    Task<BrowserPrincipal?> PushPrincipalAsync(byte[] digest, CancellationToken token);
 
     /// <summary>The signed-in account's profile for an account login, otherwise null.</summary>
     Task<JsonObject?> SignedInAccountAsync(HttpContext context);

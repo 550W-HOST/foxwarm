@@ -46,9 +46,14 @@ export function useBriefUnread(id: string | null, stamp?: BriefStamp) {
   return stamp?.state === 'ok' && stamp.generation !== generation
 }
 
-/** Opening a reader or returning to the page also picks up writes outside the file tools. */
-export function useBriefDocument(id: string | null, stamp?: BriefStamp, refreshOnly = false) {
-  const [documentState, setDocumentState] = useState<BriefDocument>()
+/**
+ * Opening a reader or returning to the page also picks up writes outside the file tools. With
+ * `memory` it starts from the document there while that is still the current one, and keeps the
+ * latest one in it.
+ */
+export function useBriefDocument(id: string | null, stamp?: BriefStamp, refreshOnly = false, memory?: { brief?: BriefDocument }) {
+  const [documentState, setDocumentState] = useState<BriefDocument | undefined>(() => memory?.brief?.generation === stamp?.generation ? memory?.brief : undefined)
+  useEffect(() => { if (memory && documentState) memory.brief = documentState }, [memory, documentState])
   useEffect(() => {
     if (!id) return
     let request: AbortController | undefined

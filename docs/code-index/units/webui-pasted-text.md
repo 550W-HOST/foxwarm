@@ -27,7 +27,7 @@ Provides the exact user-text wrapper parser and compact read-only history presen
 
 ## Integration
 
-- `ChatTimeline.CollapsibleUserText` renders parsed segments through the existing user line/blank-space renderer and `PastedTextBlock`.
+- `ChatTimeline.UserMessageText` renders parsed segments through the existing user line/blank-space renderer and `PastedTextBlock`.
 - `ChatTimeline.isHeavySystemLikeMessage` classifies only ordinary text segments around valid blocks.
 - `InlineComposerEditor` reuses the preview/count helpers and editable modal, while composer segment/persistence/undo authority remains in [D-composer-pasted-text-editor](./webui-chat-composer.md#d-composer-pasted-text-editor).
 

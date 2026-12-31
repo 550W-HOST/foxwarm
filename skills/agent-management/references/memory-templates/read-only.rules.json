@@ -1,0 +1,83 @@
+[
+  {
+    "id": "no-foxwarm-state",
+    "tool": { "source": "node" },
+    "node": { "exact": "master" },
+    "path": { "allWithin": "${stateDir}" },
+    "action": "deny",
+    "reason": "Foxwarm keeps its configuration, keys and session data here."
+  },
+  {
+    "id": "read-files",
+    "tool": { "source": "node", "name": "read" },
+    "node": { "current": true },
+    "action": "allow",
+    "reason": "Any other file on the Session's current Node, including configuration and key files there."
+  },
+  {
+    "id": "report-to-parent",
+    "tool": { "source": "builtin", "name": "send_to_session" },
+    "args": { "sessionId": { "session": { "relation": "parent" } } },
+    "action": "allow"
+  },
+  {
+    "id": "own-tasks",
+    "tool": { "source": "builtin", "name": "task" },
+    "args": { "action": ["get", "update", "complete"], "taskId": { "task": { "owned": true } } },
+    "action": "allow"
+  },
+  {
+    "id": "list-own-tasks",
+    "tool": { "source": "builtin", "name": "task" },
+    "args": { "action": "list", "scope": "owned" },
+    "action": "allow"
+  },
+  {
+    "id": "ask-parent",
+    "tool": { "source": "builtin", "name": "task" },
+    "args": { "action": "create", "ownerSessionId": { "session": { "relation": "parent" } } },
+    "action": "allow"
+  },
+  {
+    "id": "own-history",
+    "tool": { "source": "builtin", "name": ["get_archived_messages", "get_archived_blocks"] },
+    "args": { "sessionId": { "session": { "self": true } } },
+    "action": "allow"
+  },
+  {
+    "id": "own-recall",
+    "tool": { "source": "builtin", "name": "recall" },
+    "args": { "sessionId": { "session": { "self": true } }, "vector_query": { "exists": false } },
+    "action": "allow"
+  },
+  {
+    "id": "skills",
+    "tool": { "source": "builtin", "name": "skill" },
+    "args": { "action": ["list", "load"], "agentName": { "exists": false } },
+    "action": "allow"
+  },
+  {
+    "id": "no-advisor-runs",
+    "tool": { "source": "builtin", "name": "run_skill" },
+    "args": { "skillName": "advisor" },
+    "action": "deny",
+    "reason": "The advisor forks this Session, which these rules don't allow; its instructions stay loadable."
+  },
+  {
+    "id": "skill-runs",
+    "tool": { "source": "builtin", "name": "run_skill" },
+    "args": { "agentName": { "exists": false } },
+    "action": "allow",
+    "reason": "Skill scripts run as this Session: each call they make is checked against these rules."
+  },
+  {
+    "id": "session-controls",
+    "tool": { "source": "builtin", "name": ["wait", "submit_compact_plan"] },
+    "action": "allow"
+  },
+  {
+    "id": "deny-everything-else",
+    "action": "deny",
+    "reason": "This Agent's rules allow only reading files, reporting to its parent, its own Tasks, its own history and skills."
+  }
+]

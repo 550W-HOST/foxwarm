@@ -2,6 +2,7 @@ using System.Text;
 using System.Text.Json.Nodes;
 using System.Text.RegularExpressions;
 using Foxwarm.Tools;
+using Foxwarm.DesktopControl;
 
 namespace Foxwarm.NodeApp;
 
@@ -21,6 +22,8 @@ internal sealed record NodeAppConnectionSettings(string BaseUrl, string NodeId)
     // named after its server when it was added. Null for the root connection.
     internal string? Folder { get; init; }
 
+    internal DesktopAccess Access { get; init; } = new(DesktopMode.All);
+
     internal bool Root => Id == RootId;
 
     // Whether the credential belongs to this connection.
@@ -29,7 +32,7 @@ internal sealed record NodeAppConnectionSettings(string BaseUrl, string NodeId)
 }
 
 // settings.json in the state directory:
-// {"connections":[{"id","baseUrl","nodeId","paused","folder"}],"loginStartDefaulted","updateCheckedAt","desktopControl"}.
+// {"connections":[{"id","baseUrl","nodeId","paused","folder","desktopAccess"}],"loginStartDefaulted","updateCheckedAt","desktopControl"}.
 // Read-old/write-new: a file of the one-connection app has {"connection":{"baseUrl","nodeId","paused"}},
 // read as the root connection; every write uses "connections". Unreadable settings read as
 // defaults (not paused); each connection's credential decides whether it is paired.
@@ -43,8 +46,10 @@ internal sealed partial record NodeAppSettings
     // Last automatic update check, Unix milliseconds.
     internal long? UpdateCheckedAt { get; init; }
 
-    // The desktop_* tools; on unless the person turned them off in the menu.
-    internal bool DesktopControl { get; init; } = true;
+    // Old versions have one global switch. They must never widen a restricted connection.
+    internal bool LegacyDesktopControl { get; init; } = true;
+    internal bool DesktopControl => Connections.Count == 0 ? LegacyDesktopControl : Connections.All(c => c.Access.Mode == DesktopMode.All);
+    internal DesktopAccess NewAccess => new(DesktopControl ? DesktopMode.All : DesktopMode.Selected);
 
     internal NodeAppConnectionSettings? Connection(string id) => Connections.FirstOrDefault(connection => connection.Id == id);
 
@@ -60,7 +65,11 @@ internal sealed partial record NodeAppSettings
         return this with { Connections = connections };
     }
 
-    internal NodeAppSettings Without(string id) => this with { Connections = Connections.Where(connection => connection.Id != id).ToList() };
+    internal NodeAppSettings Without(string id) => this with
+    {
+        Connections = Connections.Where(connection => connection.Id != id).ToList(),
+        LegacyDesktopControl = DesktopControl,
+    };
 
     internal static NodeAppSettings Load(string path)
     {
@@ -68,15 +77,16 @@ internal sealed partial record NodeAppSettings
         {
             if (!File.Exists(path) || JsonNode.Parse(File.ReadAllText(path, Encoding.UTF8)) is not JsonObject stored)
                 return new();
+            var enabled = !(stored["desktopControl"] is JsonValue desktop && desktop.TryGetValue<bool>(out var on) && !on);
             var connections = new List<NodeAppConnectionSettings>();
             if (stored["connections"] is JsonArray saved)
             {
                 foreach (var item in saved)
                     if (item is JsonObject entry && Read(entry, Text(entry, "id")) is { } connection && connections.All(other => other.Id != connection.Id))
-                        connections.Add(connection);
+                        connections.Add(connection with { Access = DesktopAccess.Read(entry, enabled) });
             }
-            else if (stored["connection"] is JsonObject legacy && Read(legacy, NodeAppConnectionSettings.RootId) is { } connection)
-                connections.Add(connection);
+            else if (stored["connection"] is JsonObject legacyEntry && Read(legacyEntry, NodeAppConnectionSettings.RootId) is { } legacy)
+                connections.Add(legacy with { Access = DesktopAccess.Read(legacyEntry, enabled) });
             return new()
             {
                 Connections = connections,
@@ -85,7 +95,7 @@ internal sealed partial record NodeAppSettings
                     stored["updateCheckedAt"] is JsonValue checkedAt && checkedAt.TryGetValue<long>(out var at)
                         ? at
                         : null,
-                DesktopControl = !(stored["desktopControl"] is JsonValue desktop && desktop.TryGetValue<bool>(out var on) && !on),
+                LegacyDesktopControl = enabled,
             };
         }
         catch (Exception error) when (error is IOException or UnauthorizedAccessException or System.Text.Json.JsonException or InvalidOperationException)
@@ -108,6 +118,7 @@ internal sealed partial record NodeAppSettings
                             ["baseUrl"] = connection.BaseUrl,
                             ["nodeId"] = connection.NodeId,
                             ["paused"] = connection.Paused,
+                            ["desktopAccess"] = connection.Access.ToJson(),
                         };
                         if (connection.Folder is { } folder)
                             entry["folder"] = folder;

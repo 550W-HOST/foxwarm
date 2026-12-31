@@ -446,6 +446,16 @@ public sealed class CtlCommandTests
         Assert.Empty(uncovered);
     }
 
+    [Fact]
+    public async Task Desktop_access_is_discovered_as_a_model_command()
+    {
+        await using var f = await ScriptFixture.Create();
+        var result = await Run(Executor(f), "ctl", Args("tool search desktop_request_access --source builtin"));
+        var output = SessionWait.Text(result.Response!["output"])!;
+        Assert.Contains("node request-windows", output);
+        Assert.DoesNotContain("builtin:desktop_request_access", output);
+    }
+
     private static SessionToolExecutor Executor(ScriptFixture f)
     {
         var tools = new SessionToolExecutor(new WorkspaceTools(f.Work), f.Owner, f.Manager, f.Manager.ToolRegistry);

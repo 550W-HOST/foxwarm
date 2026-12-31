@@ -24,6 +24,9 @@ internal sealed partial class SessionManager
         configuration.ManagedChannels = ManagedChannels;
     }
 
+    /// <summary>An external conversation was bound to a Session, changed or detached.</summary>
+    internal event Action? ChannelBindingsChanged;
+
     internal JsonObject ChannelBindings() =>
         deletionChannels.ReadForDelivery()["channels"]!.AsObject();
 
@@ -48,6 +51,7 @@ internal sealed partial class SessionManager
         if (!IsCurrentOwner(owner))
             throw new InvalidOperationException("Attachment Session is no longer current.");
         deletionChannels.Bind(target, owner.Id, updates, durable);
+        ChannelBindingsChanged?.Invoke();
     }
 
     internal void SetChannelBinding(string target, string field, JsonNode? value)
@@ -55,9 +59,14 @@ internal sealed partial class SessionManager
         var id = SessionWait.Text(ChannelBinding(target)?["sessionId"]);
         using var admission = id is null ? null : BeginMutation([id]);
         deletionChannels.MutateBinding(target, field, value);
+        ChannelBindingsChanged?.Invoke();
     }
 
-    internal void DetachChannel(string target) => deletionChannels.MutateBinding(target);
+    internal void DetachChannel(string target)
+    {
+        deletionChannels.MutateBinding(target);
+        ChannelBindingsChanged?.Invoke();
+    }
 
     internal async Task<SessionOwner> ResolveChannelAsync(
         string target,

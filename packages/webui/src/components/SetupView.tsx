@@ -37,6 +37,7 @@ import ModelsOverview from './ModelsOverview'
 import ModelSheet from './ModelSheet'
 import ProviderSettingsDialog from './ProviderSettingsDialog'
 import AddProviderDialog from './AddProviderDialog'
+import { CHATGPT_SERVICE } from '../chatGptAccount'
 import { FoxwarmMark } from './FoxwarmMark'
 import { refreshModelOptions } from '../modelOptionsLoader'
 import { APP_CONFIG_YAML_MODEL_URI, HOSTED_APP_CONFIG_YAML_MODEL_URI, HOSTED_MODELS_YAML_MODEL_URI, MODELS_YAML_MODEL_URI } from '../yamlDocumentUris'
@@ -54,7 +55,11 @@ import InterfaceModeSettings from './InterfaceModeSettings'
 import type { WebUiBranding } from '../webUiBranding'
 import PlatformModelsSection from './PlatformModelsSection'
 import ModelKeysCard from './ModelKeysCard'
+import DefaultModelImpactDetails, { type DefaultModelImpact } from './DefaultModelImpact'
+import { useConfirm } from './ConfirmDialog'
+import NoticeToast, { noticeActionClass } from './NoticeToast'
 import SegmentedControl from './SegmentedControl'
+import ApprovalRulesList from './ApprovalRulesList'
 import { useModelsSource, writeModelsSource } from '../platformUsage'
 import SetupLoadState from './SetupLoadState'
 import SaveBar from './SaveBar'
@@ -91,7 +96,8 @@ type SetupStatus = {
   channels: ChannelStatus[]
   sharedChannelAccess: string[]
   capabilities?: {
-    claudeCode?: { available: boolean } | null
+    /** False in hosted mode, whose configuration has no local runtimes. */
+    localRuntimes?: boolean
     managedChannels?: boolean
     weworkCallback?: boolean
     externalChannelMessage?: string
@@ -152,12 +158,12 @@ const DEFAULT_CONFIG_YAML = `# Foxwarm settings.
 #     allowAllUsers: false
 `
 
-function configEditorText(config: SetupStatus['config'] | undefined) {
+function configEditorText(config: { rawYaml?: string; channelsYaml?: string } | undefined) {
   const yaml = config?.rawYaml ?? config?.channelsYaml
   return yaml?.trim() ? yaml : DEFAULT_CONFIG_YAML
 }
 
-type SaveResult = { kind: 'success' | 'error'; message: string }
+type SaveResult = { kind: 'success' | 'error'; message: string; conflict?: boolean }
 type ModelsView = 'overview' | 'yaml'
 
 function SaveFeedback({ section, result }: { section: 'models' | 'config'; result: SaveResult | null }) {
@@ -183,6 +189,8 @@ function SaveFeedback({ section, result }: { section: 'models' | 'config'; resul
  */
 export default function SetupView({ targets = [], navigate, onAvailability, onMcpFailures, forced = false, onSetupChanged, onModelsSaved, showBrand = true, focusModelsRequest = 0, onFocusModelsRequestHandled, webUiSettings, onBrandingSaved, simple = false }: SetupViewProps) {
   const { t } = useI18n()
+  const { confirm, dialog: defaultModelConfirm } = useConfirm()
+  const { confirm: confirmConfig, dialog: configConfirmDialog } = useConfirm()
   const isActive = (section: SetupSectionId) => forced ? section === 'models' : targets.some(target => target.section === section && target.active)
   const modelsActive = isActive('models')
   const modelsOwner = forced ? 'first-run' : targets.find(target => target.section === 'models')?.owner
@@ -214,19 +222,20 @@ export default function SetupView({ targets = [], navigate, onAvailability, onMc
   const [panelRefresh, setPanelRefresh] = useState<Partial<Record<SetupSectionId, number>>>({})
   const refreshSection = (section: SetupSectionId) => {
     if (section === 'models' && !confirmDiscardModels()) return
-    if (section === 'models' || section === 'config' || section === 'channels') {
+    if (section === 'config') { void reloadConfig(); return }
+    if (section === 'models' || section === 'channels') {
       if (savingConfigRef.current && section !== 'models') return
       void loadStatus({
         clearSaveResults: section !== 'channels',
         hydrateModels: !status || section === 'models',
-        hydrateConfig: !status || section === 'config',
+        hydrateConfig: !status,
       })
     } else {
       setPanelRefresh(current => ({ ...current, [section]: (current[section] || 0) + 1 }))
     }
   }
   const refreshAction = (section: SetupSectionId) => (
-    <button type="button" data-setup-refresh disabled={section === 'models' && savingModels} onClick={() => refreshSection(section)} title={t('management.refresh')} aria-label={t('management.refresh')}
+    <button type="button" data-setup-refresh disabled={section === 'models' && savingModels} onClick={() => refreshSection(section)} data-tooltip aria-label={t('management.refresh')}
       className="fw-button fw-button-compact fw-button-icon">
       <RefreshCw className="h-4 w-4" />
     </button>
@@ -236,6 +245,7 @@ export default function SetupView({ targets = [], navigate, onAvailability, onMc
   // Models and Config render nothing editable until the first status load succeeds.
   const [rawModelsYaml, setRawModelsYaml] = useState(DEFAULT_MODELS_YAML)
   const [configYaml, setConfigYaml] = useState(DEFAULT_CONFIG_YAML)
+  const [configBaseline, setConfigBaseline] = useState<string | null>(null)
   const [savingModels, setSavingModels] = useState(false)
   const [savingConfig, setSavingConfig] = useState(false)
   const [modelsSaveResult, setModelsSaveResult] = useState<SaveResult | null>(null)
@@ -244,10 +254,12 @@ export default function SetupView({ targets = [], navigate, onAvailability, onMc
   const [modelsErrorAt, setModelsErrorAt] = useState<YamlErrorPosition | null>(null)
   const [configErrorAt, setConfigErrorAt] = useState<YamlErrorPosition | null>(null)
   const modelsSectionRef = useRef<HTMLElement | null>(null)
+  const modelsSaveBarRef = useRef<HTMLElement | null>(null)
+  const restoreModelsBarFocusRef = useRef(false)
   const transferCapability = forced ? null : parseTransferCapability(status?.capabilities)
   const rawModelsYamlRef = useRef(rawModelsYaml)
   const configYamlRef = useRef(configYaml)
-  const configDirty = !!status && configYaml !== configEditorText(status.config)
+  const configDirty = configBaseline !== null && configYaml !== configEditorText({ rawYaml: configBaseline })
   const configDirtyRef = useRef(configDirty)
   const modelsRevisionRef = useRef(0)
   const configRevisionRef = useRef(0)
@@ -281,6 +293,24 @@ export default function SetupView({ targets = [], navigate, onAvailability, onMc
     setModelsSaveResult(null)
   }
 
+  // Saving or discarding disables the focused SaveBar button; keep focus in the bar.
+  useLayoutEffect(() => {
+    if (!restoreModelsBarFocusRef.current || savingModels) return
+    const active = document.activeElement
+    if (active && active !== document.body) {
+      if (active.closest('[data-confirm-dialog]')) return
+      if (!active.closest('[data-models-save-bar]')) {
+        restoreModelsBarFocusRef.current = false
+        return
+      }
+    }
+    restoreModelsBarFocusRef.current = false
+    const bar = modelsSaveBarRef.current
+    if (!bar) return
+    const save = bar.querySelector<HTMLButtonElement>('[data-save-bar-save]:not(:disabled)')
+    ;(save ?? bar).focus({ preventScroll: true })
+  })
+
   useLayoutEffect(() => {
     if (modelsOwner && hasUnsavedModels) return protectModelsDraft(modelsOwner)
   }, [modelsOwner, hasUnsavedModels])
@@ -289,9 +319,33 @@ export default function SetupView({ targets = [], navigate, onAvailability, onMc
     // A neighboring settings section can keep this shared owner mounted after Models closes.
     // Return just this document to its saved text; switching or moving it keeps an owner.
     if (!modelsOwner && savedModelsYaml !== null && hasUnsavedModels) {
+      modelsSaveGenerationRef.current += 1
+      setSavingModels(false)
       updateModelsYaml(savedModelsYaml)
     }
   }, [modelsOwner, savedModelsYaml, hasUnsavedModels])
+
+  // Leaving Models keeps the draft, so it only says that nothing is saved yet: once per draft text.
+  const [draftNotice, setDraftNotice] = useState(false)
+  const noticedModelsRef = useRef<string | null>(null)
+  const modelsActiveRef = useRef(modelsActive)
+  modelsActiveRef.current = modelsActive
+  useEffect(() => {
+    if (!hasUnsavedModels) noticedModelsRef.current = null
+    if (!hasUnsavedModels || modelsActive) {
+      setDraftNotice(false)
+      return
+    }
+    if (!modelsOwner || forced || savingModels || noticedModelsRef.current === rawModelsYaml) return
+    // Moving Models between panes hides it for a moment; only a lasting absence is leaving.
+    const timer = window.setTimeout(() => {
+      noticedModelsRef.current = rawModelsYaml
+      setDraftNotice(true)
+    }, 150)
+    return () => window.clearTimeout(timer)
+  }, [modelsActive, modelsOwner, hasUnsavedModels, rawModelsYaml, savingModels, forced])
+
+  useEffect(() => () => { modelsSaveGenerationRef.current += 1 }, [])
 
   const updateConfigYaml = (nextValue: string) => {
     if (configYamlRef.current === nextValue) return
@@ -299,6 +353,11 @@ export default function SetupView({ targets = [], navigate, onAvailability, onMc
     configRevisionRef.current += 1
     setConfigYaml(nextValue)
     setConfigSaveResult(null)
+  }
+
+  const resetConfig = (config: SetupStatus['config']) => {
+    setConfigBaseline(config.rawYaml ?? '')
+    updateConfigYaml(configEditorText(config))
   }
 
   const loadStatus = async ({
@@ -358,11 +417,11 @@ export default function SetupView({ targets = [], navigate, onAvailability, onMc
         setSavedModelsYaml(yaml)
         if (!inspectModelsYaml(yaml).ok) setModelsView('yaml')
       }
-      // Any winning status request advances the shared config baseline, including
-      // a Models reload that overtook a channel save or QR confirmation. Keep a
-      // clean editor in sync, but only an explicit file reload can replace a draft.
+      // Pair the draft with the config.rawYaml it was read from. A clean editor follows any
+      // status refresh; an edited draft keeps its text and its original baseline until an
+      // explicit reload or a successful save replaces them.
       if ((hydrateConfig || !configDirtyRef.current) && configRevisionRef.current === expectedConfigRevision) {
-        updateConfigYaml(configEditorText(data.config))
+        resetConfig(data.config)
       }
     } catch (err) {
       if (loadGeneration === loadGenerationRef.current) setError(err instanceof Error ? err.message : String(err))
@@ -375,6 +434,21 @@ export default function SetupView({ targets = [], navigate, onAvailability, onMc
     void loadStatus()
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])
+
+  // Reloading the config file replaces an unsaved draft, so it asks first when there are edits.
+  // The Config header Refresh and the conflict message's Reload both use this path.
+  const reloadConfig = async () => {
+    if (savingConfigRef.current) return
+    if (configDirtyRef.current) {
+      const confirmed = await confirmConfig({
+        title: t('management.channels.discardTitle'),
+        confirmLabel: t('management.channels.discard'),
+        tone: 'danger',
+      })
+      if (!confirmed || savingConfigRef.current) return
+    }
+    await loadStatus({ clearSaveResults: true, hydrateModels: false, hydrateConfig: true })
+  }
 
   useEffect(() => {
     if (modelsActive || configActive || authorizationActive) preloadYamlEditor()
@@ -395,11 +469,19 @@ export default function SetupView({ targets = [], navigate, onAvailability, onMc
   const [focus, setFocusTarget] = useContext(ManagementFocus)
   // Consume a Node request once. The selector belongs to this visit, even if the editor
   // stays mounted in a hidden tab and keeps its draft for the next visit.
+  const [authorizationView, setAuthorizationView] = useState<'policy' | 'rules'>('policy')
   const [authorizationNode, setAuthorizationNode] = useState<string>()
+  const [approvalRule, setApprovalRule] = useState<{ id: string } | null>(null)
   useEffect(() => {
-    if (!authorizationActive) setAuthorizationNode(undefined)
+    if (!authorizationActive) { setAuthorizationNode(undefined); setApprovalRule(null) }
     else if (focus && typeof focus === 'object') {
-      setAuthorizationNode(focus.authorizationNode)
+      if ('approvalRule' in focus) {
+        setAuthorizationView('rules')
+        setApprovalRule({ id: focus.approvalRule })
+      } else {
+        setAuthorizationView('policy')
+        setAuthorizationNode(focus.authorizationNode)
+      }
       setFocusTarget(null)
     }
   }, [authorizationActive, focus, setFocusTarget])
@@ -477,7 +559,33 @@ export default function SetupView({ targets = [], navigate, onAvailability, onMc
     }
   }, [modelsActive, forced, modelsOutline.ok, modelsYamlShown, rawModelsYaml, status])
 
-  const saveModels = async (overrideYaml?: string, extraReceipt?: { secretFallbackNotice?: string }) => {
+  // Every way to save the models file ends in saveModels, whichever control changed the default.
+  const confirmDefaultModelChange = async (yaml: string, discarded: () => boolean): Promise<boolean> => {
+    const res = await fetch(`${API_BASE_PATH}/setup/models/default-impact`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ yaml }),
+    })
+    // An invalid draft is refused by the save itself, whose error names the line.
+    if (res.status === 400) return true
+    if (!res.ok) throw new Error(t('setup.error.saveModels', { status: res.status }))
+    const impact = await res.json() as DefaultModelImpact
+    if (discarded()) return false
+    if (!impact.changed || impact.sessions + impact.timers === 0) return true
+    setSavingModels(false)
+    // Saved from the notice: the confirmation belongs to the Models page.
+    if (!modelsActiveRef.current) navigate?.('models')
+    const confirmed = await confirm({
+      title: t('setup.models.impact.title'),
+      body: <DefaultModelImpactDetails impact={impact} />,
+      confirmLabel: t('common.save'),
+      tone: 'default',
+    })
+    if (confirmed) setSavingModels(true)
+    return confirmed
+  }
+
+  const saveModels = async (overrideYaml?: string, extraReceipt?: { secretFallbackNotice?: string }): Promise<'failed' | void> => {
     if (savingModelsRef.current) return
     savingModelsRef.current = true
     const saveGeneration = ++modelsSaveGenerationRef.current
@@ -490,6 +598,11 @@ export default function SetupView({ targets = [], navigate, onAvailability, onMc
     setModelsSaveResult(null)
     setError(null)
     try {
+      // First run has no earlier default to move anything from.
+      // A draft discarded while the check ran (closed, refreshed or unmounted) is not written.
+      const discarded = () => saveGeneration !== modelsSaveGenerationRef.current
+      if (!forced && !await confirmDefaultModelChange(submittedYaml, discarded)) return
+      if (discarded()) return
       const res = await fetch(`${API_BASE_PATH}/setup/models`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -524,6 +637,7 @@ export default function SetupView({ targets = [], navigate, onAvailability, onMc
         const position = yamlErrorPosition(err)
         if (position) setModelsErrorAt(position)
       }
+      return 'failed'
     } finally {
       savingModelsRef.current = false
       if (saveGeneration === modelsSaveGenerationRef.current) setSavingModels(false)
@@ -543,13 +657,25 @@ export default function SetupView({ targets = [], navigate, onAvailability, onMc
       const res = await fetch(`${API_BASE_PATH}/setup/config`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ yaml: submittedYaml }),
+        body: JSON.stringify({ yaml: submittedYaml, baseYaml: configBaseline ?? '' }),
       })
       const data = await res.json().catch(() => ({}))
+      if (res.status === 409) {
+        if (saveGeneration === configSaveGenerationRef.current
+          && configRevisionRef.current === submittedRevision
+          && configYamlRef.current === submittedYaml) {
+          setConfigSaveResult({ kind: 'error', conflict: true, message: t('management.config.conflict') })
+        }
+        return
+      }
       if (!res.ok) throw yamlSaveError(data, t('setup.error.saveConfig', { status: res.status }))
       if (saveGeneration !== configSaveGenerationRef.current) return
       const submissionIsCurrent = configRevisionRef.current === submittedRevision && configYamlRef.current === submittedYaml
+      const savedRawYaml = typeof data.rawYaml === 'string' ? data.rawYaml : submittedYaml
+      // Typing during a successful save changes the draft, but not the bytes that reached disk.
+      setConfigBaseline(savedRawYaml)
       if (submissionIsCurrent) {
+        updateConfigYaml(configEditorText({ rawYaml: savedRawYaml }))
         const startedChannels = (data.reload?.started || []).join(', ')
         const message = data.notApplied?.length ? t('management.config.partial')
           : data.restartRequired?.length ? t('management.config.restart')
@@ -557,7 +683,6 @@ export default function SetupView({ targets = [], navigate, onAvailability, onMc
           : data.reload?.available === false ? t('management.config.later')
           : t('management.config.saved')
         setConfigSaveResult({ kind: 'success', message })
-        if (typeof data.rawYaml === 'string') updateConfigYaml(data.rawYaml)
       }
       await loadStatus({ clearSaveResults: false, hydrateModels: false, expectedConfigRevision: submittedRevision })
       onSetupChanged?.()
@@ -610,6 +735,7 @@ export default function SetupView({ targets = [], navigate, onAvailability, onMc
 
   const effectivePreview = effectiveState?.data ?? null
   const effectiveMatchesYaml = effectiveState?.yaml === rawModelsYaml && !effectiveError
+  const currentPreview = effectiveMatchesYaml ? effectivePreview : null
   const isEffectiveCurrent = effectiveMatchesYaml && !effectiveLoading
 
   const catalogServices = servicesCatalog?.services ?? []
@@ -628,11 +754,11 @@ export default function SetupView({ targets = [], navigate, onAvailability, onMc
     for (const pKey of modelsOutline.providerOrder) {
       const raw = modelsOutline.providers[pKey]
       if (raw?.service) ids.add(raw.service)
-      const eff = effectivePreview?.providers[pKey]
+      const eff = currentPreview?.providers[pKey]
       if (eff?.kind === 'concrete' && eff.service) ids.add(eff.service)
     }
     return [...ids]
-  }, [effectivePreview, modelsOutline])
+  }, [currentPreview, modelsOutline])
 
   const selectedLeaf = useMemo(
     () => (selectedModelKey ? effectivePreview?.models.find((m) => m.key === selectedModelKey) ?? null : null),
@@ -699,6 +825,11 @@ export default function SetupView({ targets = [], navigate, onAvailability, onMc
     setAddProviderOpen(false)
   }
 
+  const saveFromNotice = async () => {
+    // The error shows beside Save on the Models page.
+    if (await saveModels() === 'failed') navigate?.('models')
+  }
+
   const modelsUnsaved = hasUnsavedModels && (!forced || !modelsSaveResult) && (
     <span data-models-unsaved className="inline-flex items-center gap-1.5 text-fw-small text-fw-text-muted">
       <span aria-hidden="true" className="h-1.5 w-1.5 rounded-full bg-fw-warning" />{t('setup.models.unsaved')}
@@ -706,8 +837,9 @@ export default function SetupView({ targets = [], navigate, onAvailability, onMc
   )
   // Management keeps Cancel and Save at the bottom right of the page, the draft state at the left.
   const modelsSave = !forced ? (
-    <SaveBar dirty={hasUnsavedModels} saving={savingModels} onSave={() => void saveModels()}
-      onCancel={() => { if (savedModelsYaml !== null) updateModelsYaml(savedModelsYaml) }}
+    <SaveBar dirty={hasUnsavedModels} saving={savingModels}
+      onSave={() => { restoreModelsBarFocusRef.current = true; void saveModels() }}
+      onCancel={() => { restoreModelsBarFocusRef.current = true; if (savedModelsYaml !== null) updateModelsYaml(savedModelsYaml) }}
       saveLabel={t('setup.models.save')} className={`border-fw-border ${modelsYamlShown ? '' : 'max-w-5xl'}`}
       status={modelsUnsaved || modelsSaveResult ? <div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1">{modelsUnsaved}<SaveFeedback section="models" result={modelsSaveResult} /></div> : null} />
   ) : (
@@ -835,6 +967,7 @@ export default function SetupView({ targets = [], navigate, onAvailability, onMc
             <ModelsOverview
               outline={modelsOutline}
               effective={effectivePreview}
+              effectiveMatchesYaml={effectiveMatchesYaml}
               effectiveCurrent={isEffectiveCurrent}
               effectiveLoading={effectiveLoading}
               effectiveError={effectiveError}
@@ -876,6 +1009,7 @@ export default function SetupView({ targets = [], navigate, onAvailability, onMc
 
       {forced && modelsView === 'yaml' && modelsSave}
 
+      {defaultModelConfirm}
       {/* Modals for Overview */}
       {selectedLeaf && (
         <ModelSheet
@@ -960,13 +1094,13 @@ export default function SetupView({ targets = [], navigate, onAvailability, onMc
           providerKey={providerSettingsKey}
           rawProvider={modelsOutline.providers[providerSettingsKey]}
           effectiveProviderType={
-            effectivePreview?.providers[providerSettingsKey]?.kind === 'concrete'
-              ? effectivePreview.providers[providerSettingsKey].providerType
+            currentPreview?.providers[providerSettingsKey]?.kind === 'concrete'
+              ? currentPreview.providers[providerSettingsKey].providerType
               : undefined
           }
           effectiveServiceId={
-            effectivePreview?.providers[providerSettingsKey]?.kind === 'concrete'
-              ? effectivePreview.providers[providerSettingsKey].service
+            currentPreview?.providers[providerSettingsKey]?.kind === 'concrete'
+              ? currentPreview.providers[providerSettingsKey].service
               : undefined
           }
           services={catalogServices}
@@ -1002,7 +1136,7 @@ export default function SetupView({ targets = [], navigate, onAvailability, onMc
             </div>
           )}
           <h1 id="setup-first-run-title" className={`${showBrand ? 'mt-6' : ''} text-2xl font-semibold text-fw-text-strong`}>{t('setup.firstRun.title')}</h1>
-          <p className="mt-2 text-sm text-fw-text">{t('setup.firstRun.subtitle')}</p>
+          <p className="mt-2 text-sm text-fw-text">{t(catalogServices.some(service => service.id === CHATGPT_SERVICE) ? 'setup.chatgpt.firstRunSubtitle' : 'setup.firstRun.subtitle')}</p>
           {status && error && <div className="mt-4 rounded-xl border border-fw-danger-border bg-fw-danger-surface p-4 text-sm text-fw-danger">{error}</div>}
           <section ref={modelsSectionRef} id="setup-panel-models" aria-labelledby="setup-first-run-title" data-setup-section="models" className="mt-6 flex flex-col">
             {status ? modelsBody : <SetupLoadState error={loading ? null : error} onRetry={() => void loadStatus()} />}
@@ -1029,11 +1163,15 @@ export default function SetupView({ targets = [], navigate, onAvailability, onMc
     {statusError}
     <p className="shrink-0 text-sm text-fw-text">{t('management.config.description')}</p>
     <div className="mt-4 min-h-72 flex-1" onKeyDownCapture={(event) => handleEditorSaveShortcut(event, 'config')}>
-      <SimpleCodeEditor value={configYaml} onChange={updateConfigYaml} revealRequest={configErrorAt} language="yaml" height="100%" modelUri={status.capabilities?.claudeCode === null ? HOSTED_APP_CONFIG_YAML_MODEL_URI : APP_CONFIG_YAML_MODEL_URI} ariaLabel={t('management.config.editor')} />
+      <SimpleCodeEditor value={configYaml} onChange={updateConfigYaml} revealRequest={configErrorAt} language="yaml" height="100%" modelUri={status.capabilities?.localRuntimes === false ? HOSTED_APP_CONFIG_YAML_MODEL_URI : APP_CONFIG_YAML_MODEL_URI} ariaLabel={t('management.config.editor')} />
     </div>
     <SaveBar className="mt-4 shrink-0" dirty={configDirty} saving={savingConfig} saveLabel={t('management.config.save')} onSave={() => void saveConfig()}
-      onCancel={() => updateConfigYaml(configEditorText(status.config))}
-      status={configSaveResult ? <SaveFeedback section="config" result={configSaveResult} /> : undefined} />
+      onCancel={() => resetConfig(status.config)}
+      status={configSaveResult ? <div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1">
+        <SaveFeedback section="config" result={configSaveResult} />
+        {configSaveResult.conflict && <button type="button" data-config-reload disabled={savingConfig} onClick={() => void reloadConfig()} className="fw-button fw-button-compact">{t('sequence.reload')}</button>}
+      </div> : undefined} />
+    {configConfirmDialog}
   </div>
 
   const modelsReady = !!status && (platform !== undefined || !!platformFailed)
@@ -1051,7 +1189,7 @@ export default function SetupView({ targets = [], navigate, onAvailability, onMc
             {modelsReady ? modelsBody : loadState}
           </div>
           {/* Both views share the same draft. The platform view shows Save after an edit. */}
-          {modelsReady && (showOwnModels || hasUnsavedModels || savingModels || modelsSaveResult) && <footer data-models-save-bar className="shrink-0 overflow-hidden bg-fw-canvas px-4 [scrollbar-gutter:stable] md:px-5">
+          {modelsReady && (showOwnModels || hasUnsavedModels || savingModels || modelsSaveResult) && <footer ref={modelsSaveBarRef} tabIndex={-1} data-models-save-bar className="shrink-0 overflow-hidden bg-fw-canvas px-4 outline-none [scrollbar-gutter:stable] md:px-5">
             {modelsSave}
           </footer>}
         </section>
@@ -1061,9 +1199,15 @@ export default function SetupView({ targets = [], navigate, onAvailability, onMc
         return <section id="setup-panel-config" data-setup-section="config" className={fillClass}>{config}</section>
       case 'authorization':
         return <section id="setup-panel-authorization" data-setup-section="authorization" className={fillClass}>
-          <ManagementSectionActions>{refreshAction('authorization')}</ManagementSectionActions>
-          <ToolAuthorizationPanel active={authorizationActive} refreshRequest={panelRefresh.authorization || 0}
-            nodeId={authorizationNode} />
+          <ManagementSectionActions>
+            <SegmentedControl label={t('approvals.rules.view')} size="compact" attribute="data-authorization-view" value={authorizationView} onChange={view => { setAuthorizationView(view); setApprovalRule(null) }}
+              options={[{ value: 'policy', label: t('approvals.rules.policy') }, { value: 'rules', label: t('approvals.rules.list') }]} />
+            {refreshAction('authorization')}
+          </ManagementSectionActions>
+          <div className={authorizationView === 'policy' ? 'contents' : 'hidden'}>
+            <ToolAuthorizationPanel active={authorizationActive && authorizationView === 'policy'} refreshRequest={panelRefresh.authorization || 0} nodeId={authorizationNode} />
+          </div>
+          {authorizationActive && authorizationView === 'rules' && <ApprovalRulesList refreshRequest={panelRefresh.authorization || 0} target={approvalRule} />}
         </section>
       case 'mcp':
         return <section id="setup-panel-mcp" data-setup-section="mcp" className={sectionClass}>
@@ -1109,5 +1253,14 @@ export default function SetupView({ targets = [], navigate, onAvailability, onMc
     }
   }
 
-  return <>{targets.map(target => target.render(<div className="foxwarm-setup-root flex h-full min-h-0 flex-col bg-fw-canvas">{renderSection(target.section)}</div>))}</>
+  return <>
+    {targets.map(target => target.render(<div className="foxwarm-setup-root flex h-full min-h-0 flex-col bg-fw-canvas">{renderSection(target.section)}</div>))}
+    {draftNotice && (
+      <NoticeToast data-models-draft-notice onClose={() => setDraftNotice(false)}>
+        <span className="min-w-0">{t('setup.models.leftUnsaved')}</span>
+        <button type="button" data-models-draft-notice-save disabled={savingModels} onClick={() => void saveFromNotice()} className={noticeActionClass}>{savingModels ? t('common.saving') : t('common.save')}</button>
+        <button type="button" data-models-draft-notice-back onClick={() => navigate?.('models')} className={noticeActionClass}>{t('common.back')}</button>
+      </NoticeToast>
+    )}
+  </>
 }

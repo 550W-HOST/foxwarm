@@ -40,6 +40,7 @@ export const BRAND_MARKS: Readonly<Record<BrandMarkId, BrandMark>> = {
 
 const SERVICE_MARKS: Readonly<Record<string, BrandMarkId>> = {
   openai: 'openai',
+  chatgpt: 'openai',
   anthropic: 'anthropic',
   google: 'gemini',
   deepseek: 'deepseek',

@@ -36,6 +36,10 @@ before(async () => {
       row('user', '<foxwarm-message type="inter-agent" from="other-session">Latest incoming turn</foxwarm-message>'), reply('Sixth'),
     ]
     const session = { id: 'fixture/turn-rail', busy: false, runtimeState: { state: 'idle', busy: false, queueLength: 0 }, queueLength: 0, messageCount: messages.length, historyVersion: 1 }
+    const conversationTail = { session, queueLength: 0, queuedMessages: [],
+      controls: { isEmpty: false, turnIncomplete: false, latestUserInputAt: [...messages].reverse().find(message => message.role === 'user')?.__meta?.timestamp ?? null },
+      confirmedIds: [] }
+    const conversationResponse = (url, page) => Response.json(new URL(url, location.href).searchParams.get('tail') === '1' ? { ...page, tail: conversationTail } : page)
     const turns = messages.filter(message => message.role === 'user').map(message => {
       const text = message.parts[0].text
       const incoming = text.startsWith('<foxwarm')
@@ -43,8 +47,14 @@ before(async () => {
     })
     window.fetch = async input => {
       const url = String(input)
+      if (url.includes('/history/conversation')) return conversationResponse(url, { historyVersion: 1, latestSeq: seq, rows: messages.map(message => {
+        const { seq, timestamp } = message.__meta
+        const turn = turns.find(turn => turn.seq === seq)
+        const kind = !turn ? 'text' : turn.kind === 'incoming' ? 'communication' : 'user'
+        return { key: seq + ':0:' + kind + ':0', seq, lastSeq: seq, kind, partIndex: !turn ? 0 : undefined, role: message.role, timestamp,
+          ...(kind === 'communication' ? { communication: { key: String(seq), direction: 'received', peerSessionId: 'other-session', message: turn.preview } } : { message }) }
+      }) })
       if (url.includes('/history/turns')) return Response.json({ turns, latestSeq: messages.at(-1).__meta.seq, hasEarlier: false })
-      if (url.includes('/history')) return Response.json({ session, messages, queuedMessages: [], queueLength: 0, historyVersion: 1, latestSeq: messages.at(-1).__meta.seq, hasMore: false })
       if (url.includes('/models')) return Response.json({ models: [] })
       if (url.includes('/asr/status')) return Response.json({ configured: false, available: false })
       return Response.json({})
