@@ -3319,7 +3319,8 @@ const Chat = memo(function Chat({ sessionId, searchShortcutActive = true, canoni
       </div>
 
       {selecting && <MessageDeletionBar deletion={deletion} running={composerBusy} shortcuts={searchShortcutActive} onClose={stopSelecting} onHeightChange={handleBottomBarHeight} />}
-      {!readOnly && <RuntimeSwitchProvider sessionId={sessionId} session={sessionMissing ? null : sessionRecord}><div className={selecting ? 'hidden' : 'contents'}><ChatComposer
+      {!readOnly && <RuntimeSwitchProvider sessionId={sessionId} session={sessionMissing ? null : sessionRecord}><ChatComposer
+        hidden={selecting}
         ownerAgent={ownerAgent}
         simple={surface === 'simple'}
         compactModelSelector={compactModelSelector}
@@ -3375,7 +3376,7 @@ const Chat = memo(function Chat({ sessionId, searchShortcutActive = true, canoni
         onCreateStreamingTranscriber={handleCreateStreamingTranscriber}
         aboveInput={aboveInput ?? <QuestionDock isMobile={isMobile} sendKeyMode={sendKeyMode} />}
         answersQuestion={waitingOnQuestion}
-      /></div></RuntimeSwitchProvider>}
+      /></RuntimeSwitchProvider>}
       </SessionPanelLayout>
 
       {!webUiIdentityMode && showDebugInfo && (

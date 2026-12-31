@@ -125,6 +125,8 @@ interface ChatComposerProps {
   aboveInput?: ReactNode
   /** The Session is waiting on a question, so a sent message answers it. */
   answersQuestion?: boolean
+  /** Out of sight with its draft kept, while something else takes its place. It takes no dropped files. */
+  hidden?: boolean
   onSend: (payload: ComposerMessage) => Promise<SendResult>
   /** Receives the function that puts a quote at the draft's caret and moves the focus there. */
   insertQuoteRef?: Ref<InsertQuote>
@@ -202,6 +204,7 @@ const ChatComposer = memo(function ChatComposer({
   onHeightChange,
   aboveInput,
   answersQuestion = false,
+  hidden = false,
   onSend,
   insertQuoteRef,
   openNodePickerRef,
@@ -780,7 +783,7 @@ const ChatComposer = memo(function ChatComposer({
   // each file once.
   useEffect(() => {
     const chat = rootRef.current?.closest<HTMLElement>('.foxwarm-chat-root')
-    if (!chat || unavailable) return
+    if (!chat || unavailable || hidden) return
     let timer = 0
     // The Session panel shows other Sessions too, so it takes no files for this one. A key file
     // dropped on a question for a secret must not become an attachment; the page ignores it.
@@ -812,7 +815,7 @@ const ChatComposer = memo(function ChatComposer({
       chat.removeEventListener('dragover', over)
       chat.removeEventListener('drop', drop)
     }
-  }, [unavailable])
+  }, [unavailable, hidden])
 
   const pushAsrDebug = useCallback((message: string) => {
     const timestamp = new Date().toLocaleTimeString([], { hour12: false })
@@ -1085,7 +1088,7 @@ const ChatComposer = memo(function ChatComposer({
   return (
     <div
       ref={rootRef}
-      className="foxwarm-chat-composer foxwarm-content-gutter pointer-events-none absolute inset-x-0 bottom-0 z-20 pt-10"
+      className={`foxwarm-chat-composer foxwarm-content-gutter pointer-events-none absolute inset-x-0 bottom-0 z-20 pt-10 ${hidden ? '!hidden' : ''}`}
     >
       {isDragging && (
         <div data-composer-drop-hint className="absolute inset-0 flex items-center justify-center bg-fw-accent-surface/80 dark:bg-fw-accent-surface-strong/40 pointer-events-none">
