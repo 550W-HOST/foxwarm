@@ -120,7 +120,9 @@ internal sealed partial class ProposalService
                     ? $"Part of this range is summarized in your active history. Read the raw messages you need with `ctl history recall msg#<first>-<last>`, about 40 messages around the friction at most."
                     : null;
             var chain = manager.AgentMetadata.InheritanceChain(owner.Agent);
+            // Files are checked, compared and recorded from here, also when the Session moves.
             var node = SessionManager.ResolveExecutionNode(snapshot.AuthorityEnvelope);
+            var cwd = SessionWait.Text(snapshot.AuthorityEnvelope["cwd"]);
             var instruction = ReviewPrompts.Review(
                 range.Locator,
                 chain,
@@ -149,10 +151,17 @@ internal sealed partial class ProposalService
                     history.Select(message => message.ToJson()),
                     range,
                     SessionManager.PresentedNode(node, manager.Capabilities.MasterNode),
-                    SessionWait.Text(snapshot.AuthorityEnvelope["cwd"])
+                    cwd
                 ),
             };
-            var outcome = await RunValidatedAsync(owner, instruction, "review", validator, token);
+            var outcome = await RunValidatedAsync(
+                owner,
+                instruction,
+                "review",
+                validator,
+                token,
+                new(node, cwd)
+            );
             var filed = FileAll(outcome.Answer, "review", owner.Agent, owner.Id, run.Id);
             if (outcome.Failure is null)
                 Store.SetReviewedThrough(owner.Id, range.Last);

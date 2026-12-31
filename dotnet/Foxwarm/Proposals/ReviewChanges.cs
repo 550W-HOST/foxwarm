@@ -59,9 +59,24 @@ internal sealed partial class ReviewChanges
         );
     }
 
+    // Windows paths, which start with a drive, ignore case.
     private static bool Covers(string changed, string path) =>
-        path.StartsWith(changed, StringComparison.Ordinal)
-        && (path.Length == changed.Length || path[changed.Length] is '/' or '\\');
+        path.StartsWith(
+            changed,
+            path.Length > 1 && path[1] == ':'
+                ? StringComparison.OrdinalIgnoreCase
+                : StringComparison.Ordinal
+        ) && (path.Length == changed.Length || path[changed.Length] is '/' or '\\');
+
+    // The tool a call ran and its Node, if known. `node:<node>/exec` names both itself.
+    private static (string? Name, string? Node) Tool(JsonObject? target, string? name) =>
+        SessionWait.Text(target?["name"]) is { } resolved
+            ? (resolved, SessionWait.Text(target?["node"]))
+        : name is not null
+        && name.StartsWith("node:", StringComparison.Ordinal)
+        && name.LastIndexOf('/') is > 5 and var slash
+            ? (name[(slash + 1)..], name[5..slash])
+        : (name, null);
 
     private void Settle(Placed placed, JsonObject? meta, JsonNode? response)
     {
@@ -69,16 +84,24 @@ internal sealed partial class ReviewChanges
         var args = placed.Call["args"] as JsonObject ?? [];
         if (name == "call_tool")
         {
-            name = SessionWait.Text(args["name"]);
+            name = SessionWait.Text(args["name"]) ?? SessionWait.Text(args["toolId"]);
             args = args["args"] as JsonObject ?? [];
         }
         var target = meta?["target"] as JsonObject;
         if (SessionWait.Text(target?["source"]) == "mcp")
             return;
-        name = SessionWait.Text(target?["name"]) ?? name;
+        (name, var node) = Tool(target, name);
+        // The Session's directory is one of its own Node.
+        placed = new(
+            placed.Call,
+            node ?? placed.Node,
+            node is null || node == placed.Node ? placed.Cwd : null
+        );
         var calls = meta?["toolScriptSubCalls"] as JsonArray;
+        // A script's commands are among its string literals and its arguments.
+        var texts = calls is not null || name == "run_script" ? Texts(args) : [];
         foreach (var call in (calls ?? []).OfType<JsonObject>())
-            Recorded(call, placed);
+            Recorded(call, placed, texts);
         switch (name)
         {
             case "edit" or "write" when ToolFailure.Message(response) is null:
@@ -101,45 +124,61 @@ internal sealed partial class ReviewChanges
                 );
                 break;
             case "run_script":
-                // A script that still runs has more calls than its record, and a long command is
-                // recorded shortened.
-                var unfinished = SessionWait.Text((response as JsonObject)?["status"]) == "running";
-                if (calls is null || unfinished || calls.Any(Shortened))
+                // Without a record, and while it still runs, its calls are only in its text.
+                if (
+                    calls is null
+                    || SessionWait.Text((response as JsonObject)?["status"]) == "running"
+                )
                     Script(
-                        SessionWait.Text(args["code"]) ?? "",
-                        files: calls is null || unfinished,
-                        placed
+                        texts,
+                        files: texts.Any(text => text is "edit" or "write"),
+                        placed.Node,
+                        placed.Cwd
                     );
                 break;
         }
     }
 
     // One call of a script, as the script's result records it.
-    private void Recorded(JsonObject call, Placed placed)
+    private void Recorded(JsonObject call, Placed placed, IReadOnlyList<string> texts)
     {
-        var target = call["target"] as JsonObject;
+        var (name, named) = Tool(call["target"] as JsonObject, SessionWait.Text(call["name"]));
         var summary = SessionWait.Text(call["argsSummary"]) ?? "";
-        var node = SessionWait.Text(target?["node"]) ?? placed.Node;
-        switch (SessionWait.Text(target?["name"]) ?? SessionWait.Text(call["name"]))
+        var node = SessionWait.Text(call["exec"]?["nodeId"]) ?? named ?? placed.Node;
+        var cwd =
+            SessionWait.Text(call["exec"]?["cwd"]) ?? (node == placed.Node ? placed.Cwd : null);
+        switch (name)
         {
             case "edit" or "write" when SessionWait.Text(call["status"]) is not ("failed" or "error"):
                 // A patch has no filePath, so without resolved paths its summary names no file.
                 if (!Resolved(call) && summary.Length > 0 && !summary.EndsWith('…'))
-                    Add(summary, node, placed.Cwd);
+                    Add(summary, node, cwd);
+                break;
+            case "exec" when !summary.EndsWith('…'):
+                Shell(summary, node, cwd);
                 break;
             case "exec":
-                Shell(
-                    summary.TrimEnd('…'),
-                    SessionWait.Text(call["exec"]?["nodeId"]) ?? node,
-                    SessionWait.Text(call["exec"]?["cwd"]) ?? placed.Cwd
-                );
+                // Only the start of a long command is recorded; the script has the rest.
+                var start = summary[..^1];
+                var commands = texts
+                    .Where(text => text.StartsWith(start, StringComparison.Ordinal))
+                    .ToArray();
+                foreach (var command in commands)
+                    Shell(command, node, cwd);
+                if (commands.Length > 0)
+                    break;
+                // Put together while the script ran, or the script is in a file: anything it
+                // could have named counts, and without its text everything where it ran.
+                var end = Shell(start, node, cwd);
+                if (texts.Count > 0)
+                    Script(texts, files: true, node, cwd);
+                else
+                    foreach (var directory in new[] { cwd, end })
+                        if (directory is not null && NodePathText.Absolute(directory, null) is { } all)
+                            changes.Add(new(node, all, all));
                 break;
         }
     }
-
-    private static bool Shortened(JsonNode? call) =>
-        SessionWait.Text(call?["name"]) == "exec"
-        && SessionWait.Text(call?["argsSummary"])?.EndsWith('…') == true;
 
     private bool Resolved(JsonObject? record)
     {
@@ -157,11 +196,11 @@ internal sealed partial class ReviewChanges
         return true;
     }
 
-    // A script's calls and their arguments are among its string literals.
-    private void Script(string code, bool files, Placed placed)
+    // The texts a script could pass to its calls.
+    private static IReadOnlyList<string> Texts(JsonObject args)
     {
-        var literals = Literal()
-            .Matches(code)
+        var texts = Literal()
+            .Matches(SessionWait.Text(args["code"]) ?? "")
             .Select(match =>
                 Escape()
                     .Replace(
@@ -169,17 +208,44 @@ internal sealed partial class ReviewChanges
                         escape => escape.Value == "\\n" ? "\n" : escape.Value[1..]
                     )
             )
-            .ToArray();
-        files = files && literals.Any(text => text is "edit" or "write");
-        foreach (var text in literals)
+            .ToList();
+        var given = args["args"];
+        try
         {
-            Shell(text, placed.Node, placed.Cwd);
-            if (files && !text.Contains('\n') && (text.Contains('/') || text.Contains('.')))
-                Add(text, placed.Node, placed.Cwd);
+            given ??= JsonNode.Parse(SessionWait.Text(args["argsJson"]) ?? "null");
+        }
+        catch (System.Text.Json.JsonException) { }
+        Collect(given);
+        return texts;
+
+        void Collect(JsonNode? value)
+        {
+            if (SessionWait.Text(value) is { } text)
+                texts.Add(text);
+            foreach (
+                var item in value switch
+                {
+                    JsonObject fields => fields.Select(field => field.Value),
+                    JsonArray items => items,
+                    _ => [],
+                }
+            )
+                Collect(item);
         }
     }
 
-    private void Shell(string text, string? node, string? cwd)
+    private void Script(IReadOnlyList<string> texts, bool files, string? node, string? cwd)
+    {
+        foreach (var text in texts)
+        {
+            Shell(text, node, cwd);
+            if (files && !text.Contains('\n') && (text.Contains('/') || text.Contains('.')))
+                Add(text, node, cwd);
+        }
+    }
+
+    // Returns the directory the text ends in.
+    private string? Shell(string text, string? node, string? cwd)
     {
         var outer = new Stack<string?>();
         foreach (var command in Commands(text))
@@ -196,7 +262,9 @@ internal sealed partial class ReviewChanges
                 continue;
             var rest = words[1..];
             var basis = cwd;
-            switch (words[0])
+            var move = false;
+            // PowerShell ignores case; other shells have no such commands in capitals.
+            switch (words[0].ToLowerInvariant())
             {
                 case "(":
                     outer.Push(cwd);
@@ -205,7 +273,7 @@ internal sealed partial class ReviewChanges
                     if (outer.TryPop(out var before))
                         cwd = before;
                     continue;
-                case "cd" or "pushd" or "Set-Location":
+                case "cd" or "pushd" or "set-location":
                     cwd = rest.FirstOrDefault(word => !word.StartsWith('-')) is { } directory
                         ? NodePathText.Absolute(directory, cwd)
                         : null;
@@ -219,29 +287,63 @@ internal sealed partial class ReviewChanges
                     }
                     if (rest is not ["rm" or "mv", ..])
                         continue;
+                    move = rest[0] == "mv";
                     rest = rest[1..];
                     break;
                 case "sed":
                     if (!rest.Any(word => word.StartsWith("-i") || word.StartsWith("--in-place")))
                         continue;
                     break;
-                case "rm"
-                    or "mv"
-                    or "rmdir"
-                    or "unlink"
-                    or "tee"
-                    or "Remove-Item"
-                    or "Move-Item":
+                case "mv" or "move-item":
+                    move = true;
+                    break;
+                case "rm" or "rmdir" or "unlink" or "tee" or "remove-item":
                     break;
                 default:
                     continue;
             }
-            foreach (var word in rest)
-                if (!word.StartsWith('-'))
-                    // Everything in a directory is as good as the directory.
-                    Add(word.EndsWith("/*", StringComparison.Ordinal) ? word[..^2] : word, node, basis);
+            var into = move ? Array.FindIndex(rest, word => word is "-t" or "--target-directory") : -1;
+            var target = into >= 0 && into + 1 < rest.Length ? rest[into + 1] : null;
+            var paths = rest.Where((word, index) =>
+                    !word.StartsWith('-') && (target is null || index != into + 1)
+                )
+                .ToArray();
+            if (move && target is null && paths.Length > 1)
+            {
+                target = paths[^1];
+                paths = paths[..^1];
+            }
+            // Everything in a directory is as good as the directory.
+            foreach (var path in paths)
+                Add(path.EndsWith("/*", StringComparison.Ordinal) ? path[..^2] : path, node, basis);
+            if (target is null)
+                continue;
+            // A move into a directory changes only what arrives there. Whether a plain name is
+            // one is unknown; then all of it counts.
+            if (into < 0 && paths.Length == 1 && !IsDirectory(target, basis))
+                Add(target, node, basis);
+            else
+                foreach (var path in paths)
+                    Add(
+                        path.Contains('*') || path.Contains('?')
+                            ? target
+                            : target.TrimEnd('/', '\\') + "/" + Clean(path).Split('/')[^1],
+                        node,
+                        basis
+                    );
         }
+        return cwd;
     }
+
+    private static bool IsDirectory(string path, string? cwd) =>
+        path is "." or ".."
+        || path.EndsWith('/')
+        || path.EndsWith('\\')
+        || path.EndsWith("/..", StringComparison.Ordinal)
+        || cwd is not null
+            && NodePathText.Absolute(path, cwd) is { } absolute
+            && NodePathText.Absolute(cwd, null) is { } directory
+            && Covers(absolute.TrimEnd('/', '\\'), directory);
 
     private void Add(string path, string? node, string? cwd)
     {

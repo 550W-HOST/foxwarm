@@ -276,6 +276,7 @@ internal sealed class TelegramChannel : IManagedChannel
             }
         ) { Polled = true, Receipt = receipt };
         var bot = SessionCatalog.Flag(from?["is_bot"]);
+        var forwarded = (message["forward_origin"] ?? message["forward_date"]) is not null;
         if (SessionWait.Text(message["text"]) is { } text)
         {
             if (bot)
@@ -297,7 +298,7 @@ internal sealed class TelegramChannel : IManagedChannel
                 )
                     return;
             }
-            await router.HandleExternalMessageAsync(context, new([new JsonObject { ["text"] = text }]));
+            await router.HandleExternalMessageAsync(context, new([new JsonObject { ["text"] = text }], Forwarded: forwarded));
             return;
         }
         var photo = (message["photo"] as JsonArray)?.LastOrDefault() as JsonObject;
@@ -345,7 +346,7 @@ internal sealed class TelegramChannel : IManagedChannel
             "telegram", chat, () => PolledMedia.FetchAsync(Download, deliveryToken),
             name, mime, SessionWait.Text(message["caption"]) ?? "", deliveryToken
         );
-        await router.HandleExternalMessageAsync(context, incoming);
+        await router.HandleExternalMessageAsync(context, incoming with { Forwarded = forwarded });
     }
 
     private async Task ObserveAsync(Task task)

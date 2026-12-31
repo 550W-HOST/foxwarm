@@ -1,4 +1,5 @@
 using System.Text.Json.Nodes;
+using Foxwarm.Channels;
 using Foxwarm.Channels.WebUi;
 using Foxwarm.Sessions;
 
@@ -110,14 +111,12 @@ internal sealed class ReviewEvidence
             yield return (seq, message);
     }
 
-    // A person's own input. A message or Task from another Session is not, whatever it quotes.
+    // A person's own input. A message from another Session is not, whatever it quotes. Neither is
+    // a Task: accepting or assigning one doesn't make its text the person's.
     private static bool FromUser(long seq, JsonObject message) =>
         SessionWait.Text(message["role"]) == "user"
-        && TurnInitiator.FromInput(seq, message) is { } initiator
-        && (
-            initiator.Kind is "user" or "administrator" or "identity" or "channel"
-            || initiator is { Kind: "task", From: null }
-        );
+        && TurnInitiator.FromInput(seq, message)
+            is { Kind: "user" or "administrator" or "identity" or "channel" };
 
     // What the person wrote in a message, each passage on its own: no framing, no quoted messages
     // and, in an answer to ask_user, the chosen options and typed text without the questions.
@@ -132,19 +131,9 @@ internal sealed class ReviewEvidence
                     SessionWait.Strings(item?["selected"]).Append(SessionWait.Text(item?["text"]))
                 )
                 .Append(SessionWait.Text(answer["note"]))
-                .OfType<string>();
-        return (message["parts"] as JsonArray ?? [])
-            .OfType<JsonObject>()
-            .Select(part =>
-                SessionWait.Text(part["system"]) is { } system
-                    ? SessionSequenceProjection.ParseWrapper(system)
-                        is { Tag: "foxwarm-message" } wrapper
-                        ? wrapper.Body
-                        : null
-                    : SessionWait.Text(part["text"])
-            )
-            .OfType<string>()
-            .SelectMany(WebUiTurnIndex.OwnPassages);
+                .OfType<string>()
+                .SelectMany(WebUiTurnIndex.OwnPassages);
+        return ChannelOwnText.Passages(message);
     }
 
     // Whether the reviewed range edited, moved or deleted this file or a directory above it.

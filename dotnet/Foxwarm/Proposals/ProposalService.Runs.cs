@@ -2,6 +2,7 @@ using System.Collections.Concurrent;
 using System.Text;
 using System.Text.Json.Nodes;
 using Foxwarm.Sessions;
+using Foxwarm.Tools;
 
 namespace Foxwarm.Proposals;
 
@@ -412,7 +413,8 @@ internal sealed partial class ProposalService
         string instruction,
         string purpose,
         ProposalValidator validator,
-        CancellationToken token
+        CancellationToken token,
+        SessionToolExecutor.BatchPlacement? placement = null
     )
     {
         ProposalAnswer? last = null;
@@ -444,7 +446,8 @@ internal sealed partial class ProposalService
                         failure[..Math.Min(400, failure.Length)],
                         code
                     );
-                }
+                },
+                Placement: placement
             ),
             token
         );

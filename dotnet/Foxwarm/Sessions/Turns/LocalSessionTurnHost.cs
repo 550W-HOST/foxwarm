@@ -2,6 +2,7 @@ using System.Collections.Concurrent;
 using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
+using Foxwarm.Channels;
 using Foxwarm.Sessions;
 using Foxwarm.Tools;
 
@@ -919,6 +920,9 @@ public sealed partial class LocalSessionTurnHost
             meta[NotifiedSessions.Targets] = notified.DeepClone();
         if (item.OpenFields?[NotifiedSessions.Source] is JsonObject notifiedBy)
             meta[NotifiedSessions.Source] = notifiedBy.DeepClone();
+        // Not shown: a review doesn't take forwarded words for the sender's.
+        if (SessionCatalog.Flag(item.OpenFields?[ChannelOwnText.Forwarded]))
+            meta[ChannelOwnText.Forwarded] = true;
         // Administrator-only evidence of who sent WebUI input; scoped projections remove it.
         if (item.OpenFields?["sender"] is JsonObject sender)
         {

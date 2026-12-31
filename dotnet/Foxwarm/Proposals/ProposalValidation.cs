@@ -464,6 +464,7 @@ internal sealed class ProposalValidator
                     "basis wrong is for memory and skills. A note needs basis repeated or stated, or drop the proposal."
                 );
             var path = target.File?.Trim();
+            string? root = null;
             var component = target.Component?.Trim();
             if (string.IsNullOrEmpty(path) == string.IsNullOrEmpty(component))
                 problems.Add(
@@ -477,7 +478,7 @@ internal sealed class ProposalValidator
                         "fact promotion can't check a project file, so it files no note about one. Name a Foxwarm component if that is the cause; otherwise drop the facts."
                     );
                 else if (problems.Count == 0)
-                    await CheckProjectFile(path, problems, token);
+                    (path, root) = await CheckProjectFile(path, problems, token);
             }
             var details = SessionWait.Text(item["details"])?.Trim();
             if (details is { Length: > DetailsLimit })
@@ -495,7 +496,7 @@ internal sealed class ProposalValidator
                         : new ProposalTarget(
                             owner,
                             File: path,
-                            Root: IsAbsolute(path) ? null : Session?.Cwd,
+                            Root: root,
                             Node: Session?.Node
                         ),
                     rule,
@@ -692,20 +693,28 @@ internal sealed class ProposalValidator
     }
 
     // A note about a project file: the file still exists and this work isn't changing it.
-    private async Task CheckProjectFile(string path, List<string> problems, CancellationToken token)
+    // Returns the path to file and, when it is relative, the directory it starts from.
+    private async Task<(string Path, string? Root)> CheckProjectFile(
+        string path,
+        List<string> problems,
+        CancellationToken token
+    )
     {
+        var root = IsAbsolute(path) ? null : Session?.Cwd;
         if (Session is null)
-            return;
-        if (Session.Changed(path))
+            return (path, root);
+        var result = Read is null ? null : await Read(path, token);
+        // A Session without a directory works in the file tools' default one, which only the
+        // read itself tells.
+        var found = SessionWait.Text(result?.ResolvedPaths?.FirstOrDefault()?["resolved"]);
+        if (Session.Changed(path) || found is not null && Session.Changed(found))
         {
             problems.Add(
                 $"{path} was edited, moved or deleted in the reviewed range; that work covers it. Drop the proposal."
             );
-            return;
+            return (path, root);
         }
-        if (Read is null)
-            return;
-        var read = await Read(path, token);
+        var read = result?.Response;
         // Anything but a clear "not found" (an offline Node, a refusal) says nothing about it.
         if (ToolFailure.Message(read) is { } failure)
         {
@@ -722,6 +731,12 @@ internal sealed class ProposalValidator
             problems.Add(
                 $"{path} is a directory. Give the path of one file that exists, or drop the proposal."
             );
+        if (root is not null || found is null || IsAbsolute(path))
+            return (path, root);
+        var name = "/" + path.Replace('\\', '/');
+        return found.Replace('\\', '/').EndsWith(name, StringComparison.Ordinal)
+            ? (path, found[..^name.Length])
+            : (found, null);
     }
 
     private static readonly Regex MissingFile = new(

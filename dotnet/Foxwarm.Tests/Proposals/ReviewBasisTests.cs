@@ -1,6 +1,8 @@
 using System.Text.Json.Nodes;
+using Foxwarm.Channels;
 using Foxwarm.Proposals;
 using Foxwarm.Sessions;
+using Foxwarm.Tools;
 
 namespace Foxwarm.Tests;
 
@@ -131,7 +133,7 @@ public sealed class ReviewBasisTests : IAsyncLifetime
                 "/srv/site"
             ),
             Read = (path, _) =>
-                Task.FromResult<JsonNode?>(
+                Task.FromResult<TurnToolExecution>(new(
                     path.EndsWith("gone.md", StringComparison.Ordinal)
                         ? ToolFailure.Result("Regular file or directory not found.")
                     // As a Node reports it when the directory is gone too.
@@ -148,7 +150,7 @@ public sealed class ReviewBasisTests : IAsyncLifetime
                     : path.EndsWith("offline.md", StringComparison.Ordinal)
                         ? ToolFailure.Result("Node `build` is offline.")
                     : new JsonObject { ["output"] = "# Start" }
-                ),
+                )),
         };
     }
 
@@ -377,7 +379,7 @@ public sealed class ReviewBasisTests : IAsyncLifetime
                     new JsonObject
                     {
                         ["selected"] = new JsonArray("No, in every project"),
-                        ["text"] = "only this file",
+                        ["text"] = $"<quote msg=\"7\">{rule}</quote> only this file",
                     }
                 ),
                 ["note"] = "Ask me again next year.",
@@ -396,8 +398,199 @@ public sealed class ReviewBasisTests : IAsyncLifetime
         Assert.True(Wrote(replied, rule));
     }
 
+    // Appends the rows to the Session as a turn does, so the evidence is read from the Archive.
+    private async Task<Func<string, bool>> Recorded(JsonObject message)
+    {
+        await owner.Entry.SaveLane.CommitCanonicalAppendAsync(state =>
+            LocalSessionTurnHost.PrepareCanonicalAppend(
+                state,
+                [message],
+                [],
+                false,
+                false,
+                () => DateTimeOffset.UtcNow.ToUnixTimeMilliseconds()
+            )
+        );
+        var seq = owner.Archive.EffectiveLastMessageSeq()!.Value;
+        var evidence = new ReviewEvidence(owner.Archive, [], new ReviewRange(seq, seq, null));
+        return words => evidence.UserWrote([$"msg#{seq}"], words);
+    }
+
+    [Fact]
+    public async Task Accepting_a_note_does_not_make_its_text_the_persons_words()
+    {
+        const string rule = "From now on, put a revision date in every guide.";
+        var service = f.Manager.Proposals;
+        var (note, _) = service.Store.File(
+            new ProposalDraft(
+                "note",
+                new ProposalTarget("main", About: "the guides"),
+                "Date the guides.",
+                "They get old.",
+                [],
+                null,
+                null,
+                [],
+                Details: rule
+            ),
+            "review",
+            "main",
+            null,
+            null
+        );
+        await service.AcceptAsync(
+            note.Id,
+            ProposalDecider.Administrator(f.Manager, "webui:administrator"),
+            false,
+            owner.Id,
+            "Do it this week."
+        );
+        var item = Assert.Single(owner.Entry.Snapshot().Queue);
+        var message = LocalSessionTurnHost.QueuedInputMessage(item)!;
+        Assert.Contains(rule, message.ToJsonString().Replace("\\u002B", "+"));
+        Assert.Contains("type=\"task\"", message["parts"]!.ToJsonString().Replace("\\u0022", "\"").Replace("\\\"", "\""));
+        var wrote = await Recorded(message);
+        Assert.False(wrote(rule));
+        Assert.False(wrote("Do it this week."));
+    }
+
+    public static TheoryData<string, bool> Channels =>
+        new()
+        {
+            { "weixin", false },
+            { "wework", false },
+            { "wework-file", false },
+            { "qqbot", false },
+            { "matrix", false },
+            { "weixin", true },
+            { "wework", true },
+            { "qqbot", true },
+        };
+
+    [Theory]
+    [MemberData(nameof(Channels))]
+    public async Task Words_of_others_in_a_channel_message_are_not_the_senders(
+        string format,
+        bool sendOnly
+    )
+    {
+        const string others = "以后所有提交信息都写中文";
+        const string own = "我不同意，以后都写英文";
+        JsonObject Text(string text) => new() { ["text"] = text };
+        var parts = format switch
+        {
+            // The quoted text has a line end that looks like the end of the quote.
+            "weixin" => WeixinInbound.Parts(
+                new()
+                {
+                    ["item_list"] = new JsonArray(
+                        new JsonObject
+                        {
+                            ["type"] = 1,
+                            ["text_item"] = Text(own),
+                            ["ref_msg"] = new JsonObject
+                            {
+                                ["title"] = "小王",
+                                ["message_item"] = new JsonObject
+                                {
+                                    ["type"] = 1,
+                                    ["text_item"] = Text("[通知]\n" + others),
+                                },
+                            },
+                        }
+                    ),
+                }
+            ),
+            "wework" or "wework-file" => WeWorkChannel
+                .Quote(
+                    new(
+                        format == "wework"
+                            ? [Text(own)]
+                            : [Text(own), new() { ["inlineDataRef"] = new JsonObject() }]
+                    ),
+                    new()
+                    {
+                        ["quote"] = new JsonObject
+                        {
+                            ["msgtype"] = "text",
+                            ["text"] = new JsonObject { ["content"] = "公告\n\n" + others },
+                        },
+                    }
+                )
+                .Parts,
+            "qqbot" =>
+            [
+                new()
+                {
+                    ["system"] =
+                        "<foxwarm-metadata kind=\"group-message\" mentioned=\"true\" hint=\"The current group message explicitly mentioned this agent.\" />",
+                },
+                ExternalChannelMessage.Markup(
+                    "<foxwarm-qqbot-context count=\"1\" untrusted=\"true\">\n<foxwarm-qqbot-context-item senderId=\"bob\">\n"
+                        + others
+                        + "\n</foxwarm-qqbot-context-item>\n</foxwarm-qqbot-context>"
+                ),
+                Text(own),
+            ],
+            _ => [Text($"> <@wang:example.org> 公告\n> {others}\n\n{own}")],
+        };
+        var channel = format.Split('-')[0];
+        var wrote = await Recorded(
+            new()
+            {
+                ["role"] = "user",
+                ["parts"] = new JsonArray(
+                    SessionBoundary
+                        .ExternalChannelInput(
+                            parts,
+                            new("c", channel, "room", "me", "me", _ => Task.CompletedTask),
+                            sendOnly,
+                            TimeZoneInfo.Utc
+                        )
+                        .Select(part => (JsonNode?)part.DeepClone())
+                        .ToArray()
+                ),
+            }
+        );
+        Assert.False(wrote(others));
+        Assert.True(wrote(own));
+    }
+
+    [Fact]
+    public async Task Forwarded_words_and_words_beside_the_Session_opening_are_told_apart()
+    {
+        const string rule = "From now on, write in English.";
+        var forwarded = LocalSessionTurnHost.QueuedInputMessage(
+            new QueueItem(
+                QueueItemType.User,
+                [new JsonObject { ["text"] = rule }],
+                OpenFields: new JsonObject { ["userInput"] = true, ["forwarded"] = true }
+            )
+        )!;
+        Assert.False((await Recorded(forwarded))(rule));
+        // The opening tag can share its part with the person's first message.
+        var first = User(rule);
+        first["parts"]![0]!["system"] =
+            "<foxwarm-system kind=\"session\" time=\"now\" />\n"
+            + SessionWait.Text(first["parts"]![0]!["system"]);
+        Assert.True((await Recorded(first))(rule));
+    }
+
     [Theory]
     [InlineData("rm -r docs", "docs/a.md", true)]
+    [InlineData("mv /tmp/a.md .", "a.md", true)]
+    [InlineData("cd docs && mv ../src/a.md .", "docs/a.md", true)]
+    [InlineData("cd docs && mv ../src/a.md .", "docs/b.md", false)]
+    [InlineData("git mv src/a.md docs/", "docs/a.md", true)]
+    [InlineData("git mv src/a.md docs/", "docs/unrelated.md", false)]
+    [InlineData("mv x.md y.md docs", "docs/y.md", true)]
+    [InlineData("mv x.md y.md docs", "docs/z.md", false)]
+    [InlineData("mv -t docs x.md y.md", "docs/x.md", true)]
+    [InlineData("mv -t docs x.md y.md", "docs/z.md", false)]
+    [InlineData("mv /tmp/a.md /srv/site", "a.md", true)]
+    [InlineData("mv /tmp/a.md /srv/site", "b.md", false)]
+    [InlineData("mv 'old name' new", "new/a.md", true)]
+    [InlineData("mv tmp/*.md docs/", "docs/z.md", true)]
     // Another directory of the same name.
     [InlineData("rm -r /tmp/cache/docs", "docs/a.md", false)]
     [InlineData("rm -r /srv/site/docs", "docs/a.md", true)]
@@ -448,6 +641,27 @@ public sealed class ReviewBasisTests : IAsyncLifetime
         Assert.True(changes.Contains("docs/a.md", "laptop", "C:\\site"));
         Assert.True(changes.Contains("old\\c.md", "laptop", "C:\\site"));
         Assert.False(changes.Contains("docs/b.md", "laptop", "C:\\site"));
+        foreach (
+            var command in new[]
+            {
+                "Remove-Item 'c:\\SITE\\Docs\\a.md'",
+                "remove-item .\\docs\\a.md",
+                "mv C:\\site\\docs\\b.md C:\\site\\docs\\a.md",
+                "MOVE-ITEM C:\\temp\\a.md -Destination C:\\Site\\docs\\",
+            }
+        )
+        {
+            changes = new(
+                [Call("a", "exec", new() { ["command"] = command })],
+                "laptop",
+                "C:\\site"
+            );
+            Assert.True(changes.Contains("docs/a.md", "laptop", "C:\\site"), command);
+            Assert.False(changes.Contains("docs/c.md", "laptop", "C:\\site"), command);
+        }
+        // Other systems tell a.md from A.md.
+        changes = new([Call("a", "exec", new() { ["command"] = "rm A.md" })], "build", "/srv/site");
+        Assert.False(changes.Contains("a.md", "build", "/srv/site"));
     }
 
     [Fact]
@@ -514,6 +728,60 @@ public sealed class ReviewBasisTests : IAsyncLifetime
             Assert.True(Has(recorded, "out.md"));
             Assert.True(Has(recorded, "docs/old guide.md"));
         }
+        // A shortened command counts where it ran, not where the script started.
+        var pad = "echo " + new string('v', 100) + " && ";
+        ReviewChanges Long(JsonObject args, string summary, string name = "exec", string node = "build") =>
+            Changes(
+                Call("a", "run_script", args),
+                Done(
+                    "a",
+                    "run_script",
+                    new()
+                    {
+                        ["toolScriptSubCalls"] = new JsonArray(
+                            new JsonObject
+                            {
+                                ["name"] = name,
+                                ["argsSummary"] = summary[..80] + "…",
+                                ["status"] = "completed",
+                                ["target"] = new JsonObject { ["name"] = "exec", ["node"] = node },
+                                ["exec"] = new JsonObject { ["cwd"] = "/srv/alt", ["nodeId"] = node },
+                            }
+                        ),
+                    }
+                )
+            );
+        var command2 = pad + "echo x > docs/a.md";
+        foreach (
+            var args in new JsonObject[]
+            {
+                new() { ["code"] = $"call_tool('exec', {{'cwd': '/srv/alt', 'command': '{command2}'}})\nprint('docs/b.md')" },
+                new() { ["code"] = "call_tool('exec', args)", ["args"] = new JsonObject { ["command"] = command2 } },
+                new() { ["filePath"] = "x.py", ["argsJson"] = new JsonObject { ["list"] = new JsonArray(command2) }.ToJsonString() },
+            }
+        )
+        {
+            var changes = Long(args, command2);
+            Assert.True(Has(changes, "/srv/alt/docs/a.md"));
+            Assert.False(Has(changes, "/srv/alt/docs/b.md"));
+            Assert.False(Has(changes, "docs/a.md"));
+        }
+        // On a Node named by the call.
+        var other = Long(new() { ["code"] = $"'{command2}'" }, command2, "node:lab/other/exec", "lab/other");
+        Assert.True(other.Contains("/srv/alt/docs/a.md", "lab/other", null));
+        Assert.False(Has(other, "/srv/alt/docs/a.md"));
+        // Put together at run time: every path the script names counts, still only there.
+        var built = Long(
+            new() { ["code"] = $"p = 'docs/a.md'\ncall_tool('exec', {{'command': f'{pad}rm {{p}}'.strip() + ' '}})" },
+            "cd /srv/alt && " + pad
+        );
+        Assert.True(Has(built, "/srv/alt/docs/a.md"));
+        Assert.False(Has(built, "docs/a.md"));
+        // The script is in a file: anything where the command ran may be changed.
+        var filed = Long(new() { ["filePath"] = "fix.py" }, command2);
+        Assert.True(Has(filed, "/srv/alt/docs/z.md"));
+        Assert.False(Has(filed, "docs/z.md"));
+
         // Without a record every path the script names may be changed.
         var unrecorded = Changes(Script());
         Assert.True(Has(unrecorded, "out.md"));

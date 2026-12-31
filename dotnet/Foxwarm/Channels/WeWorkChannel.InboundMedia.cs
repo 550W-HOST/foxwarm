@@ -80,7 +80,7 @@ internal sealed partial class WeWorkChannel
 
     private static ExternalChannelMessage TextMessage(string text) => new([new JsonObject { ["text"] = text }]);
 
-    private static ExternalChannelMessage Quote(ExternalChannelMessage message, JsonObject payload)
+    internal static ExternalChannelMessage Quote(ExternalChannelMessage message, JsonObject payload)
     {
         var type = Text(payload["quote"]?["msgtype"]);
         if (type.Length == 0)

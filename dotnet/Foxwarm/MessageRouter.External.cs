@@ -74,6 +74,9 @@ internal sealed partial class MessageRouter
             parts = metadata.Concat(parts).ToArray();
         await runtime.Manager.RecordLastChannelAsync(owner, source);
         var sendOnly = runtime.Manager.IsChannelSendOnly(source.Target);
+        var fields = new JsonObject { ["userInput"] = true, ["receivedAt"] = receivedAt };
+        if (message.Forwarded)
+            fields[ChannelOwnText.Forwarded] = true;
         var item = new QueueItem(
             QueueItemType.User,
             SessionBoundary.ExternalChannelInput(parts, source, sendOnly, runtime.Manager.Clock.Zone),
@@ -86,7 +89,7 @@ internal sealed partial class MessageRouter
                 source.Username,
                 source.Sender
             ),
-            OpenFields: new JsonObject { ["userInput"] = true, ["receivedAt"] = receivedAt }
+            OpenFields: fields
         );
         // Ordinary channel input uses the existing best-effort queue lane; external identity is not Session authority.
         try
