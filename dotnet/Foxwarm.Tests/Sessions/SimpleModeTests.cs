@@ -102,6 +102,13 @@ public sealed class SimpleModeTests
                 .ToHashSet()
         );
         Assert.NotEmpty(firstPage["requests"]!.AsArray());
+        // The first page has every descendant that needs the user, listed or not.
+        string[] Listed(JsonObject page) =>
+            [.. page["sessions"]!.AsArray().Concat(page["active"]!.AsArray()).Select(row => row!["id"]!.GetValue<string>())];
+        Assert.Contains(child.Id, Listed(firstPage));
+        Assert.Equal(Listed(firstPage).Length, Listed(firstPage).Distinct().Count());
+        Assert.Equal(1, firstPage["activeTotal"]!.GetValue<int>());
+        Assert.False(secondPage.ContainsKey("active"));
         Assert.Empty(secondPage["requests"]!.AsArray());
         // A page past the last descendant still reports the total.
         var pastEnd = await manager.SubtreeViewAsync(topic.Id, 1, 5);

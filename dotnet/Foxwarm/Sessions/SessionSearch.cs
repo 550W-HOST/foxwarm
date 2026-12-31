@@ -18,7 +18,7 @@ internal sealed record SessionSearchRow(
     double Activity,
     string? AgentDisplayName = null,
     bool Pinned = false, bool Busy = false, bool Queued = false, bool Waiting = false, bool Empty = false,
-    bool InProgress = false
+    SessionProgress Progress = SessionProgress.Finished
 );
 
 /// <summary>A matching row, its score and the field that explains the match best.</summary>

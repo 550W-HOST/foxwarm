@@ -377,12 +377,13 @@ internal sealed partial class SessionCatalog : ISessionCatalogStore, ICatalogRow
                 .ToArray();
     }
 
-    // AttentionWindow.ShowsWait over a row: $p0 is the window's start, $p1 is now.
-    private const string ShownWaitSql = """
+    // AttentionWindow.ShowsWait over a row: the parameter numbered `first` is the window's start,
+    // the next one is now.
+    private static string ShownWait(int first) => $"""
         (json_type(metadata_json,'$.meta.wait.id')='text'
-         AND (last_message_time>=$p0
+         AND (last_message_time>=$p{first}
               OR json_type(metadata_json,'$.meta.wait.waitExecIds')='array'
-              OR json_extract(metadata_json,'$.meta.wait.startedAt')+json_extract(metadata_json,'$.meta.wait.timeoutSeconds')*1000>=$p1))
+              OR json_extract(metadata_json,'$.meta.wait.startedAt')+json_extract(metadata_json,'$.meta.wait.timeoutSeconds')*1000>=$p{first + 1}))
         """;
 
     /// <summary>Sessions whose wait or failure is within the window; waits come first.</summary>
@@ -392,7 +393,7 @@ internal sealed partial class SessionCatalog : ISessionCatalogStore, ICatalogRow
             return Rows(
                     $"""
                     SELECT {Columns} FROM session_catalog
-                    WHERE {ShownWaitSql}
+                    WHERE {ShownWait(0)}
                        OR (archived=0 AND last_message_time>=$p0 AND json_extract(metadata_json,'$.meta.llmFailed')=1)
                     ORDER BY json_type(metadata_json,'$.meta.wait.id') IS NULL, recent_rank,session_id LIMIT $p2
                     """,

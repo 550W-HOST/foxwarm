@@ -552,7 +552,7 @@ SELECT focus_id,session_id,depth FROM paths ORDER BY focus_id,depth DESC
             using (
                 var command = Command(
                     db!,
-                    $"SELECT agent,COUNT(*) FROM session_catalog WHERE (json_extract(metadata_json,'$.meta.questions.open')>0 OR {ShownWaitSql}) AND busy=0 GROUP BY agent",
+                    $"SELECT agent,COUNT(*) FROM session_catalog WHERE (json_extract(metadata_json,'$.meta.questions.open')>0 OR {ShownWait(0)}) AND busy=0 GROUP BY agent",
                     window.Since,
                     window.Now
                 )
@@ -715,6 +715,34 @@ SELECT {Columns},total,busyTotal,queuedTotal,cachedTokens,inputTokens,outputToke
         }
     }
 
+    public (string[] Ids, int Total) ActiveDescendants(string id, string[] active, string[] local, AttentionWindow window, int limit)
+    {
+        using (ReadGate())
+        {
+            EnsureInitialized();
+            const string failed = "(json_type(metadata_json,'$.meta.wait.id') IS NOT 'text' AND json_extract(metadata_json,'$.meta.llmFailed') IS 1)";
+            var sql =
+                DescendantCte
+                + $"""
+SELECT c.session_id,count(*) OVER() FROM session_catalog c JOIN subtree s ON s.session_id=c.session_id
+WHERE c.session_id<>$p0 AND (c.session_id IN ({Parameters(active.Length, 4)}) OR c.session_id NOT IN ({Parameters(local.Length, 4 + active.Length)})
+AND (json_extract(metadata_json,'$.meta.questions.open')>0 OR queue_length>0 OR {ShownWait(1)} OR {failed}))
+ORDER BY {failed},recent_rank,c.session_id LIMIT $p3
+""";
+            using var command = Command(db!, sql, [id, window.Since, window.Now, limit, .. active, .. local]);
+            using var reader = command.ExecuteReader();
+            var ids = new List<string>();
+            var total = 0;
+            while (reader.Read())
+            {
+                ids.Add(reader.GetString(0));
+                total = reader.GetInt32(1);
+            }
+            QueryObserved?.Invoke(sql, ids.Count);
+            return (ids.ToArray(), total);
+        }
+    }
+
     public HashSet<string> FilterDescendants(string id, string[] candidates)
     {
         if (candidates.Length == 0)
@@ -756,7 +784,7 @@ SELECT {Columns},total,busyTotal,queuedTotal,cachedTokens,inputTokens,outputToke
         using (ReadGate())
         {
             EnsureInitialized();
-            // $p0 and $p1 are the window of ShownWaitSql.
+            // $p0 and $p1 are the window of ShownWait.
             var busyList = Parameters(busy.Length, 2);
             var waitingList = Parameters(waiting.Length, 2 + busy.Length);
             var runningList = Parameters(running.Length, 2 + busy.Length + waiting.Length);
@@ -775,8 +803,8 @@ SELECT {Columns},total,busyTotal,queuedTotal,cachedTokens,inputTokens,outputToke
             var sql = $"""
 WITH RECURSIVE start(id,parent,is_busy,is_waiting,is_running) AS (
 {localStart}SELECT session_id,parent_session_id,0,1,0 FROM session_catalog WHERE json_extract(metadata_json,'$.meta.questions.open')>0 AND session_id NOT IN ({localList})
-UNION ALL SELECT session_id,parent_session_id,0,0,1 FROM session_catalog WHERE {ShownWaitSql} AND json_type(metadata_json,'$.meta.wait.waitQuestionIds') IS NULL AND {noRequest} AND session_id NOT IN ({localList})
-UNION ALL SELECT session_id,parent_session_id,0,0,1 FROM session_catalog WHERE queue_length>0 AND {ShownWaitSql} IS NOT TRUE AND (json_type(metadata_json,'$.meta.wait.id')='text' OR COALESCE(json_extract(metadata_json,'$.meta.llmFailed'),0)=0) AND {noRequest} AND session_id NOT IN ({localList})),
+UNION ALL SELECT session_id,parent_session_id,0,0,1 FROM session_catalog WHERE {ShownWait(0)} AND json_type(metadata_json,'$.meta.wait.waitQuestionIds') IS NULL AND {noRequest} AND session_id NOT IN ({localList})
+UNION ALL SELECT session_id,parent_session_id,0,0,1 FROM session_catalog WHERE queue_length>0 AND {ShownWait(0)} IS NOT TRUE AND (json_type(metadata_json,'$.meta.wait.id')='text' OR COALESCE(json_extract(metadata_json,'$.meta.llmFailed'),0)=0) AND {noRequest} AND session_id NOT IN ({localList})),
 ancestors(start_id,is_busy,is_waiting,is_running,session_id,parent_session_id,trail) AS (
 SELECT id,is_busy,is_waiting,is_running,id,parent,'|'||hex(id)||'|' FROM start
 UNION ALL SELECT a.start_id,a.is_busy,a.is_waiting,a.is_running,p.session_id,p.parent_session_id,a.trail||hex(p.session_id)||'|' FROM ancestors a JOIN session_catalog p ON p.session_id=a.parent_session_id

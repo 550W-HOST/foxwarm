@@ -159,6 +159,12 @@ internal sealed partial class SessionListQueries
         var root = SessionCatalog.Text(result["sessionId"])!;
         result["root"] = (await PresentAsync([root])).FirstOrDefault();
         result["truncated"] = (SessionCatalog.Number(result["total"]) ?? 0) > offset + limit;
+        if (offset == 0)
+        {
+            var (active, activeTotal) = await ActiveDescendantsAsync(root, (result["sessions"] as JsonArray ?? []).OfType<JsonObject>().Select(Id));
+            result["active"] = Array(active);
+            result["activeTotal"] = activeTotal;
+        }
         var requests = offset > 0 ? [] : Descendants(root).Prepend(visible![root])
             .Where(row => row.Waiting).Take(SessionManager.SubtreeRequestLimit).Select(row => row.Id).ToArray();
         var presented = (await PresentAsync(requests)).ToDictionary(Id, StringComparer.Ordinal);

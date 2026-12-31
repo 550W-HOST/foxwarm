@@ -74,7 +74,7 @@ internal sealed partial class SessionListQueries
         if (visible is not null)
             return Task.FromResult(ids.Distinct().ToDictionary(id => id, id => new DescendantActivity(
                 Descendants(id).Count(row => row.Busy), Descendants(id).Count(row => row.Waiting),
-                Descendants(id).Count(row => row.InProgress))));
+                Descendants(id).Count(row => row.Progress == SessionProgress.Running))));
         var busy = local.Where(SessionRuntimeState.Running).Select(Id).ToArray();
         // An open question or pending approval: the Session waits for the user.
         var waiting = local
@@ -94,6 +94,31 @@ internal sealed partial class SessionListQueries
                 window
             )
         );
+    }
+
+    /// <summary>
+    /// The descendants still at work, waiting for the user or failed, wherever they are in the
+    /// newest-first pages, less the <paramref name="listed"/> ones, and how many there are in all.
+    /// </summary>
+    internal async Task<(JsonObject[] Rows, int Total)> ActiveDescendantsAsync(string id, IEnumerable<string> listed)
+    {
+        const int limit = 200;
+        (string[] Ids, int Total) active;
+        if (visible is not null)
+        {
+            var rows = Descendants(id).Where(row => row.Progress != SessionProgress.Finished)
+                .OrderBy(row => row.Progress == SessionProgress.Failed).ThenByDescending(row => row.Activity).ThenBy(row => row.Id, StringComparer.Ordinal)
+                .Select(row => row.Id).ToArray();
+            active = (rows.Take(limit).ToArray(), rows.Length);
+        }
+        else
+        {
+            var local = snapshot?.Local ?? runtime.LocalProjections();
+            var window = AttentionWindow.Current;
+            var working = local.Where(row => SessionRuntimeState.Progress(row, window) != SessionProgress.Finished).Select(Id).ToArray();
+            active = await Catalog.QueryAsync(() => Catalog.ActiveDescendants(id, working, local.Select(Id).ToArray(), window, limit));
+        }
+        return (await PresentAsync(active.Ids.Except(listed, StringComparer.Ordinal).ToArray()), active.Total);
     }
 
     public async Task<JsonObject> DescendantsAsync(

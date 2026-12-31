@@ -638,7 +638,7 @@ internal sealed partial class SessionManager
                     meta.LastMessageTime,
                     AgentName(agent), meta.Pinned, SessionRuntimeState.Running(row), meta.QueueLength > 0,
                     (SessionCatalog.Number(meta.Questions?["open"]) ?? 0) > 0, meta.MessageCount == 0,
-                    SessionRuntimeState.InProgress(row, window)
+                    SessionRuntimeState.Progress(row, window)
                 );
             })
             .ToArray();

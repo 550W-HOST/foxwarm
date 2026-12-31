@@ -17,7 +17,7 @@ const { parseWebUiModeSettings } = await loadTypeScriptModule('../src/webUiMode.
 const { groupTopics } = await loadTypeScriptModule('../src/simpleTopic.ts')
 const { reminderSchedule, reminderText, orderReminders, isTopicReminder } = await loadTypeScriptModule('../src/simpleReminders.ts')
 const { cronRepeat, repeatText, timerRepeat } = await loadTypeScriptModule('../src/timerRepeat.ts')
-const { backgroundItems, orderBackgroundItems, workMissing, readTopicWork, topicWorkReader, stopWork, stopState, canStop } = await loadTypeScriptModule('../src/simpleBackground.ts')
+const { backgroundItems, orderBackgroundItems, workMissing, topicWorkReader, stopWork, stopState, canStop } = await loadTypeScriptModule('../src/simpleBackground.ts')
 const { plainCommunicationText } = await loadTypeScriptModule('../src/components/sessionCommunications.ts')
 
 const idle = { runtimeState: { state: 'idle' } }
@@ -108,7 +108,7 @@ test('subtree responses parse defensively', () => {
   assert.deepEqual(parsed.requests, [{ sessionId: 'a', questions: [], approvals: [] }])
   assert.equal(parsed.total, 4)
   assert.equal(parsed.truncated, true)
-  assert.deepEqual(parseTopicSubtree(null), { sessionId: '', root: null, sessions: [], total: 0, truncated: false, requests: [] })
+  assert.deepEqual(parseTopicSubtree(null), { sessionId: '', root: null, sessions: [], listed: 0, total: 0, activeTotal: 0, truncated: false, requests: [] })
 })
 
 test('the remembered topic opens while it is still a topic, otherwise the newest', () => {
@@ -323,29 +323,13 @@ test('other topics are read one at a time, and switching from A to B reads A nex
   } finally { globalThis.fetch = realFetch }
 })
 
-test('background work beyond the first subtree page is read from the next pages, within a limit', async () => {
+test('active descendants beyond the first page follow it once', () => {
   const running = id => ({ id, busy: true, runtimeState: { state: 'requesting-model' } })
   const done = id => ({ id, runtimeState: { state: 'idle' } })
   assert.equal(workMissing([done('a'), running('b')], 1, 0), false)
   assert.equal(workMissing([done('a')], 1, 0), true)
   assert.equal(workMissing([{ id: 'q', runtimeState: { state: 'idle' }, questions: { open: 1 } }], 0, 1), false)
-  const realFetch = globalThis.fetch
-  const requested = []
-  const pages = [[done('a'), done('b')], [done('c'), done('d')], [running('e'), done('f')], [done('g')]]
-  globalThis.fetch = async url => {
-    const offset = Number(new URL(url, 'http://localhost').searchParams.get('offset') ?? 0)
-    requested.push(offset)
-    const sessions = pages[offset / 2] ?? []
-    return { ok: true, status: 200, json: async () => ({ sessionId: 'trip', root: { id: 'trip' }, sessions, total: 7, truncated: offset + sessions.length < 7, requests: [] }) }
-  }
-  try {
-    assert.deepEqual((await readTopicWork('trip', 1, 0)).map(session => session.id), ['a', 'b', 'c', 'd', 'e', 'f'])
-    assert.deepEqual(requested, [0, 2, 4], 'stops once the counted work is found')
-    requested.length = 0
-    assert.deepEqual((await readTopicWork('trip', 0, 0)).map(session => session.id), ['a', 'b'])
-    assert.deepEqual(requested, [0], 'nothing missing, one page')
-    requested.length = 0
-    await readTopicWork('trip', 2, 0)
-    assert.deepEqual(requested, [0, 2, 4, 6], 'to the end when the work is not there')
-  } finally { globalThis.fetch = realFetch }
+  const subtree = parseTopicSubtree({ sessionId: 'trip', sessions: [done('a'), running('b')], active: [running('b'), running('z')], activeTotal: 2, total: 60, truncated: true })
+  assert.deepEqual([subtree.sessions.map(session => session.id), subtree.listed, subtree.activeTotal], [['a', 'b', 'z'], 2, 2])
+  assert.deepEqual(backgroundItems(subtree, 'trip', null).map(item => item.session.id), ['b', 'z'])
 })

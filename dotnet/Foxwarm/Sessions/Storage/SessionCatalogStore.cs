@@ -107,6 +107,13 @@ internal interface ISessionCatalogStore : IDisposable
     );
     HashSet<string> FilterDescendants(string id, string[] candidates);
     /// <summary>
+    /// The descendants whose <see cref="SessionRuntimeState.Progress"/> isn't finished, most recent
+    /// first and failed ones last, and how many there are beyond <paramref name="limit"/> too.
+    /// <paramref name="active"/> are those among the Main-local overlay rows
+    /// <paramref name="local"/>; the persisted row decides for the others.
+    /// </summary>
+    (string[] Ids, int Total) ActiveDescendants(string id, string[] active, string[] local, AttentionWindow window, int limit);
+    /// <summary>
     /// Per root, its busy descendants, those with an open question or pending approval, and those
     /// whose work goes on (<see cref="SessionRuntimeState.InProgress"/>). <paramref name="busy"/>,
     /// <paramref name="waiting"/> and <paramref name="running"/> come from the Main-local overlay

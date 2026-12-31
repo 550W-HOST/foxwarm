@@ -80,6 +80,11 @@ try {
   const after = await states()
   assert.deepEqual(old.map(id => after[id]), ['done', 'running', 'running', 'waiting'])
 
+  // Fifty newer Sessions finish, so the old ones are past the subtree's first page. The panel
+  // still lists all that are at work, wait for the user or failed.
+  for (let index = 0; index < 50; index++) { await create(`later-${index}`, 'top'); await fixture.api('POST', `/api/sessions/later-${index}/message`, { text: 'DO finish' }) }
+  await until(async () => { const { sessions } = (await fixture.api('GET', '/api/sessions/top/subtree')).body; return sessions.filter(session => session.id.startsWith('later-') && !session.busy && session.messageCount > 1).length >= 47 }, 'the newer Sessions', 60000)
+
   // Chat shows that number; the panel lists the old wait with the finished ones, as an idle Session.
   const page = await fixture.openApp()
   await page.setViewport({ width: 1440, height: 1000 })
@@ -87,7 +92,20 @@ try {
   const { running: shown } = await counted('top')
   await page.waitForFunction(count => document.querySelector('[data-background-line]')?.textContent.includes(String(count)), { timeout: 20000 }, shown)
   await page.click('[data-chat-session-id="top"] [data-session-panel-toggle]')
-  await (await page.waitForSelector('[data-session-panel-finished]')).click()
+  const active = Object.values(after).filter(state => state !== 'done').length, total = Object.keys(after).length + 50
+  await page.waitForFunction(text => document.querySelector('[data-session-panel-finished]')?.textContent === text, { timeout: 20000 }, `Finished (${total - active})`)
+    .catch(async () => { throw new Error('The panel reads ' + await page.$eval('[data-session-panel-finished]', element => element.textContent) + `, not Finished (${total - active})`) })
+  await page.click('[data-session-panel-more="children-active"]')
+  const listed = await page.$$eval('[data-session-panel-section="children"] ul:not([data-session-panel-finished-list]) [data-session-panel-child]', rows => rows.map(row => [row.dataset.sessionPanelChild, row.dataset.progressState]))
+  assert.deepEqual(Object.fromEntries(listed.filter(([id]) => id !== 'middle')), Object.fromEntries(Object.entries(after).filter(([, state]) => state !== 'done')))
+  assert.equal(listed.filter(([, state]) => state === 'running').length, shown)
+  await page.click('[data-session-panel-finished]')
+  // The finished ones are read page by page until the oldest.
+  while (!await page.$('[data-session-panel-finished-list] [data-session-panel-child="old-input"]')) {
+    const count = await page.$$eval('[data-session-panel-finished-list] [data-session-panel-child]', rows => rows.length)
+    await page.click('[data-session-panel-more="children-finished"]')
+    await page.waitForFunction(count => document.querySelectorAll('[data-session-panel-finished-list] [data-session-panel-child]').length > count, { timeout: 20000 }, count)
+  }
   const row = await page.waitForSelector('[data-session-panel-finished-list] [data-session-panel-child="old-input"]')
   assert.deepEqual(await row.evaluate(element => [element.dataset.progressState, element.querySelector('[data-session-panel-status]')?.textContent]), ['done', 'Done'])
   if (process.env.FOXWARM_SCREENSHOT_DIR) await page.screenshot({ path: join(process.env.FOXWARM_SCREENSHOT_DIR, 'old-waits.png') })

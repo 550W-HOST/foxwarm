@@ -264,9 +264,9 @@ function ChildRows({ subtree, memory, onOpen }: { subtree: TopicSubtree; memory:
   }, [])
   const [activeShown, setActiveShown] = useShown(memory, 'children-active')
   const [finishedShown, setFinishedShown] = useShown(memory, 'children-finished')
-  // Windows read after the first one, which the subtree read keeps current.
-  const windowKey = useMemo(() => subtree.sessions.map(session => session.id).sort().join('\n'), [subtree.sessions])
-  const later = useLaterPages<SubtreeSession>(memory.later, 'children', windowKey, subtree.sessions.length, offset =>
+  // Pages read after the first one, which the subtree read keeps current.
+  const windowKey = useMemo(() => subtree.sessions.slice(0, subtree.listed).map(session => session.id).sort().join('\n'), [subtree.sessions, subtree.listed])
+  const later = useLaterPages<SubtreeSession>(memory.later, 'children', windowKey, subtree.listed, offset =>
     fetchTopicSubtree(subtree.sessionId, undefined, offset).then(page => ({ rows: page.sessions, more: page.truncated })))
   const loaded = useMemo(() => {
     const seen = new Set(subtree.sessions.map(session => session.id))
@@ -274,8 +274,8 @@ function ChildRows({ subtree, memory, onOpen }: { subtree: TopicSubtree; memory:
   }, [subtree.sessions, later.rows])
   const { rows, active, finished } = useMemo(() => sessionPanelChildRows(subtree.sessionId, loaded, activeShown), [subtree.sessionId, loaded, activeShown])
   const rootNode = normalizeNodeId(subtree.root?.currentNode)
-  // Every descendant is either active or finished; the active ones are recent, so in the first window.
-  const finishedTotal = Math.max(finished.length, subtree.total - active)
+  // Every descendant is either active or finished, and the subtree read returns the active ones.
+  const finishedTotal = Math.max(finished.length, subtree.total - Math.max(active, subtree.activeTotal))
   const visible = Math.min(finishedShown, finished.length)
   // Whether the server holds descendants beyond those read, from its own paging.
   const serverMore = later.hasMore ?? subtree.truncated

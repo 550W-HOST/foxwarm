@@ -39,25 +39,6 @@ export function workMissing(sessions: readonly SubtreeSession[], busy: number, w
   return found.busy < busy || found.waiting < waiting
 }
 
-/** Subtree pages read at most for one topic's background work (the first and four more). */
-export const WORK_PAGES = 5
-
-/**
- * A topic's descendants as far as its background work goes: the first subtree page (given or
- * read), then, while the activity counts work that isn't listed yet, the next pages, up to
- * `WORK_PAGES` in all.
- */
-export async function readTopicWork(topicId: string, busy: number, waiting: number, signal?: AbortSignal, first?: TopicSubtree): Promise<SubtreeSession[]> {
-  let page = first ?? await fetchTopicSubtree(topicId, signal)
-  const sessions = [...page.sessions]
-  for (let pages = 1; pages < WORK_PAGES && sessions.length < page.total && workMissing(sessions, busy, waiting); pages++) {
-    page = await fetchTopicSubtree(topicId, signal, sessions.length)
-    if (!page.sessions.length) break
-    sessions.push(...page.sessions)
-  }
-  return sessions
-}
-
 /**
  * Reads other topics' work one topic after another, each result applied as it arrives, so this
  * reader has one subtree request in flight and a failed topic keeps what it had without holding
@@ -69,7 +50,7 @@ export function topicWorkReader(topics: () => readonly TopicActivityRow[], apply
     for (const topic of rows) {
       if (signal.aborted) return
       try {
-        const sessions = await readTopicWork(topic.id, topic.backgroundBusy ?? 0, topic.backgroundWaiting ?? 0, signal)
+        const { sessions } = await fetchTopicSubtree(topic.id, signal)
         if (!signal.aborted) apply(topic.id, sessions)
       } catch { /* A failed read keeps what the last one found. */ }
     }
@@ -86,11 +67,10 @@ export const WORK_CHANGED_EVENT = 'foxwarm:simple-work-changed'
  * topic activity reads (list-stream notices, visibility, the 15-second poll), and a list-stream
  * notice for a listed piece of work reads its topic again, so work that ends leaves at once. A
  * topic whose read failed, or whose counted work isn't listed yet, is read again on every
- * activity read; work beyond a subtree's first page is found through the later pages.
+ * activity read.
  */
 export function useBackgroundWork(topics: readonly TopicActivityRow[], openTopicId: string | null, openSubtree: TopicSubtree | null) {
   const [others, setOthers] = useState<Record<string, SubtreeSession[]>>({})
-  const [openMore, setOpenMore] = useState<{ subtree: TopicSubtree; sessions: SubtreeSession[] } | null>(null)
   const [nonce, setNonce] = useState(0)
   const counts = (topic: TopicActivityRow | undefined) => [topic?.backgroundBusy ?? 0, topic?.backgroundWaiting ?? 0] as const
   const active = topics.filter(topic => topic.id !== openTopicId && ((topic.backgroundBusy ?? 0) + (topic.backgroundWaiting ?? 0)) > 0)
@@ -115,26 +95,14 @@ export function useBackgroundWork(topics: readonly TopicActivityRow[], openTopic
     return () => { reader.stop(); readerRef.current = null }
   }, [openTopicId])
   useEffect(() => { readerRef.current?.request() }, [key, nonce, retry])
-  // The open topic's work beyond the page the page reads.
-  const [openBusy, openWaiting] = counts(topics.find(topic => topic.id === openTopicId))
-  const openShort = !!openSubtree && openSubtree.sessions.length < openSubtree.total && workMissing(openSubtree.sessions, openBusy, openWaiting)
-  useEffect(() => {
-    if (!openShort || !openTopicId || !openSubtree) { setOpenMore(null); return }
-    const controller = new AbortController()
-    readTopicWork(openTopicId, openBusy, openWaiting, controller.signal, openSubtree)
-      .then(sessions => { if (!controller.signal.aborted) setOpenMore({ subtree: openSubtree, sessions: sessions.slice(openSubtree.sessions.length) }) })
-      .catch(() => {})
-    return () => controller.abort()
-  }, [openShort, openTopicId, openSubtree, openBusy, openWaiting])
   const items = useMemo(() => {
     const names = new Map(topics.map(topic => [topic.id, topic.displayName ?? null]))
-    const openSessions = openSubtree ? [...openSubtree.sessions, ...(openMore?.subtree.sessionId === openSubtree.sessionId ? openMore.sessions : [])] : []
     const seen = new Set<string>()
     return orderBackgroundItems([
-      ...(openTopicId ? backgroundItems({ sessions: openSessions }, openTopicId, openSubtree?.root?.displayName ?? names.get(openTopicId) ?? null) : []),
+      ...(openTopicId ? backgroundItems(openSubtree, openTopicId, openSubtree?.root?.displayName ?? names.get(openTopicId) ?? null) : []),
       ...Object.entries(others).filter(([id]) => id !== openTopicId).flatMap(([id, sessions]) => backgroundItems({ sessions }, id, names.get(id) ?? null)),
     ].filter(item => !seen.has(item.session.id) && !!seen.add(item.session.id)))
-  }, [others, openSubtree, openMore, openTopicId, topics])
+  }, [others, openSubtree, openTopicId, topics])
   const watched = items.filter(item => item.topicId !== openTopicId).map(item => item.session.id).join('\n')
   useEffect(() => {
     if (!watched) return

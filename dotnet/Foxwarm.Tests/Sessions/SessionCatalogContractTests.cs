@@ -674,6 +674,20 @@ public abstract class SessionCatalogContractTests(ITestOutputHelper output)
             new DescendantActivity(1, 2, 8),
             catalog.DescendantActivity(["topic"], ["idle"], [], ["idle"], ["idle", "command", "children"], window)["topic"]
         );
+        // The Session panel's list is the same rows with those that wait for the user or failed.
+        var active = rows.Where(row => SessionRuntimeState.Progress(row, window) != SessionProgress.Finished)
+            .Select(row => row["id"]!.GetValue<string>()).ToArray();
+        string[] others = ["question", "asking", "asking-queued", "failed", "failed-queued"];
+        Assert.Equal(going.Concat(others).Order(StringComparer.Ordinal), active.Order(StringComparer.Ordinal));
+        var (ids, total) = catalog.ActiveDescendants("topic", [], [], window, 50);
+        Assert.Equal(active.Order(StringComparer.Ordinal), ids.Order(StringComparer.Ordinal));
+        Assert.Equal(active.Length, total);
+        // Most recent first, but failures after everything else; the total counts beyond the limit.
+        Assert.Equal(["failed", "failed-queued"], ids[^2..]);
+        Assert.Equal(["old-command", "old-queued", "old-wake-ahead"], ids[^5..^2]);
+        (ids, total) = catalog.ActiveDescendants("topic", ["idle"], ["idle", "command", "children", "failed"], window, 2);
+        Assert.Equal((2, active.Length - 2), (ids.Length, total));
+        Assert.Empty(catalog.ActiveDescendants("idle", [], [], window, 50).Ids);
     }
 
     [Fact]

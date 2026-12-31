@@ -164,6 +164,16 @@ public sealed class PostgresSessionCatalogGoldenTests(ITestOutputHelper output)
             compare.Same("descendant activity", Activity(files.DescendantActivity(batch, ids, [], ids, ids, new(3, 5))), Activity(hosted.DescendantActivity(batch, ids, [], ids, ids, new(3, 5))));
             compare.Same("descendant requests", Activity(files.DescendantActivity(batch, [], [], [], [], new(3, 5))), Activity(hosted.DescendantActivity(batch, [], [], [], [], new(3, 5))));
         }
+        foreach (var id in ids.Take(200))
+        {
+            JsonNode Active(ISessionCatalogStore store, string[] active, string[] local)
+            {
+                var (found, total) = store.ActiveDescendants(id, active, local, new(3, 5), 50);
+                return Json(new Dictionary<string, string> { [total.ToString()] = string.Join(' ', found) });
+            }
+            compare.Same("active descendants", Active(files, [], []), Active(hosted, [], []));
+            compare.Same("local active descendants", Active(files, ids[..1], ids[..2]), Active(hosted, ids[..1], ids[..2]));
+        }
         // Selections without a defined order compare as sets.
         compare.SameItems("restart", files.RestartIds().Order(StringComparer.Ordinal), hosted.RestartIds());
         compare.SameItems("approvals", files.PendingApprovalIds().Order(StringComparer.Ordinal), hosted.PendingApprovalIds());
