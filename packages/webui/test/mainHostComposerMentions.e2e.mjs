@@ -206,11 +206,75 @@ test('a folder of the working directory starts a path; Nodes and models with a s
   await clear(); await page.keyboard.type('@docs/'); await visible(rowOf('entry:guides')); await page.keyboard.type(' '); await gone(menu)
   await clear(); await page.keyboard.type('@docs/gui'); await visible(rowOf('entry:guides')); await page.keyboard.press('Enter'); await visible(rowOf('folder'))
   assert.match(await editorText(), /@\.\/docs\/guides\/$/)
+  // The menu grows from the composer, so its header moves when the loading line leaves; a press on its way would miss.
+  await gone('[data-mention-note]')
   await page.click('[data-mention-back]'); await visible(rowOf('entry:checklist.md'))
   // `local/` begins model keys and is a folder too.
   // Repeated: an @ typed right after another closed reads its folder again.
   for (let count = 0; count < 5; count++) { await clear(); await page.keyboard.type('@local/ti'); await visible(rowOf('model:local/tide-small')); await visible(rowOf('entry:tiles')) }
   await clear(); await page.keyboard.type('@laptop:~/proj/'); await visible(rowOf('entry:app'))
+  await clear()
+})
+
+test('a folder lists whatever order the answers come in, also when the @ was closed or left meanwhile', async () => {
+  await clear(); await page.setRequestInterception(true)
+  let held = [], holds = () => false
+  const nameOf = request => {
+    const url = new URL(request.url())
+    return url.pathname.endsWith('/session-list/search') ? 'search' : url.pathname.endsWith('/read-directory') ? url.searchParams.get('path').replace(host.work, '') || 'cwd' : null
+  }
+  const intercept = request => { const name = nameOf(request); if (name && holds(name)) held.push({ name, request }); else void request.continue() }
+  // What the page has given up on meanwhile can no longer be answered.
+  const answer = async name => {
+    await until(() => held.some(item => item.name === name), `${name} is asked for`)
+    const now = held.filter(item => item.name === name); held = held.filter(item => item.name !== name)
+    for (const { request } of now) await request.continue().catch(() => {})
+  }
+  const listed = async () => { await visible(rowOf('entry:checklist.md')); await visible(rowOf('entry:guides')); assert.equal(await active(), 'folder') }
+  page.on('request', intercept)
+  // Right after interception is turned on a request can still pass unseen.
+  let seen = false
+  const probe = request => { if (request.url().endsWith('/?probe')) seen = true }
+  page.on('request', probe)
+  await until(async () => { await page.evaluate(() => fetch('/?probe').then(response => response.text())); return seen }, 'requests are intercepted')
+  page.off('request', probe)
+  try {
+    for (const order of [['search', 'cwd', '/docs'], ['cwd', 'search', '/docs'], ['cwd', '/docs', 'search']]) {
+      holds = () => true; await page.keyboard.type('@docs/')
+      for (const name of order) { await answer(name); await sleep(100) }
+      holds = () => false; for (const { name } of [...held]) await answer(name)
+      await listed(); await clear(); await gone(menu)
+    }
+    // Deleted and written again while the page is busy: keys render at once, what React puts off has to
+    // wait. The last @'s answers must be gone by then, or this one takes them for its own and never asks.
+    await page.keyboard.type('@docs/'); await listed(); await sleep(400)
+    const asked = [], count = request => { const name = nameOf(request); if (name) asked.push(name) }
+    page.on('request', count)
+    await page.evaluate(() => {
+      const post = MessagePort.prototype.postMessage, later = []
+      MessagePort.prototype.postMessage = function (...message) { later.push(() => post.apply(this, message)) }
+      window.resumePage = () => { MessagePort.prototype.postMessage = post; for (const run of later) run() }
+    })
+    try {
+      await page.keyboard.down('Control'); await page.keyboard.press('a'); await page.keyboard.up('Control'); await page.keyboard.press('Backspace')
+      await page.keyboard.type('@docs/')
+    } finally { await page.evaluate(() => window.resumePage()) }
+    try { await until(() => ['cwd', '/docs', 'search'].every(name => asked.includes(name)), 'everything is asked again', 5000) } finally { page.off('request', count) }
+    await listed(); await clear(); await gone(menu)
+    // Closed while a folder is read, and written again at once.
+    for (const waiting of ['cwd', '/docs']) {
+      holds = name => name === waiting; await page.keyboard.type('@docs/'); await until(() => held.length > 0, `${waiting} is asked for`)
+      holds = () => false; await clear(); await page.keyboard.type('@docs/'); await answer(waiting)
+      await listed(); await clear(); await gone(menu)
+    }
+    // Back leaves a folder that is still loading; its late answer changes nothing.
+    holds = name => name === '/docs/guides'; await page.keyboard.type('@docs/gui'); await visible(rowOf('entry:guides')); await page.keyboard.press('Enter')
+    await visible('[data-mention-note]'); await page.click('[data-mention-back]'); await listed()
+    await answer('/docs/guides'); await sleep(200); await listed()
+  } finally {
+    holds = () => false; for (const { request } of held) await request.continue().catch(() => {})
+    page.off('request', intercept); await page.setRequestInterception(false)
+  }
   await clear()
 })
 

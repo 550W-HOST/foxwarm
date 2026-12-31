@@ -93,7 +93,13 @@ export function useComposerMentions({ mention, enabled, sessionId, simple, model
   const [dismissed, setDismissed] = useState<number | null>(null)
   const active = enabled && mention && mention.from !== dismissed ? mention : null
   const started = active !== null
-  useEffect(() => { if (mention?.from !== dismissed) setDismissed(null) }, [mention?.from, dismissed])
+  const [listings, setListings] = useState<ReadonlyMap<string, Listing>>(new Map())
+  const [found, setFound] = useState<Found | null>(null)
+  // What belongs to one @ goes with it, in the render that closes it. An effect would come too late:
+  // keys render first, and the next @ would take the old answers for its own and not ask again.
+  if (dismissed !== null && mention?.from !== dismissed) setDismissed(null)
+  if (!started && listings.size) setListings(new Map())
+  if (!started && found) setFound(null)
 
   // A member's `node-access` already answers with the directory it opens.
   const asksCwd = !!place && !place.cwd && !member && !simple
@@ -111,7 +117,6 @@ export function useComposerMentions({ mention, enabled, sessionId, simple, model
     return () => controller.abort()
   }, [started, offersNodes])
 
-  const [listings, setListings] = useState<ReadonlyMap<string, Listing>>(new Map())
   const cwdFolder = files?.cwd ? resolveMentionDirectory('./', null, files.cwd) : null
   const cwdListing = files && cwdFolder && 'path' in cwdFolder ? listings.get(`${files.node}\n${cwdFolder.path}`) : undefined
   const query = useMemo((): MentionQuery | null => {
@@ -130,9 +135,7 @@ export function useComposerMentions({ mention, enabled, sessionId, simple, model
   // Sessions: recently opened ones, then the server's own ranking. Rows found for the text so far
   // stay while the next answer is under way, as long as they still match it. A sentence that goes on
   // after an @ asks at most until one answer covers it.
-  const [found, setFound] = useState<Found | null>(null)
   const foundRef = useRef(found); foundRef.current = found
-  useEffect(() => { if (!started) setFound(null) }, [started])
   useEffect(() => {
     if (search === null || covers(foundRef.current, search)) return
     // The space alone adds nothing to ask.
@@ -158,7 +161,6 @@ export function useComposerMentions({ mention, enabled, sessionId, simple, model
   }, [search, sessionId, simple])
 
   // Folders: one request at a time; what is no longer asked for is aborted.
-  useEffect(() => { if (!started) setListings(listings => listings.size ? new Map() : listings) }, [started])
   const path = query?.mode === 'path' ? query : null
   const folderNode = path ? path.node ?? files?.node ?? null : search && files ? files.node : null
   const home = folderNode ? homes.get(folderNode) ?? null : null
@@ -169,7 +171,6 @@ export function useComposerMentions({ mention, enabled, sessionId, simple, model
   const blocked = target ? getNodeTargetAvailability(target, 'vscode-fs').reason ?? null : null
   const folderKey = folderNode && folder && !blocked ? `${folderNode}\n${folder}` : null
   const [attempt, setAttempt] = useState(0)
-  // Closing the menu drops the listings, which can land after the next @ has already looked.
   const unread = !!folderKey && !listings.has(folderKey)
   useEffect(() => {
     if (!started || !unread || !folderKey || !folderNode || !folder) return
