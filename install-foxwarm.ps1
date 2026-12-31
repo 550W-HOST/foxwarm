@@ -149,7 +149,8 @@ function Show-SignIn($DataRoot) {
 # has already used, keeps its binding: config.yaml is never replaced.
 $Loopback = $false
 function Write-LoopbackHint($DataRoot) {
-  Write-Step "Only this computer can connect. To allow other devices, set bot.httpHost to 0.0.0.0 in '$(Join-Path $DataRoot 'state\config.yaml')' and run: & '$Dir\foxwarmctl.cmd' restart"
+  Write-Step "Only this computer can connect. To let other devices connect, open Nodes > New nodes in the WebUI and turn on 'Allow other devices to connect'."
+  Write-Step "If this computer is directly on the internet, set up a reverse proxy with HTTPS first: https://foxwarm.net/docs/installing/#reverse-proxy"
 }
 
 function Resolve-InstallerPath($Value, $BaseDir) {
