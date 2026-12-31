@@ -2,7 +2,7 @@
 export default {
   'simple.choice.title': 'How would you like to use Foxwarm?',
   'simple.choice.simple.title': 'Simple',
-  'simple.choice.simple.description': 'One conversation. Ask for anything; longer work runs in the background and the results come back here.',
+  'simple.choice.simple.description': 'Use it like any chat. Ask for anything; longer work runs in the background, and you hear back when it’s done.',
   'simple.choice.full.title': 'Full',
   'simple.choice.full.description': 'The complete workspace: several conversations side by side, files, terminals and every setting.',
   'simple.choice.later': 'You can switch at any time from the menu.',

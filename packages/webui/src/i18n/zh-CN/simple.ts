@@ -4,7 +4,7 @@ import type { Translation } from '../types'
 const zh: Translation<typeof en> = {
   'simple.choice.title': '你想怎样使用 Foxwarm？',
   'simple.choice.simple.title': '简洁模式',
-  'simple.choice.simple.description': '只有一个对话。有什么需要直接说，耗时的工作会在后台进行，结果会回到这里。',
+  'simple.choice.simple.description': '像平常聊天一样用。有什么需要直接说，耗时的工作会在后台进行，做完告诉你。',
   'simple.choice.full.title': '完整模式',
   'simple.choice.full.description': '完整的工作台：多个对话并排、文件、终端和全部设置。',
   'simple.choice.later': '之后随时可以在菜单中切换。',
