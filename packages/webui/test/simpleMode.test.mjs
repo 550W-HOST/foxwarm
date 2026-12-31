@@ -15,7 +15,8 @@ const { readSignedInAccount } = await loadTypeScriptModule('../src/accountLogin.
 const { approvalActionKind, approvalModelSummary } = await loadTypeScriptModule('../src/sessionApprovals.ts')
 const { parseWebUiModeSettings } = await loadTypeScriptModule('../src/webUiMode.ts')
 const { groupTopics } = await loadTypeScriptModule('../src/simpleTopic.ts')
-const { cronRepeat, repeatText, reminderSchedule, reminderText, orderReminders, isTopicReminder } = await loadTypeScriptModule('../src/simpleReminders.ts')
+const { reminderSchedule, reminderText, orderReminders, isTopicReminder } = await loadTypeScriptModule('../src/simpleReminders.ts')
+const { cronRepeat, repeatText, timerRepeat } = await loadTypeScriptModule('../src/timerRepeat.ts')
 const { backgroundItems, orderBackgroundItems, workMissing, readTopicWork, topicWorkReader, stopWork, stopState, canStop } = await loadTypeScriptModule('../src/simpleBackground.ts')
 const { plainCommunicationText } = await loadTypeScriptModule('../src/components/sessionCommunications.ts')
 
@@ -164,16 +165,29 @@ test('the sidebar groups topics by the local day of their last activity, in orde
   assert.deepEqual(groupTopics([], now), [])
 })
 
-test('reminders read their common repeats in words, and anything else as a repeat', () => {
+test('timers read their common repeats in words, and nothing else', () => {
   assert.deepEqual(cronRepeat('0 19 * * 0'), { kind: 'weekly', day: 0, time: '7:00 PM' })
   assert.deepEqual(cronRepeat('30 9 * * 7'), { kind: 'weekly', day: 0, time: '9:30 AM' })
   assert.deepEqual(cronRepeat('0 9 * * 1-5'), { kind: 'weekdays', time: '9:00 AM' })
   assert.deepEqual(cronRepeat('0 9 1 * *'), { kind: 'monthly', day: 1, time: '9:00 AM' })
   assert.deepEqual(cronRepeat('15 * * * *'), { kind: 'hourly', minute: 15 })
   assert.deepEqual(cronRepeat('*/30 * * * *'), { kind: 'minutes', every: 30 })
-  for (const cron of ['0 9 * 1 *', '0 9,18 * * *', '0 9 * * 1,3', '@daily', undefined]) assert.deepEqual(cronRepeat(cron), { kind: 'custom' }, String(cron))
+  for (const cron of ['*/45 * * * *', '0 9 * 1 *', '0 9,18 * * *', '0 9 * * 1,3', '@daily', undefined]) assert.deepEqual(cronRepeat(cron), { kind: 'custom' }, String(cron))
   assert.deepEqual(['0 21 * * *', '0 19 * * 0', '0 9 1 * *', '*/30 * * * *', '0 9 * 1 *'].map(cron => repeatText(cronRepeat(cron))),
-    ['Daily, 9:00 PM', 'Sundays, 7:00 PM', 'Monthly, day 1, 9:00 AM', 'Every 30 minutes', 'Repeats'])
+    ['Daily, 9:00 PM', 'Sundays, 7:00 PM', 'Monthly, day 1, 9:00 AM', 'Every 30 minutes', null])
+})
+
+test('a repeat is stated only when its time is known to hold on this device', () => {
+  const at = (day, hour, minute = 0) => new Date(2026, 11, day, hour, minute).getTime()
+  const timer = { mode: 'cron', cron: '30 8 * * 1-5' }
+  const text = row => repeatText(timerRepeat({ ...timer, ...row }))
+  assert.equal(text({ nextRunAt: at(21, 8, 30) }), 'Weekdays, 8:30 AM')
+  // The server's 8:30 falls at another time here, or nothing says when it falls.
+  assert.equal(text({ nextRunAt: at(21, 16, 30) }), null)
+  assert.equal(text({ nextRunAt: null, paused: true }), null)
+  // A paused timer has no next run; its last one tells as much.
+  assert.equal(text({ nextRunAt: null, paused: true, lastTriggeredAt: at(18, 8, 30) }), 'Weekdays, 8:30 AM')
+  assert.equal(text({ nextRunAt: null, paused: true, timeZone: 'Asia/Tokyo' }), 'Weekdays, 8:30 AM')
 })
 
 test('a reminder row says what, how it repeats and when it comes next, or that it is paused', () => {
