@@ -17,6 +17,20 @@ public sealed partial class AcpRuntimeTests
     private static Task<JsonObject> Switch(AcpRuntimeFixture f, string runtime = "peer", bool preview = false) =>
         f.Main.Manager.SwitchRuntimeAsync(f.Owner, runtime, preview);
 
+    // Limits the next Foxwarm context to this many tokens of history beside the prompt and the tools.
+    // Both grow with the framework's own text, so they are measured in the Session, not assumed.
+    private static async Task<int> LimitHistory(AcpRuntimeFixture f, int tokens)
+    {
+        await Switch(f, "foxwarm");
+        var prompt = SessionWait.Text(f.Owner.Entry.Snapshot().AuthorityEnvelope["persistentMemorySnapshot"])!;
+        var tools = f.Main.Manager.ModelDefinitions(f.Owner).ToJsonText();
+        await Switch(f);
+        var used = CompactCandidateBuilder.Tokens(prompt) + CompactCandidateBuilder.Tokens(tools);
+        var threshold = (int)Math.Ceiling((used + tokens) / CompactPlannerHistory.InputFraction);
+        f.Owner.Entry.WithState(state => state.AuthorityEnvelope["compactThresholdTokens"] = threshold);
+        return threshold;
+    }
+
     private static JsonObject InputRow(string text) => TranscriptRow("user", new JsonObject { ["text"] = text });
 
     private static async Task<string> Play(AcpPeerConnection peer, string id, string text, bool fresh = true)
@@ -332,8 +346,7 @@ public sealed partial class AcpRuntimeTests
     public async Task Switch_overflow_blocks_survive_rolling_and_restore_without_duplicate_rows()
     {
         await using var f = await AcpRuntimeFixture.CreateAsync();
-        // Leave room for the native tool definitions while forcing the history to overflow.
-        f.Owner.Entry.WithState(state => state.AuthorityEnvelope["compactThresholdTokens"] = 20000);
+        await LimitHistory(f, 3000);
         await AppendAsync(f, Enumerable.Range(1, 400).Select(i => InputRow($"row-{i}:" + new string('x', 300))));
         await f.RunAsync("tail", async peer => await Play(peer, "first", "answer"));
         var native = await Switch(f, "foxwarm");
