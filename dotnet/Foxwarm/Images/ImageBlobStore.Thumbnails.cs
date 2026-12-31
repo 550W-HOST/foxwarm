@@ -9,7 +9,7 @@ internal sealed partial class ImageBlobStore
     // Part of the cache directory and of the entity tag. The browser sends its own copy of this
     // number in the URL (THUMBNAIL_VERSION in imageThumbnail.ts), so its long-lived HTTP cache
     // drops old thumbnails too. Change both.
-    internal const int ThumbnailVersion = 1;
+    internal const int ThumbnailVersion = 2;
 
     // An original this small is its own thumbnail. GIF and WebP always convert: either can be
     // animated, and a thumbnail shows the first frame.

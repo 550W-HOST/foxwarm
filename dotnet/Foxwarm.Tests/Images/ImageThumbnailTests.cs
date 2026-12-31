@@ -3,6 +3,8 @@ using System.Security.Cryptography;
 using System.Text.Json.Nodes;
 using Foxwarm.Images;
 using Foxwarm.Storage;
+using Microsoft.AspNetCore.Builder;
+using Microsoft.AspNetCore.Http;
 using SkiaSharp;
 
 namespace Foxwarm.Tests;
@@ -82,18 +84,110 @@ public sealed class ImageThumbnailTests
             Assert.InRange(pixels.GetPixel(200, y).Red, 200, 255);
     }
 
-    [Fact]
-    public void Turns_a_rotated_photo_upright()
+    /// <summary>The JPEG with an Exif segment that says how to turn it.</summary>
+    private static byte[] Turned(byte[] photo, byte orientation) =>
+    [
+        .. photo.AsSpan(0, 2),
+        // After the start marker: a big-endian TIFF with the Orientation tag alone.
+        0xFF, 0xE1, 0x00, 0x22, .. "Exif\0\0MM\0*"u8, 0, 0, 0, 8, 0, 1,
+        0x01, 0x12, 0, 3, 0, 0, 0, 1, 0, orientation, 0, 0, 0, 0, 0, 0,
+        .. photo.AsSpan(2),
+    ];
+
+    private static byte[] Drawn(int width, int height, SKEncodedImageFormat format, Action<SKCanvas> draw)
     {
-        var photo = Noise(1280, 640, SKEncodedImageFormat.Jpeg);
-        // An Exif segment after the start marker: big-endian TIFF with Orientation = 6.
-        byte[] exif =
-        [
-            0xFF, 0xE1, 0x00, 0x22, .. "Exif\0\0MM\0*"u8, 0, 0, 0, 8, 0, 1,
-            0x01, 0x12, 0, 3, 0, 0, 0, 1, 0, 6, 0, 0, 0, 0, 0, 0,
-        ];
-        var result = RasterThumbnail.Create([.. photo.AsSpan(0, 2), .. exif, .. photo.AsSpan(2)], "image/jpeg");
-        Assert.Equal((320, 640), (result.Width!.Value, result.Height!.Value));
+        using var bitmap = new SKBitmap(width, height, SKColorType.Rgba8888, SKAlphaType.Premul);
+        using (var canvas = new SKCanvas(bitmap))
+            draw(canvas);
+        using var image = SKImage.FromBitmap(bitmap);
+        using var encoded = image.Encode(format, 95)!;
+        return encoded.ToArray();
+    }
+
+    // R G over B W as stored; the letters are the upright picture's corners, row by row.
+    [Theory]
+    [InlineData(1, "RGBW")]
+    [InlineData(2, "GRWB")]
+    [InlineData(3, "WBGR")]
+    [InlineData(4, "BWRG")]
+    [InlineData(5, "RBGW")]
+    [InlineData(6, "BRWG")]
+    [InlineData(7, "WGBR")]
+    [InlineData(8, "GWRB")]
+    public void Turns_a_photo_upright(byte orientation, string corners)
+    {
+        foreach (var (width, height) in new[] { (1280, 640), (320, 160) })
+        {
+            var photo = Drawn(width, height, SKEncodedImageFormat.Jpeg, canvas =>
+            {
+                SKColor[] colors = [SKColors.Red, SKColors.Lime, SKColors.Blue, SKColors.White];
+                for (var i = 0; i < 4; i++)
+                    canvas.DrawRect(i % 2 * width / 2, i / 2 * height / 2, width / 2, height / 2, new SKPaint { Color = colors[i] });
+            });
+            var result = RasterThumbnail.Create(Turned(photo, orientation), "image/jpeg");
+            var (longSide, shortSide) = (Math.Min(width, 640), Math.Min(height, 320));
+            Assert.Equal(orientation < 5 ? (longSide, shortSide) : (shortSide, longSide), (result.Width!.Value, result.Height!.Value));
+            using var pixels = SKBitmap.Decode(result.Bytes);
+            Assert.Equal(corners, string.Concat(new[] { (1, 1), (3, 1), (1, 3), (3, 3) }.Select(at =>
+            {
+                var color = pixels.GetPixel(pixels.Width * at.Item1 / 4, pixels.Height * at.Item2 / 4);
+                return color.Red > 200 && color.Green > 200 ? 'W' : color.Red > 200 ? 'R' : color.Green > 200 ? 'G' : 'B';
+            })));
+        }
+    }
+
+    // A tall photo stored lying down: the reduced decode has to be chosen for the part that shows.
+    [Fact]
+    public void A_turned_tall_photo_keeps_its_top_and_its_detail()
+    {
+        // Stored 1800x600, shown 600x1800. Its top is the stored left end: fine lines, 4 pixels each.
+        var photo = Drawn(1800, 600, SKEncodedImageFormat.Jpeg, canvas =>
+        {
+            canvas.Clear(SKColors.Red);
+            for (var y = 0; y < 600; y += 8)
+            {
+                canvas.DrawRect(0, y, 900, 4, new SKPaint { Color = SKColors.Black });
+                canvas.DrawRect(0, y + 4, 900, 4, new SKPaint { Color = SKColors.White });
+            }
+        });
+        var result = RasterThumbnail.Create(Turned(photo, 8), "image/jpeg");
+        Assert.Equal((427, 640), (result.Width!.Value, result.Height!.Value));
+        // Orientation 8 puts the stored right end on top.
+        using (var pixels = SKBitmap.Decode(result.Bytes))
+            Assert.InRange(pixels.GetPixel(200, 100).Red, 200, 255);
+        result = RasterThumbnail.Create(Turned(photo, 6), "image/jpeg");
+        using (var pixels = SKBitmap.Decode(result.Bytes))
+        {
+            var row = Enumerable.Range(20, 380).Select(x => (int)pixels.GetPixel(x, 300).Green).Order().ToArray();
+            Assert.True(row[^40] - row[40] > 120, $"contrast {row[40]}..{row[^40]}");
+        }
+    }
+
+    [Fact]
+    public void Transparency_and_a_large_image_without_rotation_are_kept()
+    {
+        var bytes = Drawn(4200, 4200, SKEncodedImageFormat.Png, canvas => canvas.Clear(new SKColor(200, 30, 30, 128)));
+        using var pixels = SKBitmap.Decode(RasterThumbnail.Create(bytes, "image/png").Bytes);
+        Assert.Equal((640, 640), (pixels.Width, pixels.Height));
+        foreach (var at in new[] { 0, 320, 639 })
+            Assert.Equal(128, pixels.GetPixel(at, at).Alpha);
+    }
+
+    [Fact]
+    public async Task A_new_reference_says_when_the_image_is_shown_turned()
+    {
+        using var temp = new TempDirectory();
+        var store = new ImageBlobStore(temp.Path);
+        var photo = Noise(300, 100, SKEncodedImageFormat.Jpeg);
+        foreach (byte orientation in new byte[] { 1, 3, 6 })
+        {
+            var reference = await store.PutAsync(Turned(photo, orientation), "image/jpeg", "photo");
+            // The size stays the file's, which cropping works in.
+            Assert.Equal((300, 100), ((int)reference["width"]!, (int)reference["height"]!));
+            Assert.Equal(orientation == 6, reference["turned"] is not null);
+            var sent = ImageTransport.Project(new JsonObject { ["inlineDataRef"] = reference })!["inlineDataRef"]!;
+            Assert.Equal(orientation == 6, sent["turned"] is not null);
+        }
     }
 
     [Fact]
@@ -208,5 +302,34 @@ public sealed class ImageThumbnailTests
         }
         using var missing = await f.Admin.GetAsync("api/blobs/" + new string('a', 64) + ".png?thumb=1");
         Assert.Equal(HttpStatusCode.NotFound, missing.StatusCode);
+    }
+
+    [Fact]
+    public async Task An_unchanged_thumbnail_needs_access_like_the_original()
+    {
+        var current = true;
+        await using var f = await WebUiDownloadTests.Fixture.Create(fixture =>
+        {
+            var access = new Foxwarm.Channels.WebUi.WebUiAccess(new Foxwarm.Sessions.SessionRuntime(fixture.Manager), new(new JsonObject()));
+            // The request was admitted; what it may see is looked up again before the answer.
+            fixture.Server.App.Use((HttpContext context, RequestDelegate next) =>
+            {
+                access.Scope(context, new("identity", "alice", "scoped", ["chat"]), "", false, () => current);
+                return next(context);
+            });
+        });
+        var route = "api/blobs/" + await Put(f.Manager.Images, Noise(1000, 500), "image/png") + "?thumb=1";
+        using var first = await f.Admin.GetAsync(route);
+        Assert.Equal(HttpStatusCode.OK, first.StatusCode);
+        async Task<HttpStatusCode> Again()
+        {
+            using var request = new HttpRequestMessage(HttpMethod.Get, route);
+            request.Headers.IfNoneMatch.Add(first.Headers.ETag!);
+            using var response = await f.Admin.SendAsync(request);
+            return response.StatusCode;
+        }
+        Assert.Equal(HttpStatusCode.NotModified, await Again());
+        current = false;
+        Assert.Equal(HttpStatusCode.Forbidden, await Again());
     }
 }

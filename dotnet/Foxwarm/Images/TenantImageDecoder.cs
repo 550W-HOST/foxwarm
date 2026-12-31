@@ -107,10 +107,28 @@ internal sealed class TenantImageDecoder(
     /// <summary>Whether decoding leaves this process, one at a time for the tenant.</summary>
     internal bool Isolated => tenant is not null;
 
+    // At the pixel limit one image decodes to 256 MiB, so a process makes thumbnails of large
+    // ones one at a time. An isolated decoder has its own memory limit and takes one per tenant.
+    private const long LargeThumbnailPixels = 16L * 1024 * 1024;
+    private static readonly SemaphoreSlim LargeThumbnail = new(1);
+
     internal async Task<RasterCodec.Variant> ThumbnailAsync(byte[] bytes, string mime)
     {
         if (tenant is null)
-            return await Task.Run(() => RasterThumbnail.Create(bytes, mime));
+        {
+            var probe = RasterCodec.Inspect(bytes, mime);
+            if ((long)probe.Width * probe.Height <= LargeThumbnailPixels)
+                return await Task.Run(() => RasterThumbnail.Create(bytes, mime));
+            await LargeThumbnail.WaitAsync();
+            try
+            {
+                return await Task.Run(() => RasterThumbnail.Create(bytes, mime));
+            }
+            finally
+            {
+                LargeThumbnail.Release();
+            }
+        }
         var r = await Run(DecodeOperation.Thumbnail, bytes, mime, CancellationToken.None);
         return new(r.Bytes, r.Mime, r.Width, r.Height);
     }

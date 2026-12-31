@@ -204,19 +204,9 @@ internal static class RasterCodec
                 or SKEncodedOrigin.RightBottom
                 or SKEncodedOrigin.LeftBottom;
 
-    internal static SKBitmap Orient(SKBitmap raw, SKEncodedOrigin origin)
-    {
-        var swap = Swaps(origin);
-        var result = new SKBitmap(
-            swap ? raw.Height : raw.Width,
-            swap ? raw.Width : raw.Height,
-            SKColorType.Rgba8888,
-            SKAlphaType.Premul
-        );
-        using var canvas = new SKCanvas(result);
-        var w = raw.Width;
-        var h = raw.Height;
-        var matrix = origin switch
+    // Maps the stored pixels of a width x height bitmap to where they belong in the upright image.
+    internal static SKMatrix UprightMatrix(SKEncodedOrigin origin, int w, int h) =>
+        origin switch
         {
             SKEncodedOrigin.TopRight => new SKMatrix(-1, 0, w, 0, 1, 0, 0, 0, 1),
             SKEncodedOrigin.BottomRight => new SKMatrix(-1, 0, w, 0, -1, h, 0, 0, 1),
@@ -227,7 +217,18 @@ internal static class RasterCodec
             SKEncodedOrigin.LeftBottom => new SKMatrix(0, 1, 0, -1, 0, w, 0, 0, 1),
             _ => SKMatrix.Identity,
         };
-        canvas.SetMatrix(matrix);
+
+    private static SKBitmap Orient(SKBitmap raw, SKEncodedOrigin origin)
+    {
+        var swap = Swaps(origin);
+        var result = new SKBitmap(
+            swap ? raw.Height : raw.Width,
+            swap ? raw.Width : raw.Height,
+            SKColorType.Rgba8888,
+            SKAlphaType.Premul
+        );
+        using var canvas = new SKCanvas(result);
+        canvas.SetMatrix(UprightMatrix(origin, raw.Width, raw.Height));
         canvas.DrawBitmap(raw, 0, 0, new SKSamplingOptions(SKFilterMode.Nearest));
         canvas.Flush();
         return result;

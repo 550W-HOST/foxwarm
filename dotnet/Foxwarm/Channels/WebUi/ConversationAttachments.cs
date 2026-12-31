@@ -80,7 +80,7 @@ internal static partial class ConversationAttachments
                 item = Fields(part, "toolUseId");
                 // What the thumbnails and the viewer need. A running activity sends its list again with every change.
                 if (part["inlineDataRef"] is JsonObject reference)
-                    item["inlineDataRef"] = Fields(reference, "blobId", "path", "mimeType", "width", "height");
+                    item["inlineDataRef"] = Fields(reference, "blobId", "path", "mimeType", "width", "height", "turned");
                 else item["inlineData"] = part["inlineData"]?.DeepClone();
             }
             if (part["functionCall"] is JsonObject call && Text(call["name"]) is "send_file" or "functions.send_file" or "call_tool" or "ctl"

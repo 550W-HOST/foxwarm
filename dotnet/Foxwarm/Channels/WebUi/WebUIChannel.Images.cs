@@ -212,13 +212,13 @@ internal sealed partial class WebUIChannel
         headers.XContentTypeOptions = "nosniff";
         if (context.Request.Headers.IfNoneMatch.ToString() == tag)
         {
+            Recheck();
             headers.ETag = tag;
             headers.CacheControl = LongLived;
             return Results.StatusCode(304);
         }
         var thumbnail = await sessions.Images.ThumbnailAsync(blobId, context.RequestAborted);
-        if (!downloads.Authorizes(context))
-            WebUiAccess.Request(context)?.Require();
+        Recheck();
         // A browser would paint the readable part of a damaged image, which looks like a real one.
         if (thumbnail.Broken)
         {
@@ -230,6 +230,13 @@ internal sealed partial class WebUIChannel
         if (thumbnail.Settled)
             headers.ETag = tag;
         return Results.File(thumbnail.Bytes, thumbnail.MimeType);
+
+        // Access may have been withdrawn since the route admitted the request.
+        void Recheck()
+        {
+            if (!downloads.Authorizes(context))
+                WebUiAccess.Request(context)?.Require();
+        }
     }
 
     private async Task<IResult> BlobResultAsync(string blobId, HttpContext context)
