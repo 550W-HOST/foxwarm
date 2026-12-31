@@ -150,6 +150,7 @@ internal sealed partial class SessionOwner
                 ["toolCalls"] = new JsonArray(),
             };
             latestDraftProgress = new ResponsesStreamProgress("", "", []);
+            StartGenerationLocked(externalRuntime);
             ResetStreamActivity(startedAt);
             emittedDraft = (JsonObject)draft.DeepClone();
             lastDraftSent = lastToolArgsSent = draftClock.GetTimestamp();
@@ -178,6 +179,8 @@ internal sealed partial class SessionOwner
         {
             if (draft is null)
                 return;
+            // Counted before the committed part is taken out: the status covers the whole request.
+            generation?.Observe(progress, GenerationNow());
             if (
                 draft["committedThrough"]?.GetValue<int>() is int through
                 && progress.Parts is not null
@@ -567,6 +570,7 @@ internal sealed partial class SessionOwner
             FlushDraftLocked();
             draft = emittedDraft = null;
             latestDraftProgress = null;
+            SettleGenerationLocked();
             ResetStreamActivity(null);
             Emit(SessionEventKind.DraftChanged);
         }
@@ -581,6 +585,7 @@ internal sealed partial class SessionOwner
             FlushDraftLocked();
             draft = emittedDraft = null;
             latestDraftProgress = null;
+            SettleGenerationLocked();
             ResetStreamActivity(null);
             Emit(SessionEventKind.DraftChanged);
         }

@@ -92,6 +92,24 @@ internal sealed partial class SecretRedactor
     internal string Redact(string text, ICollection<string>? hits = null) =>
         Scan(text, true, hits) ?? text;
 
+    // Shorter starts say nothing about a value and are common in ordinary text.
+    private const int MinimumPartialLength = 4;
+
+    // The text without its longest ending that is the start of a known form.
+    internal string WithoutPartialEnd(string text)
+    {
+        var longest = 0;
+        foreach (var pattern in candidates.Values.SelectMany(group => group))
+            for (
+                var length = Math.Min(pattern.Text.Length - 1, text.Length);
+                length >= MinimumPartialLength && length > longest;
+                length--
+            )
+                if (text.AsSpan(text.Length - length).SequenceEqual(pattern.Text.AsSpan(0, length)))
+                    longest = length;
+        return longest == 0 ? text : text[..^longest];
+    }
+
     // Copy-on-write: returns the same node when nothing matched.
     internal JsonNode? Redact(JsonNode? node, ICollection<string>? hits = null)
     {

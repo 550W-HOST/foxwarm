@@ -100,7 +100,7 @@ internal sealed class McpInboundSessions(
         try
         {
             renderer = new ContextPreviewRenderer(args, externalRead: true);
-            page = owner.ViewPage(args, renderer);
+            page = owner.ViewPage(args, renderer, runtime.Manager.Secrets);
         }
         catch (InvalidDataException error)
         {
@@ -113,6 +113,13 @@ internal sealed class McpInboundSessions(
         authorization.Require(context, permission);
         if (Exact(requested) != id || !ReferenceEquals(runtime.Owner(id), owner))
             throw new McpInboundSafeException("Session is unavailable.");
+        var execution = new JsonObject
+        {
+            ["state"] = page.Runtime["state"]?.DeepClone(),
+            ["busy"] = page.Runtime["busy"]?.DeepClone(),
+            ["queueLength"] = page.Runtime["queueLength"]?.DeepClone(),
+        };
+        SessionStatus.WorkFields(page.Runtime, page.Live, execution);
         var result = new JsonObject
         {
             ["sessionId"] = id,
@@ -121,12 +128,7 @@ internal sealed class McpInboundSessions(
             ["count"] = page.Messages.Length,
             ["total"] = page.Total,
             ["historyVersion"] = page.HistoryVersion,
-            ["executionState"] = new JsonObject
-            {
-                ["state"] = page.Runtime["state"]?.DeepClone(),
-                ["busy"] = page.Runtime["busy"]?.DeepClone(),
-                ["queueLength"] = page.Runtime["queueLength"]?.DeepClone(),
-            },
+            ["executionState"] = execution,
             ["preview"] = preview,
         };
         if (page.Stale)

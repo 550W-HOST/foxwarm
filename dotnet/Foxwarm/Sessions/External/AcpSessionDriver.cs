@@ -441,6 +441,8 @@ internal sealed class AcpSessionDriver(
                 && SessionWait.Text(parameters["sessionId"]) != sessionId
             )
                 return;
+            // Any update shows the agent is alive, including one without text such as its tools'.
+            Owner.NoteExternalActivity();
             await ObserveAsync(() => UpdateAsync(update));
         }
         else

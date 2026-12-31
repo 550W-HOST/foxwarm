@@ -12,14 +12,45 @@ internal sealed record SessionViewPage(
     long HistoryVersion,
     JsonObject Runtime,
     (int Index, JsonObject Message)[] Messages,
-    bool Stale = false
+    bool Stale = false,
+    SessionLive? Live = null,
+    // Only on the newest page: what the current request has written and history lacks, masked.
+    SessionDraft? Draft = null
 );
 
 internal sealed partial class SessionOwner
 {
-    internal SessionViewPage ViewPage(JsonObject args, ContextPreviewRenderer renderer) =>
-        Entry.WithState(state =>
+    internal SessionViewPage ViewPage(
+        JsonObject args,
+        ContextPreviewRenderer renderer,
+        Foxwarm.Secrets.InstanceSecrets? secrets
+    )
+    {
+        // Captured before history, so output committed meanwhile is found there and not repeated.
+        var draft = args.ContainsKey("start") || args.ContainsKey("before") ? null : CaptureDraft();
+        var page = HistoryPage(args, renderer, ref draft);
+        var live = Live();
+        // A failed attempt's text is dropped, not continued, once its retry starts.
+        if (
+            page.Count == 0
+            || !SessionCatalog.Flag(page.Runtime["busy"])
+            || SessionStatus.PendingRetry(page.Runtime) is not null
+        )
+            draft = null;
+        draft = draft?.Masked(secrets, Id);
+        return page with { Live = live, Draft = draft is { Empty: false } ? draft : null };
+    }
+
+    private SessionViewPage HistoryPage(
+        JsonObject args,
+        ContextPreviewRenderer renderer,
+        ref SessionDraft? draft
+    )
+    {
+        var captured = draft;
+        var page = Entry.WithState(state =>
         {
+            captured = Uncommitted(captured, state.History);
             var total = state.History.Count;
             // Raw indices move when ACP retires a prefix. Its first sequence only advances;
             // append-only Chat readers still use the ordinary semantic rewrite version.
@@ -110,6 +141,9 @@ internal sealed partial class SessionOwner
                 rows.ToArray()
             );
         });
+        draft = captured;
+        return page;
+    }
 
     internal (
         int Estimate,
@@ -162,8 +196,14 @@ internal sealed partial class SessionOwner
 internal static class SessionStatus
 {
     // A Session's runtime state as record fields: its state, and the compaction phase, wait,
-    // live activity and queue only when present.
-    internal static JsonObject RuntimeFields(JsonObject state, JsonObject? target = null)
+    // current work, live activity and queue only when present. `live` is absent for a Session
+    // that isn't loaded here. `compact` keeps a list row short.
+    internal static JsonObject RuntimeFields(
+        JsonObject state,
+        JsonObject? target = null,
+        SessionLive? live = null,
+        bool compact = false
+    )
     {
         target ??= new JsonObject();
         target["state"] = SessionWait.Text(state["state"]) ?? "idle";
@@ -181,6 +221,7 @@ internal static class SessionStatus
                 if (SessionWait.Strings(wait[key]) is { Length: > 0 } values)
                     target[key] = Strings(values);
         }
+        WorkFields(state, live, target, compact);
         if (Activity(state) is { } activity)
             target["activity"] = activity;
         if (SessionWait.Number(state["queueLength"]) is > 0 and var queued)
@@ -188,8 +229,134 @@ internal static class SessionStatus
         return target;
     }
 
+    // What the current turn is doing, by kind, name and number, never by content: the model
+    // request it generates, the tool it runs or the retry it waits for.
+    internal static void WorkFields(JsonObject state, SessionLive? live, JsonObject target, bool compact = false)
+    {
+        var now = live?.Now ?? DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
+        long Seconds(double since) => (long)Math.Max(0, (now - since) / 1000);
+        var name = SessionWait.Text(state["state"]);
+        var since = SessionWait.Number(state["since"]);
+        if (name == "running-tool")
+        {
+            var running = state["tool"] as JsonObject;
+            var tool = new JsonObject();
+            var approval = running?["approval"] as JsonObject;
+            if (SessionWait.Text(running?["command"] ?? running?["name"]) is { } toolName)
+                tool["name"] = SessionWait.Text(running!["server"]) is { } server ? server + "/" + toolName : toolName;
+            if (!compact && SessionWait.Text(running?["executionNode"]) is { } node)
+                tool["node"] = node;
+            if (SessionWait.Number(approval?["since"]) is { } asked)
+                tool["seconds"] = Seconds(asked);
+            else if (running is not null && since is { } started)
+                tool["seconds"] = Seconds(started + (SessionWait.Number(running["heldMs"]) ?? 0));
+            if (approval is not null || SessionCatalog.Flag(state["awaitingApproval"]))
+                tool["awaitingApproval"] = true;
+            if (running is not null && live?.RunningTools > 1)
+                tool["moreRunning"] = live.RunningTools - 1;
+            // Between a finished batch and the next request there is no tool to name.
+            if (tool.Count > 0)
+                target["tool"] = tool;
+            return;
+        }
+        if (name != "requesting-model")
+            return;
+        if (PendingRetry(state) is { } waiting)
+        {
+            var retry = new JsonObject { ["attempt"] = waiting["nextAttempt"]?.DeepClone() };
+            if (!compact)
+                retry["maxAttempts"] = waiting["maxAttempts"]?.DeepClone();
+            retry["inSeconds"] = (long)Math.Max(0, Math.Ceiling((SessionWait.Number(waiting["retryAt"])!.Value - now) / 1000));
+            if (!compact && SessionWait.Text(waiting["reason"]) is { Length: > 0 } reason)
+                retry["reason"] = ToolActivity.SingleLine(reason);
+            target["retry"] = retry;
+            return;
+        }
+        if (live is null || SessionWait.Text(state["active"]?["phase"]) == "compaction")
+            return;
+        var progress = live.Generation;
+        var generating = new JsonObject { ["phase"] = progress?.Phase ?? "waiting" };
+        if (progress?.Tool is { } writing)
+            generating["tool"] = writing;
+        if (!compact && progress is not null)
+        {
+            var characters = new JsonObject();
+            foreach (
+                var (kind, count) in new[]
+                {
+                    ("reasoning", progress.Reasoning),
+                    ("text", progress.Text),
+                    ("toolArguments", progress.ToolArguments),
+                }
+            )
+                if (count > 0)
+                    characters[kind] = count;
+            if (characters.Count > 0)
+                generating["characters"] = characters;
+        }
+        if (since is { } requested)
+            generating["seconds"] = Seconds(requested);
+        if (progress?.LastOutputAt is { } output)
+            generating["lastOutputSeconds"] = Seconds(output);
+        target["generating"] = generating;
+    }
+
+    // The backoff of the turn's request or of the compaction it waits for.
+    internal static JsonObject? PendingRetry(JsonObject state)
+    {
+        var compaction = state["compaction"];
+        var retry = SessionWait.Text(state["active"]?["phase"]) == "compaction" && !SessionCatalog.Flag(compaction?["background"])
+            ? compaction?["retry"]
+            : state["retry"];
+        return retry is JsonObject value
+            && !SessionCatalog.Flag(value["final"])
+            && SessionWait.Number(value["retryAt"]) is not null
+            ? value
+            : null;
+    }
+
     // The runtime sentence of session view and `/status`, from RuntimeFields.
-    internal static string Runtime(JsonObject state) => RuntimeText(RuntimeFields(state));
+    internal static string Runtime(JsonObject state, SessionLive? live = null) =>
+        RuntimeText(RuntimeFields(state, live: live));
+
+    private static string WorkText(JsonObject fields)
+    {
+        static string Number(JsonNode? value) =>
+            (SessionWait.Number(value) ?? 0).ToString("N0", System.Globalization.CultureInfo.InvariantCulture);
+        static string Elapsed(JsonObject value) => value.ContainsKey("seconds") ? $" ({value["seconds"]}s)" : "";
+        if (fields["generating"] is JsonObject generating)
+        {
+            var text = $"; generating{Elapsed(generating)}: {SessionWait.Text(generating["phase"])}";
+            if (SessionWait.Text(generating["tool"]) is { } writing)
+                text += " " + writing;
+            if (generating["characters"] is JsonObject characters)
+                text += ", " + string.Join(
+                    " + ",
+                    characters.Select(kind => Number(kind.Value) + " " + (kind.Key == "toolArguments" ? "tool argument" : kind.Key))
+                ) + " characters";
+            return text + (
+                generating["lastOutputSeconds"] is { } last ? $", last output {last}s ago" : ", no output yet"
+            );
+        }
+        if (fields["tool"] is JsonObject tool)
+            return $"; tool{Elapsed(tool)}: {string.Join(
+                ", ",
+                new[]
+                {
+                    SessionWait.Text(tool["name"]) is { } name
+                        ? name + (SessionWait.Text(tool["node"]) is { } node ? " on " + node : "")
+                        : null,
+                    SessionCatalog.Flag(tool["awaitingApproval"]) ? "waiting for approval" : null,
+                    tool["moreRunning"] is { } more ? more + " more running" : null,
+                }.Where(part => part is not null)
+            )}";
+        if (fields["retry"] is JsonObject retry)
+            return $"; retry {retry["attempt"]}"
+                + (retry["maxAttempts"] is { } most ? "/" + most : "")
+                + $" in {retry["inSeconds"]}s"
+                + (SessionWait.Text(retry["reason"]) is { } reason ? ": " + reason : "");
+        return "";
+    }
 
     private static string RuntimeText(JsonObject fields)
     {
@@ -208,6 +375,7 @@ internal static class SessionStatus
             if (SessionWait.Strings(fields["waitQuestionIds"]) is { Length: > 0 } questions)
                 name += "; questions: " + string.Join(", ", questions);
         }
+        name += WorkText(fields);
         if (SessionWait.Text(fields["activity"]) is { } activity)
             name += "; activity: " + Quote(activity);
         var queued = SessionWait.Number(fields["queueLength"]) ?? 0;
@@ -250,7 +418,7 @@ internal static class SessionStatus
 
     // One Session of session list and of the recent children of session status. The message
     // seq, display name and last message time are left out when there are none.
-    internal static JsonObject Row(JsonObject dto, string? current = null)
+    internal static JsonObject Row(JsonObject dto, string? current = null, SessionLive? live = null)
     {
         var id = SessionWait.Text(dto["id"]);
         var row = new JsonObject { ["id"] = id };
@@ -261,7 +429,7 @@ internal static class SessionStatus
         if ((long)(SessionWait.Number(dto["latestMessageSeq"]) ?? 0) is > 0 and var latest)
             row["latestMessageSeq"] = latest;
         row["activeMessages"] = (long)(SessionWait.Number(dto["messageCount"]) ?? 0);
-        RuntimeFields(dto["runtimeState"]!.AsObject(), row);
+        RuntimeFields(dto["runtimeState"]!.AsObject(), row, live, compact: true);
         if (SessionWait.Number(dto["lastMessageTime"]) is > 0 and var last)
             row["lastMessageAt"] = Date(last);
         return row;
@@ -378,7 +546,7 @@ internal sealed partial class SessionManager
                 target
             );
             var renderer = new ContextPreviewRenderer(args);
-            var page = target.ViewPage(args, renderer);
+            var page = target.ViewPage(args, renderer, secrets);
             if (page.Stale)
                 return new JsonObject
                 {
@@ -499,7 +667,7 @@ internal sealed partial class SessionManager
             list["total"] = total;
             list["start"] = start;
             list["sessions"] = new JsonArray(
-                page.Select(row => (JsonNode?)SessionStatus.Row(row, source.Id)).ToArray()
+                page.Select(row => (JsonNode?)SessionStatus.Row(row, source.Id, LiveOf(row))).ToArray()
             );
             if (page.Length > 0 && start + page.Length < total)
             {
@@ -632,14 +800,23 @@ internal sealed partial class SessionManager
         status["effectiveChildModel"] = dto["effectiveChildModelKey"]?.DeepClone();
         status["childEffort"] = meta.ChildEffort;
         status["effectiveChildEffort"] = dto["effectiveChildEffort"]?.DeepClone();
-        status["runtime"] = SessionStatus.RuntimeFields(dto["runtimeState"]!.AsObject());
+        status["runtime"] = SessionStatus.RuntimeFields(
+            dto["runtimeState"]!.AsObject(),
+            live: statusTarget.Live()
+        );
         if (meta.Busy)
             status["busy"] = true;
         status["recentChildren"] = new JsonArray(
-            children.Select(row => (JsonNode?)SessionStatus.Row(row)).ToArray()
+            children.Select(row => (JsonNode?)SessionStatus.Row(row, live: LiveOf(row))).ToArray()
         );
         return status;
     }
+
+    // Only a busy Session that is already loaded here has live facts; none is loaded for them.
+    private SessionLive? LiveOf(JsonObject row) =>
+        SessionCatalog.Flag(row["busy"]) && sessions.TryGetValue(SessionWait.Text(row["id"])!, out var owner)
+            ? owner.Live()
+            : null;
 
     private bool IsCurrentSessionReference(SessionOwner source, string requested)
     {

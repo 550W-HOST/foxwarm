@@ -308,7 +308,7 @@ internal sealed partial class ContextPreviewRenderer
         return RenderItems(
             items,
             $"Session `{sessionId}` · active indices [{page.Begin},{page.End}) of {page.Total}; historyVersion:{page.HistoryVersion}.\n"
-                + SessionStatus.Runtime(page.Runtime),
+                + SessionStatus.Runtime(page.Runtime, page.Live),
             matched => $"{matched} matches from {items.Length} selected eligible source records.",
             page.Count == 0 ? "Header only."
                 : items.Length == 0 ? "No eligible content in this range."
@@ -316,7 +316,8 @@ internal sealed partial class ContextPreviewRenderer
             navigation,
             runningCallId: SessionWait.Text(page.Runtime["state"]) == "running-tool"
                 ? SessionWait.Text(page.Runtime["tool"]?["id"])
-                : null
+                : null,
+            closing: page.Draft is { } draft ? max => Draft(draft, max) : null
         );
     }
 
@@ -366,7 +367,10 @@ internal sealed partial class ContextPreviewRenderer
         string empty,
         IReadOnlyList<string>? extraNotices = null,
         int? maxItems = null,
-        string? runningCallId = null
+        string? runningCallId = null,
+        // A section after the items, rendered within the given length. It may take two fifths of
+        // the budget, and what the items leave.
+        Func<int, string?>? closing = null
     )
     {
         var filtered = FilterItems(items);
@@ -382,7 +386,13 @@ internal sealed partial class ContextPreviewRenderer
                 : externalRead ? " Archive originals are not available through this endpoint."
                 : ""
             );
-        var contentBudget = budget - footer.Length - 2;
+        var totalBudget = budget - footer.Length - 2;
+        var contentBudget = totalBudget - (closing?.Invoke(totalBudget * 2 / 5) is { } ending ? ending.Length + 2 : 0);
+        string Finish(string content) =>
+            content
+            + (contentBudget < totalBudget ? "\n\n" + closing!(totalBudget - content.Length - 2) : "")
+            + "\n\n"
+            + footer;
         var selectionOmitted = selected.Count() - sourceMatches.Length;
         if (selectionOmitted > 0)
             notices.Add(
@@ -412,7 +422,7 @@ internal sealed partial class ContextPreviewRenderer
                 used += bounded.Length + separator;
             }
             var titleReserve = Math.Min(160, title.Length) + 1;
-            Append(context, Math.Max(0, Math.Min(360, available - used - titleReserve)));
+            Append(context, Math.Max(0, Math.Min(Math.Max(360, budget / 10), available - used - titleReserve)));
             foreach (var notice in priority)
             {
                 var remaining = available - used - titleReserve;
@@ -451,9 +461,7 @@ internal sealed partial class ContextPreviewRenderer
         if (matched.Length == 0)
         {
             var suffix = "\n\n" + empty;
-            return Clip((Prefix(suffix.Length) + suffix).TrimStart(), contentBudget)
-                + "\n\n"
-                + footer;
+            return Finish(Clip((Prefix(suffix.Length) + suffix).TrimStart(), contentBudget));
         }
         var prefix = Prefix(242);
         var output = prefix.Length > 0 ? prefix + "\n\n" : "";
@@ -578,6 +586,6 @@ internal sealed partial class ContextPreviewRenderer
             var note = "\n\n" + Omission(matched.Length - tail);
             output = Clip(output, contentBudget - note.Length) + note;
         }
-        return Clip(output, contentBudget).TrimEnd() + "\n\n" + footer;
+        return Finish(Clip(output, contentBudget).TrimEnd());
     }
 }

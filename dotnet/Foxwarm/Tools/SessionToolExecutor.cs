@@ -1041,6 +1041,12 @@ internal sealed partial class SessionToolExecutor(
         };
         if (resolved.Name != resolved.InvocationName)
             result["invocationName"] = resolved.InvocationName;
+        // The ctl command models know this builtin by, for a status that names the running tool.
+        if (
+            resolved is { InvocationName: "ctl", Source: "builtin" }
+            && CtlParser.CommandFor(resolved.Name, resolved.Args)?.Path is { } command
+        )
+            result["command"] = command;
         if (resolved.Server is not null)
             result["server"] = resolved.Server;
         if (

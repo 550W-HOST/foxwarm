@@ -249,7 +249,7 @@ internal sealed partial class SessionOwner
             );
             if (meta.Busy && ApprovalWaits(meta.BusyStartedAt) is { Count: > 0 } waits)
                 runtime["approvalWaits"] = waits;
-            running = runningTools.Select(tool => SessionWait.Text(tool.Projection["tool"]?["id"])).Distinct().Count();
+            running = RunningToolCountLocked();
             runtime["perCallToolActivity"] = true;
             if (Processing)
                 runtime["processing"] = true;
@@ -264,6 +264,10 @@ internal sealed partial class SessionOwner
             runtime["moreRunning"] = activity is null || activity.CallId == shown ? running - 1 : running;
         return runtime;
     }
+
+    // Under runtimeGate. A ToolScript's last call can hold a lease under the script's own call ID.
+    private int RunningToolCountLocked() =>
+        runningTools.Select(tool => SessionWait.Text(tool.Projection["tool"]?["id"])).Distinct().Count();
 
     internal void BeginModelAttempt(bool preparing = false)
     {
