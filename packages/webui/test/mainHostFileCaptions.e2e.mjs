@@ -1,7 +1,8 @@
 // The caption of a sent file in the Chat, on a real Main: from each way a model can send one
 // (ctl with inline and named values, send_file, a script), beside files without a caption, in every
 // view, after a reload, and under the title of the image and file viewers. The scripted provider
-// also checks that a script's caption is never sent back to the model.
+// also checks that a script's caption is never sent back to the model, not even when it reads the
+// run or its own history, and isn't kept for a file sent elsewhere.
 //
 // FOXWARM_SCREENSHOT_DIR keeps screenshots of desktop and phone, light and dark.
 import assert from 'node:assert/strict'
@@ -33,11 +34,20 @@ text = "From a " + "script: " + "\\n".join(["first line", "second line"])
 return [call_tool("ctl", {"command": "file send tall.png --caption @text", "values": {"text": text}}), call_tool("builtin:send_file", {"filePath": "plain-3.png"})]
 `
 const scriptCaption = 'From a script: first line\nsecond line'
-const failures = [], inputs = []
+// The ends of these captions are computed, so nothing the model wrote or a short summary has them.
+const quiet = `
+text = "\\n".join(["Line " + str(n) + " of the notes." for n in range(80)]) + "\\nEND-" + str(7000 + 391)
+call_tool("send_file", {"filePath": "notes.txt", "sessionId": "other", "caption": text.replace("END-", "ELSEWHERE-")})
+return call_tool("send_file", {"filePath": "plain-1.png", "caption": text})
+`
+const failures = [], inputs = [], quietInputs = []
 const model = createServer(async (request, response) => {
   try {
     let raw = ''; for await (const chunk of request) raw += chunk
     const { input } = JSON.parse(raw)
+    const answer = output => { response.writeHead(200, { 'content-type': 'text/event-stream' }); response.end('data: ' + JSON.stringify({ type: 'response.completed', response: { output, usage: { input_tokens: 40, output_tokens: 4 } } }) + '\n\n') }
+    if (JSON.stringify(input).includes('HELLO')) return answer([{ type: 'message', role: 'assistant', content: [{ type: 'output_text', text: 'HELLO-BACK' }] }])
+    if (JSON.stringify(input).includes('QUIET')) { quietInputs.push(input); return answer(await quietTurn(input)) }
     inputs.push(input)
     const step = input.filter(row => row.type === 'function_call').length
     const call = (id, { name, args }) => ({ type: 'function_call', call_id: id, name, arguments: JSON.stringify(args) })
@@ -48,6 +58,24 @@ const model = createServer(async (request, response) => {
     response.end('data: ' + JSON.stringify({ type: 'response.completed', response: { output, usage: { input_tokens: 40, output_tokens: 4 } } }) + '\n\n')
   } catch (error) { failures.push(error.stack); response.writeHead(500); response.end(String(error)) }
 })
+/** The model sends two files from a script, then reads that run and that message in every way it can. */
+async function quietTurn(input) {
+  const outputs = input.filter(row => row.type === 'function_call_output')
+  const messages = (await fixture.api('GET', '/api/sessions/quiet/history')).body.messages
+  const sent = messages.find(message => message.parts.some(part => part.functionResponse?.__meta?.toolScriptSubCalls))
+  const run = JSON.stringify(outputs[0] ?? '').match(/tsr_\w+/)?.[0]
+  const recall = `history recall msg#${sent?.__meta.seq}`
+  const steps = [
+    { name: 'run_script', args: { summary: 'Send two files', code: quiet } },
+    { name: 'ctl', args: { command: `script get ${run}` } },
+    { name: 'ctl', args: { command: recall } },
+    { name: 'run_script', args: { summary: 'Read it back', code: `return call_tool("ctl", {"command": "${recall}"})` } },
+    { name: 'run_script', args: { summary: 'Read the run', code: `return call_tool("ctl", {"command": "script get ${run}"})` } },
+  ]
+  const step = steps[outputs.length]
+  return step ? [{ type: 'function_call', call_id: 'quiet-' + outputs.length, name: step.name, arguments: JSON.stringify(step.args) }]
+    : [{ type: 'message', role: 'assistant', content: [{ type: 'output_text', text: 'QUIET-DONE' }] }]
+}
 model.listen(0, '127.0.0.1'); await once(model, 'listening')
 await writeFile(fixture.modelPath, JSON.stringify({ default: 'local/wire', providers: { local: { providerType: 'openai-responses', baseUrl: `http://127.0.0.1:${model.address().port}`, models: ['wire'] } } }))
 /** A small bar chart: neutral content that reads as a picture in the screenshots. */
@@ -73,6 +101,21 @@ try {
   assert(inputs.length >= 3)
   for (let index = 1; index < inputs.length; index++) assert.deepEqual(inputs[index].slice(0, inputs[index - 1].length), inputs[index - 1], 'each request extends the last')
   assert(!JSON.stringify(inputs).includes('fileCaption')); assert(!JSON.stringify(inputs).includes('From a script: first line'))
+
+  for (const id of ['quiet', 'other']) await fixture.api('POST', '/api/sessions', { agentId: 'main', sessionId: id })
+  // A Session someone has written in from the WebUI can be sent files.
+  await fixture.api('POST', '/api/sessions/other/message', { text: 'HELLO' })
+  await until(async () => JSON.stringify((await fixture.api('GET', '/api/sessions/other/history')).body.messages).includes('HELLO-BACK'), 'the other Session')
+  await fixture.api('POST', '/api/sessions/quiet/message', { text: 'QUIET: send the notes.' })
+  const quietHistory = async () => JSON.stringify((await fixture.api('GET', '/api/sessions/quiet/history')).body.messages)
+  await until(async () => (await quietHistory()).includes('QUIET-DONE'), 'the quiet turn', 60000)
+  const read = quietInputs.at(-1).filter(row => row.type === 'function_call_output').map(row => JSON.stringify(row.output))
+  assert.equal(read.length, 5)
+  assert(read[0].includes('fileDelivery'), 'the script sent both files: ' + read[0])
+  assert(read[1].includes('subCalls') && read[3].includes('toolScriptSubCalls') && read[4].includes('subCalls'), 'the reads return the script\'s calls: ' + read.map(text => text.slice(0, 300)).join('\n'))
+  read.forEach((text, index) => assert(!text.includes('END-7391') && !text.includes('ELSEWHERE-7391') && !text.includes('fileCaption'), 'result ' + index + ' has the caption'))
+  assert((await quietHistory()).includes('END-7391'), 'the timeline has it')
+  assert(!(await quietHistory()).includes('ELSEWHERE-7391'), 'a caption for another Session is not kept here')
 
   const page = await fixture.openApp()
   await page.setViewport({ width: 1440, height: 900 })
@@ -115,8 +158,28 @@ try {
   await page.click(tile('survey.png') + ' .file-caption-more')
   await page.waitForFunction(selector => document.querySelector(selector + ' .file-caption').hasAttribute('data-expanded'), {}, tile('survey.png'))
   assert((await tiles())[4].lines > 20)
+  await sleep(400) // the height animation
   await page.click(tile('survey.png') + ' .file-caption-more')
   assert.equal((await tiles())[4].lines, 4)
+  await sleep(400)
+
+  // Opening a long caption at the end of the conversation keeps its beginning in view.
+  await page.setViewport({ width: 1440, height: 700 })
+  await page.evaluate(() => window.foxwarmTest.switchToSession('quiet'))
+  const more = '[data-chat-session-id="quiet"] .file-caption-more'
+  await page.waitForSelector(more, { visible: true }); await sleep(600)
+  const place = () => page.evaluate(() => {
+    const caption = document.querySelector('[data-chat-session-id="quiet"] .file-caption'); let scroller = caption
+    while (!(scroller.scrollHeight > scroller.clientHeight + 1 && /auto|scroll/.test(getComputedStyle(scroller).overflowY)) && scroller.parentElement) scroller = scroller.parentElement
+    return { top: Math.round(caption.getBoundingClientRect().top), height: Math.round(caption.getBoundingClientRect().height), scrolled: Math.round(scroller.scrollTop) }
+  })
+  const closed = await place(); await page.click(more)
+  await page.waitForFunction(() => document.querySelector('[data-chat-session-id="quiet"] .file-caption').getBoundingClientRect().height > 1000); await sleep(500)
+  const opened = await place(); assert.equal(opened.top, closed.top, JSON.stringify([closed, opened]))
+  assert((await page.$eval('[data-chat-session-id="quiet"] .file-caption-text', element => element.textContent)).endsWith('END-7391'))
+  await page.$eval(more, element => element.click()); await sleep(500)
+  assert.equal((await place()).height, closed.height)
+  await page.setViewport({ width: 1440, height: 900 }); await open('conversation')
 
   // The image viewer: the caption under the title, changing with the image.
   const viewer = () => page.evaluate(() => {
@@ -153,7 +216,7 @@ try {
     const shot = name => page.screenshot({ path: join(shots, `${name}-${size}-${scheme}.png`), captureBeyondViewport: false })
     const at = async (name, block) => { await page.$eval(tile(name), (element, block) => element.scrollIntoView({ block, behavior: 'instant' }), block); await sleep(400) }
     await at('chart.png', 'start'); await shot('1-files-top'); await at('plain-3.png', 'end'); await shot('2-files-end')
-    await at('survey.png', 'center'); await page.click(tile('survey.png') + ' .file-caption-more'); await sleep(200); await shot('3-files-expanded'); await page.click(tile('survey.png') + ' .file-caption-more')
+    await at('survey.png', 'center'); await page.click(tile('survey.png') + ' .file-caption-more'); await sleep(500); await shot('3-files-expanded'); await page.click(tile('survey.png') + ' .file-caption-more')
     await at('chart.png', 'center'); await page.click(tile('chart.png') + ' .reply-file-main'); await shown('chart.png'); await sleep(300); await shot('4-image')
     await page.keyboard.press('ArrowRight'); await shown('plain-1.png'); await page.keyboard.press('ArrowRight'); await shown('survey.png'); await sleep(300); await shot('5-image-long')
     await page.click('.viewer-caption .file-caption-more'); await sleep(300); await shot('6-image-long-expanded'); await page.keyboard.press('Escape'); await sleep(200)

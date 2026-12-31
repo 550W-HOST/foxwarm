@@ -85,7 +85,7 @@ function ReplyFileTile({ file }: { file: ReplyFile }) {
       </>}
     </button>
     {caption ? <div className="reply-file-text">
-      <FileCaption text={caption} lines={4} />
+      <FileCaption text={caption} lines={4} inline />
       <div className="reply-file-details">
         {/* The thumbnail is the same button for the keyboard. */}
         <button type="button" tabIndex={-1} className="reply-file-name" title={file.fileName} onClick={open}>{file.fileName}</button>

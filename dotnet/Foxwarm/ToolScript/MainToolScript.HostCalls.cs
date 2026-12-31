@@ -541,6 +541,7 @@ internal sealed partial class MainToolScript
                     output[key] = record[key]?.DeepClone();
         // A nested granted invocation may carry private audit metadata on its target.
         Foxwarm.Sessions.InputSender.Strip(output["subCalls"]);
+        FileCaptions.Remove(output["subCalls"]);
         return output;
     }
 }

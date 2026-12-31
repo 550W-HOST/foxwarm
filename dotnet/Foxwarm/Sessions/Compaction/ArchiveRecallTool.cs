@@ -195,9 +195,11 @@ internal static class ArchiveRecallTool
                 records
                     .Select(record =>
                     {
-                        // Exact reads reach the model; audit evidence stays administrator-only.
+                        // Exact reads reach the model; audit evidence stays administrator-only and
+                        // file captions are for the timeline.
                         var copy = record.Message.DeepClone();
                         InputSender.Strip(copy);
+                        Foxwarm.ToolScript.FileCaptions.RemoveFromMessage(copy);
                         return (JsonNode?)copy;
                     })
                     .ToArray()
