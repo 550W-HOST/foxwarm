@@ -71,7 +71,7 @@ A matching call waits until someone approves or rejects it. The request appears 
 
 ### Skip repeated approvals
 
-Suppose an Agent needs to run `npm run build` several times. On the approval card in the WebUI, choose **Add rule…**, check the command and Node, keep **This session** and **1 hour**, then choose **Approve and add rule**. For the next hour, the same Session can run that exact command on that Node without this approval. The command can run in different directories. An Agent that can edit the build script can change what the command does.
+Suppose an Agent needs to run `npm run build` several times. On the approval card in the WebUI, choose **Allow without asking…**, check the command and Node, keep **This session** and **1 hour**, then choose **Approve and stop asking**. For the next hour, the same Session can run that exact command on that Node without this approval. The command can run in different directories. An Agent that can edit the build script can change what the command does.
 
 Only WebUI administrators can add rules. You can extend the rule to this Agent or, for requests from the global policy, all Agents. You can also choose **End of day** or **Always**. The rule applies even when a timer, a Channel message or another Session wakes the original Session. Children and forks have their own identities and do not inherit a Session rule.
 
