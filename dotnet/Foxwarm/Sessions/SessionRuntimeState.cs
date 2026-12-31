@@ -111,11 +111,12 @@ internal static class SessionRuntimeState
 
     /// <summary>
     /// Whether a catalog row's work goes on: it runs, waits for a command, another Session or a
-    /// wake, or has something queued, and isn't failed or waiting for the user. The WebUI's
+    /// wake, or has something queued, and isn't failed or waiting for the user. A wait that
+    /// <paramref name="window"/> no longer shows is as good as none. The WebUI's
     /// <c>progressState</c> calls the same Sessions running, and
     /// <c>ISessionCatalogStore.DescendantActivity</c> applies the rule to persisted rows.
     /// </summary>
-    internal static bool InProgress(JsonObject row)
+    internal static bool InProgress(JsonObject row, AttentionWindow window)
     {
         var meta = row["meta"];
         var runtime = row["_runtimeState"];
@@ -127,9 +128,10 @@ internal static class SessionRuntimeState
             return false;
         if (SessionCatalog.Flag(row["busy"]))
             return true;
-        if (SessionCatalog.WaitProjection(meta?["wait"]) is { } wait)
+        var wait = SessionCatalog.WaitProjection(meta?["wait"]);
+        if (wait is not null && window.ShowsWait(wait, SessionCatalog.Number(meta?["lastMessageTime"]) ?? 0))
             return SessionWait.Strings(wait["waitQuestionIds"]).Length == 0;
-        return !SessionCatalog.Flag(meta?["llmFailed"])
+        return (wait is not null || !SessionCatalog.Flag(meta?["llmFailed"]))
             && (
                 SessionCatalog.Number(row["queueLength"]) > 0
                 || SessionCatalog.Flag(runtime?["processing"])

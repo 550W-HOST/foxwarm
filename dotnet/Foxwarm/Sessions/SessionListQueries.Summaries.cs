@@ -81,7 +81,8 @@ internal sealed partial class SessionListQueries
             .Where(row => (SessionCatalog.Number(row["meta"]?["questions"]?["open"]) ?? 0) > 0)
             .Select(Id)
             .ToArray();
-        var running = local.Where(SessionRuntimeState.InProgress).Select(Id).ToArray();
+        var window = AttentionWindow.Current;
+        var running = local.Where(row => SessionRuntimeState.InProgress(row, window)).Select(Id).ToArray();
         // Every busy Main-local owner is maintained in the visible overlay; no owner scan.
         return Catalog.QueryAsync(() =>
             Catalog.DescendantActivity(
@@ -89,7 +90,8 @@ internal sealed partial class SessionListQueries
                 busy,
                 waiting,
                 running,
-                local.Select(Id).ToArray()
+                local.Select(Id).ToArray(),
+                window
             )
         );
     }

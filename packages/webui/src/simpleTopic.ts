@@ -1,6 +1,6 @@
 import { workAgents, personalKey } from './memberAccess'
 import { API_BASE_PATH } from './config'
-import { getSessionRuntimeStateName, type SessionRuntimeState } from './sessionRuntimeState'
+import { countsAsWaiting, getSessionRuntimeStateName, type SessionRuntimeState } from './sessionRuntimeState'
 import type { SessionQuestionsProjection, QuestionRecord } from './sessionQuestions'
 import type { ToolApprovalRecord } from './sessionApprovals'
 
@@ -78,7 +78,8 @@ export const reusableTopic = (topics: readonly TopicSummary[]): string | null =>
 /**
  * A background Session's card state. Failures come first, then anything that waits on the user,
  * then any activity. An idle Session is done when it has no Task or its Task completed; an idle
- * Session whose Task was cancelled or never completed has stopped. The server counts the running
+ * Session whose Task was cancelled or never completed has stopped. A wait too old to count
+ * (`countsAsWaiting`) leaves the Session idle. The server counts the running
  * ones by the same rule (`SessionRuntimeState.InProgress`); mainHostDescendantActivity.e2e.mjs
  * compares the two.
  */
@@ -86,8 +87,9 @@ export function progressState(session: SubtreeSession): ProgressState {
   const runtime = session.runtimeState
   const state = getSessionRuntimeStateName(session)
   if (state === 'llm-failed' || runtime?.retry?.final) return 'failed'
-  if ((session.questions?.open ?? 0) > 0 || runtime?.awaitingApproval || (state === 'waiting' && runtime?.waiting?.waitingFor === 'question')) return 'waiting'
-  if (state !== 'idle' || session.busy || (runtime?.queueLength ?? session.queueLength ?? 0) > 0 || runtime?.processing || runtime?.compaction) return 'running'
+  const waits = state === 'waiting' && countsAsWaiting(session)
+  if ((session.questions?.open ?? 0) > 0 || runtime?.awaitingApproval || (waits && runtime?.waiting?.waitingFor === 'question')) return 'waiting'
+  if (waits || (state !== 'idle' && state !== 'waiting') || session.busy || (runtime?.queueLength ?? session.queueLength ?? 0) > 0 || runtime?.processing || runtime?.compaction) return 'running'
   if (!session.task) return 'done'
   return session.task.status === 'completed' ? 'done' : 'stopped'
 }

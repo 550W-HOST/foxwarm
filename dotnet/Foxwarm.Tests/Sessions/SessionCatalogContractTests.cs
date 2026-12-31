@@ -317,7 +317,7 @@ public abstract class SessionCatalogContractTests(ITestOutputHelper output)
                 ["two"] = new(1, 0, 1),
                 ["three"] = new(0, 0, 0),
             },
-            catalog.DescendantActivity(["one", "two", "three"], ["three"], [], ["three"], ["three"])
+            catalog.DescendantActivity(["one", "two", "three"], ["three"], [], ["three"], ["three"], AttentionWindow.Current)
         );
         Assert.Equal(["two"], Ids(catalog.IdentityChildren("first")));
         Assert.Equal(
@@ -620,7 +620,7 @@ public abstract class SessionCatalogContractTests(ITestOutputHelper output)
                 ["other"] = new(0, 1, 0),
                 ["quiet"] = new(0, 0, 0),
             },
-            catalog.DescendantActivity(["topic", "other", "quiet"], ["approving"], ["approving", "fresh"], [], ["approving", "answered", "fresh"])
+            catalog.DescendantActivity(["topic", "other", "quiet"], ["approving"], ["approving", "fresh"], [], ["approving", "answered", "fresh"], AttentionWindow.Current)
         );
     }
 
@@ -629,9 +629,9 @@ public abstract class SessionCatalogContractTests(ITestOutputHelper output)
     {
         using var subject = Create();
         var catalog = subject.Store;
-        JsonObject Child(string id, string? wait = null, int queue = 0, bool failed = false, int open = 0)
+        JsonObject Child(string id, string? wait = null, int queue = 0, bool failed = false, int open = 0, int at = 6_000)
         {
-            var row = Row(id, 2, "topic");
+            var row = Row(id, at, "topic");
             if (wait is not null)
                 row["meta"]!["wait"] = JsonNode.Parse(wait);
             if (open > 0)
@@ -655,16 +655,24 @@ public abstract class SessionCatalogContractTests(ITestOutputHelper output)
             Child("failed", failed: true),
             Child("failed-queued", queue: 1, failed: true),
             Child("idle"),
+            // Their last message is older than the window: only what resumes by itself goes on.
+            Child("old-command", "{\"id\":\"w\",\"waitExecIds\":[\"calm-otter\"]}", at: 40),
+            Child("old-wake-ahead", "{\"id\":\"w\",\"startedAt\":1000,\"timeoutSeconds\":9.5}", at: 40),
+            Child("old-wake-passed", "{\"id\":\"w\",\"startedAt\":1000,\"timeoutSeconds\":5}", at: 40),
+            Child("old-children", "{\"id\":\"w\",\"waitAll\":{\"sessions\":[\"a\",\"b\"]}}", at: 40),
+            Child("old-input", "{\"id\":\"w\",\"waitForInput\":true}", at: 40),
+            Child("old-queued", "{\"id\":\"w\",\"waitForInput\":true}", queue: 1, failed: true, at: 40),
         ];
         catalog.Upsert([Row("topic", 1), .. rows]);
-        string[] going = ["command", "children", "timer", "input", "queued", "queued-wait"];
+        var window = new AttentionWindow(5_000, 10_000);
+        string[] going = ["command", "children", "timer", "input", "queued", "queued-wait", "old-command", "old-wake-ahead", "old-queued"];
         // The rule for single rows, which local owners use, and the query for the others agree.
-        Assert.Equal(going, rows.Where(SessionRuntimeState.InProgress).Select(row => row["id"]!.GetValue<string>()));
-        Assert.Equal(new DescendantActivity(0, 2, 6), catalog.DescendantActivity(["topic"], [], [], [], [])["topic"]);
+        Assert.Equal(going, rows.Where(row => SessionRuntimeState.InProgress(row, window)).Select(row => row["id"]!.GetValue<string>()));
+        Assert.Equal(new DescendantActivity(0, 2, 9), catalog.DescendantActivity(["topic"], [], [], [], [], window)["topic"]);
         // A local owner's own state replaces its persisted one.
         Assert.Equal(
-            new DescendantActivity(1, 2, 5),
-            catalog.DescendantActivity(["topic"], ["idle"], [], ["idle"], ["idle", "command", "children"])["topic"]
+            new DescendantActivity(1, 2, 8),
+            catalog.DescendantActivity(["topic"], ["idle"], [], ["idle"], ["idle", "command", "children"], window)["topic"]
         );
     }
 

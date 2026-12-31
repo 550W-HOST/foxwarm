@@ -43,7 +43,7 @@ public sealed class SessionCatalogActivityPlanTests
         string[] local = ["working", "local"];
         string[] roots = ["topic"];
 
-        var activity = catalog.DescendantActivity(roots, busy, waiting, busy, local);
+        var activity = catalog.DescendantActivity(roots, busy, waiting, busy, local, new(0, 10));
         Assert.Equal(new DescendantActivity(busyCount, 1 + waitingCount, 2 + busyCount), activity["topic"]);
 
         // Run the same statement and count the rows SQLite stepped through in full scans of a
@@ -56,7 +56,9 @@ public sealed class SessionCatalogActivityPlanTests
         Assert.Equal(raw.SQLITE_OK, raw.sqlite3_prepare_v2(db.Handle, sql, out var statement));
         using (statement)
         {
-            var index = 0;
+            raw.sqlite3_bind_int64(statement, raw.sqlite3_bind_parameter_index(statement, "$p0"), 0);
+            raw.sqlite3_bind_int64(statement, raw.sqlite3_bind_parameter_index(statement, "$p1"), 10);
+            var index = 2;
             foreach (var value in busy.Concat(waiting).Concat(busy).Concat(local).Concat(roots))
                 raw.sqlite3_bind_text(
                     statement,

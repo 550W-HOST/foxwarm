@@ -746,7 +746,8 @@ SELECT {Columns},total,busyTotal,queuedTotal,cachedTokens,inputTokens,outputToke
         string[] busy,
         string[] waiting,
         string[] running,
-        string[] local
+        string[] local,
+        AttentionWindow window
     )
     {
         var result = roots.ToDictionary(id => id, _ => default(DescendantActivity), StringComparer.Ordinal);
@@ -755,12 +756,13 @@ SELECT {Columns},total,busyTotal,queuedTotal,cachedTokens,inputTokens,outputToke
         using (ReadGate())
         {
             EnsureInitialized();
-            var busyList = Parameters(busy.Length);
-            var waitingList = Parameters(waiting.Length, busy.Length);
-            var runningList = Parameters(running.Length, busy.Length + waiting.Length);
+            // $p0 and $p1 are the window of ShownWaitSql.
+            var busyList = Parameters(busy.Length, 2);
+            var waitingList = Parameters(waiting.Length, 2 + busy.Length);
+            var runningList = Parameters(running.Length, 2 + busy.Length + waiting.Length);
             var active = busy.Length + waiting.Length + running.Length;
-            var localList = Parameters(local.Length, active);
-            var rootList = Parameters(roots.Length, active + local.Length);
+            var localList = Parameters(local.Length, 2 + active);
+            var rootList = Parameters(roots.Length, 2 + active + local.Length);
             // Local owners report their own state; persisted open requests, waits and queues count
             // for the others, each found through its partial index. The local rows are found by ID
             // through one list of all groups: an OR of lists, one of them empty, makes SQLite read
@@ -768,13 +770,13 @@ SELECT {Columns},total,busyTotal,queuedTotal,cachedTokens,inputTokens,outputToke
             var localStart =
                 active == 0
                     ? ""
-                    : $"SELECT session_id,parent_session_id,session_id IN ({busyList}),session_id IN ({waitingList}),session_id IN ({runningList}) FROM session_catalog WHERE session_id IN ({Parameters(active)})\nUNION ALL ";
+                    : $"SELECT session_id,parent_session_id,session_id IN ({busyList}),session_id IN ({waitingList}),session_id IN ({runningList}) FROM session_catalog WHERE session_id IN ({Parameters(active, 2)})\nUNION ALL ";
             const string noRequest = "COALESCE(json_extract(metadata_json,'$.meta.questions.open'),0)<=0";
             var sql = $"""
 WITH RECURSIVE start(id,parent,is_busy,is_waiting,is_running) AS (
 {localStart}SELECT session_id,parent_session_id,0,1,0 FROM session_catalog WHERE json_extract(metadata_json,'$.meta.questions.open')>0 AND session_id NOT IN ({localList})
-UNION ALL SELECT session_id,parent_session_id,0,0,1 FROM session_catalog WHERE json_type(metadata_json,'$.meta.wait.id')='text' AND json_type(metadata_json,'$.meta.wait.waitQuestionIds') IS NULL AND {noRequest} AND session_id NOT IN ({localList})
-UNION ALL SELECT session_id,parent_session_id,0,0,1 FROM session_catalog WHERE queue_length>0 AND json_type(metadata_json,'$.meta.wait.id') IS NULL AND COALESCE(json_extract(metadata_json,'$.meta.llmFailed'),0)=0 AND {noRequest} AND session_id NOT IN ({localList})),
+UNION ALL SELECT session_id,parent_session_id,0,0,1 FROM session_catalog WHERE {ShownWaitSql} AND json_type(metadata_json,'$.meta.wait.waitQuestionIds') IS NULL AND {noRequest} AND session_id NOT IN ({localList})
+UNION ALL SELECT session_id,parent_session_id,0,0,1 FROM session_catalog WHERE queue_length>0 AND {ShownWaitSql} IS NOT TRUE AND (json_type(metadata_json,'$.meta.wait.id')='text' OR COALESCE(json_extract(metadata_json,'$.meta.llmFailed'),0)=0) AND {noRequest} AND session_id NOT IN ({localList})),
 ancestors(start_id,is_busy,is_waiting,is_running,session_id,parent_session_id,trail) AS (
 SELECT id,is_busy,is_waiting,is_running,id,parent,'|'||hex(id)||'|' FROM start
 UNION ALL SELECT a.start_id,a.is_busy,a.is_waiting,a.is_running,p.session_id,p.parent_session_id,a.trail||hex(p.session_id)||'|' FROM ancestors a JOIN session_catalog p ON p.session_id=a.parent_session_id
@@ -785,7 +787,7 @@ WHERE session_id<>start_id AND session_id IN ({rootList}) GROUP BY session_id
             using var command = Command(
                 db!,
                 sql,
-                busy.Concat(waiting).Concat(running).Concat(local).Concat(roots).Cast<object?>().ToArray()
+                [window.Since, window.Now, .. busy, .. waiting, .. running, .. local, .. roots]
             );
             using var reader = command.ExecuteReader();
             while (reader.Read())

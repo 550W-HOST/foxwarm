@@ -1,11 +1,12 @@
 // "N child sessions running" and the Session panel count the same Sessions. The server counts them
 // (session-list/descendant-activity `running`), the panel classifies each row (`progressState`):
 // this puts descendants into every state on a real Main and compares the two, also after a restart,
-// when waiting Sessions are known only from the catalog.
+// when waiting Sessions are known only from the catalog and some of them have waited for days.
 import assert from 'node:assert/strict'
 import { createServer } from 'node:http'
 import { once } from 'node:events'
-import { writeFile } from 'node:fs/promises'
+import { readFile, writeFile } from 'node:fs/promises'
+import { DatabaseSync } from 'node:sqlite'
 import { join } from 'node:path'
 import { build } from 'esbuild'
 import { createHostFixture, until } from './mainHostFixture.mjs'
@@ -43,10 +44,11 @@ try {
   const create = async (sessionId, parentSessionId) => assert((await fixture.api('POST', '/api/sessions', { agentId: 'main', sessionId, ...(parentSessionId ? { parentSessionId } : {}) })).status < 300)
   await create('top')
   // Half of them one level deeper.
-  const expected = { run: 'running', input: 'running', timer: 'running', command: 'running', ask: 'waiting', approve: 'waiting', fail: 'failed', finish: 'done', idle: 'done' }
+  const old = ['old-input', 'old-timer', 'old-command', 'old-ask']
+  const expected = { 'old-input': 'running', 'old-timer': 'running', 'old-command': 'running', 'old-ask': 'waiting', run: 'running', input: 'running', timer: 'running', command: 'running', ask: 'waiting', approve: 'waiting', fail: 'failed', finish: 'done', idle: 'done' }
   await create('middle', 'top')
   for (const [index, id] of Object.keys(expected).entries()) await create(id, index % 2 ? 'middle' : 'top')
-  for (const id of Object.keys(expected)) if (id !== 'idle') await fixture.api('POST', `/api/sessions/${id}/message`, { text: `DO ${id}` })
+  for (const id of Object.keys(expected)) if (id !== 'idle') await fixture.api('POST', `/api/sessions/${id}/message`, { text: `DO ${id.replace('old-', '')}` })
   const states = async () => Object.fromEntries((await fixture.api('GET', '/api/sessions/top/subtree?limit=100')).body.sessions.map(session => [session.id, progressState(session)]))
   const counted = async id => (await fixture.api('POST', '/api/session-list/descendant-activity', { ids: [id] })).body.results[0]
   const running = states => Object.values(states).filter(state => state === 'running').length
@@ -56,16 +58,40 @@ try {
   const before = await states()
   assert.equal(before.middle, 'done')
   const first = await counted('top')
-  assert.deepEqual([first.running, first.busy, first.waiting], [running(before), 1, 2]); assert.equal(first.running, 4)
-  assert.equal((await counted('middle')).running, 2)
+  assert.deepEqual([first.running, first.busy, first.waiting], [running(before), 1, 3]); assert.equal(first.running, 7)
+  assert.equal((await counted('middle')).running, 3)
 
-  // After a restart the waits are still counted, from the catalog.
+  // After a restart the waits are still counted, from the catalog. Those whose last message is
+  // four days old count only while they resume by themselves.
   for (const response of held) response.destroy(); held.clear()
-  await fixture.stop(); await fixture.start()
-  await until(async () => { const now = await states(); return now.input === 'running' && now.timer === 'running' && (await counted('top')).running === running(now) }, 'both agree after a restart', 30000)
+  await fixture.stop()
+  const time = Date.now() - 4 * 86400000
+  const catalog = new DatabaseSync(join(fixture.data, 'state/catalog.sqlite'))
+  for (const id of old) {
+    const path = join(fixture.data, 'state/sessions', id + '.json'), session = JSON.parse(await readFile(path, 'utf8'))
+    session.meta.lastMessageTime = time
+    await writeFile(path, JSON.stringify(session))
+    assert.equal(catalog.prepare("UPDATE session_catalog SET last_message_time=?, metadata_json=json_set(metadata_json,'$.meta.lastMessageTime',?) WHERE session_id=?").run(time, time, id).changes, 1)
+  }
+  catalog.close()
+  await fixture.start()
+  await until(async () => { const now = await states(); return now.input === 'running' && now.timer === 'running' && now.command === 'running' && (await counted('top')).running === running(now) }, 'both agree after a restart', 30000)
     .catch(async error => { throw new Error(`${error.message}: ${JSON.stringify([await states(), await counted('top')])}`) })
-  assert((await counted('top')).running >= 2)
-  console.log(JSON.stringify({ result: 'The server and the panel count the same running Sessions.', after: await states() }))
+  const after = await states()
+  assert.deepEqual(old.map(id => after[id]), ['done', 'running', 'running', 'waiting'])
+
+  // Chat shows that number; the panel lists the old wait with the finished ones, as an idle Session.
+  const page = await fixture.openApp()
+  await page.setViewport({ width: 1440, height: 1000 })
+  await page.evaluate(() => window.foxwarmTest.switchToSession('top'))
+  const { running: shown } = await counted('top')
+  await page.waitForFunction(count => document.querySelector('[data-background-line]')?.textContent.includes(String(count)), { timeout: 20000 }, shown)
+  await page.click('[data-chat-session-id="top"] [data-session-panel-toggle]')
+  await (await page.waitForSelector('[data-session-panel-finished]')).click()
+  const row = await page.waitForSelector('[data-session-panel-finished-list] [data-session-panel-child="old-input"]')
+  assert.deepEqual(await row.evaluate(element => [element.dataset.progressState, element.querySelector('[data-session-panel-status]')?.textContent]), ['done', 'Done'])
+  if (process.env.FOXWARM_SCREENSHOT_DIR) await page.screenshot({ path: join(process.env.FOXWARM_SCREENSHOT_DIR, 'old-waits.png') })
+  console.log(JSON.stringify({ result: 'The server and the panel count the same running Sessions.', after }))
 } catch (error) {
   failed = true; console.error(fixture.output?.slice(-3000)); throw error
 } finally {

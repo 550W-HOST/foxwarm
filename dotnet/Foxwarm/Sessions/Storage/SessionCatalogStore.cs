@@ -110,14 +110,16 @@ internal interface ISessionCatalogStore : IDisposable
     /// Per root, its busy descendants, those with an open question or pending approval, and those
     /// whose work goes on (<see cref="SessionRuntimeState.InProgress"/>). <paramref name="busy"/>,
     /// <paramref name="waiting"/> and <paramref name="running"/> come from the Main-local overlay
-    /// rows <paramref name="local"/>; persisted requests, waits and queues count for the others.
+    /// rows <paramref name="local"/>; persisted requests, waits within
+    /// <paramref name="window"/> and queues count for the others.
     /// </summary>
     Dictionary<string, DescendantActivity> DescendantActivity(
         string[] roots,
         string[] busy,
         string[] waiting,
         string[] running,
-        string[] local
+        string[] local,
+        AttentionWindow window
     );
     Dictionary<string, long> GroupCounts(string by, bool tree);
     CatalogPage GroupPage(

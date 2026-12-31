@@ -40,6 +40,15 @@ test('progress cards show running, waiting for the user, done, failed and stoppe
   assert.equal(progressState({ id: 'a', ...idle, task: { taskId: 't', title: 'T', status: 'cancelled' } }), 'stopped')
   assert.equal(progressState({ id: 'a', ...idle, task: { taskId: 't', title: 'T', status: 'active' } }), 'stopped')
   assert.equal(progressState({ id: 'a', runtimeState: { state: 'running-tool' }, task: { taskId: 't', title: 'T', status: 'active' } }), 'running')
+  // Three days after the last message a wait counts only while it resumes by itself.
+  const old = (waiting, more = {}) => progressState({ id: 'a', lastMessageTime: Date.now() - 4 * 86400000, runtimeState: { state: 'waiting', waiting }, ...more })
+  assert.equal(old({ waitingFor: 'any-session' }), 'done')
+  assert.equal(old({ waitingFor: 'input' }, { task: { taskId: 't', title: 'T', status: 'active' } }), 'stopped')
+  assert.equal(old({ waitingFor: 'timeout', timeoutAt: Date.now() - 1000 }), 'done')
+  assert.equal(old({ waitingFor: 'timeout', timeoutAt: Date.now() + 60000 }), 'running')
+  assert.equal(old({ waitingFor: 'exec', waitExecIds: ['calm-otter'] }), 'running')
+  assert.equal(old({ waitingFor: 'input' }, { queueLength: 1 }), 'running')
+  assert.equal(old({ waitingFor: 'question' }, { questions: { open: 1 } }), 'waiting')
 })
 
 test('cards needing attention come first, newest first within a state', () => {

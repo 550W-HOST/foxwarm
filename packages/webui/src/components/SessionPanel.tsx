@@ -205,7 +205,11 @@ function FileRows({ sessionId, state, onMore, node, agent, tree, nameOf, onOpenC
 /** The status line of a child row: the Sidebar's Detailed row status, else the card state. */
 function ChildStatus({ id, session, state, now }: { id: string; session: SubtreeSession; state: ProgressState; now: number }) {
   const { t } = useI18n()
-  const status = resolveDetailedRowStatus(session, now)
+  // A finished row's wait is one too old to count: the row reads like any idle Session's.
+  const runtime = session.runtimeState
+  const shown = runtime?.state === 'waiting' && (state === 'done' || state === 'stopped')
+    ? { ...session, runtimeState: { ...runtime, state: 'idle' as const, waiting: undefined } } : session
+  const status = resolveDetailedRowStatus(shown, now)
   const tone = !status ? 'text-fw-text-muted'
     : status.tone === 'danger' ? 'text-fw-danger' : status.tone === 'warning' ? 'text-fw-warning' : 'text-fw-text-muted'
   const text = !status ? (state === 'stopped' ? t('sessionPanel.state.stopped') : state === 'done' ? t('sessionPanel.state.done') : '')
