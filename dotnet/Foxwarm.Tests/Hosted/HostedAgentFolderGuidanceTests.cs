@@ -391,8 +391,15 @@ public sealed class HostedAgentFolderGuidanceTests(ITestOutputHelper output)
         Assert.NotNull((await mode.Inner.Call("ctl", new() { ["command"] = "node remove remote --cascade" }, leading)).FailureMessage());
         Assert.Null((await mode.Inner.Call("ctl", new() { ["command"] = "node remove job" }, leading)).FailureMessage());
         Assert.False(registry.Forest().Contains("job"));
-        foreach (var command in new[] { "node token --help", "node bootstrap-info --help" })
-            output.WriteLine((await mode.Call("ctl", new() { ["command"] = command })).ToJsonString());
+        // A script that searches for these commands reads what their help says here.
+        foreach (var (commandPath, name) in new[] { ("node token", "node_create_auth_token"), ("node bootstrap-info", "node_bootstrap_info") })
+        {
+            var command = CtlRegistry.ForTarget("builtin", name).Single();
+            var found = await mode.Call("run_script", new() { ["code"] = $"return call_tool('ctl', {{'command': 'tool search \"{commandPath}\" --schema'}})" });
+            var row = found["result"]!["tools"]!.AsArray().Single(item => item!["name"]!.GetValue<string>() == name)!;
+            Assert.StartsWith(command.WithoutMaster!.Summary!, row["description"]!.GetValue<string>());
+            Assert.Equal(command.WithoutMaster.Parameters["filePath"], row["inputSchema"]!["properties"]!["filePath"]!["description"]!.GetValue<string>());
+        }
         // A Provider Node can't keep the file private.
         Assert.Contains("connected resident Node", (await Token("third", $"--destination-node fixture/target --file-path {path}.b")).FailureMessage());
 

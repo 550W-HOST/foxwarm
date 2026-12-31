@@ -19,7 +19,7 @@ Where a run's code comes from and how its failures read. The run itself, its bud
 - A SyntaxError of code that has a line starting with a `const`, `let` or `var` declaration, or an `await` of `call_tool` or `tools.`, asks for Python (`LooksLikeJavaScript`). Python strings and comments don't count, because scripts write JavaScript files. The first turn of a run parses the code, so the check happens there and the code isn't kept for it.
 - `'list' object is not an iterator` says to use `next(iter([...]), default)`. Monty evaluates a generator expression to a list, as it does `map`, `filter`, `enumerate` and `reversed`, so `next` on one fails.
 
-`ToolScriptErrorHintTests` checks both through real runs, and that other errors stay as they were. The framework prompt tells [DeepSeek models](../behaviors/conversation-and-history.md) the same before they write a script.
+`ToolScriptErrorHintTests` checks both through real runs, and that other errors stay as they were. The framework prompt also tells [DeepSeek models](../behaviors/conversation-and-history.md) to write Python before they write a script.
 
 ### D-toolscript-unknown-call-diagnostic
 

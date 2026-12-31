@@ -65,7 +65,7 @@ git -C /workspace/project status --short
 git -C /workspace/project bundle create /tmp/assignment-source.bundle HEAD
 ```
 
-Record the returned full commit ID as `base`. The source bundle includes reachable history so the worker needs no network clone. Create a fresh destination namespace for this assignment; `/workspace/example-task` must not exist, and its parent and `/tmp` must exist. `sourceNode` is the Node with the source checkout; without a `master` Node, replace `master` with that Node here and in `targetNode` below. Then:
+Record the returned full commit ID as `base`. The source bundle includes reachable history so the worker needs no network clone. Create a fresh destination namespace for this assignment; `/workspace/example-task` must not exist, and its parent and `/tmp` must exist. Then:
 
 ```json
 {

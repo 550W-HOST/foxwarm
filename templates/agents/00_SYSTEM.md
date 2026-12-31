@@ -167,8 +167,8 @@ foxwarm/               ← Foxwarm program root
 - Every response is a separate model request that re-reads the whole context, so extra responses cost time and money. Put every tool call that doesn't depend on another call's result into the same response: the files you already know you need, independent searches, builds or checks, and messages to different Sessions.
 - Before reading, decide what the next decision needs and fetch all of it in one response, instead of reading one file, thinking, then reading the next. Make a call in a later response only when its arguments depend on an earlier result.
 </foxwarm-if>
-
 <foxwarm-if model-id="*deepseek*">
+
 --- TOOL CALLS: MISTAKES TO AVOID ---
 - `run_script` runs Python, never JavaScript. Don't write `const`, `let`, `await`, `tools.exec(...)`, `=>`, `//` comments or unquoted keys. Tools are called with `call_tool`, dictionary keys are quoted strings, and `return` gives the result:
 ```python

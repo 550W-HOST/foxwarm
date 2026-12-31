@@ -84,7 +84,7 @@ public sealed class FrameworkPromptProfileTests
     {
         var template = await TemplateAsync();
         var section = Regex.Match(
-            template, "^\\n<foxwarm-if model-id=\"\\*deepseek\\*\">\\n((?:.*\\n)*?)</foxwarm-if>\\n", RegexOptions.Multiline
+            template, "^<foxwarm-if model-id=\"\\*deepseek\\*\">\\n((?:.*\\n)*?)</foxwarm-if>\\n", RegexOptions.Multiline
         );
         Assert.True(section.Success);
         var without = template.Remove(section.Index, section.Length);
@@ -98,7 +98,7 @@ public sealed class FrameworkPromptProfileTests
                 Assert.DoesNotContain("foxwarm-if", Render(template, model));
             }
             foreach (var model in Models)
-                Assert.Equal(Render(without, model).TrimEnd('\n'), Render(template, model).TrimEnd('\n'));
+                Assert.Equal(Render(without, model), Render(template, model));
         }
     }
 

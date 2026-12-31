@@ -142,8 +142,10 @@ Use one long-lived worker Agent for all assignments of a kind instead of one Age
 
 The `restricted-worker` template also lets workers read, copy and run their own skills, except `advisor`, which forks the Session. A skill script runs as the worker: each call it makes is checked against the template, and its model requests are allowed.
 
+<foxwarm-if master-node="true">
 The development workflow of the `node-setup` skill (`ctl skill load node-setup references/development-workflow.md`) runs these steps with source transfer and delivery.
 
+</foxwarm-if>
 ### Channel assistants
 
 For an Agent that answers a chat channel, reserve one long-lived Node for it (an `ensure`d container or a paired machine), then create the Agent with `defaultNode` set to that Node and the rules from `channel-assistant.rules.json`. Channel Sessions start on the default Node. The template allows tools on the current Node, file delivery to the same conversation, its own history, and reading skills and copying their files to that Node; it does not run skill scripts.

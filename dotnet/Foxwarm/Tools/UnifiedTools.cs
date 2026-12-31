@@ -107,12 +107,14 @@ internal static partial class UnifiedTools
             if (commands.Length > 0 || !nodeTool && CtlRegistry.ForTarget("builtin", name).Any())
             {
                 foreach (var (command, commandScore) in commands)
+                {
+                    var copy = registry.MasterNode ? null : command.WithoutMaster;
                     collected.Add(
                         new(
                             entry.Source,
                             name,
-                            description,
-                            definition["parameters"],
+                            copy is null ? description : (command.Summary + " " + command.Help).TrimEnd(),
+                            copy is null ? definition["parameters"] : WithCopy(definition["parameters"], copy),
                             null,
                             !entry.DefaultInject,
                             commandScore,
@@ -120,6 +122,7 @@ internal static partial class UnifiedTools
                             Command: command
                         )
                     );
+                }
                 continue;
             }
             var score = Score(query, [name], [description]);
