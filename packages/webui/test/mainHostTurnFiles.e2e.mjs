@@ -91,6 +91,35 @@ try {
   await page.reload({ waitUntil: 'load' })
   await page.waitForFunction(() => document.querySelectorAll('[data-turn-files]').length === 2, { timeout: 20000 })
 
+  // The line looks like the activity line above it, and takes the whole row for a press and its hover.
+  for (const [name, viewport] of [['wide', { width: 1280, height: 860 }], ['narrow', { width: 640, height: 860 }], ['phone', { width: 390, height: 844, isMobile: true, hasTouch: true, deviceScaleFactor: 2 }]]) {
+    const look = await page.browser().newPage()
+    await look.setViewport(viewport)
+    await look.goto(fixture.origin + '/#' + encodeURIComponent(id), { waitUntil: 'load' })
+    await look.waitForFunction(() => document.querySelectorAll('[data-turn-files]').length === 2, { timeout: 20000 })
+    await sleep(500)
+    const [activity, files, row] = await look.evaluate(() => {
+      const row = document.querySelector('[data-turn-files]').closest('[data-timeline-activity]')
+      const line = button => {
+        const box = button.getBoundingClientRect(), arrow = button.querySelector('svg').getBoundingClientRect(), text = document.createRange()
+        text.selectNodeContents(button.querySelector('span'))
+        const words = text.getBoundingClientRect()
+        return { height: box.height, left: box.left, arrow: [arrow.left, arrow.width, arrow.top - box.top], text: [words.left, words.top - box.top], color: getComputedStyle(button).color, top: box.top, bottom: box.bottom, right: box.right }
+      }
+      return [...['[data-activity-toggle="top"]', '[data-turn-files-toggle]'].map(selector => line(row.querySelector(selector))), row.getBoundingClientRect().right]
+    })
+    for (const key of ['height', 'left', 'arrow', 'text', 'color']) assert.deepEqual(files[key], activity[key], `${name}: ${key}`)
+    assert.equal(files.right, row, `${name}: the whole row`)
+    assert.equal(files.top, activity.bottom, `${name}: nothing between the lines`)
+    if (shots) {
+      const { x, y } = await look.$eval('[data-turn-files-toggle]', button => { const box = button.getBoundingClientRect(); return { x: box.right - 20, y: box.top + box.height / 2 } })
+      if (name !== 'phone') await look.mouse.move(x, y)
+      await sleep(200)
+      await look.screenshot({ path: join(shots, `line-${name}.png`), captureBeyondViewport: false })
+    }
+    await look.close()
+  }
+
   if (shots) for (const [size, locale, mode] of [['desktop', 'en', 'light'], ['desktop', 'zh-CN', 'dark'], ['phone', 'en', 'dark'], ['phone', 'zh-CN', 'light']]) {
     const look = await page.browser().newPage()
     await look.evaluateOnNewDocument((locale, theme) => { localStorage.setItem('foxwarm_locale_v1', locale); localStorage.setItem('foxwarm_theme_selection_v3', theme) }, locale, JSON.stringify({ version: 3, themeId: 'foxwarm.default', lightThemeId: 'foxwarm.default', darkThemeId: 'foxwarm.default', colorMode: mode }))
@@ -102,7 +131,6 @@ try {
     await look.click('[data-turn-files-toggle]')
     await sleep(500)
     if (size === 'phone') {
-      assert.ok(await look.$eval('[data-turn-files-toggle]', button => button.getBoundingClientRect().height) >= 44)
       const [right, edge] = await look.evaluate(() => {
         const row = document.querySelector('[data-turn-file]')
         const name = [...row.querySelectorAll('span')].find(span => span.textContent.endsWith('.md'))
