@@ -1,22 +1,21 @@
 import { useState } from 'react'
 import { flushSync } from 'react-dom'
 import { AlertTriangle, ChevronDown, Code2, Eye, EyeOff, KeyRound, Trash2, X } from 'lucide-react'
-import { API_BASE_PATH } from '../config'
 import { useI18n } from '../i18n/react'
 import {
-  createUniqueSecret,
   formatTokenCount,
   isSecretReference,
   MODEL_PROVIDER_TYPES,
   secretNameForProvider,
   serviceAllProtocols,
   supportsWebSearch,
+  type CreateSecretResult,
   type KnownServiceRow,
   type ProviderSettingsPatch,
   type RawProviderInfo,
 } from '../setupModels'
 import { requiresApiKey } from '../setupModels'
-import { destination } from '../providerKeys'
+import type { KeyConnection } from '../providerKeys'
 import { CHATGPT_SERVICE } from '../chatGptAccount'
 import { ServiceMark } from './BrandMarks'
 import { ModelDialog, useModelFormatters } from './modelUiHelpers'
@@ -33,10 +32,13 @@ interface ProviderSettingsDialogProps {
   effectiveServiceId?: string | null
   services: readonly KnownServiceRow[]
   catalogLoaded: boolean
-  /** Other keys go to this provider's address too: in its headers, or of single models. */
-  carriesOtherKeys: boolean
-  /** `keepKeys`: the user agreed that saved keys go to the new address. */
-  onApply: (patch: ProviderSettingsPatch, secretFallbackNotice?: string, keepKeys?: boolean) => void
+  /** The keys this provider's address receives besides its own: in its headers, or of single models. */
+  otherKeys: readonly KeyConnection[]
+  /** Whether every key of a connection already belongs to its address. */
+  keysStay: (connection: KeyConnection) => boolean
+  createSecret: (baseName: string, value: string) => Promise<CreateSecretResult>
+  /** `confirmed`: the keys the user entered for this address or agreed to send there. */
+  onApply: (patch: ProviderSettingsPatch, secretFallbackNotice: string | undefined, confirmed: { key: boolean; others: boolean }) => void
   onRemove: () => void
   onOpenYaml: () => void
   onReplaceKey: () => void
@@ -52,7 +54,9 @@ export default function ProviderSettingsDialog({
   effectiveServiceId,
   services,
   catalogLoaded,
-  carriesOtherKeys,
+  otherKeys,
+  keysStay,
+  createSecret,
   onApply,
   onRemove,
   onOpenYaml,
@@ -126,12 +130,12 @@ export default function ProviderSettingsDialog({
   const [advancedOpen, setAdvancedOpen] = useState(false)
   const [busy, setBusy] = useState(false)
   const [submitError, setSubmitError] = useState<{ message: string; detail?: string } | null>(null)
-  // A saved key is replaced in one step of its own. When the address changes, this form asks for the
-  // new address's key instead, or for the user's word that the old one goes there too.
+  // A saved key is replaced in one step of its own. When it isn't used at this address yet, the form
+  // asks for the address's key instead, or for the user's word that the old one goes there too.
   const keySaved = isSecretReference(initialApiKey)
-  const moved = destination({ service: serviceId || undefined, baseUrl, providerType })
-    !== destination({ service: initialServiceId || undefined, baseUrl: initialBaseUrl, providerType: initialDisplayProtocol })
-  const keyMoved = moved && !!initialApiKey.trim()
+  const address: KeyConnection = { service: serviceId || undefined, baseUrl, providerType }
+  const keyMoved = !!initialApiKey.trim() && !keysStay({ ...address, apiKey: initialApiKey })
+  const othersMoved = otherKeys.some((keys) => !keysStay({ ...keys, ...address }))
   const [movedKey, setMovedKey] = useState<MovedKey>('new')
   const [newKey, setNewKey] = useState('')
   const [keepOthers, setKeepOthers] = useState(false)
@@ -209,7 +213,7 @@ export default function ProviderSettingsDialog({
       setSubmitError({ message: t('setup.models.key.moveNeedKey') })
       return
     }
-    if (moved && carriesOtherKeys && !keepOthers) {
+    if (othersMoved && !keepOthers) {
       setSubmitError({ message: t('setup.models.key.moveNeedOthers') })
       return
     }
@@ -219,11 +223,7 @@ export default function ProviderSettingsDialog({
     let finalApiKey = keyMoved ? (keyChoice === 'new' ? newKey.trim() : '') : apiKey.trim()
     let secretFallback: string | undefined
     if (keyEntered && (keyMoved || saveAsSecret) && finalApiKey && !isSecretReference(finalApiKey)) {
-      const secretRes = await createUniqueSecret(
-        API_BASE_PATH,
-        secretNameForProvider(providerKey),
-        finalApiKey
-      )
+      const secretRes = await createSecret(secretNameForProvider(providerKey), finalApiKey)
       if (secretRes.ok) {
         finalApiKey = secretRes.reference
       } else if (secretRes.locked) {
@@ -298,7 +298,7 @@ export default function ProviderSettingsDialog({
     if (webSearchSupported && webSearch !== initialWebSearch) patch.webSearch = webSearch
 
     setBusy(false)
-    onApply(patch, secretFallback, moved && (carriesOtherKeys || (keyMoved && keyChoice === 'keep')))
+    onApply(patch, secretFallback, { key: keyMoved || keyEntered, others: othersMoved })
   }
 
   const labelClass = 'block min-w-0 text-fw-control font-medium text-fw-text-strong'
@@ -441,7 +441,7 @@ export default function ProviderSettingsDialog({
                 />
               </div>
             )}
-            {!plan && moved && carriesOtherKeys && (
+            {!plan && othersMoved && (
               <label className="flex cursor-pointer items-start gap-2 text-fw-control text-fw-text">
                 <input type="checkbox" data-provider-keep-other-keys checked={keepOthers} onChange={(event) => { setKeepOthers(event.target.checked); setSubmitError(null) }} className="mt-1" />
                 <span>{t('setup.models.key.moveOthers')}</span>

@@ -433,7 +433,8 @@ internal sealed partial class SessionManager
                             new JsonObject
                             {
                                 ["kind"] = "request-error",
-                                ["message"] = ConfiguredModelRequests.SafeReason(error.Message, model),
+                                ["message"] = ConfiguredModelRequests.SafeReason(
+                                    error.Message, model, error is ModelAttemptFailure { Truncated: true }),
                             }
                         );
                     }
@@ -485,7 +486,7 @@ internal sealed partial class SessionManager
                     Reason = error is HttpRequestException ? "unreachable" : null,
                 };
             var detail = ModelAttemptFailure.Summary(
-                ConfiguredModelRequests.SafeReason(failure.Message, model)
+                ConfiguredModelRequests.SafeReason(failure.Message, model, failure.Truncated)
             );
             var response = failure.Status is null ? detail : failure.Status + ": " + detail;
             var cause =

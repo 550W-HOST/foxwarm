@@ -367,6 +367,8 @@ const LOCAL_TRIGGER_CHARACTERS = new Set([' ', '-', ':'])
 export function createModelsYamlCompletionSupport(
   modelUri: string,
   listProviderModels?: ListProviderModels,
+  /** Asked before every listing; a connection that may not be asked now isn't remembered as empty. */
+  mayList: (connection: ProviderModelConnection) => boolean = () => true,
 ) {
   const suggestionsByModel = new Map<string, ModelsYamlSuggestions>()
   const timersByModel = new Map<string, ReturnType<typeof setTimeout>>()
@@ -464,7 +466,7 @@ export function createModelsYamlCompletionSupport(
     }
 
     const remoteContext = getProviderModelCompletionContext(state.doc.toString(), pos)
-    if (!remoteContext || !listProviderModels) return null
+    if (!remoteContext || !listProviderModels || !mayList(remoteContext.connection)) return null
     const listedModels = await getProviderModels(remoteContext.providerKey, remoteContext.connection)
     // A closed or superseded completion discards the late list; the cache keeps it for the next one.
     if (context.aborted || listedModels.length === 0) return null

@@ -14,7 +14,6 @@ import {
   addProviderToYaml,
   applyRedundantCleanupInYaml,
   canReplaceProviderKey,
-  createUniqueSecret,
   deleteSecret,
   defaultModelsYaml,
   effectiveValuesIdentical,
@@ -36,7 +35,6 @@ import {
   type AddProviderInput,
   type EffectivePreview,
   type PricingNote,
-  type ProviderSettingsPatch,
   type RedundantSetting,
   type ServicesCatalog,
 } from '../setupModels'
@@ -46,11 +44,16 @@ import ProviderSettingsDialog from './ProviderSettingsDialog'
 import AddProviderDialog from './AddProviderDialog'
 import {
   canWriteKeyInYaml,
-  carriesOtherKeys,
-  credentialsMoved,
-  destination,
+  createKeySecret,
+  draftSecretPlaces,
+  fetchSecretPlaces,
+  keyAddresses,
   keyReplacementPlan,
+  keysStay,
   modelListingGuard,
+  otherKeys,
+  otherSecretPlaces,
+  placesKey,
   targetConnection,
   targetId,
   writeKeyInYaml,
@@ -238,8 +241,8 @@ export default function SetupView({ targets = [], navigate, onAvailability, onMc
   const [providerSettingsKey, setProviderSettingsKey] = useState<string | null>(null)
   const [replaceKeyTarget, setReplaceKeyTarget] = useState<KeyTarget | null>(null)
   const [attention, setAttention] = useState<{ providerKey: string; check?: ProviderCheck | null } | null>(null)
-  // Addresses the user agreed to send an earlier key to, as `<provider or model>\n<address>`.
-  const [keptKeys, setKeptKeys] = useState<ReadonlySet<string>>(new Set())
+  // Connections whose keys the user entered for their address or agreed to send there.
+  const [confirmedKeys, setConfirmedKeys] = useState<readonly KeyConnection[]>([])
   const handleAttentionHandled = useCallback(() => setAttention(null), [])
   const [secretNotice, setSecretNotice] = useState<string | null>(null)
   const effectiveGenerationRef = useRef(0)
@@ -305,27 +308,23 @@ export default function SetupView({ targets = [], navigate, onAvailability, onMc
   const hasPlatform = !!platform
   const modelsOutline = useMemo(() => inspectModelsYaml(rawModelsYaml, hasPlatform), [rawModelsYaml, hasPlatform])
   const savedOutline = useMemo(() => (savedModelsYaml === null ? null : inspectModelsYaml(savedModelsYaml, hasPlatform)), [savedModelsYaml, hasPlatform])
-  const keyAgreed = (target: KeyTarget, connection: KeyConnection) => keptKeys.has(`${targetId(target)}\n${destination(connection)}`)
-  /** The draft would send a saved key to a new address, and the user hasn't agreed to that. */
+  const savedAddresses = useMemo(() => keyAddresses(savedModelsYaml), [savedModelsYaml])
+  const addresses = useMemo(() => keyAddresses(savedModelsYaml, confirmedKeys), [savedModelsYaml, confirmedKeys])
+  const stays = useCallback((connection: KeyConnection) => keysStay(connection, addresses), [addresses])
+  const confirmKeys = (...connections: Array<KeyConnection | null>) =>
+    setConfirmedKeys((current) => [...current, ...connections.filter((connection) => connection !== null)])
+  /** The draft would send a key to an address it isn't used at, and the user hasn't agreed to that. */
   const keyMoved = (target: KeyTarget): boolean => {
-    const draft = targetConnection(modelsOutline, target)
-    if (!draft || !credentialsMoved(draft, targetConnection(savedOutline, target)) || keyAgreed(target, draft)) return false
-    // A model at its provider's address is covered by the answer for the provider.
-    return target.modelId === undefined || !!(modelsOutline.ok && modelsOutline.modelConnections[targetId(target)]?.baseUrl)
-      || !keyAgreed({ providerKey: target.providerKey }, draft)
+    const connection = targetConnection(modelsOutline, target)
+    return !!connection && !stays(connection)
   }
-  const keepKey = (target: KeyTarget, outline = modelsOutline) => {
-    const connection = targetConnection(outline, target)
-    if (connection) setKeptKeys((kept) => new Set(kept).add(`${targetId(target)}\n${destination(connection)}`))
-  }
+  const keepKey = (target: KeyTarget) => confirmKeys(targetConnection(modelsOutline, target))
+  const createSecret = (baseName: string, value: string) => createKeySecret(baseName, value, [savedModelsYaml, rawModelsYamlRef.current])
   // Completion in the YAML editor lists models while typing and follows the same rule.
   useEffect(() => {
-    modelListingGuard.allows = (connection) => {
-      const target = { providerKey: connection.providerKey ?? '' }
-      return !credentialsMoved(connection, targetConnection(savedOutline, target)) || keyAgreed(target, connection)
-    }
+    modelListingGuard.allows = stays
     return () => { modelListingGuard.allows = () => true }
-  })
+  }, [stays])
   const hasUnsavedModels = savedModelsYaml !== null && rawModelsYaml !== savedModelsYaml
 
   const platformCollisions = status?.models.platformNameCollisions ?? []
@@ -412,6 +411,14 @@ export default function SetupView({ targets = [], navigate, onAvailability, onMc
     updateConfigYaml(configEditorText(config))
   }
 
+  // Platform-only tenants start an empty catalog. An empty installed file starts
+  // on the same template as before. Both need a baseline for the first edit.
+  const installedModelsYaml = (data: Partial<SetupStatus>): string => {
+    const raw = data.models?.rawYaml
+    if (typeof raw === 'string' && raw.trim()) return raw
+    return !data.models?.exists && !data.oobe && !forced ? 'providers: {}\n' : DEFAULT_MODELS_YAML
+  }
+
   const loadStatus = async ({
     clearSaveResults = true,
     hydrateModels = true,
@@ -460,11 +467,7 @@ export default function SetupView({ targets = [], navigate, onAvailability, onMc
       if (loadGeneration !== loadGenerationRef.current) return
       setStatus(data)
       if (hydrateModels && modelsRevisionRef.current === expectedModelsRevision) {
-        const raw = data.models?.rawYaml
-        // Platform-only tenants start an empty catalog. An empty installed file starts
-        // on the same template as before. Both need a baseline for the first edit.
-        const initial = !data.models?.exists && !data.oobe && !forced ? 'providers: {}\n' : DEFAULT_MODELS_YAML
-        const yaml = typeof raw === 'string' && raw.trim() ? raw : initial
+        const yaml = installedModelsYaml(data)
         updateModelsYaml(yaml)
         setSavedModelsYaml(yaml)
         if (!inspectModelsYaml(yaml).ok) setModelsView('yaml')
@@ -719,15 +722,36 @@ export default function SetupView({ targets = [], navigate, onAvailability, onMc
    * replaced only here, and one for another site or address, which the old key's users never see.
    * That change is one write to the saved file, together with the site, and is carried into the draft.
    */
-  const replaceKey = async (target: KeyTarget, { value, onlyHere, service, check }: KeyReplacement): Promise<KeyReplacementResult> => {
+  const replaceKey = async (target: KeyTarget, { value, onlyHere, service, check, others }: KeyReplacement): Promise<KeyReplacementResult> => {
     const connection = targetConnection(modelsOutline, target)
     if (savingModelsRef.current || savedModelsYaml === null || !connection) return { ok: false, error: t('setup.models.saving') }
     savingModelsRef.current = true
     setSavingModels(true)
     setModelsSaveResult(null)
     try {
-      const plan = keyReplacementPlan(connection, targetConnection(savedOutline, target))
+      const plan = keyReplacementPlan(connection, targetConnection(savedOutline, target), savedAddresses)
       const existing = secretNameFromReference(connection.apiKey)
+      // Another page may have saved since the dialog opened: then the user looks again before anything changes.
+      const [current, places] = await Promise.all([
+        fetch(`${API_BASE_PATH}/setup/status`).then(async (res) => ({ status: res.status, yaml: res.ok ? installedModelsYaml(await res.json()) : null })),
+        existing && plan.inPlace ? fetchSecretPlaces(existing) : [],
+      ])
+      if (current.yaml === null) return { ok: false, error: t('setup.error.loadStatus', { status: current.status }) }
+      if (!places) return { ok: false, error: t('setup.models.key.scopeFailed') }
+      const draft = rawModelsYamlRef.current
+      const othersNow = existing && plan.inPlace ? otherSecretPlaces([...places, ...draftSecretPlaces(draft, existing)], target) : []
+      if (current.yaml !== savedModelsYaml || placesKey(othersNow) !== placesKey(others)) {
+        const error = t('setup.models.key.changed')
+        setSavedModelsYaml(current.yaml)
+        if (draft === savedModelsYaml) {
+          updateModelsYaml(current.yaml)
+          if (!targetConnection(inspectModelsYaml(current.yaml, hasPlatform), target)) {
+            setReplaceKeyTarget(null)
+            setModelsSaveResult({ kind: 'error', message: error })
+          }
+        }
+        return { ok: false, changed: true, error }
+      }
       let receipt: Record<string, unknown> | null = null
       let draftOnly = false
       if (existing && plan.inPlace && !onlyHere && !service) {
@@ -736,7 +760,7 @@ export default function SetupView({ targets = [], navigate, onAvailability, onMc
       } else {
         if (!canWriteKeyInYaml(rawModelsYamlRef.current, target)) return { ok: false, error: t('setup.models.providerDialog.sharedFieldsNotice') }
         const base = target.modelId === undefined ? secretNameForProvider(target.providerKey) : secretNameForModel(target.providerKey, target.modelId)
-        const stored = await createUniqueSecret(API_BASE_PATH, base, value)
+        const stored = await createSecret(base, value)
         if (!stored.ok && !stored.locked) return { ok: false, error: stored.error, detail: stored.detail }
         if (!stored.ok) setSecretNotice(t('setup.models.add.secretFallbackNotice'))
         const apiKey = stored.ok ? stored.reference : value
@@ -745,11 +769,6 @@ export default function SetupView({ targets = [], navigate, onAvailability, onMc
           target, apiKey)
         const nextSaved = plan.draftOnly ? savedModelsYaml : write(savedModelsYaml)
         if (nextSaved !== savedModelsYaml) {
-          const failed = (failure: { error: string; detail?: string }): KeyReplacementResult => {
-            // Nothing refers to the secret stored a moment ago.
-            if (stored.ok) void deleteSecret(API_BASE_PATH, stored.name)
-            return { ok: false, ...failure }
-          }
           const res = await fetch(`${API_BASE_PATH}/setup/models`, {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
@@ -758,12 +777,18 @@ export default function SetupView({ targets = [], navigate, onAvailability, onMc
           const data = await res.json().catch(() => ({}))
           if (!res.ok) {
             const error = t('setup.error.saveModels', { status: res.status })
-            return failed({ error, detail: yamlSaveError(data, error).message })
+            // Only a clear refusal means that nothing refers to the new secret. After any other answer
+            // the file may be saved, so the secret stays even if it turns out to be unused.
+            if (stored.ok && res.status >= 400 && res.status < 500 && res.status !== 408) void deleteSecret(API_BASE_PATH, stored.name)
+            return { ok: false, error, detail: yamlSaveError(data, error).message }
           }
           receipt = data
           setSavedModelsYaml(nextSaved)
         } else draftOnly = true
-        updateModelsYaml(write(rawModelsYamlRef.current))
+        const nextDraft = write(rawModelsYamlRef.current)
+        updateModelsYaml(nextDraft)
+        const replaced = targetConnection(inspectModelsYaml(nextDraft, hasPlatform), target)
+        confirmKeys(replaced && { ...replaced, extraHeaders: undefined })
       }
       if (receipt) {
         refreshModelOptions()
@@ -960,7 +985,9 @@ export default function SetupView({ targets = [], navigate, onAvailability, onMc
       await saveModels(nextYaml, fallbackNotice ? { secretFallbackNotice: fallbackNotice } : undefined)
       return
     }
-    updateModelsYaml(addProviderToYaml(rawModelsYamlRef.current, input))
+    const next = addProviderToYaml(rawModelsYamlRef.current, input)
+    updateModelsYaml(next)
+    confirmKeys(targetConnection(inspectModelsYaml(next, hasPlatform), { providerKey: input.providerKey }))
     setAddProviderOpen(false)
   }
 
@@ -970,7 +997,7 @@ export default function SetupView({ targets = [], navigate, onAvailability, onMc
     if (!target || !connection || !modelsOutline.ok) return null
     const provider = modelsOutline.providers[target.providerKey]
     const saved = targetConnection(savedOutline, target)
-    const plan = keyReplacementPlan(connection, saved)
+    const plan = keyReplacementPlan(connection, saved, savedAddresses)
     const eff = currentPreview?.providers[target.providerKey]
     const leaf = target.modelId === undefined ? null : currentPreview?.models.find((model) => model.key === targetId(target))
     return (
@@ -979,14 +1006,19 @@ export default function SetupView({ targets = [], navigate, onAvailability, onMc
         target={target}
         connection={connection}
         resolved={eff?.kind !== 'concrete' ? null : { service: leaf ? leaf.service : eff.service, baseUrl: leaf ? leaf.baseUrl : eff.baseUrl, providerType: eff.providerType }}
-        outline={modelsOutline}
+        draft={rawModelsYaml}
         services={catalogServices}
+        hasOtherKeys={otherKeys(modelsOutline, target.providerKey).length > 0}
         siteEditable={target.modelId === undefined && !plan.draftOnly && provider.providerEditability.editable && provider.fieldEditability.service?.editable !== false}
         inPlace={plan.inPlace}
         canSeparate={canWriteKeyInYaml(rawModelsYaml, target)
           && (plan.draftOnly || !saved || savedModelsYaml === null || canWriteKeyInYaml(savedModelsYaml, target))}
-        checkable={!keyMoved(target) || !credentialsMoved({ ...connection, apiKey: undefined }, saved)}
+        keysStay={stays}
         onSave={(replacement) => replaceKey(target, replacement)}
+        onOpenSettings={() => {
+          setReplaceKeyTarget(null)
+          setProviderSettingsKey(target.providerKey)
+        }}
         onOpenYaml={() => {
           setReplaceKeyTarget(null)
           setProviderSettingsKey(null)
@@ -1111,6 +1143,7 @@ export default function SetupView({ targets = [], navigate, onAvailability, onMc
         <div className={modelsView === 'overview' ? 'mt-5' : 'hidden'}>
           <AddProviderDialog
             mode="inline"
+            createSecret={createSecret}
             services={catalogServices}
             knownModels={catalogKnownModels}
             allEntryKeys={firstRunYamlEditedRef.current ? allEntryKeys : []}
@@ -1214,16 +1247,16 @@ export default function SetupView({ targets = [], navigate, onAvailability, onMc
           onRemoveField={(field) =>
             updateModelsYaml(removeModelFieldInYaml(rawModelsYamlRef.current, selectedLeaf.providerKey, selectedLeaf.modelId, field))
           }
-          onApplyConnection={(patch, fallbackNotice) => {
+          keysStay={stays}
+          createSecret={createSecret}
+          onApplyConnection={(patch, fallbackNotice, keyConfirmed) => {
             if (fallbackNotice) setSecretNotice(fallbackNotice)
             const next = setModelConnectionInYaml(rawModelsYamlRef.current, selectedLeaf.providerKey, selectedLeaf.modelId, patch)
             updateModelsYaml(next)
-            // The form asked about the model's own key and warned about the provider's, but not about
-            // keys in headers: those still wait for an answer.
-            const target = { providerKey: selectedLeaf.providerKey, modelId: selectedLeaf.modelId }
-            const outline = inspectModelsYaml(next, hasPlatform)
-            const connection = targetConnection(outline, target)
-            if (connection && !credentialsMoved({ ...connection, apiKey: undefined }, targetConnection(savedOutline, target))) keepKey(target, outline)
+            // The form asks about the key only: keys in headers still wait for an answer.
+            const connection = keyConfirmed
+              ? targetConnection(inspectModelsYaml(next, hasPlatform), { providerKey: selectedLeaf.providerKey, modelId: selectedLeaf.modelId }) : null
+            confirmKeys(connection && { ...connection, extraHeaders: undefined })
           }}
           onReplaceKey={() => setReplaceKeyTarget({ providerKey: selectedLeaf.providerKey, modelId: selectedLeaf.modelId })}
           keyMoved={keyMoved({ providerKey: selectedLeaf.providerKey, modelId: selectedLeaf.modelId })}
@@ -1237,6 +1270,7 @@ export default function SetupView({ targets = [], navigate, onAvailability, onMc
       {addProviderOpen && (
         <AddProviderDialog
           mode="modal"
+          createSecret={createSecret}
           services={catalogServices}
           knownModels={catalogKnownModels}
           allEntryKeys={allEntryKeys}
@@ -1250,6 +1284,7 @@ export default function SetupView({ targets = [], navigate, onAvailability, onMc
       {addModelsProviderKey && effectiveMatchesYaml && modelsOutline.ok && modelsOutline.providers[addModelsProviderKey] && effectivePreview?.providers[addModelsProviderKey]?.kind === 'concrete' && (
         <AddProviderDialog
           mode="modal"
+          createSecret={createSecret}
           busy={effectiveLoading}
           services={catalogServices}
           knownModels={catalogKnownModels}
@@ -1297,12 +1332,19 @@ export default function SetupView({ targets = [], navigate, onAvailability, onMc
           }
           services={catalogServices}
           catalogLoaded={servicesCatalogLoaded}
-          carriesOtherKeys={carriesOtherKeys(modelsOutline, providerSettingsKey)}
-          onApply={(patch: ProviderSettingsPatch, fallbackNotice?: string, keepKeys?: boolean) => {
+          otherKeys={otherKeys(modelsOutline, providerSettingsKey)}
+          keysStay={stays}
+          createSecret={createSecret}
+          onApply={(patch, fallbackNotice, confirmed) => {
             if (fallbackNotice) setSecretNotice(fallbackNotice)
             const next = updateProviderSettingsInYaml(rawModelsYamlRef.current, providerSettingsKey, patch)
             updateModelsYaml(next)
-            if (keepKeys) keepKey({ providerKey: providerSettingsKey }, inspectModelsYaml(next, hasPlatform))
+            const outline = inspectModelsYaml(next, hasPlatform)
+            const connection = targetConnection(outline, { providerKey: providerSettingsKey })
+            if (connection) confirmKeys(
+              confirmed.key ? { ...connection, extraHeaders: undefined } : null,
+              ...(confirmed.others ? otherKeys(outline, providerSettingsKey).map((keys) => ({ ...connection, apiKey: undefined, extraHeaders: undefined, ...keys })) : []),
+            )
             setProviderSettingsKey(null)
           }}
           onRemove={() => {

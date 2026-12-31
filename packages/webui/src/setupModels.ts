@@ -472,13 +472,16 @@ export type CreateSecretResult =
 export async function createUniqueSecret(
   apiBasePath: string,
   baseName: string,
-  value: string
+  value: string,
+  /** Names to skip although they may have no value. */
+  taken: ReadonlySet<string> = new Set()
 ): Promise<CreateSecretResult> {
   const safeBase = baseName.replace(/[^a-z0-9._-]+/gi, '-').toLowerCase().replace(/^[^a-z0-9]+/, '') || 'provider-key'
   for (let suffix = 1; suffix <= 50; suffix++) {
     // Trim the base, not the suffix, so long names still step to distinct candidates.
     const tail = suffix === 1 ? '' : `-${suffix}`
     const candidate = safeBase.slice(0, 64 - tail.length) + tail
+    if (taken.has(candidate)) continue
     try {
       const res = await fetch(`${apiBasePath}/setup/secrets/${encodeURIComponent(candidate)}`, {
         method: 'PUT',

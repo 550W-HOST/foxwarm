@@ -25,8 +25,9 @@ How [Setup › Models](./webui-setup-view.md) finds out whose key a user has, at
 **(user, 2026-12-31)** **Save and continue**, **Add** and **Replace key** check the key once with the free `/setup/models/list` request, unless a listing of the same connection already succeeded. Only a refusal of the key (`key-rejected`, `key-missing`) stops the save, and **Save anyway** overrides it. An unreachable service, a timeout, missing permission or a service without a list doesn't.
 
 - A failed `/setup/models/list` or `/test` carries `reason` (`key-rejected`, `key-missing`, `access-denied`, `model-not-found`, `http`, `timeout`, `unreachable`, `invalid-response`, `secret-missing`) and, where there is one, the provider's `status`. `/list` adds a bounded `detail`.
-- A provider can repeat what it received. `ConfiguredModelRequests.SafeReason` therefore masks the key, credential headers and every secret either refers to, also behind a scheme (`Bearer …`) or cut off at the end of a truncated body. Setup answers and the recorded error of any failed attempt go through it.
-- `ModelAttemptFailure.KeyRejected` also recognizes a 400 that refuses the key (xAI, Google), for ordinary model requests too. It needs an error code or a clear refusal: "a valid API key but no credits" is not one. Such a 400 moves a failover route to its next target like a 401.
+- A provider can repeat what it received. `ConfiguredModelRequests.SafeReason` therefore masks the key, header values and every secret either refers to, also behind a scheme (`Bearer …`) or cut off at the end of a body Main truncated. A header can have any name, so all count except a short list of harmless ones (`ModelCredentialRedactor`, the same list as `providerKeys.ts`). Setup answers and the recorded error of any failed attempt go through it. A key the provider itself shortened stays as sent, since providers mask keys that way.
+- `ModelAttemptFailure.KeyRejected` also recognizes a 400 that refuses the key (xAI, Google), for ordinary model requests too. It reads only the error's own code fields and message, never the rest of the body, which can repeat the request; an error about a parameter or quota is not a refused key. Such a 400 moves a failover route to its next target like a 401.
+- The check sends what the provider will receive after the save: a header that refers to the replaced secret carries the new key.
 - The check names the declared `service`, also while the service table is unavailable. When nothing certain says where the key goes, the check is skipped; it never falls back to another company's default address.
 - What the check found is shown on the provider row after the save, without a second request.
 - Closing Add provider aborts a save that is still checking: no secret is stored and the draft stays as it was.
@@ -35,12 +36,15 @@ How [Setup › Models](./webui-setup-view.md) finds out whose key a user has, at
 
 ## D-setup-key-address
 
-**(user, 2026-12-31)** A saved key belongs to the address it was saved for. `credentialsMoved` compares the draft with the saved file: when the service or address differs and the same key, or a credential in headers, is still there, nothing in Setup sends it (Test connection, the listing Add models starts, a model's Test, completion in the YAML editor).
+**(user, 2026-12-31)** A key belongs to the addresses the saved file uses it at. `keyAddresses` lists them for every provider and model of that file, plus the connections the user entered or confirmed. `keysStay` is the one rule for every request Setup makes with a draft (Test connection, the listing Add models starts, a model's Test, completion in the YAML editor): each key it carries must already be used at that address. It judges the connection being sent, not the provider's name, so copies and models that inherit again are covered.
+
+- A key without any known address was just written into the draft beside its address, and may be sent there.
+- Headers count as keys with the exceptions above.
 
 - Provider settings and a model's Connection ask in the same form (`MovedKeyChoice`): enter the new address's key, or keep using the saved one. Keys in headers or of single models need their own confirmation in Provider settings.
 - An address changed in YAML shows `MovedKeyNotice` with **Keep using the saved key**. The answer holds for that address until the page is left.
 - Saving the models configuration is the user's own decision and isn't blocked.
-- Replacing the key while the draft has another address than the file stores a new secret and changes only the draft (`keyReplacementPlan`), because the saved address still uses the old one.
+- Replacing the key while the draft has another address than the file stores a new secret and changes only the draft (`keyReplacementPlan`), because the saved address still uses the old one. The same holds for an unsaved copy.
 
 ## D-setup-replace-key
 
@@ -48,9 +52,13 @@ How [Setup › Models](./webui-setup-view.md) finds out whose key a user has, at
 
 - A saved key gets its new value in the same secret, so `models.yaml` doesn't change and no numbered copy appears.
 - A model with its own key uses the same dialog.
-- The dialog lists every other use of that secret and offers to change the key everywhere (default) or only here. Only here stores a new secret and leaves the old one to the others. Uses are exact places (`at` in the secrets route: a provider's field, or a model's), so only the field being replaced is left out. They include the unsaved draft, a name that is referenced but not stored, and the Agent that owns the secret.
+- The dialog lists every other use of that secret and offers to change the key everywhere (default) or only here. Only here stores a new secret and leaves the old one to the others. Uses are exact places (`at` in the secrets route: a provider's field, or a model's), so only the field being replaced is left out. They include the unsaved draft (also text redaction and `live`), a name that is referenced but not stored, and the Agent that owns the secret.
 - The key can't be saved while the uses are loading. When they can't be read, the dialog says so and offers Retry.
 - Where shared YAML (an anchor) prevents changing one place, only here isn't offered and no secret is created.
+- Before anything is written, the saved file and the uses are read again. If either differs from what the dialog showed, nothing is saved: the dialog takes the new state and asks the user to look and save again. There is no server lock; the moment between this read and the write is accepted.
+- A new secret's name is one that neither the configuration nor the draft refers to, whether or not it has a value (`createKeySecret`).
+- The new secret is removed only when Main clearly refuses the save (4xx). After any other answer the file may be saved, so the secret stays.
+- A provider with other keys (headers, single models) switches sites in Provider settings, which asks about them; this dialog says so.
 - Another site needs its own key. The new key gets a new secret, and one save writes the site and the reference together, so the new site never gets the old key.
 - A key written in the file becomes a secret, and only that field is written to the saved file.
 - Forms show **Saved key** with **Replace key**, never the `${secret:NAME}` reference.

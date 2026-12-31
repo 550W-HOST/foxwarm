@@ -16,32 +16,40 @@ internal sealed class ModelCredentialRedactor
     private const int MinimumLength = 4;
 
     internal ModelCredentialRedactor(ResponsesClientOptions options)
-        : this(options.Token, options.ExtraHeaders, [], _ => true) { }
+        : this(options.Token, options.ExtraHeaders, [], _ => false) { }
 
     /// <summary>
-    /// The credentials one model sends: its key, its credential headers and every secret either
-    /// refers to, also where a header wraps the value (<c>Bearer …</c>).
+    /// The credentials one model sends: its key, the values of its headers and every secret either
+    /// refers to, also where a header wraps the value (<c>Bearer …</c>). A header can have any name,
+    /// so only those known to be harmless are left readable.
     /// </summary>
     internal ModelCredentialRedactor(ConcreteHostModel model)
         : this(
             model.Token,
             model.Configuration["extraHeaders"] as JsonObject,
             model.SecretValues,
-            Foxwarm.Secrets.InstanceSecrets.CredentialHeader
+            HarmlessHeaders.Contains
         ) { }
+
+    // The WebUI's address check has the same list (`providerKeys.ts`).
+    private static readonly HashSet<string> HarmlessHeaders = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "accept", "accept-encoding", "accept-language", "anthropic-beta", "anthropic-version", "cache-control",
+        "content-type", "http-referer", "openai-beta", "referer", "user-agent", "x-title",
+    };
 
     private ModelCredentialRedactor(
         string token,
         JsonObject? headers,
         IReadOnlyList<string> secretValues,
-        Func<string, bool> sensitive
+        Func<string, bool> harmless
     )
     {
         secrets = secretValues
             .Append(token)
             .Concat(
                 (headers ?? new JsonObject())
-                    .Where(pair => sensitive(pair.Key))
+                    .Where(pair => !harmless(pair.Key))
                     .SelectMany(pair => HeaderValues(SessionWait.Text(pair.Value) ?? ""))
             )
             .Where(value => value.Length >= MinimumLength)

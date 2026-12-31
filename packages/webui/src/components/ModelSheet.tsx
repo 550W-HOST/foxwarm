@@ -11,12 +11,14 @@ import {
   type EffectiveModelLeaf,
   type EffectivePricing,
   type EffectiveProvider,
+  type CreateSecretResult,
   type KnownModelRow,
   type KnownServiceRow,
   type ModelConnectionFields,
   type ModelConnectionPatch,
   type RawProviderInfo,
 } from '../setupModels'
+import type { KeyConnection } from '../providerKeys'
 import { ModelMarkTile } from './BrandMarks'
 import ModelConnectionRow from './ModelConnectionRow'
 import { CHATGPT_SERVICE } from '../chatGptAccount'
@@ -37,7 +39,9 @@ interface ModelSheetProps {
   effectiveCurrent?: boolean
   onSetField: (field: string, value: unknown) => void
   onRemoveField: (field: string) => void
-  onApplyConnection: (patch: ModelConnectionPatch, secretFallbackNotice?: string) => void
+  keysStay: (connection: KeyConnection) => boolean
+  createSecret: (baseName: string, value: string) => Promise<CreateSecretResult>
+  onApplyConnection: (patch: ModelConnectionPatch, secretFallbackNotice: string | undefined, keyConfirmed: boolean) => void
   onReplaceKey: () => void
   keyMoved: boolean
   onKeepKey: () => void
@@ -75,6 +79,8 @@ export default function ModelSheet({
   effectiveCurrent = true,
   onSetField,
   onRemoveField,
+  keysStay,
+  createSecret,
   onApplyConnection,
   onReplaceKey,
   keyMoved,
@@ -893,6 +899,8 @@ export default function ModelSheet({
             rowClass={rowClass}
             fromCellClass={fromCellClass}
             actionCellClass={actionCellClass}
+            keysStay={keysStay}
+            createSecret={createSecret}
             onApply={onApplyConnection}
             onReplaceKey={onReplaceKey}
             keyMoved={keyMoved}

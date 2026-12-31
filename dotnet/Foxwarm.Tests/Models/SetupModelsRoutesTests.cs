@@ -459,7 +459,34 @@ public sealed class SetupModelsRoutesTests
     }
 
     [Fact]
-    public async Task A_failed_setup_test_is_journaled_without_the_key()
+    public void A_header_with_any_name_is_masked_unless_it_is_known_to_be_harmless()
+    {
+        var model = HostModels
+            .Parse(
+                new JsonObject
+                {
+                    ["providers"] = new JsonObject
+                    {
+                        ["p"] = new JsonObject
+                        {
+                            ["providerType"] = "openai-completions",
+                            ["baseUrl"] = "http://127.0.0.1:9/v1",
+                            ["extraHeaders"] = new JsonObject { ["X-Credential"] = "plain-value-8899", ["User-Agent"] = "my-client" },
+                            ["models"] = new JsonArray("m"),
+                        },
+                    },
+                },
+                new JsonObject()
+            )
+            .Resolve("p/m");
+        Assert.Equal("my-client sent [redacted]", ConfiguredModelRequests.SafeReason("my-client sent plain-value-8899", model));
+    }
+
+    // Main cuts a long body at 64 KiB, which can fall inside the key.
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task A_failed_setup_test_is_journaled_without_the_key(bool cut)
     {
         const string key = "synthetic-anthropic-key-112233";
         await using var peer = new ScriptedResponsesSequenceServer(
@@ -469,7 +496,9 @@ public sealed class SetupModelsRoutesTests
                     stream,
                     401,
                     "application/json",
-                    Encoding.UTF8.GetBytes("{\"error\":{\"message\":\"invalid x-api-key: " + key + "\"}}")
+                    Encoding.UTF8.GetBytes(cut
+                        ? new string('.', 64 * 1024 - 16) + key
+                        : "{\"error\":{\"message\":\"invalid x-api-key: " + key + "\"}}")
                 )
         );
         using var temp = new TempDirectory();
@@ -489,8 +518,8 @@ public sealed class SetupModelsRoutesTests
         using var command = database.CreateCommand();
         command.CommandText = "SELECT error_json FROM llm_journal_attempt_results";
         var recorded = (string)(await command.ExecuteScalarAsync())!;
-        Assert.Contains("invalid x-api-key: [redacted]", recorded, StringComparison.Ordinal);
-        Assert.DoesNotContain(key, recorded, StringComparison.Ordinal);
+        Assert.Contains(cut ? "...[redacted]" : "invalid x-api-key: [redacted]", recorded, StringComparison.Ordinal);
+        Assert.DoesNotContain(key[..8], recorded, StringComparison.Ordinal);
     }
 
     private sealed class RecordingHandler(Func<HttpRequestMessage, HttpResponseMessage> respond) : HttpMessageHandler
