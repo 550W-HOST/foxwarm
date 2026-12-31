@@ -15,7 +15,7 @@ import {
   type Proposal,
   type ProposalDetail,
 } from '../proposals'
-import { copyTextToClipboard } from './chatShared'
+import { copyTextToClipboard } from '../clipboard'
 import { ProposalChip, ProposalText, ProposalTitle, noteHint, proposalBasisLabel, proposalStatusLabel, useDecidedBy } from './proposalLabels'
 
 type Mode = 'view' | 'edit' | 'reject' | 'rebase'
