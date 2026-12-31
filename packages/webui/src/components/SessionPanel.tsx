@@ -354,11 +354,13 @@ export interface SessionPanelProps {
   onOpenSession: (sessionId: string) => void
   /** A Session by ID or alias: its canonical ID and name, for Task owners. */
   resolveSession: (id: string) => { id: string; displayName?: string } | undefined
+  /** A section to scroll to; a new object asks again. */
+  reveal?: { section: SessionPanelSection }
   /** Something of this Chat's own conversation is being shown: a floating panel uncovers it. */
   onRevealChat: () => void
 }
 
-function SessionPanel({ sessionId, title, currentNode, agent, brief: currentBrief, cwd, actions, sendKeyMode, onOpenSession, resolveSession, onRevealChat }: SessionPanelProps) {
+function SessionPanel({ sessionId, title, currentNode, agent, brief: currentBrief, cwd, actions, sendKeyMode, onOpenSession, resolveSession, reveal, onRevealChat }: SessionPanelProps) {
   const [preference, updatePreference] = useSessionPanelPreference()
   const { t } = useI18n()
   // Lists, brief and scroll position as this page last showed them, while they are read again.
@@ -376,6 +378,18 @@ function SessionPanel({ sessionId, title, currentNode, agent, brief: currentBrie
     const frame = window.requestAnimationFrame(restore)
     return () => window.cancelAnimationFrame(frame)
   }, [remembered])
+  // After the scroll position above is back, and once more when the lists above it have loaded.
+  const revealed = useRef<typeof reveal>()
+  const loaded = !!subtree
+  useEffect(() => {
+    if (!reveal || revealed.current === reveal) return
+    if (loaded) revealed.current = reveal
+    const frame = window.requestAnimationFrame(() => {
+      const body = bodyRef.current, section = body?.querySelector(`[data-session-panel-section="${reveal.section}"]`)
+      if (body && section) body.scrollTop += section.getBoundingClientRect().top - body.getBoundingClientRect().top
+    })
+    return () => window.cancelAnimationFrame(frame)
+  }, [reveal, loaded])
   const { onOpenTask, onOpenMessage, onOpenCodeFile, onOpenCodeCommit } = actions
   const [memory, setMemory] = useState<CardMemory>(() => loadCardMemory(sessionId))
   useEffect(() => setMemory(loadCardMemory(sessionId)), [sessionId])

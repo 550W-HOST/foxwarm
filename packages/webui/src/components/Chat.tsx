@@ -51,7 +51,7 @@ import ContentHeader from './ContentHeader'
 import { useBelowTabStrip } from './WorkbenchPaneContext'
 import ArchivedSessionBar from './ArchivedSessionBar'
 import TimelineViewSwitch from './TimelineViewSwitch'
-import RunningCommands from './RunningCommands'
+import BackgroundActivity from './BackgroundActivity'
 import { QueuedMessageActionsContext, type QueuedMessageAction } from './MessageDeliveryNote'
 import { QueuedEvents } from './QueuedEvents'
 import { isQueuedEvent, queuedCardView } from './queuedEventModel'
@@ -339,6 +339,8 @@ interface ChatProps {
   briefActions?: BriefActions & { openPane: () => void }
   /** Gives this Chat a Session panel (desktop App only). */
   sessionPanel?: Pick<SessionPanelProps, 'onOpenSession' | 'resolveSession'>
+  /** How many Sessions below this one are running, at any depth. */
+  runningChildren?: number
   sendKeyMode?: 'modEnter' | 'enter'
   historyMode?: HistoryMode
   timelineView?: TimelineView
@@ -362,7 +364,7 @@ type StreamingAsrSession = {
   cancel: () => void
 }
 
-const Chat = memo(function Chat({ sessionId, searchShortcutActive = true, canonicalSessionId, sessionDisplayName, sessionAliases = '', webUiIdentityMode = false, surface = 'workbench', aboveInput, onLatestUserInput, onBack, onNewSession, onOpenTerminal, onOpenCode, onOpenCodeFile, onOpenCodeCommit, onOpenModelSettings, onOpenConnections, onOpenSession, onOpenCommandSession, onOpenHistoryReference, resolveSessionName, nodeLaunch, briefActions, sessionPanel, sendKeyMode = 'modEnter', timelineView = 'conversation', historyMode: sourceMode = historyModeForTimelineView(timelineView), showUsageBadge = true, showUserMessageMetadata = false, showInterAgentMessages = true, onShowInterAgentMessagesChange = () => {}, showCommentary = true, onShowCommentaryChange = () => {}, fullWidth = true, onFullWidthChange = () => {}, onSendKeyModeChange = () => {}, onTimelineViewChange = () => {}, onShowUsageBadgeChange = () => {}, onShowUserMessageMetadataChange = () => {} }: ChatProps) {
+const Chat = memo(function Chat({ sessionId, searchShortcutActive = true, canonicalSessionId, sessionDisplayName, sessionAliases = '', webUiIdentityMode = false, surface = 'workbench', aboveInput, onLatestUserInput, onBack, onNewSession, onOpenTerminal, onOpenCode, onOpenCodeFile, onOpenCodeCommit, onOpenModelSettings, onOpenConnections, onOpenSession, onOpenCommandSession, onOpenHistoryReference, resolveSessionName, nodeLaunch, briefActions, runningChildren = 0, sessionPanel, sendKeyMode = 'modEnter', timelineView = 'conversation', historyMode: sourceMode = historyModeForTimelineView(timelineView), showUsageBadge = true, showUserMessageMetadata = false, showInterAgentMessages = true, onShowInterAgentMessagesChange = () => {}, showCommentary = true, onShowCommentaryChange = () => {}, fullWidth = true, onFullWidthChange = () => {}, onSendKeyModeChange = () => {}, onTimelineViewChange = () => {}, onShowUsageBadgeChange = () => {}, onShowUserMessageMetadataChange = () => {} }: ChatProps) {
   const { t } = useI18n()
   useAgentNameChanges()
   const viewportSessionId = canonicalSessionId || sessionId
@@ -505,6 +507,13 @@ const Chat = memo(function Chat({ sessionId, searchShortcutActive = true, canoni
     if (panelDocks) updateSessionPanelPreference(current => ({ open: !current.open }))
     else if (panelDocks === false) setPanelFloating(floating => !floating)
   }, [panelDocks])
+  const [panelReveal, setPanelReveal] = useState<SessionPanelProps['reveal']>()
+  const showChildren = useCallback(() => {
+    updateSessionPanelPreference(current => ({ ...(panelDocks ? { open: true } : {}), collapsed: { ...current.collapsed, children: false } }))
+    if (panelDocks === false) setPanelFloating(true)
+    setPanelReveal({ section: 'children' })
+  }, [panelDocks])
+  useEffect(() => { if (!panelMode) setPanelReveal(undefined) }, [panelMode])
   useEffect(() => {
     if (!panelEnabled || !searchShortcutActive) return
     const onKeyDown = (event: KeyboardEvent) => {
@@ -2871,6 +2880,9 @@ const Chat = memo(function Chat({ sessionId, searchShortcutActive = true, canoni
   const turnRunning = queueState ? !isRuntimeStateInactiveName(queueState) && queueState !== 'waiting' : sessionBusy
   const runQueued = noControls || isMember() ? undefined : handleRunQueued
 
+  // Simple mode and members, who don't get these numbers, keep the one-line row.
+  const backgroundLine = !webUiIdentityMode && workbench && !isMember()
+  const runningCommands = sessionRecord?.runningExecs ?? 0
   const processing = displayingLatest && <ProcessingStatus
     key={sessionId}
     sessionBusy={sessionBusy}
@@ -2887,7 +2899,8 @@ const Chat = memo(function Chat({ sessionId, searchShortcutActive = true, canoni
     isMobile={isMobile}
     onContinue={noControls ? undefined : handleContinue}
     onRetryNow={noControls ? undefined : handleRetryNow}
-    backgroundControl={!webUiIdentityMode && workbench && (sessionRecord?.runningExecs ?? 0) > 0 ? <RunningCommands sessionId={sessionId} count={sessionRecord!.runningExecs!} /> : undefined}
+    backgroundLine={backgroundLine}
+    background={backgroundLine && (runningCommands > 0 || runningChildren > 0) ? <BackgroundActivity sessionId={sessionId} commands={runningCommands} children={runningChildren} onShowChildren={panelEnabled ? showChildren : undefined} /> : undefined}
     busyStartedAt={sessionRecord?.busyStartedAt}
     onAskForResults={plainPresentation && !noControls ? askForResults : undefined}
   />
@@ -3048,6 +3061,7 @@ const Chat = memo(function Chat({ sessionId, searchShortcutActive = true, canoni
         panel={panelMode && sessionPanel && briefActions && <SessionPanel key={viewportSessionId} sessionId={viewportSessionId}
           title={sessionDisplayName || sessionDisplayTitle(sessionRecord ?? { id: sessionId })} currentNode={sessionRecord?.currentNode} agent={sessionRecord?.agent}
           brief={sessionRecord && (sessionRecord.brief ?? null)} cwd={sessionRecord?.cwd} actions={briefActions} sendKeyMode={sendKeyMode}
+          reveal={panelReveal}
           onOpenSession={sessionPanel.onOpenSession} resolveSession={sessionPanel.resolveSession} onRevealChat={closeFloatingPanel} />}>
       {!webUiIdentityMode && !isMember() && workbench && <SessionReviewBar key={viewportSessionId} sessionId={viewportSessionId} agent={ownerAgent} />}
 

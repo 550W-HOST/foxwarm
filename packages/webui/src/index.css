@@ -2942,6 +2942,8 @@ html .foxwarm-composer-attachment-chip[data-composer-block-selected] {
   .foxwarm-terminal-list-open { min-height: 44px; }
   .foxwarm-terminal-list-kill { width: 44px; height: 44px; }
   .foxwarm-running-command-toggle { min-height: 40px; }
+  /* Taller to the finger than the line it stands in, mostly downward, away from the status. */
+  .fw-activity-button::after { content: ''; position: absolute; inset: -4px -4px -16px; }
   .foxwarm-running-command-stop { height: 40px; }
 }
 

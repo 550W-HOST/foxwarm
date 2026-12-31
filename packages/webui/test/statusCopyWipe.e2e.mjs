@@ -13,9 +13,11 @@ const source = `
   import { createRoot } from 'react-dom/client'
   import { flushSync } from 'react-dom'
   import ProcessingStatus from './src/components/ProcessingStatus'
+  import BackgroundActivity from './src/components/BackgroundActivity'
   let root, base
   window.start = props => { root?.unmount(); base = { sessionBusy: true, sessionQueueLength: 0, turnIncomplete: false, loading: false, isMobile: false, ...props }; root = createRoot(document.querySelector('#root')) }
   window.show = props => flushSync(() => root.render(<ProcessingStatus {...base} {...props} />))
+  window.line = (commands, children) => ({ backgroundLine: true, background: commands || children ? <BackgroundActivity sessionId="fixture" commands={commands} children={children} onShowChildren={() => { window.opened = true }} /> : undefined })
   const tool = { name: 'exec', source: 'node', nodeId: 'box', details: 1 }
   window.states = {
     playful: () => ({ runtimeState: { state: 'requesting-model' } }),
@@ -146,4 +148,30 @@ test('long text is cut on a phone, keeps its tooltip and details, and never push
   assert.deepEqual(shown, { cut: true, title: long, more: true, width: 390 })
   await page.click('button[data-runtime-caption]'); await page.waitForSelector('[data-runtime-details]')
   await page.close()
+})
+
+test('the line under the status keeps its place whatever runs and whatever the status says', async () => {
+  for (const width of [900, 390]) {
+    const page = await open({ width })
+    const rows = await page.evaluate(async () => {
+      window.start({ isMobile: innerWidth < 500 })
+      const states = window.states, long = 'Check the totals of every region against the printed table and write down what differs'
+      const seen = []
+      for (const state of [{ sessionBusy: false }, states.tool('Short'), states.tool(long, 2), states.wait(long), { ...states.retry(9), onRetryNow: async () => true }, { sessionBusy: false, controlFeedback: { action: 'stop', status: 'error', message: 'Stop failed' } }]) for (const [commands, children] of [[0, 0], [1, 0], [0, 2], [12, 34]]) {
+        window.show({ ...state, ...window.line(commands, children) })
+        await new Promise(done => setTimeout(done, 480))
+        const slot = document.querySelector('[data-processing-status-slot]').getBoundingClientRect(), line = document.querySelector('[data-background-line]')
+        const parts = line ? [...line.querySelectorAll('button')].map(button => button.getBoundingClientRect()) : []
+        seen.push({ failed: !!state.controlFeedback, running: commands + children, slot: slot.height, line: line && line.getBoundingClientRect().top - slot.top, left: parts[0] && parts[0].left - slot.left, right: Math.max(0, ...parts.map(part => part.right)), text: line?.textContent })
+      }
+      return seen
+    })
+    for (const row of rows) {
+      if (row.failed) { assert.equal(row.slot, row.running ? 72 : 56); continue }
+      assert.deepEqual([row.slot, row.line], [56, 32], JSON.stringify(row))
+      if (row.running) assert.equal(row.left, 34); assert(row.right <= width - 20)
+    }
+    assert.deepEqual(rows.slice(0, 4).map(row => row.text), ['', '1 command running', '2 child sessions running', '12 commands · 34 child sessions running'])
+    await page.close()
+  }
 })

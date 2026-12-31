@@ -2095,6 +2095,7 @@ function App({ initialSetupPending }: { initialSetupPending: boolean }) {
           onOpenSession={openChatTab}
           onOpenHistoryReference={openHistoryReference}
           briefActions={canWork(sessionRecord?.agent) ? { ...briefActions, openPane: () => openBrief(sessionRecord?.id || tab.sessionId, sourcePaneId) } : undefined}
+          runningChildren={boundedSessions.descendantBusy.get(sessionRecord?.id || tab.sessionId)}
           sessionPanel={isMobile || isMember() ? undefined : {
             onOpenSession: openChatTab,
             resolveSession: id => { const session = sessions.find(entry => entry.id === id || entry.aliases?.includes(id)); return session && { id: session.id, displayName: session.displayName } },

@@ -30,8 +30,10 @@ interface ProcessingStatusProps {
   /** Ends the named retry wait; resolves false when the request didn't reach the server. */
   onRetryNow?: (waitId: string) => Promise<boolean>
   onCancelCompaction?: () => void
-  /** Background-command control shown in the same row, also while idle. */
-  backgroundControl?: ReactNode
+  /** A second line of fixed height under the status, so what comes and goes there moves nothing. */
+  backgroundLine?: boolean
+  /** What runs in the background, in that line; also shown while idle. */
+  background?: ReactNode
   /** When the current busy period began; plain presentation notes long work. */
   busyStartedAt?: number | null
   /** Plain presentation: after an interruption, asks for what is done so far. */
@@ -45,7 +47,7 @@ const controlButtonClass = 'inline-flex shrink-0 items-center rounded-md px-2 te
 const toneClasses = { accent: 'text-fw-accent', special: 'text-fw-special', warning: 'text-fw-warning', danger: 'text-fw-danger', muted: 'text-fw-text-muted' }
 const useBrowserLayoutEffect = typeof window === 'undefined' ? useEffect : useLayoutEffect
 
-const ProcessingStatus = memo(function ProcessingStatus({ sessionBusy, runtimeState, sessionQueueLength, turnIncomplete, loading, pendingSend = false, isMobile, pendingControl, controlFeedback, failure, failureShown = false, onContinue, onRetryNow, onCancelCompaction, backgroundControl, busyStartedAt, onAskForResults }: ProcessingStatusProps) {
+const ProcessingStatus = memo(function ProcessingStatus({ sessionBusy, runtimeState, sessionQueueLength, turnIncomplete, loading, pendingSend = false, isMobile, pendingControl, controlFeedback, failure, failureShown = false, onContinue, onRetryNow, onCancelCompaction, backgroundLine = false, background, busyStartedAt, onAskForResults }: ProcessingStatusProps) {
   const { t } = useI18n()
   const plain = usePlainPresentation()
   const [now, setNow] = useState(Date.now)
@@ -152,8 +154,10 @@ const ProcessingStatus = memo(function ProcessingStatus({ sessionBusy, runtimeSt
       title={liveCaption ?? (reason ? `${view.label} · ${reason}` : plain ? undefined : view.label)} />
     {moreRunning ? <span data-more-running={moreRunning} className="-ml-1 shrink-0 text-fw-small">· {t('runtimeStatus.moreRunning', { count: moreRunning })}</span> : null}
   </>
-  return <div data-processing-status-slot className={sessionQueueLength > 0 ? 'flex min-h-14 items-end pt-4' : 'flex min-h-14 items-end'}>
-    {(view || backgroundControl || controlFeedback && controlFeedback.status !== 'accepted') && <div className={`flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1 ${isMobile ? 'w-full' : 'w-full max-w-[80%]'}`}>
+  const feedback = controlFeedback && controlFeedback.status !== 'accepted' ? controlFeedback : null
+  return <div data-processing-status-slot className={`flex min-h-14 ${backgroundLine ? 'items-start' : 'items-end'} ${sessionQueueLength > 0 ? backgroundLine ? 'box-content pt-4' : 'pt-4' : ''}`}>
+    {(view || backgroundLine || feedback) && <div className={`flex min-w-0 flex-wrap items-center gap-x-3 ${backgroundLine ? '' : 'gap-y-1'} ${isMobile ? 'w-full' : 'w-full max-w-[80%]'}`}>
+      {backgroundLine && !view && <div className="h-8 w-full" />}
       {view && <div role="status" aria-label={accessibleLabel} aria-atomic="true" className="fw-processing-main flex min-w-0 max-w-full items-center gap-3" data-processing-runtime-state={interrupted ? 'interrupted' : runtimeState?.state || (sessionBusy ? 'requesting-model' : 'idle')} data-runtime-presentation={view.kind}>
         {hasDetails ? <button data-runtime-caption ref={trigger} type="button" aria-label={t('status.detailsFor', { label: accessibleLabel ?? view.label })} aria-expanded={open} aria-haspopup="dialog" onClick={() => setOpen(previous => !previous)} className={`inline-flex min-h-8 min-w-0 max-w-full items-center gap-2.5 text-left ${view.secondary ? 'text-sm' : 'text-fw-ui'} leading-7 ${toneClasses[view.tone]} hover:opacity-80 focus-visible:underline`}>
           {caption}
@@ -163,8 +167,9 @@ const ProcessingStatus = memo(function ProcessingStatus({ sessionBusy, runtimeSt
         {view.retryWaitId && onRetryNow && <button type="button" data-retry-now disabled={retryRequestedFor === view.retryWaitId} onClick={() => { void retryNow(view!.retryWaitId!) }} className={`${controlButtonClass} h-8 text-sm`}>{t('status.retryNow')}</button>}
       </div>}
       {longRunningMinutes > 0 && <div data-long-running-hint className={`w-full text-sm text-fw-text-muted ${isMobile ? '' : 'pl-[2.125rem]'}`}>{t('status.plain.longRunning', { count: longRunningMinutes })}</div>}
-      {backgroundControl}
-      {controlFeedback && controlFeedback.status !== 'accepted' && <div role={controlFeedback.status === 'error' ? 'alert' : 'status'} data-control-feedback className={`w-full text-xs ${controlFeedback.status === 'error' ? 'text-fw-danger' : 'text-fw-text-muted'}`}>{controlFeedback.message}{controlFeedback.details && <details className="mt-1 text-fw-text-muted"><summary className="w-fit cursor-pointer">{t('timeline.notice.details')}</summary><p className="mt-1 whitespace-pre-wrap break-words">{controlFeedback.details}</p></details>}</div>}
+      {/* In line with the status text, past the fox. A control's outcome takes the line while it is free. */}
+      {backgroundLine && (background || !feedback) && <div data-background-line className="flex h-6 w-full min-w-0 items-center pl-[2.125rem] text-fw-small tabular-nums text-fw-text-muted">{background}</div>}
+      {feedback && <div role={feedback.status === 'error' ? 'alert' : 'status'} data-control-feedback className={`w-full text-xs ${feedback.status === 'error' ? 'text-fw-danger' : 'text-fw-text-muted'}`}>{feedback.message}{feedback.details && <details className="mt-1 text-fw-text-muted"><summary className="w-fit cursor-pointer">{t('timeline.notice.details')}</summary><p className="mt-1 whitespace-pre-wrap break-words">{feedback.details}</p></details>}</div>}
     </div>}
     {open && view && createPortal(<div ref={panel} role="dialog" aria-label={t('status.details')} tabIndex={-1} data-runtime-details className="fixed z-[100] max-h-[min(28rem,calc(100dvh-2rem))] overflow-y-auto rounded-lg border border-fw-border bg-fw-surface p-4 text-sm text-fw-text shadow-xl" style={{ ...position, visibility: position ? 'visible' : 'hidden' }}>
       <h3 className="mb-3 font-medium text-fw-text-strong">{view.label}</h3>

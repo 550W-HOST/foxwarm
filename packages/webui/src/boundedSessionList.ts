@@ -224,7 +224,7 @@ export function useBoundedSessionList(options: { focusIds: string[]; exactIds?: 
     let changed = true; while (changed) { changed = false; for (const [parent, page] of next.childPages) if (reachable.has(parent)) for (const id of page.ids) if (!reachable.has(id)) { reachable.add(id); changed = true } }
     for (const parent of [...next.ownedBranches.keys()]) if (!reachable.has(parent)) { next.ownedBranches.delete(parent); continuations.current.delete(parent); if (!next.previewParents.has(parent)) next.childPages.delete(parent) }
     branchTargetsRef.current = new Map(next.ownedBranches)
-    publish(next, rows, startEpoch); void loadBadges(structuralIds(next))
+    publish(next, rows, startEpoch); void loadBadges(badgeIds(next))
     setBranchLoadStates(currentStates => {
       const remaining = new Map(currentStates); let changedState = false
       for (const parent of next.ownedBranches.keys()) if (branchTargets.get(parent) === next.ownedBranches.get(parent)) changedState = remaining.delete(parent) || changedState
@@ -234,6 +234,8 @@ export function useBoundedSessionList(options: { focusIds: string[]; exactIds?: 
     return true
   }), [collectRoots, collectGroups, collectBranches, publish, isCurrentOwner])
 
+  // Opened Sessions too: a Chat shows how many of its descendants run, listed or not.
+  const badgeIds = (state: CacheState) => [...structuralIds(state), ...exactIdsRef.current.map(id => rowStoreRef.current.rows.has(id) ? id : [...rowStoreRef.current.rows.values()].find(row => row.aliases?.includes(id))?.id ?? id)]
   const loadBadges = useCallback(async (ids: string[]) => {
     if (!mountedRef.current) return
     const ownerEpoch = ownerEpochRef.current; const requested = dedupe(ids); const generation = ++badgeGenerationRef.current; const counts = new Map<string, number>()
@@ -287,6 +289,7 @@ export function useBoundedSessionList(options: { focusIds: string[]; exactIds?: 
   useEffect(() => { const ownerEpoch = ownerEpochRef.current; const summary = loadSummary(); const generation = summaryGenerationRef.current
     void summary.catch(error => reportErrorIfCurrent('Failed bounded Session summary', error, ownerEpoch, generation, summaryGenerationRef)) }, [loadSummary, reportErrorIfCurrent])
   useEffect(() => { const ownerEpoch = ownerEpochRef.current; const exact = loadExact(); const generation = exactGenerationRef.current
+    void exact.then(loaded => { if (loaded) void loadBadges(badgeIds(stateRef.current)) }, () => {})
     void exact.catch(error => reportErrorIfCurrent('Failed bounded Session exact context', error, ownerEpoch, generation, exactGenerationRef)) }, [loadExact, reportErrorIfCurrent])
 
   const setMode = useCallback((nextMode: SessionListOrderMode) => { if (nextMode === mode) return; setModeState(nextMode); branchTargetsRef.current = new Map(); continuations.current.clear(); ++windowGenerationRef.current; ++branchLoadGenerationRef.current; setBranchLoadStates(new Map()); const next = clearRootView(stateRef.current, rootLimit); resetGroupIntent(); stateRef.current = next; setState(next) }, [mode, rootLimit, resetGroupIntent])
@@ -364,7 +367,7 @@ export function useBoundedSessionList(options: { focusIds: string[]; exactIds?: 
         })
         const next = { ...current, childPages, ownedBranches: new Map(current.ownedBranches).set(id, target) }
         publish(next, page.items, startEpoch)
-        void loadBadges(structuralIds(next))
+        void loadBadges(badgeIds(next))
         setBranchLoadStates(states => { const next = new Map(states); next.delete(id); return next })
       } catch (error) {
         if (!isCurrentOwner(owner) || continuations.current.get(id) !== token) return
