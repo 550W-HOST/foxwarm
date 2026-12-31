@@ -19,6 +19,7 @@ internal class ImageInputException(string message, Exception? inner = null)
 internal static class HeifDecoder
 {
     internal const long MaxPixels = 64L * 1024 * 1024;
+    internal const string DamagedMessage = "HEIC data is damaged or incomplete.";
 
     internal sealed record Pixels(byte[] Rgba, int Width, int Height, bool HasTransparency);
 
@@ -289,6 +290,11 @@ internal static class HeifDecoder
 
     private static void Check(Error error, string reason)
     {
+        // libheif reports a file that is cut short or malformed as invalid input (2), and a cut
+        // short picture as end of data (100) from the decoder plugin (7). Subcode 1000 is a safety
+        // limit. Other failures may be this attempt's: memory, or a plugin that gave no picture.
+        if (error is { Code: 2, Subcode: not 1000 } or { Code: 7, Subcode: 100 })
+            throw new ImageInputException(DamagedMessage) { Damaged = true };
         if (error.Code != 0)
             throw new ImageInputException(reason);
     }

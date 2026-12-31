@@ -184,7 +184,15 @@ internal sealed partial class ImageBlobStore
                     {
                         // Never decodable, so every request with this history says the same.
                         token.ThrowIfCancellationRequested();
-                        AsFile("its data is damaged or incomplete and can't be decoded.", explain: true);
+                        AsFile(
+                            "its data is damaged or incomplete and can't be decoded."
+                                + (
+                                    SessionWait.Text(message["role"]) == "tool"
+                                        ? " If the file was still being written, read it again."
+                                        : ""
+                                ),
+                            explain: true
+                        );
                         continue;
                     }
                     catch (ImageInputException error)

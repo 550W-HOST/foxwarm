@@ -70,7 +70,7 @@ public sealed class DamagedImageInputTests
             var text = string.Concat(first);
             Assert.Equal(2, text.Split(Note).Length);
             Assert.Contains("[Image loaded: bad.png]", text);
-            Assert.Contains("ctl image save", text);
+            Assert.Contains(Note + " If the file was still being written, read it again. The original is retained", text);
             Assert.Equal(2, text.Split("base64").Length);
 
             // A new runtime, without the derived cache, and a longer history extend the same prefix.
@@ -111,6 +111,25 @@ public sealed class DamagedImageInputTests
             Assert.EndsWith("\n" + Note, text);
             Assert.Null(part["inlineData"]);
         }
+    }
+
+    // Needs the optional HEIC libraries, like the other HEIC tests.
+    [Theory]
+    [InlineData(200)]
+    [InlineData(430)]
+    public async Task A_cut_short_HEIC_is_left_out_too_but_a_limit_is_no_damage(int length)
+    {
+        using var temp = new TempDirectory();
+        var store = new ImageBlobStore(temp.Path);
+        var whole = await File.ReadAllBytesAsync(ImageCodecTests.HeifPath("synthetic-3x2.heic"));
+        var row = Row("user", await Image(store, whole[..length], "image/heic", "photo"));
+        foreach (var protocol in Protocols)
+        {
+            var text = string.Concat(await Wire(store, [row], protocol));
+            Assert.Contains(Note + " The original is retained", text);
+            Assert.DoesNotContain("base64", text);
+        }
+        Assert.False(Assert.Throws<ImageInputException>(() => HeifDecoder.DecodeImage(whole, 4)).Damaged);
     }
 
     [Fact]

@@ -177,7 +177,7 @@ internal sealed class ImageDecoderProcess(string executable, Action<string> diag
                 throw new ImageInputException(Errors[i])
                 {
                     InvalidRaster = i < 3,
-                    Damaged = Errors[i] == RasterCodec.DamagedMessage,
+                    Damaged = Errors[i] is RasterCodec.DamagedMessage or HeifDecoder.DamagedMessage,
                 };
             }
             return new(Mimes[m], w, ht, (SKEncodedOrigin)origin, bytes);
