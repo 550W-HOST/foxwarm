@@ -4,7 +4,7 @@ Files: `dotnet/Foxwarm/Skills.cs`, `dotnet/Foxwarm/SkillRuns.cs`, `dotnet/Foxwar
 
 ## Purpose
 
-`Skills` enumerates and resolves the configured Agent skills (Agent-local, inherited, shared and global) for the catalog, `skill load` and `skill run`, and validates a skill's optional runnable entry. The catalog text in the memory snapshot is owned by the [Session domain](./session-domain.md); running an entry is a [ToolScript](./toolscript.md#d-toolscript-skill-entry-source) run, and the `skill` commands are in the [ctl command registry](./ctl-command-registry.md).
+`Skills` enumerates and resolves the configured Agent skills (Agent-local, inherited, shared and global) for the catalog, `skill load` and `skill run`, and validates a skill's optional runnable entry. The catalog text in the memory snapshot is owned by the [Session domain](./session-domain.md); running an entry is a [ToolScript](./toolscript-source-and-errors.md#d-toolscript-skill-entry-source) run, and the `skill` commands are in the [ctl command registry](./ctl-command-registry.md).
 
 ## Shared skills
 
@@ -16,7 +16,7 @@ Sessions can [propose changes to shared files](./proposals.md#shared-skill-propo
 
 ## Runnable skills
 
-**User decisions (2026-11-23).** A skill may declare one runnable entry, run with `ctl skill run` without loading `SKILL.md`. The entry's source is read through the skill subsystem under the `run_skill` rule, not through `read` on master (Q9), and every entry is one self-contained file (Q10; ToolScript has no local import, [D-toolscript-top-level-source](./toolscript.md#d-toolscript-top-level-source)).
+**User decisions (2026-11-23).** A skill may declare one runnable entry, run with `ctl skill run` without loading `SKILL.md`. The entry's source is read through the skill subsystem under the `run_skill` rule, not through `read` on master (Q9), and every entry is one self-contained file (Q10; ToolScript has no local import, [D-toolscript-top-level-source](./toolscript-source-and-errors.md#d-toolscript-top-level-source)).
 
 **User decision (2026-11-25).** The catalog shows a runnable skill's args schema, so a model can call it without loading it or running `--help`: a skill with `run.args` gets `<args>` holding the compact JSON Schema right after its `<run>`, and the catalog's sentence says that `<args>` gives the arguments and a skill without it takes none. The compact schema may have at most 1000 characters (`Skills.MaxArgsLength`).
 
