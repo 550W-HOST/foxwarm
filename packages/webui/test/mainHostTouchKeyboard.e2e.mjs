@@ -31,6 +31,8 @@ before(async () => {
   await writeFile(host.modelPath, JSON.stringify({ default: 'local/wire', providers: { local: { providerType: 'openai-responses', baseUrl: `http://127.0.0.1:${model.address().port}`, models: ['wire', 'other'] } } }))
   await host.start()
   assert.equal((await host.api('POST', '/api/sessions', { agentId: 'main', sessionId: 'ledger' })).status, 200)
+  assert.equal((await host.api('POST', '/api/sessions', { agentId: 'main', sessionId: 'audit', parentSessionId: 'ledger' })).status, 200)
+  assert.equal((await host.api('POST', '/api/sessions/audit/message', { text: 'Check the April invoices.' })).status, 202)
   chromium = await host.openApp()
   chromium.on('pageerror', error => errors.push(error.message))
 })
@@ -86,7 +88,7 @@ async function phoneInChromium(run) {
     page.on('pageerror', error => errors.push(error.message))
     await page.setViewport(PHONE)
     await page.evaluateOnNewDocument(fakeDictation)
-    await run(page, { visible: selector => page.waitForSelector(selector, { visible: true }), attach: async () => (await page.$(FILES)).uploadFile(picture) })
+    await run(page, { visible: selector => page.waitForSelector(selector, { visible: true }), resize: (width, height) => page.setViewport({ ...PHONE, width, height }), attach: async () => (await page.$(FILES)).uploadFile(picture) })
   } finally { await page.close() }
 }
 async function phoneInWebKit(run) {
@@ -103,7 +105,7 @@ async function phoneInWebKit(run) {
     await page.goto(host.origin)
     await page.fill('input[type="password"]', host.token); await page.click('button[type="submit"]')
     await waitForWebUiReady(page)
-    await run(page, { visible: selector => waitForSelector(selector, { state: 'visible' }), attach: () => page.setInputFiles(FILES, picture) })
+    await run(page, { visible: selector => waitForSelector(selector, { state: 'visible' }), resize: (width, height) => page.setViewportSize({ width, height }), attach: () => page.setInputFiles(FILES, picture) })
   } finally { await browser.close() }
 }
 
@@ -164,44 +166,140 @@ for (const [engine, phone, skip] of [['Chromium', phoneInChromium, false], ['Web
     await send(page)
   }))
 
-  // iOS's order of events, seen on iOS 18.6: Send's press blurs the editor without ending the
-  // composition, which is committed only some time after another field has focus.
-  test(`${engine}: Send lets an unfinished composition end before it clears the message box`, { skip }, () => phone(async (page, { visible }) => {
+  const openLedger = async (page, visible) => {
     assert.equal((await host.api('POST', '/api/webui/settings', { mode: 'full' })).status, 200)
-    const sent = async () => (await host.api('GET', '/api/sessions/ledger/history')).body.messages.filter(message => message.role === 'user').map(message => JSON.stringify(message))
     await page.goto(host.origin); await waitForWebUiReady(page)
     await page.evaluate(() => window.foxwarmTest.switchToSession('ledger'))
     await visible(EDITOR)
-    for (const [letters, ends] of [[`nihao ${engine} one`, true], [`nihao ${engine} two`, false]]) {
-      await page.tap(EDITOR)
-      await page.evaluate(([selector, letters, ends]) => {
-        const editor = document.querySelector(selector)
-        window.atEnd = null
-        // Typed keys would tell the editor that nothing is being composed; an IME writes the text itself.
-        editor.dispatchEvent(new CompositionEvent('compositionstart', { bubbles: true }))
-        editor.querySelector('.cm-line').textContent = letters
-        document.getSelection().collapse(editor.querySelector('.cm-line').firstChild, letters.length)
-        const form = editor.closest('form')
-        form.addEventListener('focusin', function commit(event) {
-          if (!event.target.matches('textarea')) return
-          form.removeEventListener('focusin', commit)
-          setTimeout(() => {
-            window.atEnd = editor.textContent
-            if (ends) editor.dispatchEvent(new CompositionEvent('compositionend', { bubbles: true }))
-          }, 80)
-        })
-      }, [EDITOR, letters, ends])
+  }
+  // iOS's order of events, seen on iOS 18.6: Send's press blurs the editor without ending the
+  // composition. iOS ends it later, in the editor that held it, and takes focus there to do so.
+  // `ended` plays that part; `ends: false` leaves it out. Keys pressed before the end still join the
+  // composition (`late`).
+  const compose = async (page, letters, { ends = true, late = '' } = {}) => {
+    await page.tap(EDITOR)
+    await page.evaluate(([selector, letters, ends, late]) => {
+      const editor = document.querySelector(selector), line = editor.querySelector('.cm-line')
+      // Typed keys would tell the editor that nothing is being composed; an IME writes the text itself.
+      editor.dispatchEvent(new CompositionEvent('compositionstart', { bubbles: true }))
+      const text = document.createTextNode(letters)
+      line.querySelector('br')?.remove(); line.append(text)
+      document.getSelection().collapse(text, letters.length)
+      const pause = ms => new Promise(done => setTimeout(done, ms))
+      window.endComposition = async () => {
+        if (ends && document.activeElement === document.querySelector(selector)) {
+          editor.focus()
+          document.getSelection().collapse(text, text.length)
+        }
+        await pause(10)
+        text.data += late
+        await pause(20)
+        if (ends) {
+          const all = text.data
+          text.data = ''; text.data = all
+          editor.dispatchEvent(new CompositionEvent('compositionend', { bubbles: true }))
+        }
+        await pause(ends ? 100 : 600)
+      }
+    }, [EDITOR, letters, ends, late])
+    await page.waitForSelector(`${SEND}[data-composer-action="send"]:not(:disabled)`)
+  }
+  // Two touches in quick succession. A driver's own tap waits for its target first, longer than the pause.
+  const sendAndTouch = async (page, selector) => {
+    const points = await page.evaluate(selectors => selectors.map(selector => {
+      const box = [...document.querySelectorAll(selector)].find(element => element.getClientRects().length).getBoundingClientRect()
+      return [box.x + box.width / 2, box.y + box.height / 2]
+    }), [SEND, selector])
+    const height = () => page.$eval('.foxwarm-chat-composer-form', form => form.offsetHeight), before = await height()
+    await page.touchscreen.tap(...points[0])
+    assert(await height() <= before, 'the message box does not grow')
+    await page.touchscreen.tap(...points[1])
+  }
+  const ended = page => page.evaluate(() => window.endComposition())
+  const received = async words => {
+    const find = async () => (await host.api('GET', '/api/sessions/ledger/history')).body.messages.filter(message => message.role === 'user').map(message => JSON.stringify(message)).filter(message => message.includes(words))
+    await until(async () => (await find()).length, `${words} to arrive`)
+    const messages = await find()
+    assert.equal(messages.length, 1, `${words} arrives once`)
+    return messages[0]
+  }
+
+  for (const ends of [true, false]) {
+    test(`${engine}: what follows a send during a composition stays in the message box (${ends ? 'the composition ends' : 'no end is reported'})`, { skip }, () => phone(async (page, { visible }) => {
+      await openLedger(page, visible)
+      for (const [step, press] of [['at once', () => sendAndTouch(page, EDITOR)], ['with the keyboard only', () => page.tap(SEND)]]) {
+        const letters = `nihao ${engine} ${ends} ${step}.`
+        await compose(page, letters, { ends })
+        await press()
+        await page.keyboard.type('zai')
+        await ended(page)
+        assert.equal(await typing(page), true)
+        await page.keyboard.type('shi'); assert.equal(await text(page), 'zaishi')
+        assert.doesNotMatch(await received(letters), /zai/)
+        assert.equal(await page.evaluate(() => document.querySelectorAll('.foxwarm-chat-composer-form .cm-content').length), 1)
+        await send(page)
+      }
+      const letters = `late ${engine} ${ends} ni\u2006hao`
+      await compose(page, letters, { ends, late: '\u2006z' })
+      await page.tap(SEND); await ended(page)
+      await page.keyboard.type('ai'); assert.equal(await text(page), 'zai')
+      assert.doesNotMatch(await received(letters), /z/)
       await send(page)
-      assert.equal(await page.evaluate(() => window.atEnd), letters, 'the text stays until the composition ends')
-      assert.equal(await typing(page), true)
-      assert.equal(await page.$('.foxwarm-chat-composer-form textarea'), null)
-      await page.keyboard.type('next'); assert.equal(await text(page), 'next')
-      await until(async () => (await sent()).filter(message => message.includes(letters)).length === 1, `${letters} sent once`)
-      await send(page)
+    }))
+  }
+
+  test(`${engine}: leaving right after a send during a composition sends all of it`, { skip }, () => phone(async (page, { visible }) => {
+    await openLedger(page, visible)
+    await page.tap(EDITOR); await page.keyboard.type(`prefix ${engine}:`)
+    await compose(page, 'back nihao')
+    await sendAndTouch(page, '.mobile-header-back'); await ended(page)
+    await received(`prefix ${engine}:back nihao`)
+    assert.equal(await editable(page), false)
+    await page.evaluate(() => window.foxwarmTest.switchToSession('ledger')); await visible(EDITOR); await settle(page)
+    assert.equal(await text(page), '')
+  }))
+
+  test(`${engine}: a recording started right after a send during a composition keeps its words`, { skip }, () => phone(async (page, { visible }) => {
+    await openLedger(page, visible)
+    await compose(page, `record ${engine} nihao`)
+    await sendAndTouch(page, '[data-composer-voice]')
+    await page.waitForFunction(() => window.speech)
+    await page.evaluate(() => window.speech.emit('message', { type: 'ready' }))
+    await ended(page); await received(`record ${engine} nihao`)
+    await page.evaluate(() => window.speech.emit('message', { type: 'final', text: 'recorded speech' }))
+    await until(async () => await text(page) === 'recorded speech', 'the recorded words')
+    await settle(page); assert.equal(await editable(page), false)
+    await send(page)
+  }))
+
+  test(`${engine}: a send during a composition takes its text and picture from the same draft`, { skip }, () => phone(async (page, { visible, attach }) => {
+    await openLedger(page, visible)
+    await attach()
+    const remove = '[data-attachment-preview-ref] button[aria-label^="Remove"]'
+    await page.waitForSelector(remove)
+    await compose(page, `picture ${engine} nihao`)
+    await sendAndTouch(page, remove)
+    assert.equal(await page.$(remove), null, 'nothing of the sent message is left to remove')
+    const message = await received(`picture ${engine} nihao`)
+    assert.match(message, /receipt\.png/)
+    await ended(page); assert.equal(await text(page), '')
+  }))
+
+  test(`${engine}: a send during a composition doesn't take focus back from what is opened next`, { skip }, () => phone(async (page, { visible }) => {
+    await openLedger(page, visible)
+    for (const ends of [true, false]) {
+      await compose(page, `picker ${engine} ${ends}`, { ends })
+      await sendAndTouch(page, PICKER)
+      await visible(FILTER); await ended(page)
+      assert.equal(await editable(page), false)
+      await page.tap(FILTER); await page.keyboard.type('wi')
+      assert.equal(await page.$eval(FILTER, input => input.value), 'wi')
+      await page.keyboard.press('Escape'); await page.waitForSelector(FILTER, { hidden: true })
+      assert.equal(await text(page), '')
     }
   }))
 
-  test(`${engine}: simple mode's phone layers start below the status bar`, { skip }, () => phone(async (page, { visible }) => {
+  test(`${engine}: simple mode's phone layers start below the status bar`, { skip }, () => phone(async (page, { visible, resize }) => {
     assert.equal((await host.api('POST', '/api/webui/settings', { mode: 'simple' })).status, 200)
     await page.goto(host.origin); await waitForWebUiReady(page)
     // Neither engine emulates a notch.
@@ -221,5 +319,15 @@ for (const [engine, phone, skip] of [['Chromium', phoneInChromium, false], ['Web
     await page.tap('[data-simple-account-card]')
     await page.tap('[data-simple-menu-channels]')
     await clear('[data-simple-setup-close]', '[data-simple-setup]')
+    await page.tap('[data-simple-setup-close]')
+    await visible('[data-progress-finished]'); await page.tap('[data-progress-finished]')
+    await visible('[data-progress-card="audit"]'); await page.tap('[data-progress-card="audit"]')
+    await clear('[data-child-view-close]', '[data-child-view] aside')
+    // Beside the page on a wider window, such as a tablet's.
+    await resize(1024, 768)
+    await page.evaluate(() => document.documentElement.style.setProperty('--foxwarm-safe-area-right', '14px'))
+    await page.waitForFunction(() => document.querySelector('[data-child-view]').getBoundingClientRect().left > 0)
+    await clear('[data-child-view-close]', '[data-child-view] aside')
+    assert(await page.$eval('[data-child-view-close]', close => close.getBoundingClientRect().right) <= 1024 - 14)
   }))
 }

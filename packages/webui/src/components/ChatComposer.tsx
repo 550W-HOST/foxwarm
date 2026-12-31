@@ -558,18 +558,13 @@ const ChatComposer = memo(function ChatComposer({
   // With a draft the send position holds Send; Stop stays reachable as a small button beside it.
   const showSideStop = !showStop && !!onStop && (sessionRunning || stopPending)
 
-  // Reattaching the same name, type and size leaves the draft unchanged, so the file store's
-  // own change count keeps availability current.
-  const [attachmentFileRevision, setAttachmentFileRevision] = useState(0)
+  // Reattaching the same name, type and size leaves the draft unchanged; the count renders the
+  // attachments again.
+  const [, setAttachmentFileRevision] = useState(0)
   const reattachFile = useCallback((ref: string, file: File) => {
     setMessageAttachmentFile(sessionId, ref, file)
     setAttachmentFileRevision(revision => revision + 1)
   }, [sessionId])
-  const availableAttachments = useMemo(() => attachmentSegments.flatMap(segment => {
-    const file = getMessageAttachmentFile(sessionId, segment.ref)
-    return file ? [{ ref: segment.ref, file }] : []
-  }), [attachmentSegments, sessionId, attachmentFileRevision])
-  const hasMissingAttachments = availableAttachments.length !== attachmentSegments.length
   const showImageInputHint = !isExternalRuntime(sessionRuntime)
     && shouldShowImageInputHint(modelOptions, currentModelKey || defaultModelKey, attachmentSegments)
   const showAudioInputHint = !isExternalRuntime(sessionRuntime)
@@ -616,24 +611,22 @@ const ChatComposer = memo(function ChatComposer({
   const handleSubmit = useCallback(async (e?: React.FormEvent, delivery: SendDelivery = 'now') => {
     if (e) e.preventDefault()
     if (unavailable || loading || recordingLockRef.current || submitInFlightRef.current || getSessionSendState(sessionId).sending) return
-    const keepsFocus = !!editorRef.current?.keepsFocus()
-    const composition = editorRef.current?.endComposition()
-    if (composition) {
-      submitInFlightRef.current = true
-      await composition
-      if (activeSessionIdRef.current !== sessionId) return
-      submitInFlightRef.current = false
-    }
+    // The message is what the editor shows now, letters still being composed included. Its text and
+    // its files come from this one draft.
     const submittedDraft = editorRef.current?.flushForSubmit() || draftRef.current
     const submittedInput = serializeComposerDraft(submittedDraft)
-    if (!submittedInput.trim() && attachmentSegments.length === 0 && !notes.length) return
-    if (hasMissingAttachments) {
+    const refs = submittedDraft.segments.flatMap(segment => segment.type === 'attachment' ? [segment.ref] : [])
+    if (!submittedInput.trim() && !refs.length && !notes.length) return
+    const attachments = refs.flatMap(ref => {
+      const file = getMessageAttachmentFile(sessionId, ref)
+      return file ? [{ ref, file }] : []
+    })
+    if (attachments.length !== refs.length) {
       setDraftPersistenceError(t('composer.draft.reattach'))
       return
     }
 
     const targetSessionId = sessionId
-    const attachments = availableAttachments
     const command = isKnownCommand(submittedInput.trim())
     if (command && notifiedSessions(submittedDraft).length) {
       setDraftPersistenceError(t('composer.mention.notifyCommand'))
@@ -648,7 +641,7 @@ const ChatComposer = memo(function ChatComposer({
     if (!submittedInput.trim() && !attachments.length && !noted.length) return
     const content = { draft: noted.length ? makeComposerDraft([{ type: 'text', text: serializeNotes(noted, true) + (submittedInput.trim() || attachments.length ? '\n\n' : '') }, ...submittedDraft.segments]) : submittedDraft, files: attachments }
     const origin = (e?.nativeEvent as SubmitEvent | undefined)?.submitter || document.activeElement
-    const focusRequest = origin && rootRef.current?.contains(origin) && keepsFocus ? { origin, accepted: false } : null
+    const focusRequest = origin && rootRef.current?.contains(origin) && editorRef.current?.keepsFocus() ? { origin, accepted: false } : null
     sendFocusRef.current = focusRequest
     const submission = command ? beginSubmission(targetSessionId, content) : null
     if (!command && !queue.append(content, delivery)) return
@@ -675,7 +668,7 @@ const ChatComposer = memo(function ChatComposer({
       finishSubmission(targetSessionId, submission, result)
     }
     if (result.accepted && focusRequest) focusRequest.accepted = true
-  }, [attachmentSegments.length, availableAttachments, commitDraft, hasMissingAttachments, loading, notes, onSend, queue, sessionId, unavailable])
+  }, [commitDraft, loading, notes, onSend, queue, sessionId, unavailable])
 
   const [sendMenuAnchor, setSendMenuAnchor] = useState<HTMLElement | null>(null)
   const sendMenuEntries = useMemo((): ContextMenuEntry[] => {
