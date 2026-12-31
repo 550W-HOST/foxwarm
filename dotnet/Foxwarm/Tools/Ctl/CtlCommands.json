@@ -3226,7 +3226,7 @@
     {
       "path": "file send",
       "summary": "Deliver a file or image from a Node to users.",
-      "help": "Give either one --channel-target-id or a --session-id whose attached channels should receive it. With neither, delivery uses the current Session.",
+      "help": "Give either one --channel-target-id or a --session-id whose attached channels should receive it. With neither, delivery uses the current Session. WebUI users already see images you read or that tools return in this Session, so don't send those again.",
       "ingress": [
         "model"
       ],
