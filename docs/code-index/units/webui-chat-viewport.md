@@ -73,6 +73,8 @@ A change in the first visible source sequence refreshes the turn rail's measurem
 
 Lazy full-timeline expansion is part of that same user-intent contract: a regrouped or otherwise missing transient prepend anchor preserves geometry rather than falling back to bottom. Normal stored session/remount restoration retains its compact bottom-or-anchor state.
 
+**Scroll to bottom button.** It shows while follow is detached and there is something to scroll (`scrollable` in Chat), or while a later page isn't loaded. The [first-run welcome](./dotnet-webui-agents-setup.md#first-run-default-session) opens detached at its start, so a welcome that fits has no button. A composer or dock that grows over the rows makes the chat scrollable again, which its spacer's own observer reports. This is presentation only: follow and position don't read it (`mainHostNewcomer.e2e.mjs`).
+
 ### D-chat-tall-card-follow
 
 **Derived design for [reader-owned follow](#d-chat-user-follow-intent).** Natural-height measurement and the local slot preserve the directly chosen disclosure behavior. Their implementation must not introduce synthetic scrolling or a second follow state.

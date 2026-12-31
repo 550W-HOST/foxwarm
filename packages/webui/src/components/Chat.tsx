@@ -522,6 +522,9 @@ const Chat = memo(function Chat({ sessionId, searchShortcutActive = true, canoni
   const [creatingSession, setCreatingSession] = useState(false)
   const [followingBottom, setFollowingBottom] = useState(true)
   const [showScrollTopButton, setShowScrollTopButton] = useState(false)
+  // Whether there is anything to scroll. A reader can be detached in a chat shorter than the view:
+  // the welcome opens at its start.
+  const [scrollable, setScrollable] = useState(false)
   // On a phone the button covers text, so it is there only while the reader heads up.
   const [headingUp, setHeadingUp] = useState(false)
   const headingUpTimerRef = useRef(0)
@@ -1439,6 +1442,7 @@ const Chat = memo(function Chat({ sessionId, searchShortcutActive = true, canoni
       }
 
       setShowScrollTopButton(before > 200)
+      setScrollable(scrollHeight > clientHeight + 1)
       if (mobileUi && scrollTop < lastNativeScrollTopRef.current && isReaderScrolling()) {
         setHeadingUp(true)
         window.clearTimeout(headingUpTimerRef.current)
@@ -2523,6 +2527,12 @@ const Chat = memo(function Chat({ sessionId, searchShortcutActive = true, canoni
       }
     }
     syncScrollbarGutter()
+    const syncScrollable = () => setScrollable(container.scrollHeight > container.clientHeight + 1)
+    // The composer and the cards above it cover more of the chat as they grow. For a detached
+    // reader that resizes no row, so nothing below would report it.
+    const spacer = content.querySelector('[data-chat-composer-spacer]')
+    const spacerObserver = new ResizeObserver(syncScrollable)
+    if (spacer) spacerObserver.observe(spacer)
     const observer = new ResizeObserver(() => {
       syncScrollbarGutter()
       restoreHeldViewport()
@@ -2530,6 +2540,7 @@ const Chat = memo(function Chat({ sessionId, searchShortcutActive = true, canoni
       keepAttachedBottom()
       checkSpace()
       checkTimelineBuffer()
+      syncScrollable()
       if (resizeRestoreFrameRef.current !== null) {
         window.cancelAnimationFrame(resizeRestoreFrameRef.current)
       }
@@ -2565,6 +2576,7 @@ const Chat = memo(function Chat({ sessionId, searchShortcutActive = true, canoni
 
     return () => {
       observer.disconnect()
+      spacerObserver.disconnect()
       if (resizeRestoreFrameRef.current !== null) {
         window.cancelAnimationFrame(resizeRestoreFrameRef.current)
         resizeRestoreFrameRef.current = null
@@ -3219,7 +3231,7 @@ const Chat = memo(function Chat({ sessionId, searchShortcutActive = true, canoni
           </button>
         )}
 
-        {(!followingBottom || historyMode === 'continuous' && archivePage.hasLater) && (
+        {(!followingBottom && scrollable || historyMode === 'continuous' && archivePage.hasLater) && (
           <button
             onClick={handleBottomNavigation}
             data-chat-scroll-button="bottom"
