@@ -4,9 +4,9 @@ using Foxwarm.ToolScript;
 
 namespace Foxwarm.Tests.ToolScript;
 
-/// <summary>A script in JavaScript is refused as Python; the error then says which language to use.</summary>
+/// <summary>Failures whose text doesn't show the cause end with what to write instead.</summary>
 [Trait("Backend", "neutral")]
-public sealed class ToolScriptJavaScriptHintTests
+public sealed class ToolScriptErrorHintTests
 {
     private const string Hint =
         " This looks like JavaScript. run_script takes Python: result = call_tool(\"exec\", {\"command\": \"...\"}), then return result.";
@@ -39,6 +39,14 @@ public sealed class ToolScriptJavaScriptHintTests
         Assert.StartsWith("SyntaxError: ", plain);
         Assert.DoesNotContain("JavaScript", plain);
         Assert.DoesNotContain("JavaScript", await Error("raise ValueError('const a = 1')"));
+        // next() on a generator expression, which is a list here; what the hint says to write works.
+        const string next = " In ToolScript a generator expression is a list. Use next(iter([...]), default).";
+        Assert.Equal("TypeError: 'list' object is not an iterator." + next, await Error("items = [1, 2]\nreturn next((x for x in items if x > 1), None)"));
+        // Also after a host call, in a later turn of the run.
+        Assert.EndsWith(next, await Error("call_tool('exec', {'command': 'true'})\nreturn next(x for x in [1])"));
+        Assert.DoesNotContain("ToolScript", await Error("return next((1, 2))"));
+        var instead = await f.Call("run_script", new() { ["code"] = "items = [1, 2]\nreturn [next(iter([x for x in items if x > 1]), None), next(iter([x for x in items if x > 2]), None)]" });
+        Assert.Equal("[2,null]", instead["result"]!.ToJsonString());
         // The same file content in a script that parses.
         var ran = await f.Call("run_script", new() { ["code"] = "text = '''\nconst a = 1\n'''\nreturn len(text)" });
         Assert.Equal("completed", SessionWait.Text(ran["status"]));

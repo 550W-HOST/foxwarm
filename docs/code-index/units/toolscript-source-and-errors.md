@@ -1,6 +1,6 @@
 # Unit: ToolScript source and errors
 
-Files: `dotnet/Foxwarm.Tests/ToolScript/ToolScriptJavaScriptHintTests.cs`
+Files: `dotnet/Foxwarm/ToolScript/MainToolScript.ErrorHints.cs`, `dotnet/Foxwarm.Tests/ToolScript/ToolScriptErrorHintTests.cs`
 
 ## Purpose
 
@@ -14,7 +14,12 @@ Where a run's code comes from and how its failures read. The run itself, its bud
 
 [2026-12-06] A failed nested call raises (coordinator decision, restoring the documented contract of `skills/toolscript-automation/SKILL.md` that the TypeScript runtime implemented). Failures thrown on Main already reached the script as `RuntimeError`, but a tool that completes with a failure result (`ToolFailure`: a top-level string `error`, as an unmatched `edit` or `apply_patch`, a `write` onto an existing file, a Task error or a Node primitive failure returns) was handed to the script as a value, so a script carried on after a missed edit. The `CallTool` closure in `SessionToolExecutor.ToolScript` now throws `ToolScriptToolFailedException` for such a response after the call's deliveries, placement, activity and receipts are recorded; `HostCallAsync` marks the subcall `failed` with the message, and the VM receives `RuntimeError`, which the script may catch. The message is the error text followed by the result's other top-level fields as JSON (for example a `code`); hints such as `write`'s `contentRef` are part of the error text. Only a string `error` counts, matching what the model batch treats as a failed call; a result whose `error` is an object or which has no `error` stays a value, and tool-call control presets (`__cancelTool`) are returned as before. The dispatcher has no other failure signal for a completed call. The `run_script` declaration states that a failed call raises; the declaration change costs each Session one prompt-cache miss on its first request after the upgrade, as the 2026-11-23 declaration change of [host calls](./toolscript.md#host-call-boundary) did ([D-request-prefix-stability](../overview.md#d-request-prefix-stability)). The framework prompt bullet on changing files with `edit` is in `templates/agents/00_SYSTEM.md` and reaches each Session when its prompt is next rebuilt.
 
-[2027-01-01] The SyntaxError of a script that looks like JavaScript ends by asking for Python (`LooksLikeJavaScript`).
+[2027-01-01, coordinator copy] Two failures of the run end with what to write instead (`MainToolScript.ErrorHints.cs`), for every model:
+
+- A SyntaxError of code that has a line starting with a `const`, `let` or `var` declaration, or an `await` of `call_tool` or `tools.`, asks for Python (`LooksLikeJavaScript`). Python strings and comments don't count, because scripts write JavaScript files. The first turn of a run parses the code, so the check happens there and the code isn't kept for it.
+- `'list' object is not an iterator` says to use `next(iter([...]), default)`. Monty evaluates a generator expression to a list, as it does `map`, `filter`, `enumerate` and `reversed`, so `next` on one fails.
+
+`ToolScriptErrorHintTests` checks both through real runs, and that other errors stay as they were. The framework prompt tells [DeepSeek models](../behaviors/conversation-and-history.md) the same before they write a script.
 
 ### D-toolscript-unknown-call-diagnostic
 

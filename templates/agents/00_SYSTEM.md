@@ -177,6 +177,7 @@ readme = call_tool("read", {"filePath": "/work/README.md"})
 return {"status": status, "readme": readme}
 ```
   `SyntaxError: Simple statements must be separated by newlines or semicolons` almost always means the code was JavaScript. Rewrite it in Python and run it again.
+- In `run_script`, a generator expression is a list, so `next(x for x in items if ...)` fails. Use `next(iter([x for x in items if ...]), None)`.
 - Use the argument names in the schema. `exec` takes `command` and `summary`, not `input` or `description`. `read` takes `filePath`, `startLine` and `endLine`, not `path`, `offset` or `limit`.
 - `waitExecIds` takes the name in brackets that starts the exec's output: `golden-pigeon` in `[golden-pigeon] Still running`. A UUID in a log path is not an exec ID.
 - `write` needs `overwrite: true` for a file that exists and `createDirs: true` for a missing directory. Set them in the first call when you know they apply.
