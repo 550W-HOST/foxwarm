@@ -7,7 +7,7 @@ internal static partial class ChannelFileNames
 {
     // How a model reads a file kept in the Agent's folder on the server; part of the stored
     // descriptor, written once. Its quotes are literal, so the call reads as code.
-    private const string FolderHint =
+    internal const string FolderHint =
         " hint=\"On the Foxwarm server, not on a Node. Read it with run_script: return call_tool('node:@agent/read', {'filePath': '...'}) with this path. Other Sessions of this Agent can do the same.\"";
 
     private static string Hint(string node) => node == AgentStorePaths.Endpoint ? FolderHint : "";

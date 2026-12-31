@@ -2,6 +2,7 @@ using System.Globalization;
 using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
+using Foxwarm.Channels;
 
 namespace Foxwarm.Hosted.Postgres.Archive;
 
@@ -186,16 +187,18 @@ internal static class ArchiveSequenceProjection
             ["message"] = Text(Path(delivery, "message"), PreviewLength),
         });
 
+    // What a person sent is shown without the hint its file descriptors carry for the model. It
+    // goes before the text is cut, which could leave a part of it.
     private static JsonObject Other(JsonObject message, JsonNode?[] parts)
     {
         var system = new JsonArray();
         foreach (var part in parts)
             if (IsText(Path(part, "system")))
-                system.Add(JsonValue.Create(Text(Path(part, "system"), 1600)));
+                system.Add(JsonValue.Create(Truncate(ChannelFileNames.WithoutHints(Path(part, "system")!.GetValue<string>()), 1600)));
         return new JsonObject
         {
             ["system"] = system,
-            ["text"] = Joined(parts.Where(part => IsText(Path(part, "text"))), " ", PreviewLength),
+            ["text"] = Joined(parts.Where(part => IsText(Path(part, "text"))), " ", PreviewLength, ChannelFileNames.WithoutHints),
             ["visible"] = Scalar(Path(message, "modelVisible")),
         };
     }
@@ -237,10 +240,13 @@ internal static class ArchiveSequenceProjection
     private static string? Text(JsonNode? node, int length) =>
         IsText(node) ? Truncate(node!.GetValue<string>(), length) : null;
 
-    private static string? Joined(IEnumerable<JsonNode?> parts, string separator, int length)
+    private static string? Joined(IEnumerable<JsonNode?> parts, string separator, int length, Func<string, string>? shown = null)
     {
         var texts = parts.Select(part => Path(part, "text")!.GetValue<string>()).ToArray();
-        return texts.Length == 0 ? null : Truncate(string.Join(separator, texts), length);
+        if (texts.Length == 0)
+            return null;
+        var joined = string.Join(separator, texts);
+        return Truncate(shown is null ? joined : shown(joined), length);
     }
 
     // A value read as a scalar and placed in an object, as SQLite does it.

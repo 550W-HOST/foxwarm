@@ -1,6 +1,7 @@
 using System.Globalization;
 using System.Text;
 using System.Text.Json.Nodes;
+using Foxwarm.Channels;
 using Foxwarm.Models;
 using Foxwarm.Sessions;
 using ScriptFixture = Foxwarm.Tests.MainToolScriptTests.Fixture;
@@ -140,6 +141,28 @@ public sealed class SessionSequenceProjectionTests
         Assert.InRange(SessionWait.Number(orphan["sentAt"])!.Value, t0 + 19_000, t0 + 20_000);
         // The matched send is not repeated as an unread delivery.
         Assert.DoesNotContain(Objects(result["links"]), link => link["state"] is not null);
+    }
+
+    [Fact]
+    public async Task A_received_file_is_previewed_without_the_hint_for_the_model()
+    {
+        await using var f = await ScriptFixture.Create();
+        const string open = "<foxwarm-message type=\"channel\" channelType=\"telegram\">";
+        const string close = "</foxwarm-message>";
+        var file = ChannelFileNames.Descriptor("a.txt", "$fw_agentdir/.temp/channel-files/telegram/a.txt", "text/plain", "@agent");
+        var image = ChannelFileNames.Descriptor("a.png", "$fw_agentdir/.temp/channel-files/telegram/a.png", "image/png", "@agent");
+        JsonObject User(params JsonObject[] parts) =>
+            new() { ["role"] = "user", ["parts"] = new JsonArray(parts), ["__meta"] = new JsonObject { ["timestamp"] = (long)Now } };
+        await Append(
+            f.Owner,
+            User(new JsonObject { ["system"] = open + "\nread this\n" + file + "\n" + close }),
+            User(new() { ["system"] = open }, new() { ["text"] = "see this\n" + image }, new() { ["system"] = close })
+        );
+        var page = new SessionSequenceProjection(new SessionRuntime(f.Manager), f.Manager.Storage.Archive).BuildPage(new(), null);
+        Assert.Equal(
+            ["read this " + ChannelFileNames.WithoutHints(file), "see this " + ChannelFileNames.WithoutHints(image)],
+            Objects(page["links"]).Select(link => Text(link["preview"]))
+        );
     }
 
     [Fact]
