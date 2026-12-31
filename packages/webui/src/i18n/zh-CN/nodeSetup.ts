@@ -123,6 +123,9 @@ const zh: Translation<typeof en> = {
 
   'nodeSetup.address.ownPublicTitle': '不能使用这个地址',
   'nodeSetup.address.ownPublic': '这是 Foxwarm 自己的公网地址，而且连接没有加密。请先{guide}并启用 HTTPS，再在这里填写反向代理的地址。',
+  'nodeSetup.address.unencryptedTitle': '这个地址没有加密',
+  'nodeSetup.address.unencrypted': '这是 Foxwarm 自己的公网地址。建议{guide}并启用 HTTPS，再改用反向代理的地址。',
+  'nodeSetup.address.unencryptedGuide': '配置反向代理',
   'nodeSetup.network.title': '允许其他设备连接',
   'nodeSetup.network.off': '现在只有安装 Foxwarm 的这台电脑能连接。打开后，同一网络里的设备都能打开登录页，而且连接没有加密。请只在信任的网络里打开。',
   'nodeSetup.network.on': '同一网络里的设备都能打开登录页，连接没有加密。',

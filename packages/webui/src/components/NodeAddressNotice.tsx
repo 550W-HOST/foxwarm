@@ -5,14 +5,17 @@ import { addressWithHost, loopbackHost, networkAccessView, usesPublicListener, t
 
 const boxClass = 'mt-3 rounded-lg border border-fw-warning-border bg-fw-warning-surface/50 px-3 py-2.5 text-sm text-fw-text dark:bg-fw-warning-surface-strong/20'
 
-/** Why no credential is created for Main's own public address, where the network box doesn't say so. */
-export function NodePublicAddressNotice({ address, listener }: { address: string; listener?: NodeSetupListener }) {
+/**
+ * Why Main's own public address can't connect a new Node, where the network box doesn't say so.
+ * With `connected`, a Node that connects this way already may go on, and this only advises.
+ */
+export function NodePublicAddressNotice({ address, listener, connected = false }: { address: string; listener?: NodeSetupListener; connected?: boolean }) {
   const { t, rich, locale } = useI18n()
   if (!usesPublicListener(address, listener)) return null
-  return <div role="note" data-node-public-address className={boxClass}>
-    <p className="flex items-start gap-2 font-medium text-fw-text-strong"><TriangleAlert className="mt-0.5 h-4 w-4 shrink-0 text-fw-warning" aria-hidden="true" />{t('nodeSetup.address.ownPublicTitle')}</p>
-    <p className="mt-1 pl-6 leading-6">{rich('nodeSetup.address.ownPublic', {
-      guide: <a href={installingDocs(locale, 'reverse-proxy')} target="_blank" rel="noopener noreferrer" className="font-medium text-fw-accent underline">{t('nodeSetup.network.proxyGuide')}</a>,
+  return <div role="note" data-node-public-address={connected ? 'advice' : 'blocked'} className={boxClass}>
+    <p className="flex items-start gap-2 font-medium text-fw-text-strong"><TriangleAlert className="mt-0.5 h-4 w-4 shrink-0 text-fw-warning" aria-hidden="true" />{connected ? t('nodeSetup.address.unencryptedTitle') : t('nodeSetup.address.ownPublicTitle')}</p>
+    <p className="mt-1 pl-6 leading-6">{rich(connected ? 'nodeSetup.address.unencrypted' : 'nodeSetup.address.ownPublic', {
+      guide: <a href={installingDocs(locale, 'reverse-proxy')} target="_blank" rel="noopener noreferrer" className="font-medium text-fw-accent underline">{connected ? t('nodeSetup.address.unencryptedGuide') : t('nodeSetup.network.proxyGuide')}</a>,
     })}</p>
   </div>
 }

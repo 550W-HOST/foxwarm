@@ -123,6 +123,9 @@ export default {
 
   'nodeSetup.address.ownPublicTitle': 'This address can’t be used',
   'nodeSetup.address.ownPublic': 'It’s Foxwarm’s own public address, and the connection isn’t encrypted. First {guide} with HTTPS, then enter the proxy’s address here.',
+  'nodeSetup.address.unencryptedTitle': 'This address isn’t encrypted',
+  'nodeSetup.address.unencrypted': 'This is Foxwarm’s own public address. We recommend {guide} with HTTPS and using its address instead.',
+  'nodeSetup.address.unencryptedGuide': 'setting up a reverse proxy',
   'nodeSetup.network.title': 'Allow other devices to connect',
   'nodeSetup.network.off': 'Only this computer, where Foxwarm is installed, can connect now. When on, every device on the same network can open the sign-in page, and the connection isn’t encrypted. Use it only on a network you trust.',
   'nodeSetup.network.on': 'Every device on the same network can open the sign-in page. The connection isn’t encrypted.',
