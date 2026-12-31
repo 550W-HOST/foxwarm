@@ -706,7 +706,7 @@ export function QuestionDockView({ items, approvalDock, onRuleOpenChange, resetK
       {isExpanded && (
         <div ref={bodyRef} data-question-dock-body
           // The space below is content, not padding: the sticky buttons (DockActions) stop at padding, and text would show under them.
-          className={`${uncapped ? '' : 'max-h-[min(55vh,28rem)] scroll-pb-16 overflow-y-auto '}border-t border-fw-border px-3 pt-2 after:block after:h-3 after:content-['']`}>
+          className={`${uncapped ? '' : 'max-h-[min(55vh,28rem)] scroll-pb-[calc(var(--dock-actions-height,57px)+0.5rem)] overflow-y-auto '}border-t border-fw-border px-3 pt-2 after:block after:h-3 after:content-['']`}>
           {items.length > 1 && (
             <div role="tablist" aria-label={t('questions.dock.tabs')} className="mb-2 flex flex-wrap gap-1">
               {items.map((item, index) => ({ item, index })).filter(({ item, index }) => allTabs || tabLimit === undefined || index < tabLimit || dockItemKey(item) === currentKey).map(({ item, index }) => (

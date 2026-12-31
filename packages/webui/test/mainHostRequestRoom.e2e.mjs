@@ -157,6 +157,8 @@ const press = async (page, selector, name) => {
 
 // iOS Safari leaves 395 px above its keyboard; 332 is a home-screen app with two notices.
 const [KEYBOARD, NOTICES] = [395, 332]
+// Where the approval's buttons take two rows, and where they are shorter.
+const NARROW = { ...PHONE, width: 320 }
 const DESKTOP = { width: 1280, height: 800 }, LOW = { width: 1280, height: 720 }
 const CASES = [
   ['a long draft over a phone\'s keyboard', PHONE, 'full', 'approvals', ['draft'], KEYBOARD],
@@ -165,6 +167,10 @@ const CASES = [
   ['a picture and a long draft over a phone\'s keyboard', PHONE, 'full', 'questions', ['picture', 'draft'], KEYBOARD],
   ['a message not sent, comments and a long draft over a phone\'s keyboard', PHONE, 'full', 'questions', ['unsent', 'comments', 'draft'], KEYBOARD],
   ['a long draft over a phone\'s keyboard under two notices', PHONE, 'full', 'approvals', ['draft'], NOTICES],
+  ['a long draft over a narrow phone\'s keyboard', NARROW, 'full', 'approvals', ['draft'], KEYBOARD],
+  ['a long draft over a narrow phone\'s keyboard under two notices', NARROW, 'full', 'approvals', ['draft'], NOTICES],
+  ['a long draft over a phone\'s keyboard, in Chinese', PHONE, 'full', 'approvals', ['draft'], KEYBOARD, 'zh-CN'],
+  ['a long draft over a narrow phone\'s keyboard, in Chinese', NARROW, 'full', 'approvals', ['draft'], KEYBOARD, 'zh-CN'],
   ['a long draft in stacked panes', DESKTOP, 'split', 'questions', ['draft']],
   ['a long draft in stacked panes', DESKTOP, 'split', 'approvals', ['draft']],
   ['a message not sent and a long draft in stacked panes', DESKTOP, 'split', 'questions', ['unsent', 'draft']],
@@ -173,8 +179,11 @@ const CASES = [
   ['everything in low stacked panes', LOW, 'split', 'questions', ['unsent', 'comments', 'picture', 'draft']],
 ]
 for (const [engine, open, skip] of [['Chromium', inChromium, false], ['WebKit', inWebKit, !process.env.FOXWARM_WEBKIT && 'FOXWARM_WEBKIT is not set']]) {
-  for (const [name, view, mode, kind, holds, keyboard] of CASES) test(`${engine}: ${kind} beside ${name}`, { skip }, () => open(view, async (page, { attach }) => {
+  for (const [name, view, mode, kind, holds, keyboard, locale = 'en'] of CASES) test(`${engine}: ${kind} beside ${name}`, { skip }, () => open(view, async (page, { attach }) => {
     const id = await requestSession(kind)
+    // From a document that isn't the app; Chromium's cases share one storage.
+    await page.goto(`${host.origin}/api/webui/settings`)
+    await page.evaluate(locale => localStorage.setItem('foxwarm_locale_v1', locale), locale)
     const root = mode === 'split' ? await openSplit(page, id, await requestSession('approvals')) : await openPhone(page, mode, id)
     const at = selector => `${root} ${selector}`, editor = at('.foxwarm-chat-composer-form .cm-content'), send = at('.foxwarm-composer-send-button')
     await page.waitForSelector(at('[data-question-dock-body] textarea')); await page.waitForSelector(editor)
@@ -224,7 +233,7 @@ for (const [engine, open, skip] of [['Chromium', inChromium, false], ['WebKit', 
       await fits('the next question')
       await press(page, at('[data-question-dock] > button'))
     } else {
-      await press(page, at('[data-dock-actions] button'), 'Approve once')
+      await press(page, at('[data-approval-decision="approve"]'))
       await until(async () => (await host.api('GET', `/api/sessions/${id}/questions`)).body.approvals.some(item => item.status === 'approved'), 'the approval')
     }
     // The message box takes its usual size again, with all it held.

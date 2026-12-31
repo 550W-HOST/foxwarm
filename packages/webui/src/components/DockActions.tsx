@@ -15,7 +15,7 @@ export default function DockActions({ className = '', children }: { className?: 
     let frame = 0
     const measure = () => {
       frame = 0
-      // The dock keeps room for the whole row (index.css).
+      // The dock keeps room for the buttons (index.css), and a field scrolled into view stops above them.
       bar.closest<HTMLElement>('[data-question-dock]')?.style.setProperty('--dock-actions-height', `${bar.offsetHeight}px`)
       const above = bar.previousElementSibling
       setCovers(!!above && above.getBoundingClientRect().bottom > bar.getBoundingClientRect().top + 1)
