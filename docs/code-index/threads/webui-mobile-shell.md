@@ -22,7 +22,7 @@ Chat has an independent circular Back action that clears the hash and returns to
 
 [2026-10-17] The mobile workbench pane retains the safe-area, fixed visual-viewport shell around its layout slot, just as the retained primary pages retain their own shell. `main.tsx` publishes visual-viewport height and top offset; the shell consumes both and applies top/left/right safe-area spacing. Root height alone handles shrinking but does not compensate viewport panning. The stable content host follows the measured slot through the existing layer-relative geometry owner, without another keyboard offset or a change to content ancestry. Keyboard dismissal restores the full pane and composer position.
 
-The workbench's floating Chat header does not apply those safe-area insets again inside the already-inset slot. Independent Chat leaves retain their header-owned spacing because they have no safe-area shell. Actual header controls, not just the header wrapper or aligned portal rectangles, must clear the status area exactly once. Composer bottom spacing follows the [bottom geometry owner](#d-mobile-shell-bottom-geometry).
+The workbench's floating Chat header does not apply those safe-area insets again inside the already-inset slot. Simple mode's page and its full-screen phone layers are safe-area shells too; its Chat has no header of its own. Other independent Chat leaves retain their header-owned spacing because they have no safe-area shell. Actual header controls, not just the header wrapper or aligned portal rectangles, must clear the status area exactly once. Composer bottom spacing follows the [bottom geometry owner](#d-mobile-shell-bottom-geometry).
 
 ### D-mobile-shell-bottom-geometry
 
