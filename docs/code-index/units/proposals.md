@@ -90,7 +90,7 @@ Restricted WebUI identities can't run command heads or reach the Proposals route
 
 - Top-level memory is for what Sessions doing unrelated work need too. A rule for one project or one kind of work goes there only if that is all the Agent works on.
 - When an Agent already sorts memory into subdirectories, a proposal may edit an existing `.md` file there. It can't create a memory file or directory. The instruction mentions subdirectories and lists their files (`ProposalTargets.NestedMemoryFiles`, at most 100, three directory levels) only for such Agents.
-- A rule that fits no existing file or skill is left out.
+- A rule for one project that has no place in memory can be a note about that project's own document or check, if a fitting file exists. It never goes in a memory file that every Session loads. A rule that fits nowhere is left out.
 - A note names either `target.file`, one project file, or `target.component`, the Foxwarm tool, command or bundled skill with a defect. A relative file keeps the Session's working directory and Node (`root`, `node`), which the handoff Task states. Older notes have only the free text `about`.
 - A note about a file is refused when the reviewed range edited, moved or deleted it or a directory above it, or when the Session's own `read` says it doesn't exist. Changes are read from `edit`, `write`, `exec` and `run_script` calls; a shell command counts every path it names, so this errs towards refusing. An offline Node or a refused read proves nothing, so the note stays.
 

@@ -34,7 +34,7 @@ internal static class ReviewPrompts
             )}
             - A skill: how to do a class of task. Prefer the skill loaded for the work, then one that covers the task; a new skill only for a whole class of task, not for one rule or incident. Quirks of a build or test environment belong in the skill for working there.
             - A note: a change you can't make here. Accepting it creates a Task for a Session of target.agent; it changes no file by itself. It is either about one project file that exists and that nobody is editing, moving or deleting, or about a defect in Foxwarm: a tool, command or bundled skill that should be fixed instead of worked around in memory.
-            - If no existing place fits, leave it out, even when the user stated the rule.
+            - A rule for one project that has no place in memory can be a note about that project's own document or check, if a fitting file exists. Never put it in a memory file that every Session loads. If nothing fits, leave it out.
             Write a rule as who acts, when it applies and what to do, readable without the original conversation. Replace a wrong sentence where it stands instead of adding a correction.
 
             Leave out
@@ -44,7 +44,7 @@ internal static class ReviewPrompts
             """;
 
     private const string Nested =
-        "\n- This Agent also sorts memory into subdirectories, listed below. Those files are read when needed. A rule for one project or one kind of work goes in the existing file for it; if there is none, leave the rule out.";
+        "\n- This Agent also sorts memory into subdirectories, listed below. Those files are read when needed. A rule for one project or one kind of work goes in the existing file for it; if there is none, it has no place in memory.";
 
     private static void AppendNested(StringBuilder text, string files)
     {
