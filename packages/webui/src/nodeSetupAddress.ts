@@ -73,6 +73,13 @@ export function usesOwnListener(address: string, listener: NodeSetupListener | u
   return !!url && !!listener?.networkAddresses.includes(url.hostname) && port(url) === port(new URL(window.location.origin))
 }
 
+/**
+ * Another computer can't use the address yet: it leads to a listener that accepts only this
+ * computer, and New nodes says above what to do about it (the switch or the proxy advice).
+ */
+export const waitsForNetwork = (address: string, listener: NodeSetupListener | undefined) =>
+  !!listener?.localOnly && networkAccessView(listener) !== null && usesOwnListener(address, listener)
+
 /** The address with its host replaced, keeping scheme, port and path. */
 export function addressWithHost(address: string, host: string): string {
   const url = addressUrl(address)

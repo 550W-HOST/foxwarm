@@ -10,7 +10,7 @@ import NodeNetworkAccess, { useNetworkAccess } from './NodeNetworkAccess'
 import CopyLine from './CopyLine'
 import SegmentedControl from './SegmentedControl'
 import NodePendingList, { type PendingRequest } from './NodePendingList'
-import { networkAccessView, onMainComputer, usesOwnListener, type NodeSetupListener } from '../nodeSetupAddress'
+import { networkAccessView, onMainComputer, waitsForNetwork, type NodeSetupListener } from '../nodeSetupAddress'
 import { API_BASE_PATH } from '../config'
 import Select from './Select'
 import { useBackdropDismiss } from './backdropDismiss'
@@ -430,7 +430,7 @@ export default function NodeOnboardingModal({ pending, onClose, onNodesChanged, 
   </p> : null
   const elsewhere = where === 'other'
   // A code for another computer would carry an address that only works on this one.
-  const networkFirst = elsewhere && !!listener?.localOnly && networkAccessView(listener) === 'switch' && usesOwnListener(baseUrl, listener)
+  const networkFirst = elsewhere && waitsForNetwork(baseUrl, listener)
   const appPanel = <>
     <div className="mt-4 flex flex-wrap items-center gap-x-3 gap-y-2">
       <span className="text-fw-control font-medium text-fw-text-strong">{t('nodeSetup.app.where')}</span>
@@ -454,7 +454,7 @@ export default function NodeOnboardingModal({ pending, onClose, onNodesChanged, 
     {!created ? <div className="mt-3 flex flex-wrap items-center gap-2">
       <button type="button" data-node-app-connect disabled={busy || network.busy || !baseUrl || !appNodeName || !!existingId || networkFirst} onClick={() => void connectApp()} className="fw-button fw-button-primary">{elsewhere ? <Plus className="h-4 w-4" /> : <Link className="h-4 w-4" />}{elsewhere ? t('nodeSetup.app.createCodeButton') : t('nodeSetup.app.connectButton')}</button>
       {busy ? <span role="status" className="text-fw-small text-fw-text-muted">{t('nodeSetup.loading')}</span>
-        : networkFirst ? <span data-node-network-first className="text-fw-small text-fw-text-muted">{t('nodeSetup.network.first')}</span> : null}
+        : networkFirst && networkAccessView(listener) === 'switch' ? <span data-node-network-first className="text-fw-small text-fw-text-muted">{t('nodeSetup.network.first')}</span> : null}
     </div> : <div className="mt-4"><NodeAppPairing pairing={created.androidPairing} elsewhere={elsewhere} /></div>}
     {error ? <p role="alert" className="mt-3 text-sm text-fw-danger">{error}</p> : null}
     {elsewhere ? <>
