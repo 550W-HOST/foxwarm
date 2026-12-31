@@ -11,6 +11,7 @@ import { EditorView, keymap } from '@codemirror/view'
 import DOMPurify from 'dompurify'
 import YamlLanguageServerWorker from '../workers/yamlLanguageServer.worker.ts?worker'
 import { API_BASE_PATH } from '../config'
+import { modelListingGuard } from '../providerKeys'
 import {
   createModelsYamlCompletionSupport,
   YAML_SCALAR_BEFORE_CURSOR,
@@ -69,6 +70,7 @@ const yamlServerCompletion: CompletionSource = async (context: CompletionContext
 }
 
 async function listProviderModels(connection: ProviderModelConnection, signal: AbortSignal): Promise<string[]> {
+  if (!modelListingGuard.allows(connection)) return []
   const response = await fetch(`${API_BASE_PATH}/setup/models/list`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },

@@ -19,6 +19,7 @@ import { API_BASE_PATH } from '../config'
 import { useI18n } from '../i18n/react'
 import {
   createUniqueSecret,
+  deleteSecret,
   defaultServiceSite,
   extractHostDisplay,
   formatTokenCount,
@@ -47,6 +48,7 @@ import {
 } from '../setupModels'
 import { checkProvider, keyRefused, type ProviderFailure } from '../providerFailure'
 import { CHATGPT_SERVICE, useChatGptAccount } from '../chatGptAccount'
+import MovedKeyNotice from './MovedKeyNotice'
 import ProviderFailureText from './ProviderFailureText'
 import SegmentedControl from './SegmentedControl'
 import { ServiceMark } from './BrandMarks'
@@ -96,6 +98,9 @@ interface AddProviderDialogProps {
     providerKey: string,
     models: Array<string | { id: string; contextLimit?: number; maxOutput?: number; imageInput?: boolean }>
   ) => void
+  /** The existing provider's draft has a new address and still an old key: don't list with it yet. */
+  keyMoved?: boolean
+  onKeepKey?: () => void
   onClose?: () => void
 }
 
@@ -111,6 +116,8 @@ export default function AddProviderDialog({
   busy = false,
   onAddProvider,
   onAddModels,
+  keyMoved = false,
+  onKeepKey,
   onClose,
 }: AddProviderDialogProps) {
   const { t, locale } = useI18n()
@@ -190,9 +197,12 @@ export default function AddProviderDialog({
     setRefused(null)
   }
 
+  // Closing the dialog drops a save that hasn't finished: no key is stored and nothing is added.
+  const saveAbortRef = useRef<AbortController | null>(null)
   useEffect(() => {
     return () => {
       listAbortRef.current?.abort()
+      saveAbortRef.current?.abort()
     }
   }, [])
 
@@ -404,6 +414,7 @@ export default function AddProviderDialog({
     const key = opts?.apiKey !== undefined ? opts.apiKey : apiKey
     const extraHeaders = opts?.extraHeaders ?? existingProvider?.raw.extraHeaders
     const svc = svcId ? services.find((s) => s.id === svcId) ?? null : null
+    if (keyMoved) return
     if (svc && !svc.listModels) return
     if (!svcId && !url.trim()) return
 
@@ -470,7 +481,7 @@ export default function AddProviderDialog({
 
   // In "Add models to existing provider" mode, trigger listing on open if supported.
   useEffect(() => {
-    if (!existingProvider || existingChatGpt) return
+    if (!existingProvider || existingChatGpt || keyMoved) return
     const key = `existing:${existingProvider.key}`
     if (autoListRef.current === key) return
     autoListRef.current = key
@@ -486,7 +497,7 @@ export default function AddProviderDialog({
       })
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [existingProvider?.key])
+  }, [existingProvider?.key, keyMoved])
 
   const enterService = (
     service: KnownServiceRow | null,
@@ -715,6 +726,8 @@ export default function AddProviderDialog({
     }
 
     setSubmitting(true)
+    const save = new AbortController()
+    saveAbortRef.current = save
     // A listing of this connection already proved the key. Otherwise ask once: a refusal stops the
     // save, and anything that leaves the key unproven (offline, no list, no permission) doesn't.
     if (!saveRefusedKey && !listedModels && canListModels) {
@@ -723,8 +736,13 @@ export default function AddProviderDialog({
       const result = await checkProvider(
         'list',
         connectionPayload({ serviceId: selectedService?.id ?? null, providerType, baseUrl, apiKey }),
-        services
-      )
+        services,
+        save.signal
+      ).catch((error: unknown) => {
+        if (save.signal.aborted) return null
+        throw error
+      })
+      if (!result || save.signal.aborted) return
       setCheckingKey(false)
       // The connection was edited meanwhile: the answer is about something else.
       if (gen !== listGenRef.current) {
@@ -745,6 +763,11 @@ export default function AddProviderDialog({
       const secretRes = stored?.provider === pKey
         ? await replaceSecretValue(API_BASE_PATH, stored.name, finalApiKey)
         : await createUniqueSecret(API_BASE_PATH, secretNameForProvider(pKey), finalApiKey)
+      if (save.signal.aborted) {
+        // The dialog closed while the key was being stored, so nothing refers to it.
+        if (secretRes.ok) void deleteSecret(API_BASE_PATH, secretRes.name)
+        return
+      }
       if (secretRes.ok) {
         storedSecretRef.current = { provider: pKey, name: secretRes.name }
         finalApiKey = secretRes.reference
@@ -1226,6 +1249,8 @@ export default function AddProviderDialog({
             </div>
           )}
 
+          {keyMoved && onKeepKey && <MovedKeyNotice onKeep={onKeepKey} />}
+
           {/* List status / error. One box of a fixed height from the start of a listing, so the result
               replaces the progress line in place and a long error scrolls inside it. */}
           {(listing || listedModels || listError) && (
@@ -1298,7 +1323,7 @@ export default function AddProviderDialog({
                 <button
                   type="button"
                   data-add-refresh-models
-                  disabled={listing}
+                  disabled={listing || keyMoved}
                   onClick={() => void runListModels()}
                   className="inline-flex items-center gap-1 rounded-lg border border-fw-border px-2.5 py-1.5 text-xs text-fw-text hover:bg-fw-hover"
                 >

@@ -153,7 +153,7 @@ internal sealed partial class ModelRequestOwner
             if ((bodyLimit || contextRejected) && (failure.Retryable || failure.Countable))
                 failure = new ModelAttemptFailure(
                     failure.Message, failure.Kind, false, false, failure.Status
-                );
+                ) { Truncated = failure.Truncated };
             if (
                 spec.Purpose == "compact-plan"
                 || contextRejected
@@ -179,7 +179,8 @@ internal sealed partial class ModelRequestOwner
                 {
                     ["kind"] = failure.Kind,
                     ["message"] =
-                        failure.Message + (sizeDiagnostic is null ? "" : "\n" + sizeDiagnostic),
+                        ConfiguredModelRequests.SafeReason(failure.Message, leaf, failure.Truncated)
+                        + (sizeDiagnostic is null ? "" : "\n" + sizeDiagnostic),
                     ["retryable"] = failure.Retryable,
                     ["countable"] = failure.Countable,
                 }

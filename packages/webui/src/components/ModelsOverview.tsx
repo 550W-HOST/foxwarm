@@ -37,7 +37,8 @@ import { ModelFamilyMark, ServiceMark } from './BrandMarks'
 import { ChatGptButton, ChatGptSignInPanel, ManageUsageLink } from './ChatGptConnect'
 import { useConfirm } from './ConfirmDialog'
 import { FoxPaneLoader } from './FoxLoaders'
-import { checkProvider, type ProviderFailure } from '../providerFailure'
+import { checkProvider, type ProviderCheck, type ProviderFailure } from '../providerFailure'
+import MovedKeyNotice from './MovedKeyNotice'
 import ProviderFailureText from './ProviderFailureText'
 import { ApiKeyChip, ModelDialog, useModelFormatters, WebSearchBadge } from './modelUiHelpers'
 
@@ -75,8 +76,11 @@ interface ModelsOverviewProps {
   onOpenAddModels: (providerKey: string) => void
   onOpenProviderSettings: (providerKey: string) => void
   onReplaceKey: (providerKey: string) => void
-  /** A provider to expand and scroll to; with `check`, its connection is also tested. */
-  attention?: { providerKey: string; check: boolean } | null
+  /** A provider's draft has a new address and still an old key: nothing is sent until the user decides. */
+  keyMoved: (providerKey: string) => boolean
+  onKeepKey: (providerKey: string) => void
+  /** A provider to expand and scroll to; `check` is what replacing its key already found out. */
+  attention?: { providerKey: string; check?: ProviderCheck | null } | null
   onAttentionHandled?: () => void
   onSelectModel: (leafKey: string) => void
   onRemoveModel: (providerKey: string, modelId: string) => void
@@ -88,6 +92,10 @@ interface ModelsOverviewProps {
   platformModels?: boolean
 }
 
+
+const listedIds = (data: Record<string, unknown>): string[] => (Array.isArray(data.models) ? data.models : [])
+  .map((model: unknown) => (model && typeof model === 'object' ? (model as { id?: unknown }).id : null))
+  .filter((id: unknown): id is string => typeof id === 'string')
 
 /** Pane width below which a provider's models show as cards. */
 const MODEL_TABLE_MIN_WIDTH = 620
@@ -107,6 +115,8 @@ export default function ModelsOverview({
   onOpenAddModels,
   onOpenProviderSettings,
   onReplaceKey,
+  keyMoved,
+  onKeepKey,
   attention = null,
   onAttentionHandled,
   onSelectModel,
@@ -159,12 +169,12 @@ export default function ModelsOverview({
   const [cleanupOpen, setCleanupOpen] = useState(false)
   const [selectedRedundant, setSelectedRedundant] = useState<Record<string, boolean>>({})
 
-  const runTestRef = useRef<(providerKey: string) => void>(() => {})
+  const showCheckRef = useRef<(providerKey: string, check: ProviderCheck | null) => void>(() => {})
   useEffect(() => {
-    if (!attention || !outline.ok || !effective || (attention.check && !effectiveCurrent)) return
+    if (!attention || !outline.ok || !effective || (attention.check !== undefined && !effectiveCurrent)) return
     const { providerKey, check } = attention
     setExpandedProviders((prev) => ({ ...prev, [providerKey]: true }))
-    if (check) runTestRef.current(providerKey)
+    if (check !== undefined) showCheckRef.current(providerKey, check)
     else {
       requestAnimationFrame(() => Array.from(root.current?.querySelectorAll<HTMLElement>('[data-provider-row]') ?? [])
         .find((row) => row.dataset.providerRow === providerKey)?.scrollIntoView({ block: 'nearest' }))
@@ -254,7 +264,7 @@ export default function ModelsOverview({
   const runTestConnection = async (pKey: string) => {
     const target = connectionOf(pKey)
     // Require a fresh /effective preview so Test never mixes an older resolved endpoint with newer raw YAML.
-    if (!target || !effectiveCurrent) return
+    if (!target || !effectiveCurrent || keyMoved(pKey)) return
     const { raw, eff, svcId, canList } = target
     const request = ++checkRequest.current
     const settle = (result: ConnectionCheck['result']) =>
@@ -281,11 +291,7 @@ export default function ModelsOverview({
           settle({ kind: 'error', failure: svcId === CHATGPT_SERVICE && failure.code === 'models' ? { message: t('setup.chatgpt.modelsFailed'), detail: failure.detail } : failure })
           return
         }
-        const listed: unknown[] = Array.isArray(checked.data.models) ? checked.data.models : []
-        const ids = listed
-          .map((m) => (m && typeof m === 'object' ? (m as { id?: unknown }).id : null))
-          .filter((id): id is string => typeof id === 'string')
-        settle({ kind: 'listed', ids })
+        settle({ kind: 'listed', ids: listedIds(checked.data) })
       } else {
         const firstModel = raw.modelIds[0]
         if (!firstModel) throw new Error(t('setup.models.noModelsInProvider'))
@@ -311,7 +317,17 @@ export default function ModelsOverview({
       settle({ kind: 'error', failure: { message: err instanceof Error ? err.message : String(err), detail: '' } })
     }
   }
-  runTestRef.current = (pKey) => void runTestConnection(pKey)
+  showCheckRef.current = (pKey, check) => {
+    const target = connectionOf(pKey)
+    if (!target) return
+    const request = ++checkRequest.current
+    setConnChecks((prev) => {
+      const next = { ...prev }
+      if (check === null) delete next[pKey]
+      else next[pKey] = { connection: target.key, request, result: check.ok ? { kind: 'listed', ids: listedIds(check.data) } : { kind: 'error', failure: check.failure } }
+      return next
+    })
+  }
 
   const redundantId = (item: RedundantSetting) =>
     `${item.scope}:${item.providerKey}:${item.modelId ?? ''}:${item.field}`
@@ -748,6 +764,7 @@ export default function ModelsOverview({
                           </button>
                         </div>
                       )}
+                      {keyMoved(pKey) && <MovedKeyNotice className="mb-2" onKeep={() => onKeepKey(pKey)} />}
                       {!planEnded && status.kind === 'error' && (
                         <div className="mb-2 rounded-lg border border-fw-danger-border bg-fw-danger-surface px-3 py-2 text-xs text-fw-danger">
                           <ProviderFailureText {...status.failure} />
@@ -857,7 +874,7 @@ export default function ModelsOverview({
                         <button
                           type="button"
                           data-provider-test={pKey}
-                          disabled={status.kind === 'checking' || !effectiveCurrent || !concrete || planEnded}
+                          disabled={status.kind === 'checking' || !effectiveCurrent || !concrete || planEnded || keyMoved(pKey)}
                           onClick={() => void runTestConnection(pKey)}
                           className="rounded-lg border border-fw-border bg-fw-surface px-2.5 py-1 text-xs font-medium text-fw-text hover:bg-fw-hover disabled:opacity-50"
                         >

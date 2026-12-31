@@ -2,15 +2,16 @@
 // - a key several services could have issued asks whose it is, and goes nowhere before the answer;
 // - a refused key stops the first save with a way to save anyway, and an unreachable service doesn't;
 // - a refused key in a conversation leads to one dialog that checks and saves its replacement into
-//   the same secret, or into a new one when another provider keeps the old key.
+//   the same secret, or into a new one when another provider keeps the old key;
+// - a key stays with the address it was saved for, and an unfinished save changes nothing.
 // FOXWARM_SCREENSHOT_DIR=<dir> also writes light, dark and phone screenshots in English and Chinese.
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { createServer } from 'node:http'
-import { mkdir, readFile } from 'node:fs/promises'
+import { mkdir, readFile, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import YAML from 'yaml'
-import { chooseManagementSection, createHostFixture, until } from './mainHostFixture.mjs'
+import { chooseManagementSection, createHostFixture, openModelsYaml, until } from './mainHostFixture.mjs'
 import { waitForWebUiReady } from './webuiReadiness.mjs'
 import { catalog } from './i18nCatalog.mjs'
 import { screenshotDir } from './screenshots.mjs'
@@ -30,7 +31,8 @@ async function startService() {
     const auth = req.headers.authorization || ''
     requests.push({ path: req.url, auth })
     const json = (status, body) => { res.writeHead(status, { 'content-type': 'application/json' }); res.end(JSON.stringify(body)) }
-    if (auth !== `Bearer ${GOOD}`) return json(401, { error: { message: 'Invalid Authentication', type: 'invalid_authentication_error' } })
+    // It repeats the key it got, which must reach neither the page nor the request records.
+    if (auth !== `Bearer ${GOOD}`) return json(401, { error: { message: `Invalid Authentication: ${auth.replace('Bearer ', '')}`, type: 'invalid_authentication_error' } })
     if (req.url.endsWith('/models')) return json(200, { object: 'list', data: [{ id: 'chat' }] })
     json(404, { error: 'not found' })
   })
@@ -169,6 +171,9 @@ for (const [mode, locale, viewport] of [['full', 'en', DESKTOP], ['full', 'en', 
     assert.equal((await fixture.api('POST', '/api/sessions/main/message', { text: 'Hello' })).status, 202)
     await page.waitForSelector('[data-event-action="open-model-settings"]', { visible: true, timeout: 20000 })
     await capture(page, `chat-refused-${mode}-${locale}`, ['desktop'])
+    const recorded = fixture.sql('SELECT error_json FROM llm_journal_attempt_results WHERE error_json IS NOT NULL', [], 'llm-request-journal.sqlite').flat()
+    assert.match(recorded.join('\n'), /Invalid Authentication: \[redacted\]/)
+    assert.ok(!recorded.join('\n').includes(BAD), 'the request record leaves the key out')
     await page.click('[data-event-action="open-model-settings"]')
 
     await page.waitForSelector(`${REPLACE} [data-secret-input]`, { visible: true })
@@ -184,6 +189,7 @@ for (const [mode, locale, viewport] of [['full', 'en', DESKTOP], ['full', 'en', 
     await page.click('#replace-key-value', { count: 3 })
     await page.keyboard.down('Control'); await page.keyboard.press('KeyA'); await page.keyboard.up('Control')
     await page.type('#replace-key-value', GOOD)
+    const before = service.requests.length
     await page.click('[data-replace-key-save]')
     await page.waitForSelector(REPLACE, { hidden: true })
     await page.waitForFunction((connected) => document.querySelector('[data-provider-row="relay"]')?.textContent.includes(connected), {}, strings.text('setup.models.statusConnected'))
@@ -191,7 +197,7 @@ for (const [mode, locale, viewport] of [['full', 'en', DESKTOP], ['full', 'en', 
     assert.equal(await page.$('[data-models-unsaved]'), null)
     assert.deepEqual(await secretNames(fixture), ['relay-key'])
     assert.equal(await readFile(fixture.modelPath, 'utf8'), yaml)
-    assert.equal(service.requests.at(-1).auth, `Bearer ${GOOD}`)
+    assert.deepEqual(service.requests.slice(before).map((request) => request.auth), [`Bearer ${GOOD}`], 'the key is checked once')
     await capture(page, `replaced-${mode}-${locale}`, sizes)
 
     // Provider settings names the saved key instead of showing its reference.
@@ -257,4 +263,283 @@ test('replacing a shared key can leave the old one to the other provider, and ke
     await fixture.cleanup()
     await service.close()
   }
+})
+
+/** Management › Models of a Main with this configuration and these stored secrets. */
+async function openModels(name, yaml, secrets = {}, { viewport = DESKTOP, locale = 'en' } = {}) {
+  const fixture = await createHostFixture(name)
+  await fixture.start()
+  for (const [secret, value] of Object.entries(secrets)) assert.equal((await fixture.api('PUT', `/api/setup/secrets/${secret}`, { value })).status, 200)
+  await fixture.save(yaml)
+  assert.equal((await fixture.api('POST', '/api/webui/settings', { mode: 'full' })).status, 200)
+  const page = await fixture.openApp()
+  await page.setViewport(viewport)
+  await setLocale(page, locale)
+  await waitForWebUiReady(page)
+  await page.evaluate(() => { location.hash = 'setup' })
+  await chooseManagementSection(page, 'models')
+  await page.waitForSelector('[data-provider-row]', { visible: true })
+  const press = async (selector) => {
+    await page.waitForSelector(`${selector}:enabled`, { visible: true })
+    await page.$eval(selector, (element) => element.click())
+  }
+  const expand = async (provider) => {
+    const row = `[data-provider-row="${provider}"] > button`
+    if (await page.$eval(row, (button) => button.getAttribute('aria-expanded')) === 'false') await page.$eval(row, (button) => button.click())
+  }
+  const secret = async (id) => (await fixture.api('GET', '/api/setup/secrets')).body.secrets.find((item) => item.name === id)
+  return { fixture, page, press, expand, secret, saved: async () => YAML.parse(await readFile(fixture.modelPath, 'utf8')) }
+}
+
+const relayYaml = (baseUrl, extra = '') => `default: relay/chat\nproviders:\n  relay:\n    providerType: openai-completions\n    baseUrl: ${baseUrl}\n    apiKey: \${secret:relay-key}\n    models: [chat]\n${extra}`
+
+async function run(setup, body, services) {
+  const context = await setup
+  try {
+    await body(context)
+  } catch (error) {
+    await context.fixture.retainDiagnostics()
+    throw error
+  } finally {
+    await context.fixture.cleanup()
+    for (const service of services) await service.close()
+  }
+}
+
+for (const [locale, viewport] of [['en', DESKTOP], ['zh-CN', PHONE]]) test(`a saved key does not follow a changed address until the user says so (${locale}, ${viewport.width}px)`, async () => {
+  const [old, next] = [await startService(), await startService()]
+  await run(openModels('setup-keys-moved', relayYaml(old.baseUrl), { 'relay-key': GOOD }, { viewport, locale }), async ({ fixture, page, press, expand, secret, saved }) => {
+    await expand('relay')
+    const changeAddress = async () => {
+      await press('[data-provider-settings="relay"]')
+      await page.waitForSelector('[data-provider-settings-dialog] input[type="url"]')
+      await page.click('[data-provider-settings-dialog] input[type="url"]', { count: 3 })
+      await page.keyboard.type(next.baseUrl)
+      await page.waitForSelector('[data-moved-key]')
+    }
+    await changeAddress()
+    await capture(page, `moved-key-${locale}`, ['desktop'])
+    // Neither a new key nor the user's word: nothing is applied.
+    await page.$eval('[data-provider-settings-dialog] button[type="submit"]', (button) => button.click())
+    await page.waitForSelector('[data-provider-settings-dialog] [role="alert"]')
+    await press('[data-moved-key-choice="keep"]')
+    await page.$eval('[data-provider-settings-dialog] button[type="submit"]', (button) => button.click())
+    await page.waitForSelector('[data-provider-settings-dialog]', { hidden: true })
+    assert.deepEqual(next.requests, [])
+    // The user's word covers the listing that Add models starts.
+    await press('[data-provider-add-models="relay"]')
+    await until(() => next.requests.length > 0, 'the listing at the new address')
+    await page.keyboard.press('Escape')
+    await page.waitForSelector('[data-add-provider-dialog]', { hidden: true })
+
+    // Replacing the key of the changed draft leaves the secret the saved address uses alone.
+    const seen = old.requests.length
+    await press('[data-provider-key="relay"]')
+    await page.waitForSelector('#replace-key-value', { visible: true })
+    await page.type('#replace-key-value', 'sk-synthetic-new-address-0004')
+    await page.click('[data-replace-key-save]')
+    await page.waitForSelector('[data-replace-key-refused]')
+    await page.click('[data-replace-key-anyway]')
+    await page.waitForSelector(REPLACE, { hidden: true })
+    assert.equal(old.requests.length, seen, 'the new key never goes to the old address')
+    assert.equal((await secret('relay-key')).retiredVersions, 0)
+    assert.equal((await saved()).providers.relay.baseUrl, old.baseUrl)
+    assert.equal((await saved()).providers.relay.apiKey, '${secret:relay-key}')
+    assert.deepEqual(await secretNames(fixture), ['relay-key', 'relay-key-2'])
+    assert.ok(await page.$('[data-models-unsaved]'))
+  }, [old, next])
+})
+
+test('an address changed in YAML keeps the saved key back from Test and Add models', async () => {
+  const [old, next] = [await startService(), await startService()]
+  await run(openModels('setup-keys-yaml', relayYaml(old.baseUrl), { 'relay-key': GOOD }), async ({ page, press, expand }) => {
+    await openModelsYaml(page)
+    await page.waitForSelector('.cm-content', { visible: true })
+    await page.click('.cm-content')
+    await page.keyboard.down('Control'); await page.keyboard.press('KeyA'); await page.keyboard.up('Control')
+    await page.keyboard.sendCharacter(JSON.stringify(YAML.parse(relayYaml(next.baseUrl))))
+    await page.waitForSelector('[data-models-unsaved]')
+    await page.click('[data-models-view="overview"]')
+    await page.waitForSelector('[data-provider-row="relay"]', { visible: true })
+    await expand('relay')
+    await page.waitForSelector('[data-provider-row="relay"] [data-key-moved]')
+    assert.ok(await page.$('[data-provider-test="relay"]:disabled'))
+    await capture(page, 'moved-key-notice-en', ['desktop'])
+    await press('[data-provider-add-models="relay"]')
+    await page.waitForSelector('[data-add-provider-dialog] [data-key-moved]')
+    assert.deepEqual(next.requests, [])
+    await page.click('[data-add-provider-dialog] [data-key-moved-keep]')
+    await until(() => next.requests.length > 0, 'the listing after the user agreed')
+  }, [old, next])
+})
+
+test('without the service table a declared service still names where the key is checked', async () => {
+  await run(openModels('setup-keys-catalog', 'default: one/kimi-k3\nproviders:\n  one:\n    service: kimi\n    apiKey: ${secret:one-key}\n    models: [kimi-k3]\n', { 'one-key': BAD }), async ({ page, press, expand }) => {
+    const checks = []
+    await page.setRequestInterception(true)
+    page.on('request', (request) => {
+      const { pathname } = new URL(request.url())
+      if (/\/setup\/models\/(services|effective)$/.test(pathname)) return void request.respond({ status: 503, contentType: 'application/json', body: '{"error":"unavailable"}' })
+      if (!pathname.endsWith('/setup/models/list')) return void request.continue()
+      checks.push(JSON.parse(request.postData()))
+      return void request.respond({ status: 200, contentType: 'application/json', body: '{"models":[]}' })
+    })
+    await page.reload({ waitUntil: 'networkidle0' })
+    await waitForWebUiReady(page)
+    await page.evaluate(() => { location.hash = 'setup' })
+    await chooseManagementSection(page, 'models')
+    await page.waitForSelector('[data-provider-row="one"]', { visible: true })
+    await expand('one')
+    await press('[data-provider-key="one"]')
+    await page.waitForSelector('#replace-key-value', { visible: true })
+    await page.type('#replace-key-value', GOOD)
+    await press('[data-replace-key-save]')
+    await page.waitForSelector(REPLACE, { hidden: true })
+    assert.deepEqual(checks, [{ providerKey: 'one', service: 'kimi', apiKey: GOOD }])
+  }, [])
+})
+
+test('switching sites saves the site and its key together, or neither', async () => {
+  await run(openModels('setup-keys-site', 'default: kimi/kimi-k3\nproviders:\n  kimi:\n    service: kimi\n    apiKey: ${secret:kimi-key}\n    models: [kimi-k3]\n', { 'kimi-key': BAD }), async ({ fixture, page, press, expand, secret, saved }) => {
+    let failSave = true
+    await page.setRequestInterception(true)
+    page.on('request', (request) => {
+      const { pathname } = new URL(request.url())
+      if (pathname.endsWith('/setup/models/list')) return void request.respond({ status: 200, contentType: 'application/json', body: '{"models":[]}' })
+      if (failSave && request.method() === 'POST' && pathname.endsWith('/setup/models')) return void request.respond({ status: 500, contentType: 'application/json', body: '{"error":"disk full"}' })
+      return void request.continue()
+    })
+    await expand('kimi')
+    await press('[data-provider-key="kimi"]')
+    await page.waitForSelector('[data-service-site="kimi-cn"]', { visible: true })
+    await page.click('[data-service-site="kimi-cn"]')
+    assert.ok(await page.$('[data-replace-key-save]:disabled'), 'another site needs its own key')
+    await page.type('#replace-key-value', GOOD)
+    await press('[data-replace-key-save]')
+    await page.waitForSelector(`${REPLACE} [role="alert"]`)
+    assert.equal((await saved()).providers.kimi.service, 'kimi')
+    assert.equal((await secret('kimi-key')).retiredVersions, 0)
+    await until(async () => (await secret('kimi-key-2'))?.isSet === false, 'the unused key is removed')
+    failSave = false
+    await press('[data-replace-key-save]')
+    await page.waitForSelector(REPLACE, { hidden: true })
+    const provider = (await saved()).providers.kimi
+    assert.equal(provider.service, 'kimi-cn')
+    assert.notEqual(provider.apiKey, '${secret:kimi-key}')
+    assert.equal((await secret('kimi-key')).retiredVersions, 0)
+  }, [])
+})
+
+test('a model’s key names every other use and waits until they are known', async () => {
+  const service = await startService()
+  const yaml = `default: relay/slow\nproviders:\n  relay:\n    providerType: openai-completions\n    baseUrl: ${service.baseUrl}\n    apiKey: \${secret:relay-fast-key}\n    models:\n      - slow\n      - { id: fast, apiKey: "\${secret:relay-fast-key}" }\n`
+  await run(openModels('setup-keys-model', yaml, { 'relay-fast-key': BAD }), async ({ page, press, expand, secret, saved }) => {
+    let answer = 'fail'
+    let release
+    await page.setRequestInterception(true)
+    page.on('request', (request) => {
+      if (request.method() !== 'GET' || !new URL(request.url()).pathname.endsWith('/setup/secrets')) return void request.continue()
+      if (answer === 'fail') return void request.respond({ status: 503, contentType: 'application/json', body: '{"error":"unavailable"}' })
+      if (answer === 'hold') { release = () => void request.continue(); return }
+      return void request.continue()
+    })
+    await expand('relay')
+    // The provider's own dialog lists the model that shares its secret.
+    answer = 'pass'
+    await press('[data-provider-key="relay"]')
+    await page.waitForSelector('[data-replace-key-shared]')
+    assert.match(await text(page, '[data-replace-key-shared]'), /Model relay\/fast/)
+    await page.keyboard.press('Escape')
+    await page.waitForSelector(REPLACE, { hidden: true })
+
+    answer = 'fail'
+    await page.$eval('[data-model-row="relay/fast"] [data-model-open]', (button) => button.click())
+    await press('[data-sheet-edit="connection"]')
+    await press('[data-sheet-connection-key-replace]')
+    await page.waitForSelector('[data-replace-key-scope-failed]')
+    await page.type('#replace-key-value', GOOD)
+    assert.ok(await page.$('[data-replace-key-save]:disabled'), 'an unknown scope is not saved')
+    answer = 'hold'
+    await page.click('[data-replace-key-scope-retry]')
+    await page.waitForSelector('[data-replace-key-scope-loading]')
+    assert.ok(await page.$('[data-replace-key-save]:disabled'))
+    answer = 'pass'
+    await until(() => release, 'the held request')
+    release()
+    await page.waitForSelector('[data-replace-key-shared]')
+    assert.match(await text(page, '[data-replace-key-shared]'), /Model provider relay/)
+    await capture(page, 'replace-model-key-shared-en', ['desktop'])
+    await page.click('[data-replace-key-scope="here"]')
+    await press('[data-replace-key-save]')
+    await page.waitForSelector(REPLACE, { hidden: true })
+    assert.equal((await secret('relay-fast-key')).retiredVersions, 0, 'the provider keeps its key')
+    const provider = (await saved()).providers.relay
+    assert.equal(provider.apiKey, '${secret:relay-fast-key}')
+    assert.equal(provider.models[1].apiKey, '${secret:relay-fast-key-2}')
+    assert.equal(service.requests.at(-1).auth, `Bearer ${GOOD}`)
+  }, [service])
+})
+
+test('a key that shared YAML ties together is replaced everywhere or not at all', async () => {
+  const service = await startService()
+  const provider = (name, key) => `  ${name}:\n    providerType: openai-completions\n    baseUrl: ${service.baseUrl}\n    apiKey: ${key}\n    models: [chat]\n`
+  await run(openModels('setup-keys-anchor', `default: one/chat\nproviders:\n${provider('one', '&shared ${secret:shared}')}${provider('two', '*shared')}`, { shared: BAD }), async ({ fixture, page, press, expand, secret }) => {
+    await expand('one')
+    await press('[data-provider-key="one"]')
+    await page.waitForSelector('[data-replace-key-shared-all]')
+    assert.match(await text(page, '[data-replace-key-shared-all]'), /two/)
+    assert.equal(await page.$('[data-replace-key-scope]'), null)
+    await page.type('#replace-key-value', GOOD)
+    await press('[data-replace-key-save]')
+    await page.waitForSelector(REPLACE, { hidden: true })
+    assert.deepEqual(await secretNames(fixture), ['shared'])
+    assert.equal((await secret('shared')).retiredVersions, 1)
+  }, [service])
+})
+
+test('closing Add provider drops a save that is still being checked', async () => {
+  const service = await startService()
+  await run(openModels('setup-keys-discard', relayYaml(service.baseUrl), { 'relay-key': GOOD }), async ({ fixture, page, press }) => {
+    let answer
+    await page.setRequestInterception(true)
+    page.on('request', (request) => {
+      if (!new URL(request.url()).pathname.endsWith('/setup/models/list')) return void request.continue()
+      answer = () => request.respond({ status: 200, contentType: 'application/json', body: '{"models":[{"id":"kimi-k3"}]}' }).catch(() => {})
+    })
+    await press('[data-add-provider-btn]')
+    await press('[data-service-tile="kimi"]')
+    await page.waitForSelector('[data-add-confirm]')
+    await page.type('[data-add-api-key]', GOOD)
+    await press('[data-add-confirm]')
+    await until(() => answer, 'the check is on its way')
+    await page.keyboard.press('Escape')
+    await press('[data-confirm-dialog-confirm]')
+    await page.waitForSelector('[data-add-provider-dialog]', { hidden: true })
+    await answer()
+    await new Promise((resolve) => setTimeout(resolve, 800))
+    assert.deepEqual(await secretNames(fixture), ['relay-key'])
+    assert.equal(await page.$('[data-models-unsaved]'), null)
+    assert.equal(await page.$('[data-provider-row="kimi"]'), null)
+  }, [service])
+})
+
+test('a member without model settings is not sent there from an error', async () => {
+  const service = await startService()
+  const fixture = await createHostFixture('setup-keys-member')
+  const config = join(fixture.data, 'state/config.yaml')
+  await writeFile(config, `${await readFile(config, 'utf8')}access:\n  identities:\n    sam: { token: synthetic-sam-token, surfaces: { webui: { role: member, agents: [main] } } }\n`)
+  await run(fixture.start().then(() => ({ fixture })), async () => {
+    assert.equal((await fixture.api('PUT', '/api/setup/secrets/relay-key', { value: BAD })).status, 200)
+    await fixture.save(relayYaml(service.baseUrl))
+    const page = await fixture.openApp('synthetic-sam-token')
+    await page.setViewport(DESKTOP)
+    // A member's mode is kept in this browser.
+    await page.evaluate(() => localStorage.setItem('mode:member:sam', 'simple'))
+    await page.reload({ waitUntil: 'networkidle0' })
+    await page.waitForSelector('.foxwarm-chat-root[data-chat-connection-state="connected"]', { timeout: 20000 })
+    const session = await page.$eval('.foxwarm-chat-root', (element) => element.dataset.chatSessionId)
+    assert.equal((await fixture.api('POST', `/api/sessions/${encodeURIComponent(session)}/message`, { text: 'Hello' })).status, 202)
+    await page.waitForFunction(() => /API key/.test(document.querySelector('.foxwarm-chat-root')?.textContent ?? ''), { timeout: 20000 })
+    assert.equal(await page.$('[data-event-action="open-model-settings"]'), null)
+  }, [service])
 })

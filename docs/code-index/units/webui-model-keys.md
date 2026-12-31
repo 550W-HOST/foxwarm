@@ -1,7 +1,7 @@
 # Unit: Model services' sites and API keys
 
-Files: packages/webui/src/providerFailure.ts, packages/webui/src/components/ReplaceKeyDialog.tsx, packages/webui/src/components/ProviderFailureText.tsx, packages/webui/src/components/secretUsageText.ts, packages/webui/test/mainHostSetupKeys.e2e.mjs
-Secondary files: packages/webui/src/setupModels.ts, packages/webui/src/components/AddProviderDialog.tsx, packages/webui/src/components/SetupView.tsx, packages/webui/src/components/ModelConnectionRow.tsx, packages/webui/src/management/NavigationRequests.tsx, dotnet/Foxwarm/Models/KnownModels.cs, dotnet/Foxwarm/Models/KnownModels/known-models.overlay.json, dotnet/Foxwarm/Models/SetupProviderRequests.cs, dotnet/Foxwarm/Models/ModelAttemptFailure.cs
+Files: packages/webui/src/providerKeys.ts, packages/webui/src/providerFailure.ts, packages/webui/src/components/MovedKeyChoice.tsx, packages/webui/src/components/MovedKeyNotice.tsx, packages/webui/test/providerKeys.test.mjs, packages/webui/src/components/ReplaceKeyDialog.tsx, packages/webui/src/components/ProviderFailureText.tsx, packages/webui/src/components/secretUsageText.ts, packages/webui/test/mainHostSetupKeys.e2e.mjs
+Secondary files: packages/webui/src/setupModels.ts, packages/webui/src/components/AddProviderDialog.tsx, packages/webui/src/components/SetupView.tsx, packages/webui/src/components/ModelConnectionRow.tsx, packages/webui/src/management/NavigationRequests.tsx, dotnet/Foxwarm/Models/KnownModels.cs, dotnet/Foxwarm/Models/KnownModels/known-models.overlay.json, dotnet/Foxwarm/Models/SetupProviderRequests.cs, dotnet/Foxwarm/Models/ModelAttemptFailure.cs, dotnet/Foxwarm/Models/ModelCredentialRedactor.cs, dotnet/Foxwarm/Models/ModelConfiguration.Secrets.cs
 
 ## Purpose
 
@@ -24,21 +24,38 @@ How [Setup › Models](./webui-setup-view.md) finds out whose key a user has, at
 
 **(user, 2026-12-31)** **Save and continue**, **Add** and **Replace key** check the key once with the free `/setup/models/list` request, unless a listing of the same connection already succeeded. Only a refusal of the key (`key-rejected`, `key-missing`) stops the save, and **Save anyway** overrides it. An unreachable service, a timeout, missing permission or a service without a list doesn't.
 
-- A failed `/setup/models/list` or `/test` carries `reason` (`key-rejected`, `key-missing`, `access-denied`, `model-not-found`, `http`, `timeout`, `unreachable`, `invalid-response`, `secret-missing`) and, where there is one, the provider's `status`. `/list` adds a bounded `detail` without the key.
-- `ModelAttemptFailure.KeyRejected` also recognizes the 400 that xAI and Google send for a wrong key, for ordinary model requests too.
+- A failed `/setup/models/list` or `/test` carries `reason` (`key-rejected`, `key-missing`, `access-denied`, `model-not-found`, `http`, `timeout`, `unreachable`, `invalid-response`, `secret-missing`) and, where there is one, the provider's `status`. `/list` adds a bounded `detail`.
+- A provider can repeat what it received. `ConfiguredModelRequests.SafeReason` therefore masks the key, credential headers and every secret either refers to, also behind a scheme (`Bearer …`) or cut off at the end of a truncated body. Setup answers and the recorded error of any failed attempt go through it.
+- `ModelAttemptFailure.KeyRejected` also recognizes a 400 that refuses the key (xAI, Google), for ordinary model requests too. It needs an error code or a clear refusal: "a valid API key but no credits" is not one. Such a 400 moves a failover route to its next target like a 401.
+- The check names the declared `service`, also while the service table is unavailable. When nothing certain says where the key goes, the check is skipped; it never falls back to another company's default address.
+- What the check found is shown on the provider row after the save, without a second request.
+- Closing Add provider aborts a save that is still checking: no secret is stored and the draft stays as it was.
 - A service whose model list is public names a `keyCheckPath` (OpenRouter: `/key`), which is asked first. Only its 401 counts.
 - `providerFailure.ts` turns `reason` into a message in the interface language; the server's and the provider's own text go under **Details**. For a refused key it says what else to check, by the service the request named: the site for a service with two sites, that the key belongs to this service for another built-in one, or the API base URL for a written address (user, 2026-12-31).
 
+## D-setup-key-address
+
+**(user, 2026-12-31)** A saved key belongs to the address it was saved for. `credentialsMoved` compares the draft with the saved file: when the service or address differs and the same key, or a credential in headers, is still there, nothing in Setup sends it (Test connection, the listing Add models starts, a model's Test, completion in the YAML editor).
+
+- Provider settings and a model's Connection ask in the same form (`MovedKeyChoice`): enter the new address's key, or keep using the saved one. Keys in headers or of single models need their own confirmation in Provider settings.
+- An address changed in YAML shows `MovedKeyNotice` with **Keep using the saved key**. The answer holds for that address until the page is left.
+- Saving the models configuration is the user's own decision and isn't blocked.
+- Replacing the key while the draft has another address than the file stores a new secret and changes only the draft (`keyReplacementPlan`), because the saved address still uses the old one.
+
 ## D-setup-replace-key
 
-**(user, 2026-12-31)** Replacing a key is one step, outside the draft: `ReplaceKeyDialog` checks the new key and `SetupView.replaceProviderKey` saves it at once, leaving other unsaved edits in the draft.
+**(user, 2026-12-31)** Replacing a key is one step, outside the draft: `ReplaceKeyDialog` checks the new key and `SetupView.replaceKey` saves it at once, leaving other unsaved edits in the draft.
 
 - A saved key gets its new value in the same secret, so `models.yaml` doesn't change and no numbered copy appears.
-- When something else uses that secret, the dialog lists it and offers to change the key everywhere (default) or only here. Only here stores a new secret and leaves the old one to the others.
+- A model with its own key uses the same dialog.
+- The dialog lists every other use of that secret and offers to change the key everywhere (default) or only here. Only here stores a new secret and leaves the old one to the others. Uses are exact places (`at` in the secrets route: a provider's field, or a model's), so only the field being replaced is left out. They include the unsaved draft, a name that is referenced but not stored, and the Agent that owns the secret.
+- The key can't be saved while the uses are loading. When they can't be read, the dialog says so and offers Retry.
+- Where shared YAML (an anchor) prevents changing one place, only here isn't offered and no secret is created.
+- Another site needs its own key. The new key gets a new secret, and one save writes the site and the reference together, so the new site never gets the old key.
 - A key written in the file becomes a secret, and only that field is written to the saved file.
 - Forms show **Saved key** with **Replace key**, never the `${secret:NAME}` reference.
-- A conversation's refused key carries its `provider/model` (`SessionNotice.modelKey`). **Open model settings** then opens that provider's dialog, or the Model Sheet when the model has its own key. The embedded Chat opens Models without it.
+- A conversation's refused key carries its `provider/model` (`SessionNotice.modelKey`). **Open model settings** then opens the dialog for that provider, or for the model when it has its own key. The embedded Chat opens Models without it. Members don't get the button in either mode.
 
 ## Tests
 
-`mainHostSetupKeys.e2e.mjs` covers the choice, sites, check, replacement from a conversation in both modes, and shared secrets. `setupModels.test.mjs` covers recognition, `KnownModelsTests` the site rows and `SetupModelsRoutesTests` the reasons and `keyCheckPath`. `FOXWARM_SCREENSHOT_DIR` adds light, dark and phone screenshots.
+`mainHostSetupKeys.e2e.mjs` covers the choice, sites, check, replacement from a conversation in both modes, shared secrets, changed addresses, and an abandoned save. `setupModels.test.mjs` covers recognition, `providerKeys.test.mjs` addresses, uses and storage, `HttpErrorClassificationTests` refused keys and failover, `KnownModelsTests` the site rows and `SetupModelsRoutesTests` the reasons and `keyCheckPath`. `FOXWARM_SCREENSHOT_DIR` adds light, dark and phone screenshots.

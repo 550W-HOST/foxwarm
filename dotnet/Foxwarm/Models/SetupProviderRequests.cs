@@ -24,7 +24,7 @@ internal sealed class SetupProviderRequestException(
     /// <summary>The provider's HTTP status.</summary>
     internal int? ProviderStatus { get; init; }
 
-    /// <summary>The provider's own words, bounded and without the key.</summary>
+    /// <summary>The provider's own words, bounded and without the credentials the request sent.</summary>
     internal string? Detail { get; init; }
 
     internal JsonObject ToJson()
@@ -448,6 +448,7 @@ internal static class SetupProviderRequests
     {
         var status = (int)response.StatusCode;
         var body = "";
+        var truncated = false;
         try
         {
             await using var stream = await response
@@ -458,6 +459,7 @@ internal static class SetupProviderRequests
                 .ReadAtLeastAsync(buffer, buffer.Length, false, cancellationToken)
                 .ConfigureAwait(false);
             body = Encoding.UTF8.GetString(buffer, 0, read);
+            truncated = read == buffer.Length;
         }
         catch (Exception error) when (error is IOException or HttpRequestException or OperationCanceledException)
         {
@@ -482,7 +484,7 @@ internal static class SetupProviderRequests
         {
             Reason = reason,
             ProviderStatus = status,
-            Detail = ModelAttemptFailure.Summary(ConfiguredModelRequests.SafeReason(body, model)),
+            Detail = ModelAttemptFailure.Summary(ConfiguredModelRequests.SafeReason(body, model, truncated)),
         };
     }
 

@@ -354,6 +354,7 @@ public sealed class SetupModelsRoutesTests
     [InlineData(400, "{\"error\":\"Incorrect API key provided.\"}", "key-rejected")]
     [InlineData(400, "{\"error\":{\"message\":\"Please pass a valid API key\"}}", "key-rejected")]
     [InlineData(400, "{\"error\":\"Unknown parameter\"}", "http")]
+    [InlineData(400, "{\"error\":\"Your account has a valid API key but no remaining credits.\"}", "http")]
     [InlineData(403, "{\"error\":\"Missing scopes\"}", "access-denied")]
     [InlineData(503, "busy", "http")]
     public async Task Setup_list_says_why_the_provider_refused_and_quotes_it_without_the_key(
@@ -388,6 +389,108 @@ public sealed class SetupModelsRoutesTests
         Assert.Equal(reason, body["reason"]!.GetValue<string>());
         Assert.Equal(status, body["status"]!.GetValue<int>());
         Assert.Equal(providerBody, body["detail"]!.GetValue<string>());
+    }
+
+    // A provider that echoes what it received must not hand a stored secret back to the page, also
+    // where a header wraps the value or the body is cut in the middle of it.
+    [Theory]
+    [InlineData(false, false)]
+    [InlineData(true, false)]
+    [InlineData(false, true)]
+    public async Task Setup_list_masks_every_credential_the_request_sent(bool withKey, bool cut)
+    {
+        const string stored = "synthetic-header-secret-778899";
+        const string key = "synthetic-list-key-445566";
+        var body = cut
+            ? new string('.', 4096 - 20) + stored
+            : "{\"error\":\"Incorrect API key provided: " + stored + " " + key + "\"}";
+        await using var peer = new ScriptedResponsesSequenceServer(
+            1,
+            (_, stream, _) =>
+                LoopbackResponsesServer.WriteResponseAsync(stream, 401, "text/plain", Encoding.UTF8.GetBytes(body))
+        );
+        using var temp = new TempDirectory();
+        var (host, client, _) = await StartHostAsync(temp);
+        await using var _ = host;
+        using var __ = client;
+        (await client.PutAsJsonAsync("/api/setup/secrets/relay-header", new { value = stored })).EnsureSuccessStatusCode();
+        var request = new JsonObject
+        {
+            ["providerType"] = "openai-completions",
+            ["baseUrl"] = peer.BaseUri.ToString(),
+            ["extraHeaders"] = new JsonObject { ["Authorization"] = "Bearer ${secret:relay-header}" },
+        };
+        if (withKey)
+            request["apiKey"] = key;
+        var response = await client.PostAsJsonAsync("/api/setup/models/list", request);
+        var text = await response.Content.ReadAsStringAsync();
+        Assert.DoesNotContain(stored, text, StringComparison.Ordinal);
+        if (withKey)
+            Assert.DoesNotContain(key, text, StringComparison.Ordinal);
+        if (!cut)
+            Assert.Contains("Incorrect API key provided: [redacted]", text, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void A_cut_provider_body_does_not_end_in_part_of_a_credential()
+    {
+        const string stored = "synthetic-header-secret-778899";
+        var model = HostModels
+            .Parse(
+                new JsonObject
+                {
+                    ["providers"] = new JsonObject
+                    {
+                        ["p"] = new JsonObject
+                        {
+                            ["providerType"] = "openai-completions",
+                            ["baseUrl"] = "http://127.0.0.1:9/v1",
+                            ["extraHeaders"] = new JsonObject { ["X-Title"] = "Fox", ["Authorization"] = "Bearer ${secret:h}" },
+                            ["models"] = new JsonArray("m"),
+                        },
+                    },
+                },
+                new JsonObject(),
+                lookupSecret: _ => stored
+            )
+            .Resolve("p/m");
+        Assert.Equal("refused [redacted]", ConfiguredModelRequests.SafeReason("refused " + stored[..15], model, truncated: true));
+        Assert.Equal("Fox says no", ConfiguredModelRequests.SafeReason("Fox says no", model));
+    }
+
+    [Fact]
+    public async Task A_failed_setup_test_is_journaled_without_the_key()
+    {
+        const string key = "synthetic-anthropic-key-112233";
+        await using var peer = new ScriptedResponsesSequenceServer(
+            1,
+            (_, stream, _) =>
+                LoopbackResponsesServer.WriteResponseAsync(
+                    stream,
+                    401,
+                    "application/json",
+                    Encoding.UTF8.GetBytes("{\"error\":{\"message\":\"invalid x-api-key: " + key + "\"}}")
+                )
+        );
+        using var temp = new TempDirectory();
+        var (host, client, _) = await StartHostAsync(temp);
+        await using var _ = host;
+        using var __ = client;
+        var response = await client.PostAsJsonAsync(
+            "/api/setup/models/test",
+            new { providerType = "anthropic", baseUrl = peer.BaseUri.ToString().TrimEnd('/'), apiKey = key, model = "m" }
+        );
+        Assert.False(response.IsSuccessStatusCode);
+        Assert.DoesNotContain(key, await response.Content.ReadAsStringAsync(), StringComparison.Ordinal);
+        await using var database = new Microsoft.Data.Sqlite.SqliteConnection(
+            "Mode=ReadOnly;Pooling=False;Data Source=" + Path.Combine(temp.Path, "state", "llm-request-journal.sqlite")
+        );
+        await database.OpenAsync();
+        using var command = database.CreateCommand();
+        command.CommandText = "SELECT error_json FROM llm_journal_attempt_results";
+        var recorded = (string)(await command.ExecuteScalarAsync())!;
+        Assert.Contains("invalid x-api-key: [redacted]", recorded, StringComparison.Ordinal);
+        Assert.DoesNotContain(key, recorded, StringComparison.Ordinal);
     }
 
     private sealed class RecordingHandler(Func<HttpRequestMessage, HttpResponseMessage> respond) : HttpMessageHandler

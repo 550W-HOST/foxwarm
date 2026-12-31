@@ -543,7 +543,14 @@ internal sealed partial class SessionManager
                 ["owner"] = Foxwarm.Channels.WebUi.WebUIChannel.SecretOwnerJson(metadata?.Owner),
                 ["usages"] = new JsonArray(
                     (usages.TryGetValue(name, out var used) ? used : [])
-                        .Select(usage => (JsonNode?)usage.DeepClone())
+                        .Select(usage =>
+                            (JsonNode?)
+                                new JsonObject
+                                {
+                                    ["kind"] = usage["kind"]?.DeepClone(),
+                                    ["id"] = usage["id"]?.DeepClone(),
+                                }
+                        )
                         .ToArray()
                 ),
             };

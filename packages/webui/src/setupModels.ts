@@ -532,26 +532,9 @@ export async function replaceSecretValue(apiBasePath: string, name: string, valu
   }
 }
 
-export type SecretUsage = { kind: string; id: string }
-
-/** What else references a secret besides one provider; null when the list can't be read. */
-export async function otherSecretUsages(apiBasePath: string, name: string, providerKey: string): Promise<SecretUsage[] | null> {
-  try {
-    const res = await fetch(`${apiBasePath}/setup/secrets`)
-    const data = await res.json()
-    if (!res.ok || !Array.isArray(data.secrets)) return null
-    const secret = (data.secrets as Array<{ name: string; usages?: SecretUsage[] }>).find((item) => item.name === name)
-    const seen = new Set<string>()
-    return (secret?.usages ?? []).filter((usage) => {
-      const id = `${usage.kind}:${usage.id}`
-      if (id === `provider:${providerKey}` || seen.has(id)) return false
-      seen.add(id)
-      return true
-    })
-  } catch {
-    return null
-  }
-}
+/** Removes a secret that was stored a moment ago and that nothing refers to. */
+export const deleteSecret = (apiBasePath: string, name: string) =>
+  fetch(`${apiBasePath}/setup/secrets/${encodeURIComponent(name)}`, { method: 'DELETE' }).then(() => {}, () => {})
 
 export function maskApiKey(value: string | undefined | null): { kind: 'secret' | 'key' | 'placeholder' | 'none'; text: string } {
   const trimmed = (value ?? '').trim()

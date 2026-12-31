@@ -15,9 +15,12 @@ import {
   type ProviderSettingsPatch,
   type RawProviderInfo,
 } from '../setupModels'
+import { requiresApiKey } from '../setupModels'
+import { destination } from '../providerKeys'
 import { CHATGPT_SERVICE } from '../chatGptAccount'
 import { ServiceMark } from './BrandMarks'
 import { ModelDialog, useModelFormatters } from './modelUiHelpers'
+import MovedKeyChoice, { type MovedKey } from './MovedKeyChoice'
 import Select from './Select'
 import ProviderFailureText from './ProviderFailureText'
 import Switch from './Switch'
@@ -30,7 +33,10 @@ interface ProviderSettingsDialogProps {
   effectiveServiceId?: string | null
   services: readonly KnownServiceRow[]
   catalogLoaded: boolean
-  onApply: (patch: ProviderSettingsPatch, secretFallbackNotice?: string) => void
+  /** Other keys go to this provider's address too: in its headers, or of single models. */
+  carriesOtherKeys: boolean
+  /** `keepKeys`: the user agreed that saved keys go to the new address. */
+  onApply: (patch: ProviderSettingsPatch, secretFallbackNotice?: string, keepKeys?: boolean) => void
   onRemove: () => void
   onOpenYaml: () => void
   onReplaceKey: () => void
@@ -46,6 +52,7 @@ export default function ProviderSettingsDialog({
   effectiveServiceId,
   services,
   catalogLoaded,
+  carriesOtherKeys,
   onApply,
   onRemove,
   onOpenYaml,
@@ -119,9 +126,15 @@ export default function ProviderSettingsDialog({
   const [advancedOpen, setAdvancedOpen] = useState(false)
   const [busy, setBusy] = useState(false)
   const [submitError, setSubmitError] = useState<{ message: string; detail?: string } | null>(null)
-  // A saved key is replaced in one step of its own, for the connection the file has now.
+  // A saved key is replaced in one step of its own. When the address changes, this form asks for the
+  // new address's key instead, or for the user's word that the old one goes there too.
   const keySaved = isSecretReference(initialApiKey)
-  const connectionEdited = serviceId !== initialServiceId || (!serviceId && baseUrl.trim() !== initialBaseUrl.trim())
+  const moved = destination({ service: serviceId || undefined, baseUrl, providerType })
+    !== destination({ service: initialServiceId || undefined, baseUrl: initialBaseUrl, providerType: initialDisplayProtocol })
+  const keyMoved = moved && !!initialApiKey.trim()
+  const [movedKey, setMovedKey] = useState<MovedKey>('new')
+  const [newKey, setNewKey] = useState('')
+  const [keepOthers, setKeepOthers] = useState(false)
 
   // Display only: while the form still names no service and the original endpoint, show the service that
   // endpoint resolves to, as Overview does. A chosen service or another URL replaces it.
@@ -159,14 +172,23 @@ export default function ProviderSettingsDialog({
       ([t('setup.models.providerDialog.priceMultiplier'), listPricesScale.trim()] as const),
   ].flatMap((item) => (item ? [t('setup.models.providerDialog.advancedValue', { name: item[0], value: item[1] })] : []))
 
-  const handleServiceChange = (nextServiceId: string) => {
-    setServiceId(nextServiceId)
-    setServiceTouched(true)
-    // Switching endpoint clears an old plaintext key unless the user re-enters one.
-    if (nextServiceId !== initialServiceId && apiKey.trim() && !isSecretReference(apiKey)) {
+  const keyRequired = selectedService ? selectedService.requiresKey : requiresApiKey(baseUrl, services)
+  const keyOptions: MovedKey[] = isFieldEditable('apiKey') ? ['new', 'keep', ...(keyRequired ? [] : ['none' as const])] : ['keep']
+  const keyChoice = keyOptions.includes(movedKey) ? movedKey : keyOptions[0]
+
+  // A key typed for one address isn't carried to the next one.
+  const clearEnteredKey = () => {
+    setNewKey('')
+    if (!initialApiKey.trim() && apiKey.trim()) {
       setApiKey('')
       setApiKeyTouched(true)
     }
+  }
+
+  const handleServiceChange = (nextServiceId: string) => {
+    setServiceId(nextServiceId)
+    setServiceTouched(true)
+    clearEnteredKey()
     const nextSvc = services.find((s) => s.id === nextServiceId)
     if (nextSvc) {
       setProviderType(nextSvc.providerType)
@@ -183,11 +205,20 @@ export default function ProviderSettingsDialog({
     event.preventDefault()
     if (!isEditable) return
     setSubmitError(null)
+    if (keyMoved && keyChoice === 'new' && !newKey.trim()) {
+      setSubmitError({ message: t('setup.models.key.moveNeedKey') })
+      return
+    }
+    if (moved && carriesOtherKeys && !keepOthers) {
+      setSubmitError({ message: t('setup.models.key.moveNeedOthers') })
+      return
+    }
     setBusy(true)
 
-    let finalApiKey = apiKey.trim()
+    const keyEntered = keyMoved ? keyChoice !== 'keep' : apiKeyTouched
+    let finalApiKey = keyMoved ? (keyChoice === 'new' ? newKey.trim() : '') : apiKey.trim()
     let secretFallback: string | undefined
-    if (apiKeyTouched && saveAsSecret && finalApiKey && !isSecretReference(finalApiKey)) {
+    if (keyEntered && (keyMoved || saveAsSecret) && finalApiKey && !isSecretReference(finalApiKey)) {
       const secretRes = await createUniqueSecret(
         API_BASE_PATH,
         secretNameForProvider(providerKey),
@@ -231,7 +262,7 @@ export default function ProviderSettingsDialog({
       }
     }
 
-    if (apiKeyTouched && finalApiKey !== initialApiKey.trim()) {
+    if (keyEntered && finalApiKey !== initialApiKey.trim()) {
       patch.apiKey = finalApiKey || null
     }
     if (contextLimit.trim() !== initialContextLimit) {
@@ -267,7 +298,7 @@ export default function ProviderSettingsDialog({
     if (webSearchSupported && webSearch !== initialWebSearch) patch.webSearch = webSearch
 
     setBusy(false)
-    onApply(patch, secretFallback)
+    onApply(patch, secretFallback, moved && (carriesOtherKeys || (keyMoved && keyChoice === 'keep')))
   }
 
   const labelClass = 'block min-w-0 text-fw-control font-medium text-fw-text-strong'
@@ -388,10 +419,7 @@ export default function ProviderSettingsDialog({
                     const nextUrl = e.target.value
                     setBaseUrl(nextUrl)
                     setBaseUrlTouched(true)
-                    if (nextUrl.trim() !== initialBaseUrl && apiKey.trim() && !isSecretReference(apiKey)) {
-                      setApiKey('')
-                      setApiKeyTouched(true)
-                    }
+                    if (nextUrl.trim() !== baseUrl.trim()) clearEnteredKey()
                   }}
                   placeholder="https://api.example.com/v1"
                   className={inputClass}
@@ -399,7 +427,27 @@ export default function ProviderSettingsDialog({
               </label>
             )}
 
-            {!plan && keySaved && (
+            {!plan && keyMoved && (
+              <div>
+                <div className={`${labelClass} mb-1`}>{t('setup.models.providerDialog.apiKey')}</div>
+                <MovedKeyChoice
+                  id="provider-dialog-new-key"
+                  options={keyOptions}
+                  choice={keyChoice}
+                  onChoice={(next) => { setMovedKey(next); setSubmitError(null) }}
+                  value={newKey}
+                  onChange={(next) => { setNewKey(next); setSubmitError(null) }}
+                  disabled={busy}
+                />
+              </div>
+            )}
+            {!plan && moved && carriesOtherKeys && (
+              <label className="flex cursor-pointer items-start gap-2 text-fw-control text-fw-text">
+                <input type="checkbox" data-provider-keep-other-keys checked={keepOthers} onChange={(event) => { setKeepOthers(event.target.checked); setSubmitError(null) }} className="mt-1" />
+                <span>{t('setup.models.key.moveOthers')}</span>
+              </label>
+            )}
+            {!plan && !keyMoved && keySaved && (
               <div>
                 <div className={labelClass}>{t('setup.models.providerDialog.apiKey')}</div>
                 <div className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-2">
@@ -407,14 +455,13 @@ export default function ProviderSettingsDialog({
                     <KeyRound className="h-3.5 w-3.5 shrink-0 text-fw-text-muted" />
                     {t('setup.models.key.saved')}
                   </span>
-                  <button type="button" data-provider-replace-key disabled={connectionEdited} onClick={onReplaceKey} className="fw-button">
+                  <button type="button" data-provider-replace-key onClick={onReplaceKey} className="fw-button">
                     {t('setup.models.key.replace')}
                   </button>
                 </div>
-                {connectionEdited && <p className="mt-1 text-fw-small text-fw-text-muted">{t('setup.models.key.serviceChanged')}</p>}
               </div>
             )}
-            {!plan && !keySaved && (
+            {!plan && !keyMoved && !keySaved && (
               <div>
                 <label className={labelClass} htmlFor="provider-dialog-apikey">
                   {t('setup.models.providerDialog.apiKey')}

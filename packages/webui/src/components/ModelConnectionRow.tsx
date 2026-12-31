@@ -12,10 +12,7 @@ import {
   hasConnectionOverride,
   isConfigHttpUrl,
   isSecretReference,
-  otherSecretUsages,
-  replaceSecretValue,
   secretNameForModel,
-  secretNameFromReference,
   type EffectiveModelLeaf,
   type KnownServiceRow,
   type EffectiveProvider,
@@ -23,7 +20,10 @@ import {
   type ModelConnectionPatch,
   type RawProviderInfo,
 } from '../setupModels'
+import { destination } from '../providerKeys'
 import { ApiKeyChip, modelInlineFieldClass, SourcePill } from './modelUiHelpers'
+import MovedKeyChoice, { type MovedKey } from './MovedKeyChoice'
+import MovedKeyNotice from './MovedKeyNotice'
 
 type TestState = { kind: 'idle' } | { key: string; kind: 'testing' | 'ok' } | { key: string; kind: 'error'; message: string; detail: string }
 
@@ -41,6 +41,10 @@ interface ModelConnectionRowProps {
   fromCellClass: string
   actionCellClass: string
   onApply: (patch: ModelConnectionPatch, secretFallbackNotice?: string) => void
+  onReplaceKey: () => void
+  /** The draft has a new address and still an old key, so Test waits for the user's word. */
+  keyMoved: boolean
+  onKeepKey: () => void
   onOpenYaml: () => void
 }
 
@@ -57,6 +61,9 @@ export default function ModelConnectionRow({
   fromCellClass,
   actionCellClass,
   onApply,
+  onReplaceKey,
+  keyMoved,
+  onKeepKey,
   onOpenYaml,
 }: ModelConnectionRowProps) {
   const { t } = useI18n()
@@ -89,6 +96,8 @@ export default function ModelConnectionRow({
   const [error, setError] = useState<{ message: string; detail?: string } | null>(null)
   // A saved key is shown as such until the user asks to replace it.
   const [keepSavedKey, setKeepSavedKey] = useState(false)
+  const [movedKey, setMovedKey] = useState<MovedKey>('new')
+  const [newKey, setNewKey] = useState('')
   const [test, setTest] = useState<TestState>({ kind: 'idle' })
   // A submit or test that finishes after Cancel, close or a newer one must not touch the draft or the status.
   const [submitGuard] = useState(createLatestGuard)
@@ -141,6 +150,8 @@ export default function ModelConnectionRow({
     setUrlDraft(connection?.baseUrl ?? '')
     const saved = isSecretReference(connection?.apiKey)
     setKeepSavedKey(saved)
+    setMovedKey('new')
+    setNewKey('')
     setKeyDraft(saved ? '' : connection?.apiKey ?? '')
     setKeyTouched(false)
     setShowKey(false)
@@ -149,6 +160,11 @@ export default function ModelConnectionRow({
     setEditing(true)
   }
 
+  // The model's own key stays with the address it was saved for, unless the user says otherwise.
+  const addressOf = (url: string | undefined) => destination(url?.trim()
+    ? { baseUrl: url } : { service: provider?.serviceDeclared ?? rawProvider?.service, baseUrl: rawProvider?.baseUrl, providerType: provider?.providerType })
+  const ownKeyMoved = !!connection?.apiKey?.trim() && addressOf(urlDraft) !== addressOf(connection.baseUrl)
+
   const apply = async () => {
     if (!canMutate || busy) return
     const url = urlDraft.trim()
@@ -156,19 +172,17 @@ export default function ModelConnectionRow({
       setError({ message: t('setup.models.sheet.connectionUrlInvalid') })
       return
     }
+    if (ownKeyMoved && movedKey === 'new' && !newKey.trim()) {
+      setError({ message: t('setup.models.key.moveNeedKey') })
+      return
+    }
     const token = submitGuard.begin()
-    let key = keyDraft.trim()
+    const keyEntered = ownKeyMoved ? movedKey === 'new' : keyTouched
+    let key = (ownKeyMoved ? newKey : keyDraft).trim()
     let notice: string | undefined
-    if (keyTouched && saveAsSecret && key && !isSecretReference(key)) {
+    if (keyEntered && (ownKeyMoved || saveAsSecret) && key && !isSecretReference(key)) {
       setBusy(true)
-      // This model's own secret keeps its name; one that anything else uses is left alone.
-      const ownName = secretNameForModel(leaf.providerKey, leaf.modelId)
-      const saved = secretNameFromReference(connection?.apiKey)
-      const own = saved !== null && saved.startsWith(ownName) && (await otherSecretUsages(API_BASE_PATH, saved, leaf.providerKey))?.length === 0
-      if (!submitGuard.isCurrent(token)) return
-      const stored = own
-        ? await replaceSecretValue(API_BASE_PATH, saved, key)
-        : await createUniqueSecret(API_BASE_PATH, ownName, key)
+      const stored = await createUniqueSecret(API_BASE_PATH, secretNameForModel(leaf.providerKey, leaf.modelId), key)
       if (!submitGuard.isCurrent(token)) return
       setBusy(false)
       if (stored.ok) {
@@ -183,14 +197,14 @@ export default function ModelConnectionRow({
     }
     const patch: ModelConnectionPatch = {}
     if (url !== (connection?.baseUrl ?? '')) patch.baseUrl = url || null
-    if (keyTouched && key !== (connection?.apiKey ?? '').trim()) patch.apiKey = key || null
+    if (keyEntered && key !== (connection?.apiKey ?? '').trim()) patch.apiKey = key || null
     pendingEditFocusRef.current = true
     setEditing(false)
     if (patch.baseUrl !== undefined || patch.apiKey !== undefined) onApply(patch, notice)
   }
 
   const runTest = async () => {
-    if (!testBody || !effectiveCurrent) return
+    if (!testBody || !effectiveCurrent || keyMoved) return
     const key = testKey
     const token = testGuard.begin()
     setTest({ key, kind: 'testing' })
@@ -212,6 +226,7 @@ export default function ModelConnectionRow({
           value={urlDraft}
           onChange={(e) => {
             setUrlDraft(e.target.value)
+            setNewKey('')
             setError(null)
           }}
           onKeyDown={(e) => e.key === 'Enter' && void apply()}
@@ -222,10 +237,22 @@ export default function ModelConnectionRow({
       </label>
       <div className="text-xs text-fw-text-muted">
         <label htmlFor="model-sheet-connection-key">{t('setup.models.providerDialog.apiKey')}</label>
-        {keepSavedKey ? (
+        {ownKeyMoved ? (
+          <div className="mt-0.5">
+            <MovedKeyChoice
+              id="model-sheet-new-key"
+              options={['new', 'keep']}
+              choice={movedKey}
+              onChoice={(next) => { setMovedKey(next); setError(null) }}
+              value={newKey}
+              onChange={(next) => { setNewKey(next); setError(null) }}
+              disabled={busy}
+            />
+          </div>
+        ) : keepSavedKey ? (
           <div className="mt-0.5 flex flex-wrap items-center gap-2 text-fw-control text-fw-text">
             <span data-sheet-connection-key-saved className="inline-flex items-center gap-1.5"><KeyRound className="h-3.5 w-3.5 text-fw-text-muted" />{t('setup.models.key.saved')}</span>
-            <button id="model-sheet-connection-key" type="button" data-sheet-connection-key-replace onClick={() => { setKeepSavedKey(false); setKeyTouched(true) }} className="fw-button fw-button-compact">
+            <button id="model-sheet-connection-key" type="button" data-sheet-connection-key-replace onClick={onReplaceKey} className="fw-button fw-button-compact">
               {t('setup.models.key.replace')}
             </button>
           </div>
@@ -253,7 +280,7 @@ export default function ModelConnectionRow({
             {showKey ? t('setup.models.add.hide') : t('setup.models.add.show')}
           </button>
         </div>}
-        {keyTouched && keyDraft.trim() && !isSecretReference(keyDraft) && (
+        {!ownKeyMoved && keyTouched && keyDraft.trim() && !isSecretReference(keyDraft) && (
           <label className="mt-1.5 inline-flex items-center gap-2 text-xs text-fw-text">
             <input type="checkbox" checked={saveAsSecret} onChange={(e) => setSaveAsSecret(e.target.checked)} />
             <KeyRound className="h-3.5 w-3.5 text-fw-text-muted" />
@@ -261,7 +288,7 @@ export default function ModelConnectionRow({
           </label>
         )}
       </div>
-      {urlDraft.trim() && !keepSavedKey && !keyDraft.trim() && providerHasKey && (
+      {urlDraft.trim() && !ownKeyMoved && !keepSavedKey && !keyDraft.trim() && providerHasKey && (
         <p data-sheet-connection-forwards className="text-xs text-fw-warning">
           {t('setup.models.sheet.connectionKeyForwarded', { provider: leaf.providerKey })}
         </p>
@@ -296,11 +323,12 @@ export default function ModelConnectionRow({
           inherited
         )}
       </div>
+      {keyMoved && <MovedKeyNotice onKeep={onKeepKey} />}
       <div className="flex min-w-0 flex-wrap items-center gap-2 pt-0.5">
         <button
           type="button"
           data-sheet-connection-test
-          disabled={shownTest.kind === 'testing' || !effectiveCurrent || !testBody}
+          disabled={shownTest.kind === 'testing' || !effectiveCurrent || !testBody || keyMoved}
           onClick={() => void runTest()}
           className="rounded-md border border-fw-border px-2.5 py-1 text-xs font-medium text-fw-text hover:bg-fw-hover disabled:opacity-50"
         >
