@@ -4,7 +4,7 @@ import { createPortal, flushSync } from 'react-dom'
 import { onDialogCancel } from './backdropDismiss'
 import { ChevronLeft, ChevronRight, Download, X, ZoomIn, ZoomOut } from 'lucide-react'
 import { requestImageDownloadUrl, triggerBrowserDownload } from './downloadShared'
-import { ImageGalleryContext, type ImageGalleryEntry } from './imageGallery'
+import { ImageGalleryContext, type ImageGallery, type ImageGalleryEntry } from './imageGallery'
 import { useI18n } from '../i18n/react'
 import type { DocumentQuote } from '../messageQuote'
 import { NoteButton, NoteEditor, NotePickHint, NotesBar, useDocNotes, type DocNotesController } from './DocNotes'
@@ -78,14 +78,12 @@ const parseRegion = (region: string | undefined): Area | null => {
 
 /**
  * The original's size while only its thumbnail is there, so the view doesn't move when the original
- * replaces it. The recorded size is the file's; the thumbnail is upright like the browser's view.
+ * replaces it. The recorded size may be the file's before rotation; the loaded thumbnail is upright
+ * like the browser's view and tells which side is longer. Nothing before it has loaded.
  */
-function thumbnailSize({ thumbnail, width, height }: ImageGalleryEntry) {
-  if (!thumbnail || !width || !height) return { width: 0, height: 0 }
-  // The thumbnail that was just pressed is available at once.
-  const shown = new Image()
-  shown.src = thumbnail
-  return shown.naturalWidth && (shown.naturalWidth - shown.naturalHeight) * (width - height) < 0 ? { width: height, height: width } : { width, height }
+function thumbnailSize({ width, height }: ImageGalleryEntry, shown: HTMLImageElement) {
+  if (!shown.naturalWidth || !width || !height) return { width: 0, height: 0 }
+  return (shown.naturalWidth - shown.naturalHeight) * (width - height) < 0 ? { width: height, height: width } : { width, height }
 }
 
 /** Marked places on the image, in its own pixels, and the choice of a new one. */
@@ -161,10 +159,16 @@ function Preview({ image, own, index, count, titleId, onNavigate, onClose, notes
   const [failed, setFailed] = useState(!isSafeImagePreviewMime(mimeType))
   const [loaded, setLoaded] = useState(false)
   const [{ scale, actualSize }, setView] = useState({ scale: 1, actualSize: false })
-  const [natural, setNatural] = useState(() => thumbnailSize(image))
+  const [natural, setNatural] = useState(() => {
+    if (!thumbnail) return { width: 0, height: 0 }
+    // The thumbnail that was just pressed is available at once.
+    const shown = new Image()
+    shown.src = thumbnail
+    return thumbnailSize(image, shown)
+  })
   // Without its size the thumbnail can't stand in for the original.
   const [thumbnailFailed, setThumbnailFailed] = useState(false)
-  const placeholder = thumbnail && natural.width && !loaded && !thumbnailFailed ? thumbnail : undefined
+  const placeholder = image.width && image.height && !loaded && !thumbnailFailed ? thumbnail : undefined
   const [bounds, setBounds] = useState({ width: 0, height: 0, left: 0, top: 0 })
   const [dragging, setDragging] = useState(false)
   const fit = natural.width && bounds.width ? Math.min(1, bounds.width / natural.width, bounds.height / natural.height) : 1
@@ -383,9 +387,10 @@ function Preview({ image, own, index, count, titleId, onNavigate, onClose, notes
         onClickCapture={event => { if (suppressClick.current) { event.preventDefault(); event.stopPropagation() } }}
         onClick={event => { if (!actualSize && (event.target === event.currentTarget || event.target === surfaceRef.current)) onClose() }}>
         {failed ? <span role="status">{t('timeline.files.imageUnavailable')}</span> : <>
-          {!loaded && <span role="status" className={placeholder ? 'image-preview-loading image-preview-loading-original' : 'image-preview-loading'}>{t('timeline.image.loading')}</span>}
+          {!loaded && <span role="status" className={placeholder && natural.width ? 'image-preview-loading image-preview-loading-original' : 'image-preview-loading'}>{t('timeline.image.loading')}</span>}
           <div ref={surfaceRef} className="image-preview-surface" style={{ width: Math.max(bounds.width, imageWidth), height: Math.max(bounds.height, imageHeight) }}>
-            {placeholder && <img src={placeholder} alt="" aria-hidden="true" draggable={false} data-preview-thumbnail onError={() => setThumbnailFailed(true)} style={{ width: imageWidth, height: imageHeight, objectPosition: 'left top' }} />}
+            {placeholder && <img src={placeholder} alt="" aria-hidden="true" draggable={false} data-preview-thumbnail onError={() => setThumbnailFailed(true)}
+              onLoad={event => { const size = thumbnailSize(image, event.currentTarget); setNatural(known => known.width ? known : size) }} style={{ width: imageWidth, height: imageHeight, objectPosition: 'left top' }} />}
             {/* Above its thumbnail even while loading, so that the browser's own Copy and Save take the original. */}
             <img ref={imageRef} src={src} alt={title} draggable={false} data-preview-original style={{ width: imageWidth, height: imageHeight, opacity: placeholder ? 0 : undefined }} onLoad={event => {
               const element = event.currentTarget
@@ -405,6 +410,12 @@ function Preview({ image, own, index, count, titleId, onNavigate, onClose, notes
     </div>
     {alert && <div role="alert" className="image-preview-error">{alert}</div>}
   </>
+}
+
+/** The one viewer of a gallery that shows it itself; `ImageGallery.open` opens and closes it. */
+export function ImageGalleryViewer({ gallery }: { gallery: ImageGallery }) {
+  const opened = useSyncExternalStore(gallery.subscribe, gallery.opened, gallery.opened)
+  return opened && <ImagePreviewDialog {...opened.image} galleryItem={opened.key} onClose={() => gallery.open(null)} />
 }
 
 const isEditable = (target: EventTarget | null) => target instanceof HTMLElement && (target.isContentEditable || /^(?:INPUT|TEXTAREA|SELECT)$/.test(target.tagName))

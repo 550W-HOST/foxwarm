@@ -235,8 +235,10 @@ export interface MessagePart {
     blobId?: string
     apiPath?: string
     byteLength?: number
+    /** The file's size; `turned` when it is shown the other way round (EXIF orientation). */
     width?: number
     height?: number
+    turned?: boolean
   }
   /** A stored audio clip; the browser plays it through its authenticated route. */
   audioRef?: {

@@ -1,6 +1,6 @@
 # Unit: WebUI image preview
 
-Files: packages/webui/src/components/ImagePreviewDialog.tsx, packages/webui/src/components/imageGallery.ts, packages/webui/src/components/imageThumbnail.ts, packages/webui/src/components/ImageStrip.tsx, packages/webui/test/mainHostChatImages.e2e.mjs
+Files: packages/webui/src/components/ImagePreviewDialog.tsx, packages/webui/src/components/imageGallery.ts, packages/webui/src/components/imageThumbnail.ts, packages/webui/src/components/ImageStrip.tsx, packages/webui/test/mainHostChatImages.e2e.mjs, packages/webui/test/mainHostImageViewer.e2e.mjs
 Secondary files: packages/webui/src/components/downloadShared.ts, packages/webui/src/components/ImageParts.tsx, packages/webui/src/components/InlineComposerEditor.tsx, packages/webui/src/components/ReplyFileGrid.tsx, packages/webui/src/components/ChatTimeline.tsx, packages/webui/src/index.css
 
 ## Purpose
@@ -11,8 +11,9 @@ Shared full-viewport image viewer for draft images, user/history/tool images and
 
 - `ImagePreviewDialog` — client-only portal into a native modal dialog that owns the dialog, scroll lock, focus return, the ←/→ keys and the position in the surrounding image sequence. The shown image's view is keyed by entry, MIME type and URL, so switching or a changed image resets it without resetting an unchanged live preview.
 - `ImageGalleryContext`, `useImageGalleryStore` (`imageGallery.ts`) — the ordered images a viewer opened in this scope switches between, as a stable store that only open viewers subscribe to. `galleryItem` names the opener's entry (a message part object or a string key); an opener that isn't found keeps a single-image viewer.
+- `ImageGallery.open`, `ImageGalleryViewer`, `useImageViewer` (`ImageParts.tsx`) — the timeline's one viewer. A thumbnail or "+N" opens it by entry key, and it belongs to the top-level timeline: new images, a narrower row that folds the thumbnail away, or a card that opens leave it, its place and its zoom alone. An image outside a gallery brings its own viewer.
 - `buildTimelineImageGallery` (`ChatTimeline.tsx`) — the Session's sequence from the top-level timeline's row model; `replyFileGalleryEntry` (`ReplyFileGrid.tsx`) — a delivered image with its own signed path download.
-- `thumbnailUrl`, `imageBox`, `stripTileWidth`, `stripFit`, `fillsBox` (`imageThumbnail.ts`) — the [thumbnail](../threads/image-blob-lifecycle.md#d-image-display-thumbnail) of a stored image and the box it gets before it loads.
+- `thumbnailUrl`, `imageBox`, `stripTileWidth`, `stripFit`, `fillsBox`, `noteThumbnail`, `useTurnedImages` (`imageThumbnail.ts`) — the [thumbnail](../threads/image-blob-lifecycle.md#d-image-display-thumbnail) of a stored image and the box it gets before it loads.
 - `ImageStrip` — a row of [tool result images](./webui-tool-timeline.md#tool-result-images) with "+N".
 - `isSafeImagePreviewMime` — shared PNG/JPEG/GIF/WebP allowlist used by the viewer and its callers.
 - `Preview` — one image: fitted/intrinsic sizing, bounded zoom by touch pinch, ctrl/⌘ + wheel and WebKit gesture events, touch and mouse pan, touch swipe, image load/error feedback and source-preserving download actions.
@@ -24,13 +25,17 @@ Shared full-viewport image viewer for draft images, user/history/tool images and
 `ImageStrip` shows [tool result images](./webui-tool-timeline.md#tool-result-images) without opening their card, group or Activity.
 
 - **Height.** Always 96 px for a group or Activity, 64 px for a single card, 52 px in a container under 480 px, so loading, failure and more images never move the timeline. A card's height doesn't depend on its neighbours, which keeps live and reloaded cards alike.
-- **Tiles.** Widths come from the recorded size before anything loads. An image is shown whole and never enlarged; one beyond 2.5:1 tall or 3:1 wide fills its tile with its top or left end instead of becoming a line. A damaged or missing image is a narrow dashed tile that says so and still opens the viewer.
+- **Tiles.** Widths come from the recorded size, turned upright, before anything loads. References from before `turned` was recorded give a photo stored lying down the wrong width until its thumbnail loads; then the width is corrected and the height of the row stays. An image is shown whole and never enlarged; one beyond 2.5:1 tall or 3:1 wide fills its tile with its top or left end instead of becoming a line. A damaged or missing image is a narrow dashed tile that says so and still opens the viewer.
 - **"+N"** follows the tiles that fit and opens the viewer at the first image that isn't shown.
 - **Runs of screenshots** stay short: Grouped and Conversation have one row for all of them, Detailed a low card for each.
 
 ## Integration
 
-Every image in the Chat (tool results, sent and received attachments, generated images) shows its thumbnail; the viewer loads the original. Until it is decoded the thumbnail stands in at the original's place and size, taken from the recorded dimensions, with a transparent original above it, so Copy, Save and Download always take the original. Composer drafts are local files and delivered files are read from mutable paths; both keep their own sources.
+Every image in the Chat (tool results, sent and received attachments, generated images) shows its thumbnail; the viewer loads the original. Until it is decoded the thumbnail stands in at the original's place and size, taken from the recorded dimensions in the thumbnail's orientation, with a transparent original above it, so Copy, Save and Download always take the original.
+
+**The browser's own menu on a thumbnail** (2026-12-31) acts on the original too. The right press, or the `contextmenu` event of the menu key and of a long press on Android, sets the `<img>` to the original before the browser looks at it; nothing earlier requests an original. The box and the visible part stay, and the browser keeps painting the thumbnail until the original is there. Copy chosen before it has loaded can still take the thumbnail; Save and Copy address use the URL. A thumbnail can't be dragged, and iOS shows no long-press menu for it, since neither offers a moment to replace it reliably; the viewer has Download.
+
+ Composer drafts are local files and delivered files are read from mutable paths; both keep their own sources.
 
 `ImageItem` retains scoped authenticated blob URLs and legacy inline-data handling. The composer borrows its existing editor-owned object URL and never owns another File or edits the draft. Missing draft files retain the existing reattachment dialog. `ReplyFileTile` supplies its download callback, pending/error state and Main-cache URL; it requests an action-local path-download signature while retaining server-side file validation and remote provenance. Remote image-blob download actions request a fresh signature using the original global or Session blob route; local `blob:`/`data:` downloads stay local. Unsafe-format attachment download buttons also obtain a signature before native download and keep errors inline. Ordinary displayed image URLs remain unsigned and credential-protected. Authority and lifetime are canonical in [D-webui-download-capabilities](../modules/webui.md#d-webui-download-capabilities). All use the same viewer rather than opening image URLs in another tab.
 

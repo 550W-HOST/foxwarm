@@ -1,7 +1,9 @@
 import { createContext, memo, useContext, useState } from 'react'
+import { flushSync } from 'react-dom'
 import { ImageOff } from 'lucide-react'
 import type { MessagePart } from './chatShared'
-import { fillsBox, imageBox, thumbnailUrl, UNAVAILABLE_WIDTH, type ImageSize } from './imageThumbnail'
+import { fillsBox, imageBox, noteThumbnail, thumbnailUrl, UNAVAILABLE_WIDTH, useTurnedImages, type ImageSize } from './imageThumbnail'
+import { ImageGalleryContext, type ImageGalleryOpened } from './imageGallery'
 import { makeApiUrl } from '../config'
 import ImagePreviewDialog, { isSafeImagePreviewMime } from './ImagePreviewDialog'
 import { requestImageDownloadUrl, triggerBrowserDownload } from './downloadShared'
@@ -32,6 +34,29 @@ export const imagePreviewProps = (part: MessagePart, src: string) => {
   return { src, mimeType: imagePartMimeType(part), ...(thumbnail === src ? {} : { thumbnail, width: part.inlineDataRef?.width, height: part.inlineDataRef?.height }) }
 }
 
+/**
+ * Opens the full-screen viewer on an image. The timeline's gallery shows the viewer, so that it
+ * stays when new images, a narrower row or an opened card replace the thumbnail that was pressed.
+ * An image outside a gallery brings its own viewer, which the caller renders.
+ */
+export function useImageViewer() {
+  const gallery = useContext(ImageGalleryContext)
+  const session = useContext(WebUiImageSessionContext)
+  const [own, setOwn] = useState<ImageGalleryOpened['image'] | null>(null)
+  const open = (part: MessagePart, title: string) => {
+    const src = imagePartSource(part, session)
+    if (!src) return
+    const image = { title, ...imagePreviewProps(part, src) }
+    const key = gallery?.keyOf(part)
+    if (gallery && key !== undefined) gallery.open({ key, image })
+    else setOwn(image)
+  }
+  return { open, viewer: own && <ImagePreviewDialog {...own} onClose={() => setOwn(null)} /> }
+}
+
+/** The tile of the timeline's attachment grid, for `fill`. */
+const FILL_BOX: ImageSize = { width: 96, height: 96 }
+
 /** Fills the box of an image that can't be shown. */
 export function ImageUnavailable() {
   const { t } = useI18n()
@@ -40,12 +65,16 @@ export function ImageUnavailable() {
 
 /**
  * An image of the Chat: its thumbnail in a box that is known before it loads. The original loads
- * only in the viewer. `fill` takes the size of the parent, `box` a given size.
+ * only in the viewer, or for the browser's own menu: from the press that opens it, the picture is the
+ * original, in the same place, so that Copy and Save don't take a small or cut one. `fill` takes the
+ * size of the parent, `box` a given size.
  */
 export function ImageItem({ part, label, title = label, fill = false, box }: { part: MessagePart; label: string; title?: string; fill?: boolean; box?: ImageSize }) {
   const { t } = useI18n()
   const [failed, setFailed] = useState(false)
-  const [preview, setPreview] = useState(false)
+  const [original, setOriginal] = useState(false)
+  const { open, viewer } = useImageViewer()
+  useTurnedImages()
   const [downloadPending, setDownloadPending] = useState(false)
   const [downloadError, setDownloadError] = useState('')
   const webUiSessionId = useContext(WebUiImageSessionContext)
@@ -74,9 +103,11 @@ export function ImageItem({ part, label, title = label, fill = false, box }: { p
   }
 
   const size = fill ? undefined : box ?? imageBox(part)
-  const cut = !!size && fillsBox(part, size)
+  const cut = fillsBox(part, size ?? FILL_BOX)
   const frame = fill ? 'h-full w-full' : `shrink-0 rounded-fw-md border ${failed ? 'border-dashed border-fw-border-strong' : 'border-fw-border bg-fw-neutral-surface'}`
   const { thumbnail = src } = imagePreviewProps(part, src)
+  // Before the browser looks at what is under the pointer.
+  const showOriginal = () => { if (thumbnail !== src && !original) flushSync(() => setOriginal(true)) }
   return (
     <>
       <button
@@ -85,19 +116,23 @@ export function ImageItem({ part, label, title = label, fill = false, box }: { p
         className={`foxwarm-image-item relative block max-w-full overflow-hidden cursor-pointer focus-visible:outline focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-fw-focus-ring ${frame}`}
         style={failed && size ? { width: Math.min(size.width, UNAVAILABLE_WIDTH), height: size.height } : size}
         aria-label={failed ? `${label}: ${t('timeline.files.imageUnavailable')}` : t('timeline.files.open', { name: label })}
-        onClick={event => { event.stopPropagation(); setPreview(true) }}
+        onClick={event => { event.stopPropagation(); open(part, title) }}
+        onPointerDown={event => { if (event.pointerType === 'mouse' && (event.button === 2 || event.button === 0 && event.ctrlKey)) showOriginal() }}
+        onContextMenu={showOriginal}
       >
         {failed ? <ImageUnavailable /> : <img
-          src={thumbnail}
+          loading={original ? 'eager' : 'lazy'}
+          decoding={original ? 'sync' : 'async'}
+          src={original ? src : thumbnail}
           alt={label}
-          loading="lazy"
-          decoding="async"
-          onError={() => setFailed(true)}
+          draggable={false}
+          onLoad={event => { if (!original) noteThumbnail(part, event.currentTarget) }}
+          onError={() => { if (original) setOriginal(false); else setFailed(true) }}
           className={`h-full w-full ${cut ? 'object-cover object-left-top' : 'object-scale-down'}`}
         />}
         <div className="foxwarm-image-hover-overlay absolute inset-0 bg-fw-overlay/0 transition pointer-events-none" />
       </button>
-      {preview && <ImagePreviewDialog {...imagePreviewProps(part, src)} title={title} galleryItem={part} onClose={() => setPreview(false)} />}
+      {viewer}
     </>
   )
 }

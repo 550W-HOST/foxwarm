@@ -17,7 +17,7 @@ import ReplyFileGrid, { replyFileGalleryEntry } from './ReplyFileGrid'
 import { buildReplyFileGroups, type ReplyFileGroup } from './replyFiles'
 import { ConnectionCardContext, findConnectionNeed } from '../connectionNeed'
 import { ImageGalleryContext, useImageGalleryStore, type ImageGalleryEntry } from './imageGallery'
-import { isSafeImagePreviewMime } from './ImagePreviewDialog'
+import { ImageGalleryViewer, isSafeImagePreviewMime } from './ImagePreviewDialog'
 import { useI18n } from '../i18n/react'
 import { tooltip } from '../tooltip'
 import { useChildView, usePlainPresentation } from '../plainPresentation'
@@ -1913,7 +1913,7 @@ const SessionTimeline = memo(function SessionTimeline({ sessionId, messages, onE
     </div>
   )
   const rowsWithOutputs = <OpenOutputsContext.Provider value={openOutputs}>{timeline}</OpenOutputsContext.Provider>
-  const content = ownsImageGallery ? <ImageGalleryContext.Provider value={imageGalleryStore}>{rowsWithOutputs}</ImageGalleryContext.Provider> : rowsWithOutputs
+  const content = ownsImageGallery ? <ImageGalleryContext.Provider value={imageGalleryStore}>{rowsWithOutputs}<ImageGalleryViewer gallery={imageGalleryStore} /></ImageGalleryContext.Provider> : rowsWithOutputs
   // Nested timelines read the bases of the enclosing complete timeline.
   return hasLinkBases ? content : <CodeLinkBaseProvider messages={linkBaseMessages}>{content}</CodeLinkBaseProvider>
 })

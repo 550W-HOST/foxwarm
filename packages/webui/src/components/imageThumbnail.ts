@@ -1,10 +1,11 @@
+import { useSyncExternalStore } from 'react'
 import type { MessagePart } from './chatShared'
 
 /**
  * Selects the thumbnail on the blob routes. The same number as `ImageBlobStore.ThumbnailVersion`:
  * thumbnails are cached for a year, so a changed one needs another URL.
  */
-const THUMBNAIL_VERSION = 1
+const THUMBNAIL_VERSION = 2
 
 /** The display-size version of a stored image; other sources (data and object URLs) are shown as they are. */
 export const thumbnailUrl = (part: MessagePart, src: string): string => {
@@ -16,9 +17,36 @@ export const thumbnailUrl = (part: MessagePart, src: string): string => {
 
 export type ImageSize = { width: number; height: number }
 
-const imageSize = (part: MessagePart): ImageSize | null => {
+/**
+ * Images recorded before `turned` was, that their loaded thumbnail showed to be turned. The size
+ * in their reference is the file's, so their boxes are right only after the thumbnail loads.
+ */
+const foundTurned = new Set<string>()
+const foundListeners = new Set<() => void>()
+const subscribeFound = (listener: () => void) => { foundListeners.add(listener); return () => { foundListeners.delete(listener) } }
+const isFound = (part: MessagePart) => foundTurned.has(part.inlineDataRef?.blobId ?? '')
+
+/** Renders again when an image turns out to be turned. */
+export const useTurnedImages = () => useSyncExternalStore(subscribeFound, () => foundTurned.size, () => foundTurned.size)
+
+const recordedSize = (part: MessagePart): ImageSize | null => {
   const { width, height } = part.inlineDataRef ?? {}
   return width && height && width > 0 && height > 0 ? { width, height } : null
+}
+
+/** The size of the upright image. */
+const imageSize = (part: MessagePart): ImageSize | null => {
+  const size = recordedSize(part)
+  return size && (part.inlineDataRef?.turned || isFound(part)) ? { width: size.height, height: size.width } : size
+}
+
+/** Compares a loaded thumbnail, which is upright, with the size its box was made for. */
+export function noteThumbnail(part: MessagePart, { naturalWidth, naturalHeight }: HTMLImageElement) {
+  const size = imageSize(part)
+  const blobId = part.inlineDataRef?.blobId
+  if (!size || !blobId || foundTurned.has(blobId) || (naturalWidth - naturalHeight) * (size.width - size.height) >= 0) return
+  foundTurned.add(blobId)
+  for (const listener of foundListeners) listener()
 }
 
 /**
@@ -48,6 +76,14 @@ export function fillsBox(part: MessagePart, box: ImageSize): boolean {
 export function imageBox(part: MessagePart, maxWidth = 300, maxHeight = 200): ImageSize {
   const size = imageSize(part)
   if (!size) return { width: Math.round(maxHeight * 4 / 3), height: maxHeight }
+  const box = boxOf(size, maxWidth, maxHeight)
+  if (!isFound(part)) return box
+  // The row already has the height of the box for the recorded size; only the width follows.
+  const { height } = boxOf(recordedSize(part)!, maxWidth, maxHeight)
+  return { width: boxOf(size, maxWidth, height).width, height }
+}
+
+function boxOf(size: ImageSize, maxWidth: number, maxHeight: number): ImageSize {
   if (isTall(size) || isWide(size)) {
     const ratio = isTall(size) ? 1 / TALL_SHOWN : WIDE_LIMIT
     const width = Math.min(maxWidth, maxHeight * ratio, Math.max(24, isTall(size) ? size.width : size.height * ratio))

@@ -1656,6 +1656,8 @@ html[data-foxwarm-component-treatment="console"] .foxwarm-tool-header[data-tool-
   opacity: 1;
 }
 
+/* iOS builds its long-press menu without an event that could put the original in place first. */
+.foxwarm-image-item { -webkit-touch-callout: none; }
 .foxwarm-image-item:is(:hover, :focus-visible) > .foxwarm-image-hover-overlay {
   background-color: color-mix(in srgb, var(--foxwarm-color-overlay) 10%, transparent);
 }

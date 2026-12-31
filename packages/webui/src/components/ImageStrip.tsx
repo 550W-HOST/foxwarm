@@ -1,8 +1,8 @@
-import { memo, useContext, useLayoutEffect, useRef, useState } from 'react'
+import { memo, useLayoutEffect, useRef, useState } from 'react'
 import type { MessagePart } from './chatShared'
-import { ImageItem, ImageUnavailable, imagePartMimeType, imagePartSource, imagePreviewProps, WebUiImageSessionContext } from './ImageParts'
-import ImagePreviewDialog, { isSafeImagePreviewMime } from './ImagePreviewDialog'
-import { STRIP_GAP, stripFit, stripTileWidth, UNAVAILABLE_WIDTH } from './imageThumbnail'
+import { ImageItem, ImageUnavailable, imagePartMimeType, useImageViewer } from './ImageParts'
+import { isSafeImagePreviewMime } from './ImagePreviewDialog'
+import { STRIP_GAP, stripFit, stripTileWidth, UNAVAILABLE_WIDTH, useTurnedImages } from './imageThumbnail'
 import { useI18n } from '../i18n/react'
 
 export type StripImage = { part: MessagePart; title: string }
@@ -31,8 +31,8 @@ const ImageStrip = memo(function ImageStrip({ images, compact = false, className
   const { t } = useI18n()
   const root = useRef<HTMLDivElement>(null)
   const [width, setWidth] = useState(lastWidth)
-  const [opened, setOpened] = useState<StripImage | null>(null)
-  const session = useContext(WebUiImageSessionContext)
+  const { open, viewer } = useImageViewer()
+  useTurnedImages()
   useLayoutEffect(() => {
     const element = root.current!
     // A hidden tab has no width; keep what it had.
@@ -47,7 +47,6 @@ const ImageStrip = memo(function ImageStrip({ images, compact = false, className
   const shown = stripFit(widths, width, MORE_WIDTH)
   const hidden = images.length - shown
   const firstHidden = images.slice(shown).find(image => hasStripImage([image.part]))
-  const openedSource = opened && imagePartSource(opened.part, session)
   return <div ref={root} role="group" aria-label={t('tools.images', { count: images.length })} data-image-strip={images.length} data-image-strip-compact={compact || undefined}
     data-search-exclude className={`flex min-w-0 max-w-full overflow-hidden ${className}`} style={{ height, gap: STRIP_GAP }}>
     {images.slice(0, shown).map(({ part, title }, index) => {
@@ -58,8 +57,8 @@ const ImageStrip = memo(function ImageStrip({ images, compact = false, className
     })}
     {hidden > 0 && <button type="button" data-image-strip-more={hidden} disabled={!firstHidden} aria-label={t('timeline.images.more', { count: hidden })} data-tooltip
       className="flex shrink-0 items-center justify-center rounded-fw-md border border-fw-border bg-fw-neutral-surface font-sans text-fw-control font-medium tabular-nums text-fw-text-muted transition-colors duration-fw enabled:hover:border-fw-border-strong enabled:hover:text-fw-text-strong focus-visible:outline focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-fw-focus-ring"
-      style={{ width: MORE_WIDTH, height }} onClick={event => { event.stopPropagation(); setOpened(firstHidden!) }}>+{hidden}</button>}
-    {opened && openedSource && <ImagePreviewDialog {...imagePreviewProps(opened.part, openedSource)} title={opened.title} galleryItem={opened.part} onClose={() => setOpened(null)} />}
+      style={{ width: MORE_WIDTH, height }} onClick={event => { event.stopPropagation(); open(firstHidden!.part, firstHidden!.title) }}>+{hidden}</button>}
+    {viewer}
   </div>
 })
 
