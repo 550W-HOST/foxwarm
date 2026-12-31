@@ -14,6 +14,9 @@ internal sealed class WebPushSender : IDisposable
 {
     private readonly HttpClient http;
     private readonly PushServiceClient client;
+    // The library builds its own HTTP request. Carry only the platform into its handler,
+    // scoped to this async send so concurrent deliveries keep their own labels.
+    private static readonly AsyncLocal<string?> platform = new();
     private readonly Lazy<Task<string?>> subject;
     private readonly Lock tokenGate = new();
     private TokenCache? tokens;
@@ -55,6 +58,8 @@ internal sealed class WebPushSender : IDisposable
         protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken token)
         {
             var response = await base.SendAsync(request, token);
+            if (response.IsSuccessStatusCode)
+                MainLog.Diagnostic(Accepted(request.RequestUri!, response));
             response.Content.Dispose();
             response.Content = null;
             return response;
@@ -133,6 +138,7 @@ internal sealed class WebPushSender : IDisposable
                 Keys = new Dictionary<string, string> { ["p256dh"] = (string)device["p256dh"]!, ["auth"] = (string)device["auth"]! },
             };
             var message = new PushMessage(payload.ToJsonString()) { TimeToLive = 120, Topic = (string)payload["tag"]! };
+            platform.Value = (string?)device["platform"] is "iphone" or "ipad" or "android" ? (string)device["platform"]! : "desktop";
             await client.RequestPushMessageDeliveryAsync(subscription, message, authentication, timeout.Token);
             return HttpStatusCode.Created;
         }
@@ -148,6 +154,16 @@ internal sealed class WebPushSender : IDisposable
                 : EgressFailure.Reason(error) ?? MainLog.SafeFailure(error));
             return HttpStatusCode.BadGateway;
         }
+    }
+
+    // Record the provider's actual response before the library normalizes successful sends.
+    private static string Accepted(Uri endpoint, HttpResponseMessage response)
+    {
+        var line = $"Web Push to {endpoint.IdnHost} accepted: HTTP {(int)response.StatusCode}, platform={platform.Value}";
+        if (endpoint.IdnHost == "web.push.apple.com" && response.Headers.TryGetValues("apns-id", out var values)
+            && values.FirstOrDefault() is { Length: 36 } id && Guid.TryParseExact(id, "D", out _))
+            line += $", apns-id={id}";
+        return line;
     }
 
     // Exception messages and the endpoint's path can contain the endpoint capability.

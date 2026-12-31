@@ -35,13 +35,16 @@ public sealed class WebPushTests
         internal readonly TaskCompletionSource Received = new(TaskCreationOptions.RunContinuationsAsynchronously);
         internal string? Authorization;
         internal string? Encoding;
+        internal string? ApnsId;
         protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
         {
             Authorization = request.Headers.Authorization?.ToString();
             Encoding = request.Content!.Headers.ContentEncoding.Single();
             Bodies.Add(await request.Content.ReadAsByteArrayAsync(cancellationToken));
             Received.TrySetResult();
-            return new(Status) { Content = new UnreadContent() };
+            var response = new HttpResponseMessage(Status) { Content = new UnreadContent() };
+            if (ApnsId is not null) response.Headers.Add("apns-id", ApnsId);
+            return response;
         }
 
         private sealed class UnreadContent : HttpContent
@@ -277,9 +280,9 @@ public sealed class WebPushTests
 }
 
 [Collection("Process console")]
-public sealed class WebPushFailureLogTests
+public sealed class WebPushLogTests
 {
-    private static async Task<(HttpStatusCode Status, string Log)> Send(WebPushSender sender, CancellationToken token = default)
+    private static async Task<(HttpStatusCode Status, string Log)> Send(WebPushSender sender, string host = "web.push.apple.com", string platform = "desktop")
     {
         var keys = WebPushSender.GenerateKeys();
         var before = Console.Error;
@@ -287,7 +290,10 @@ public sealed class WebPushFailureLogTests
         try
         {
             Console.SetError(output);
-            var status = await sender.SendAsync(keys, WebPushTests.Subscription(keys), new() { ["tag"] = "test" }, token);
+            var device = WebPushTests.Subscription(keys);
+            device["endpoint"] = $"https://{host}/private-path";
+            device["platform"] = platform;
+            var status = await sender.SendAsync(keys, device, new() { ["tag"] = "test", ["body"] = "private message" }, default);
             return (status, output.ToString().TrimEnd());
         }
         finally { Console.SetError(before); }
@@ -300,12 +306,27 @@ public sealed class WebPushFailureLogTests
     }
 
     [Fact]
+    public async Task Accepted_sends_log_actual_status_and_only_an_Apple_request_id()
+    {
+        var id = Guid.NewGuid().ToString("D").ToUpperInvariant();
+        var gateway = new WebPushTests.Gateway { ApnsId = id };
+        using var sender = new WebPushSender(null, EgressPolicy.Unguarded, gateway);
+        Assert.Equal($"Web Push to web.push.apple.com accepted: HTTP 201, platform=iphone, apns-id={id}",
+            (await Send(sender, platform: "iphone")).Log);
+        gateway.Status = HttpStatusCode.Accepted;
+        Assert.Equal("Web Push to updates.push.services.mozilla.com accepted: HTTP 202, platform=desktop",
+            (await Send(sender, "updates.push.services.mozilla.com")).Log);
+        gateway.ApnsId = "untrusted value";
+        Assert.Equal("Web Push to web.push.apple.com accepted: HTTP 202, platform=ipad",
+            (await Send(sender, platform: "ipad")).Log);
+    }
+
+    [Fact]
     public async Task A_failed_send_logs_the_service_and_a_safe_reason_only()
     {
         var gateway = new WebPushTests.Gateway();
         using (var sender = new WebPushSender(null, EgressPolicy.Unguarded, gateway))
         {
-            Assert.Equal((HttpStatusCode.Created, ""), await Send(sender));
             gateway.Status = HttpStatusCode.Forbidden;
             Assert.Equal((HttpStatusCode.Forbidden, "Warning: Web Push to web.push.apple.com failed: HTTP 403"), await Send(sender));
         }
