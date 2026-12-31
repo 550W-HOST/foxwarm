@@ -15,7 +15,7 @@ Nodes are managed in Full mode. If you use Simple mode, switch with **Switch to 
 
 1. Open **New nodes**: choose **Nodes** at the top of the sidebar, then **New nodes**, or open **Management › Nodes** and choose **New nodes**.
 2. Choose the system of the computer to connect: **Windows**, **macOS**, **Linux**, **Android** or **Browser**. Each shows a **Recommended** setup method; **Other methods** lists the alternatives.
-3. If **Allow other devices to connect** is shown and off, turn it on. A new installation accepts connections only from its own computer. The switch takes effect at once; see [Let other devices connect](/docs/installing/#other-devices).
+3. If **Allow other devices to connect** is shown and off, turn it on. A new installation accepts connections only from its own computer. The switch takes effect at once if this computer is on a network; see [Let other devices connect](/docs/installing/#other-devices).
 
 What follows depends on the method.
 
@@ -24,7 +24,7 @@ What follows depends on the method.
 To connect **another computer**:
 
 1. **On that computer**, open [foxwarm.net/node/windows](https://foxwarm.net/node/windows) or [foxwarm.net/node/macos](https://foxwarm.net/node/macos), then download and install Foxwarm Node. You don't need to sign in to Foxwarm there.
-2. **In New nodes**, enter a **Node name**, choose **Create pairing code** and copy the code.
+2. **In New nodes**, choose **Another computer**, enter a **Node name**, choose **Create pairing code** and copy the code.
 3. **On that computer**, open the menu of the Foxwarm Node icon, choose **Paste pairing code** and confirm.
 4. **New nodes** says that the Node is connected.
 
@@ -34,13 +34,15 @@ To connect **the computer you are using now**, choose **The one I'm using now**,
 
 ### Linux and other command-line methods
 
-1. **In New nodes**, check the fields, then copy the command. After changing a field, choose **Update command**.
+1. **In New nodes**, check the fields, then copy the command. After changing a field, choose **Update command**. The Shell methods and **Pre-created token** have a **Create** button instead: choose it to get the command.
    - **Reachable address** is the address of your Foxwarm server as the new Node will see it. On the computer that runs Foxwarm, it is filled with that computer's network address once other devices can connect. If you see `127.0.0.1` or `localhost`, replace it with an address the other computer can reach.
    - **Node name** becomes the Node's ID.
    - **Installation directory** must be writable by the user who runs the command. On Linux and macOS it defaults to `~/foxwarm-node` in that user's home directory.
    - **Authentication**: with **Pairing approval**, the Node asks to join and you approve it; **Pre-created token** creates its credential in advance so no approval is needed.
 2. **On the computer to connect**, open a terminal (PowerShell on Windows) and run the command. A CLI Node started this way runs in the foreground of that terminal and stops when you close it; select **Start automatically with systemd** on Linux to keep it running.
-3. **In New nodes**, or at the top of the sidebar's **Nodes** menu, choose **Approve** for the request from the Node you just started. Approve only requests you recognize.
+3. With **Pairing approval**, choose **Approve** for the request from the Node you just started, **in New nodes** or at the top of the sidebar's **Nodes** menu. Approve only requests you recognize. The Shell methods and **Pre-created token** connect without approval.
+
+A browser extension also needs your approval. An Android Node doesn't.
 
 ### After connecting
 

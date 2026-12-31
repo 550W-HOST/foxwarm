@@ -568,17 +568,20 @@ When the user asks how to connect another computer, walk them through the WebUI.
 1. In Foxwarm, open **Nodes › New nodes** (**节点 › 添加节点**) at the top of the sidebar, or **Management › Nodes › New nodes** (**管理 › 节点 › 添加节点**). It needs Full mode; in Simple mode, first choose **Switch to full mode** (**切换到完整模式**) in the **Foxwarm** menu at the bottom left.
 2. Choose the system of the computer to connect: **Windows**, **macOS**, **Linux**, **Android** or **Browser** (**浏览器**). The method marked **Recommended** (**推荐**) is selected; **Other methods** (**其他方式**) has the rest.
 <foxwarm-if master-node="true">
-3. If **Allow other devices to connect** (**允许其他设备连接**) is shown and off, turn it on. It takes effect at once, without a restart. Every device on the same network can then open the sign-in page, over an unencrypted connection, so it is for trusted networks. It appears only on the computer that runs Foxwarm, and not behind a configured public address, in a container or on a computer with a public IP address.
+3. If **Allow other devices to connect** (**允许其他设备连接**) is shown and off, turn it on. It takes effect at once; only without a network connection does it wait for a restart, which the page explains. Every device on the same network can then open the sign-in page, over an unencrypted connection, so it is for trusted networks. It appears only on the computer that runs Foxwarm, and not when `url` in the config file is a public address, in a container or on a computer with a public IP address.
 </foxwarm-if>
 
 Then, for **Windows** and **macOS** (Apple silicon), the recommended Foxwarm Node app:
 
-- For another computer, keep **Another computer** (**另一台电脑**) selected:
+- For another computer, choose **Another computer** (**另一台电脑**). It isn't always the one selected at first, and **Create pairing code** only appears with it:
   1. On that computer, open `https://foxwarm.net/node/windows` or `https://foxwarm.net/node/macos` and install the app. No sign-in is needed.
   2. In Foxwarm, enter a **Node name** (**节点名称**), choose **Create pairing code** (**创建配对码**), then **Copy pairing code** (**复制配对码**).
   3. On that computer, choose **Paste pairing code** (**粘贴配对码**) in the menu of Foxwarm Node's icon (notification area on Windows, menu bar on macOS) and confirm. New nodes then says the Node is connected. No approval is needed.
 - For the computer the user is on now, choose **The one I'm using now** (**正在用的这台**), install the app, then choose **Connect** (**连接**).
 
-For **Linux**, and the command-line methods of other systems: in Foxwarm choose **Copy command** (**复制命令**), run the command in a terminal on the computer to connect, then choose **Approve** (**批准**) under step 3 of New nodes. After changing a field, choose **Update command** (**更新命令**) first. Shell methods and **Pre-created token** (**预先创建的令牌**) use **Create** (**创建**) instead and need no approval.
+For **Linux**, and the command-line methods of other systems: in Foxwarm choose **Copy command** (**复制命令**) and run the command in a terminal on the computer to connect. After changing a field, choose **Update command** (**更新命令**) first. Approval depends on the method:
+
+- **Pairing approval** (**配对审批**), the default of the CLI and Docker methods, and **Browser**: choose **Approve** (**批准**) in New nodes when the request appears.
+- **Pre-created token** (**预先创建的令牌**), the Linux and Windows Shell methods, and **Android**: choose **Create** (**创建**) first; no approval is needed.
 
 A pairing code keeps working until its Node is deleted or its connection is replaced, and serves one computer at a time. To connect an existing Node again, use **Reconnect…** (**重新连接…**) in its row menu under **Management › Nodes**.
