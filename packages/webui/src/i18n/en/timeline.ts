@@ -184,7 +184,7 @@ export default {
   'timeline.notice.cause.chatgptNotEligible': "This ChatGPT account can't use its plan in Foxwarm. Choose another model.",
   'timeline.notice.cause.chatgptUnsupported': "The ChatGPT plan doesn't support something in this request. Choose another model.",
   'timeline.notice.cause.missingApiKey': 'This model service has no API key yet. Add one in model settings.',
-  'timeline.notice.cause.authentication': "The model service didn't accept the API key. Update the key in model settings.",
+  'timeline.notice.cause.authentication': "The model service didn't accept the API key. Replace the key in model settings, and check that the service and region are right.",
   'timeline.notice.cause.permission': 'The model service refused access to {model}. Choose another model, or check this model in model settings.',
   'timeline.notice.cause.modelNotFound': "The model service doesn't recognize {model}. Check the model ID in model settings, or choose another model.",
   'timeline.notice.cause.rejected': 'The model service rejected the request. Check model settings.',

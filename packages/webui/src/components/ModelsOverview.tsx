@@ -1,4 +1,4 @@
-import { useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import {
   AlertTriangle,
   ChevronDown,
@@ -13,10 +13,10 @@ import {
   Wand2,
   X,
 } from 'lucide-react'
-import { API_BASE_PATH } from '../config'
 import { useI18n } from '../i18n/react'
 import { useLiveEntry } from './LiveCalls'
 import {
+  canReplaceProviderKey,
   extractHostDisplay,
   formatPricingCompact,
   formatTokenCount,
@@ -37,6 +37,8 @@ import { ModelFamilyMark, ServiceMark } from './BrandMarks'
 import { ChatGptButton, ChatGptSignInPanel, ManageUsageLink } from './ChatGptConnect'
 import { useConfirm } from './ConfirmDialog'
 import { FoxPaneLoader } from './FoxLoaders'
+import { checkProvider, type ProviderFailure } from '../providerFailure'
+import ProviderFailureText from './ProviderFailureText'
 import { ApiKeyChip, ModelDialog, useModelFormatters, WebSearchBadge } from './modelUiHelpers'
 
 type ConnectionState =
@@ -45,7 +47,7 @@ type ConnectionState =
   | { kind: 'ok'; detail?: string }
   /** Connected, but the service's model list leaves out some of this provider's models. */
   | { kind: 'notListed'; detail: string }
-  | { kind: 'error'; message: string }
+  | { kind: 'error'; failure: Pick<ProviderFailure, 'message' | 'detail'> }
 
 /**
  * A provider's last check, bound to the connection it checked (`connection`, see `connectionOf`)
@@ -55,7 +57,7 @@ type ConnectionState =
 type ConnectionCheck = {
   connection: string
   request: number
-  result: { kind: 'checking' } | { kind: 'listed'; ids: string[] } | { kind: 'tested' } | { kind: 'error'; message: string }
+  result: { kind: 'checking' } | { kind: 'listed'; ids: string[] } | { kind: 'tested' } | { kind: 'error'; failure: Pick<ProviderFailure, 'message' | 'detail'> }
 }
 
 interface ModelsOverviewProps {
@@ -72,6 +74,10 @@ interface ModelsOverviewProps {
   onOpenAddProvider: () => void
   onOpenAddModels: (providerKey: string) => void
   onOpenProviderSettings: (providerKey: string) => void
+  onReplaceKey: (providerKey: string) => void
+  /** A provider to expand and scroll to; with `check`, its connection is also tested. */
+  attention?: { providerKey: string; check: boolean } | null
+  onAttentionHandled?: () => void
   onSelectModel: (leafKey: string) => void
   onRemoveModel: (providerKey: string, modelId: string) => void
   /** The shared default model and aliases card, placed after the providers. */
@@ -100,6 +106,9 @@ export default function ModelsOverview({
   onOpenAddProvider,
   onOpenAddModels,
   onOpenProviderSettings,
+  onReplaceKey,
+  attention = null,
+  onAttentionHandled,
   onSelectModel,
   onRemoveModel,
   keysCard,
@@ -149,6 +158,19 @@ export default function ModelsOverview({
   const narrow = width > 0 && width < MODEL_TABLE_MIN_WIDTH
   const [cleanupOpen, setCleanupOpen] = useState(false)
   const [selectedRedundant, setSelectedRedundant] = useState<Record<string, boolean>>({})
+
+  const runTestRef = useRef<(providerKey: string) => void>(() => {})
+  useEffect(() => {
+    if (!attention || !outline.ok || !effective || (attention.check && !effectiveCurrent)) return
+    const { providerKey, check } = attention
+    setExpandedProviders((prev) => ({ ...prev, [providerKey]: true }))
+    if (check) runTestRef.current(providerKey)
+    else {
+      requestAnimationFrame(() => Array.from(root.current?.querySelectorAll<HTMLElement>('[data-provider-row]') ?? [])
+        .find((row) => row.dataset.providerRow === providerKey)?.scrollIntoView({ block: 'nearest' }))
+    }
+    onAttentionHandled?.()
+  }, [attention, outline.ok, effective, effectiveCurrent, onAttentionHandled])
 
   const servicesById = useMemo(() => new Map(services.map((s) => [s.id, s])), [services])
 
@@ -253,17 +275,13 @@ export default function ModelsOverview({
         if (raw.extraHeaders && Object.keys(raw.extraHeaders).length > 0) {
           body.extraHeaders = raw.extraHeaders
         }
-        const res = await fetch(`${API_BASE_PATH}/setup/models/list`, {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify(body),
-        })
-        const data = await res.json().catch(() => ({}))
-        if (!res.ok) {
-          if (svcId === CHATGPT_SERVICE && data.code === 'models') throw new Error(t('setup.chatgpt.modelsFailed'))
-          throw new Error(data.error || t('setup.error.connection', { status: res.status }))
+        const checked = await checkProvider('list', body)
+        if (!checked.ok) {
+          const failure = checked.failure
+          settle({ kind: 'error', failure: svcId === CHATGPT_SERVICE && failure.code === 'models' ? { message: t('setup.chatgpt.modelsFailed'), detail: failure.detail } : failure })
+          return
         }
-        const listed: unknown[] = Array.isArray(data.models) ? data.models : []
+        const listed: unknown[] = Array.isArray(checked.data.models) ? checked.data.models : []
         const ids = listed
           .map((m) => (m && typeof m === 'object' ? (m as { id?: unknown }).id : null))
           .filter((id): id is string => typeof id === 'string')
@@ -286,21 +304,14 @@ export default function ModelsOverview({
         if (raw.extraHeaders && Object.keys(raw.extraHeaders).length > 0) {
           body.extraHeaders = raw.extraHeaders
         }
-        const res = await fetch(`${API_BASE_PATH}/setup/models/test`, {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify(body),
-        })
-        const data = await res.json().catch(() => ({}))
-        if (!res.ok || data.success === false) {
-          throw new Error(data.error || t('setup.error.connection', { status: res.status }))
-        }
-        settle({ kind: 'tested' })
+        const checked = await checkProvider('test', body)
+        settle(checked.ok ? { kind: 'tested' } : { kind: 'error', failure: checked.failure })
       }
     } catch (err) {
-      settle({ kind: 'error', message: err instanceof Error ? err.message : String(err) })
+      settle({ kind: 'error', failure: { message: err instanceof Error ? err.message : String(err), detail: '' } })
     }
   }
+  runTestRef.current = (pKey) => void runTestConnection(pKey)
 
   const redundantId = (item: RedundantSetting) =>
     `${item.scope}:${item.providerKey}:${item.modelId ?? ''}:${item.field}`
@@ -637,6 +648,7 @@ export default function ModelsOverview({
                 : []
 
               const metaParts: string[] = []
+              if (svc?.region) metaParts.push(t(svc.region === 'china' ? 'setup.models.region.china' : 'setup.models.region.global'))
               if (svc && svc.group === 'local') metaParts.push(t('setup.models.thisComputer'))
               else if (!svc) metaParts.push(t('setup.models.otherService'))
               if (plan) metaParts.push(...(chatGpt.status?.email ? [chatGpt.status.email] : []))
@@ -738,7 +750,7 @@ export default function ModelsOverview({
                       )}
                       {!planEnded && status.kind === 'error' && (
                         <div className="mb-2 rounded-lg border border-fw-danger-border bg-fw-danger-surface px-3 py-2 text-xs text-fw-danger">
-                          {status.message}
+                          <ProviderFailureText {...status.failure} />
                         </div>
                       )}
                       {status.kind === 'ok' && status.detail && (
@@ -853,6 +865,17 @@ export default function ModelsOverview({
                             ? t('setup.models.testingConnection')
                             : t('setup.models.testConnection')}
                         </button>
+                        {!plan && canReplaceProviderKey(raw) && (
+                          <button
+                            type="button"
+                            data-provider-key={pKey}
+                            onClick={() => onReplaceKey(pKey)}
+                            className="inline-flex items-center gap-1 rounded-lg border border-fw-border bg-fw-surface px-2.5 py-1 text-xs font-medium text-fw-text hover:bg-fw-hover"
+                          >
+                            <KeyRound className="h-3.5 w-3.5" />
+                            {t('setup.models.key.replace')}
+                          </button>
+                        )}
                         <button
                           type="button"
                           data-provider-settings={pKey}

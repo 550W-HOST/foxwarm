@@ -46,6 +46,7 @@ import type { WorkbenchLayoutNode, WorkbenchTab } from './workbench/types'
 import ManagementCenter, { type ManagementBadges } from './components/ManagementCenter'
 import { useConfirm } from './components/ConfirmDialog'
 import { ManagementRuntimeProvider } from './management/ManagementRuntime'
+import { NavigationRequests, type ManagementNavigationRequest } from './management/NavigationRequests'
 import { WorkbenchPageCatalog } from './management/pageSearch'
 import { confirmDiscardModels } from './management/modelsDraft'
 import { sectionLabel, LEGACY_TAB_SECTIONS, MANAGEMENT_TAB_ID, availableCenterSection, detachedTabId, detachedTabSection, type ManagementSection } from './management/sections'
@@ -398,6 +399,7 @@ function App({ initialSetupPending }: { initialSetupPending: boolean }) {
   // A restored or linked section must wait until the first-run flow has finished.
   const [setupOobe, setSetupOobe] = useState(initialSetupPending)
   const [focusModelsRequest, setFocusModelsRequest] = useState(0)
+  const [refusedKeyRequest, setRefusedKeyRequest] = useState<ManagementNavigationRequest | null>(null)
   const [mcpFailures, setMcpFailures] = useState(0)
   const [availability, setAvailability] = useState<ManagementAvailability>()
   const [homeTab, setHomeTab] = useState<HomeTab>('sessions')
@@ -1980,7 +1982,11 @@ function App({ initialSetupPending }: { initialSetupPending: boolean }) {
   const docNotesHost = useMemo<DocNotesHost>(() => ({ target: null, openSession: id => { void openChatTabRef.current(id) } }), [])
 
   const openAppearance = () => openManagementSection('appearance')
-  const openModelSettings = () => {
+  const openModelSettings = (modelKey?: string) => {
+    if (modelKey) {
+      setRefusedKeyRequest(current => ({ section: 'models', focus: { modelKey }, nonce: (current?.nonce ?? 0) + 1 }))
+      return
+    }
     setFocusModelsRequest(current => current + 1)
     openManagementSection('models')
   }
@@ -2521,6 +2527,7 @@ function App({ initialSetupPending }: { initialSetupPending: boolean }) {
                 webUiSettings: webUiSettingsLoaded ? webUiSettings : undefined,
                 onBrandingSaved: setWebUiSettings,
               }}>
+              <NavigationRequests request={refusedKeyRequest} navigate={openManagementSection} />
               <WorkbenchPageCatalog availability={availability} search={!isMobile} navigate={openManagementSection}
                 code={searchCodeTarget ? `${searchCodeTarget.nodeId} · ${searchCodeTarget.path}` : null}
                 onOpenSearch={() => openSearchTab()} onOpenCode={() => { if (searchCodeTarget) openCode(searchCodeTarget) }}>

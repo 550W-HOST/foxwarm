@@ -14,6 +14,8 @@ export type ManagementFocusTarget =
   | 'defaultModel' | 'childModel' | 'effort' | 'advisor' | 'aliases'
   | { authorizationNode: string | undefined }
   | { approvalRule: string }
+  /** The model whose request the service refused for its key: Models opens that key for replacement. */
+  | { modelKey: string }
 
 export interface ManagementAnchor {
   label: PlainMessageKey

@@ -9,6 +9,8 @@ export interface SessionNotice {
   details?: string;
   /** Presentation-only follow-up offered by the client; never read from persisted notice data. */
   action?: 'open-model-settings' | 'manage-chatgpt-usage';
+  /** With `open-model-settings`: the `provider/model` whose key the service refused. Presentation-only like `action`. */
+  modelKey?: string;
 }
 
 export function parseSessionNotice(value: unknown): SessionNotice | null {

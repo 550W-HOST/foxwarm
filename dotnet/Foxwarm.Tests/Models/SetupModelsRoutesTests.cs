@@ -349,6 +349,107 @@ public sealed class SetupModelsRoutesTests
         Assert.Null(savedDoc["providers"]!["main"]!["baseUrl"]);
     }
 
+    [Theory]
+    [InlineData(401, "{\"error\":{\"message\":\"Invalid Authentication\"}}", "key-rejected")]
+    [InlineData(400, "{\"error\":\"Incorrect API key provided.\"}", "key-rejected")]
+    [InlineData(400, "{\"error\":{\"message\":\"Please pass a valid API key\"}}", "key-rejected")]
+    [InlineData(400, "{\"error\":\"Unknown parameter\"}", "http")]
+    [InlineData(403, "{\"error\":\"Missing scopes\"}", "access-denied")]
+    [InlineData(503, "busy", "http")]
+    public async Task Setup_list_says_why_the_provider_refused_and_quotes_it_without_the_key(
+        int status,
+        string providerBody,
+        string reason
+    )
+    {
+        const string key = "synthetic-list-key-445566";
+        await using var peer = new ScriptedResponsesSequenceServer(
+            1,
+            (_, stream, _) =>
+                LoopbackResponsesServer.WriteResponseAsync(
+                    stream,
+                    status,
+                    "application/json",
+                    Encoding.UTF8.GetBytes(providerBody)
+                )
+        );
+        using var temp = new TempDirectory();
+        var (host, client, _) = await StartHostAsync(temp);
+        await using var _ = host;
+        using var __ = client;
+        var response = await client.PostAsJsonAsync(
+            "/api/setup/models/list",
+            new { providerType = "openai-completions", baseUrl = peer.BaseUri.ToString(), apiKey = key }
+        );
+        Assert.False(response.IsSuccessStatusCode);
+        var text = await response.Content.ReadAsStringAsync();
+        Assert.DoesNotContain(key, text, StringComparison.Ordinal);
+        var body = JsonNode.Parse(text)!.AsObject();
+        Assert.Equal(reason, body["reason"]!.GetValue<string>());
+        Assert.Equal(status, body["status"]!.GetValue<int>());
+        Assert.Equal(providerBody, body["detail"]!.GetValue<string>());
+    }
+
+    private sealed class RecordingHandler(Func<HttpRequestMessage, HttpResponseMessage> respond) : HttpMessageHandler
+    {
+        internal List<string> Paths { get; } = [];
+
+        protected override Task<HttpResponseMessage> SendAsync(
+            HttpRequestMessage request,
+            CancellationToken cancellationToken
+        )
+        {
+            Paths.Add(request.RequestUri!.AbsolutePath);
+            return Task.FromResult(respond(request));
+        }
+    }
+
+    [Theory]
+    [InlineData(HttpStatusCode.Unauthorized, false)]
+    [InlineData(HttpStatusCode.OK, true)]
+    [InlineData(HttpStatusCode.InternalServerError, true)]
+    public async Task A_public_model_list_is_read_only_after_the_key_endpoint_did_not_refuse(
+        HttpStatusCode keyStatus,
+        bool lists
+    )
+    {
+        var leaf = HostModels
+            .Parse(
+                new JsonObject
+                {
+                    ["providers"] = new JsonObject
+                    {
+                        ["p"] = new JsonObject
+                        {
+                            ["service"] = "openrouter",
+                            ["apiKey"] = "synthetic-router-key",
+                            ["models"] = new JsonArray("m"),
+                        },
+                    },
+                },
+                new JsonObject()
+            )
+            .Resolve("p/m");
+        var handler = new RecordingHandler(request =>
+            request.RequestUri!.AbsolutePath.EndsWith("/key", StringComparison.Ordinal)
+                ? new(keyStatus) { Content = new StringContent("{}") }
+                : new(HttpStatusCode.OK) { Content = new StringContent("{\"data\":[{\"id\":\"m\"}]}") }
+        );
+        using var http = new HttpClient(handler);
+        if (lists)
+            Assert.Single(await SetupProviderRequests.ListAsync(http, leaf, CancellationToken.None));
+        else
+            Assert.Equal(
+                "key-rejected",
+                (
+                    await Assert.ThrowsAsync<SetupProviderRequestException>(() =>
+                        SetupProviderRequests.ListAsync(http, leaf, CancellationToken.None)
+                    )
+                ).Reason
+            );
+        Assert.Equal(lists ? ["/api/v1/key", "/api/v1/models"] : ["/api/v1/key"], handler.Paths);
+    }
+
     [Fact]
     public async Task Setup_list_does_not_leak_app_level_llm_api_key_when_request_omits_apiKey()
     {

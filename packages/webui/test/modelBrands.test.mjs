@@ -81,7 +81,7 @@ test('unrecognized model IDs have no family mark', () => {
 
 test('bundled marks are self-contained static artwork', () => {
   const referenced = new Set([
-    ...['openai', 'anthropic', 'google', 'deepseek', 'openrouter', 'xai', 'kimi', 'zhipu', 'qwen', 'minimax', 'mistral', 'groq', 'ollama', 'lmstudio'].map(serviceMarkId),
+    ...['openai', 'anthropic', 'google', 'deepseek', 'openrouter', 'xai', 'kimi', 'kimi-cn', 'zhipu', 'zai', 'qwen', 'qwen-cn', 'minimax', 'minimax-cn', 'mistral', 'groq', 'ollama', 'lmstudio'].map(serviceMarkId),
     ...['gpt-x', 'claude-x', 'gemini-x', 'deepseek-x', 'grok-x', 'qwen-x', 'kimi-x', 'glm-x', 'minimax-x', 'mistral-x', 'llama-x'].map(modelFamilyMarkId),
   ])
   assert.deepEqual([...referenced].sort(), Object.keys(BRAND_MARKS).sort(), 'every bundled mark is used and every used mark is bundled')

@@ -6,8 +6,8 @@ import { CHATGPT_USAGE_URL } from '../chatGptAccount'
 import RuntimeFox from './RuntimeFox'
 import { useI18n } from '../i18n/react'
 
-/** Opens Setup → Models from a notice. Absent where the host cannot open Setup. */
-export const OpenModelSettingsContext = createContext<(() => void) | null>(null)
+/** Opens Setup → Models from a notice, at the refused key of `modelKey` if given. Absent where the host cannot open Setup. */
+export const OpenModelSettingsContext = createContext<((modelKey?: string) => void) | null>(null)
 
 /**
  * The Session's current request failure. Its card carries Retry and tells the host it is on
@@ -68,7 +68,7 @@ export default function SystemEventCard({ notice, reveal = false, searchSurface 
       </h3>
       {(showSettings || showUsage || current?.onRetry) && <div className="mt-2 flex flex-wrap gap-2">
         {showUsage && <ManageUsageLink className="fw-button fw-button-primary" />}
-        {showSettings && <button type="button" data-event-action="open-model-settings" onClick={openModelSettings!} className={buttonClass}>{t('timeline.notice.openModelSettings')}</button>}
+        {showSettings && <button type="button" data-event-action="open-model-settings" onClick={() => openModelSettings!(notice.modelKey)} className={buttonClass}>{t('timeline.notice.openModelSettings')}</button>}
         {current?.onRetry && <button type="button" data-event-action="retry" disabled={current.disabled} onClick={current.onRetry} className={buttonClass}>{t('common.retry')}</button>}
       </div>}
       <NoticeDetails details={notice.details} reveal={reveal} className="mt-2" />

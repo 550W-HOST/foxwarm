@@ -322,7 +322,7 @@ interface ChatProps {
   onOpenCode?: () => void
   onOpenCodeFile?: (filePath: string, lines?: { startLine?: number; endLine?: number }, target?: { nodeId: string; resolvedPath: string }) => void
   onOpenCodeCommit?: (target: CodeCommitTarget) => void | Promise<void>
-  onOpenModelSettings?: () => void
+  onOpenModelSettings?: (modelKey?: string) => void
   /** Opens Management › Connected services, from the Cloudflare card. */
   onOpenConnections?: () => void
   /** Opens another Session as the Sidebar would; the header's parent link uses it. */

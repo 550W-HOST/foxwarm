@@ -414,7 +414,10 @@ internal sealed partial class SessionManager
                     "timeout",
                     "Configured model request timed out.",
                     400
-                );
+                )
+                {
+                    Reason = "timeout",
+                };
             }
             catch (Exception error)
             {
@@ -451,7 +454,7 @@ internal sealed partial class SessionManager
                         400
                     );
                 }
-                throw new SetupProviderRequestException("request", SetupTestFailure(error, model), 400);
+                throw SetupTestFailure(error, model);
             }
         }
         finally
@@ -461,10 +464,10 @@ internal sealed partial class SessionManager
         }
 
         // Provider rejections name their cause; other failures keep the redacted generic text.
-        static string SetupTestFailure(Exception error, ConcreteHostModel model)
+        static SetupProviderRequestException SetupTestFailure(Exception error, ConcreteHostModel model)
         {
-            if (Foxwarm.Net.EgressFailure.Reason(error) is { } reason)
-                return reason;
+            if (Foxwarm.Net.EgressFailure.Reason(error) is { } refusal)
+                return new("request", refusal, 400) { Reason = "unreachable" };
             var failure = model.UsesChatGptPlan ? Foxwarm.ChatGpt.ChatGptFailures.Of(error) : error switch
             {
                 ModelAttemptFailure known => known,
@@ -473,7 +476,10 @@ internal sealed partial class SessionManager
                 _ => null,
             };
             if (failure is null)
-                return ConfiguredModelRequests.SafeError(error, model);
+                return new("request", ConfiguredModelRequests.SafeError(error, model), 400)
+                {
+                    Reason = error is HttpRequestException ? "unreachable" : null,
+                };
             var detail = ModelAttemptFailure.Summary(
                 ConfiguredModelRequests.SafeReason(failure.Message, model)
             );
@@ -482,11 +488,28 @@ internal sealed partial class SessionManager
                 failure.Cause == "authentication" && model.Token.Length == 0
                     ? "missing-api-key"
                     : failure.Cause;
-            return cause is null
-                ? "The provider returned an error. Provider response: " + response
-                : ModelAttemptFailure.ConfigurationExplanation(cause, model)
-                    + " Provider response: "
-                    + response;
+            return new(
+                "request",
+                cause is null
+                    ? "The provider returned an error. Provider response: " + response
+                    : ModelAttemptFailure.ConfigurationExplanation(cause, model)
+                        + " Provider response: "
+                        + response,
+                400
+            )
+            {
+                Reason = cause switch
+                {
+                    "authentication" => "key-rejected",
+                    "missing-api-key" => "key-missing",
+                    "permission" => "access-denied",
+                    "model-not-found" => "model-not-found",
+                    null when failure.RequestCause(error, false) == "connection-failed" => "unreachable",
+                    null when failure.Status is not null => "http",
+                    _ => null,
+                },
+                ProviderStatus = int.TryParse(failure.Status, out var status) ? status : null,
+            };
         }
 
         static string TextOrDefault(JsonNode? node, string fallback)
