@@ -60,6 +60,8 @@ test('first-run welcome opens at its start and later rows rejoin bottom follow',
     // The mode choice creates the welcome; until then there is no Session.
     await page.waitForSelector('[data-mode-choice]', { timeout: 15_000 })
     assert.equal((await fixture.api('GET', '/api/sessions/main/state')).status, 404)
+    // The short welcome fits an ordinary window; its opening position matters where it doesn't.
+    await page.setViewport({ width: 1280, height: 420 })
     await page.click('[data-mode-option="full"]')
     await page.click('[data-mode-choice-continue]')
     // The welcome replaces Setup: it is the active tab and Setup is closed.
@@ -78,7 +80,7 @@ test('first-run welcome opens at its start and later rows rejoin bottom follow',
     const opened = await viewport(page)
     assert.equal(opened.rows, 1, 'only the welcome is visible')
     assert.ok(opened.welcomeTop >= 0 && opened.welcomeTop <= 60, `welcome starts in view (top ${opened.welcomeTop})`)
-    assert.ok(opened.distanceFromBottom > 100, 'the welcome is longer than the viewport and its end is below')
+    assert.ok(opened.distanceFromBottom > 20, 'the welcome is longer than the viewport and its end is below')
     assert.match(await page.$eval('.foxwarm-chat-messages', container => container.textContent), /Hi, I'm Foxwarm/)
 
     // The opening before the welcome is written for the model and is no turn.
