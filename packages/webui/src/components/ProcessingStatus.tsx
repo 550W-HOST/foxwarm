@@ -1,8 +1,8 @@
 import { memo, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
 import RuntimeFox from './RuntimeFox'
-import FoxThinkingText from './FoxThinkingText'
-import WaitReasonText from './WaitReasonText'
+import { CopyWipe, useCopyWipe } from './CopyWipe'
+import { useFoxPhrase } from './FoxThinkingText'
 import { isRuntimeStateInactiveName, type SessionRuntimeState } from '../sessionRuntimeState'
 import { getRuntimeActivityText, getRuntimeStatusView, plainRuntimeLabel, type RuntimeStatusView } from '../runtimeStatus'
 import { usePlainPresentation } from '../plainPresentation'
@@ -137,12 +137,19 @@ const ProcessingStatus = memo(function ProcessingStatus({ sessionBusy, runtimeSt
   const moreRunning = view?.kind === 'tool' && (liveCaption || !plain) ? runtimeState?.moreRunning : undefined
   // Assistive technology reads the wait kind, then the reason shown.
   const accessibleLabel = view?.reason ? t('runtimeStatus.wait.withReason', { kind: view.label, reason: view.reason }) : view?.label
+  // One line for every kind of text, so that any change between them is the same wipe.
+  const reason = liveCaption ? undefined : view?.reason
+  const playful = !!view?.playful && !liveCaption && !reason && !plain
+  const phrase = useFoxPhrase(playful)
+  const wipe = useCopyWipe(view && {
+    text: liveCaption ?? reason ?? (plain ? plainRuntimeLabel(view, runtimeState) : playful ? phrase : view.label),
+    decorative: playful, counts: !liveCaption && !reason && !playful, still: loading,
+  })
   const caption = view && <>
     <RuntimeFox kind={view.kind} />
-    {liveCaption ? <span className="min-w-0 truncate" title={liveCaption}>{liveCaption}</span>
-      : view.reason ? <WaitReasonText kind={view.label} reason={view.reason} data-runtime-wait-reason="" className="min-w-0 truncate" title={`${view.label} · ${view.reason}`} />
-      : plain ? <span className="min-w-0 truncate" data-plain-caption="">{plainRuntimeLabel(view, runtimeState)}</span>
-      : view.playful ? <FoxThinkingText label={view.label} title={view.label} /> : <span className="min-w-0 truncate" title={view.label}>{view.label}</span>}
+    {(reason || playful) && <span className="sr-only">{accessibleLabel}</span>}
+    <CopyWipe wipe={wipe} aria-hidden={reason || playful ? 'true' : undefined} data-runtime-wait-reason={reason ? '' : undefined} data-plain-caption={plain && !liveCaption && !reason ? '' : undefined}
+      title={liveCaption ?? (reason ? `${view.label} · ${reason}` : plain ? undefined : view.label)} />
     {moreRunning ? <span data-more-running={moreRunning} className="-ml-1 shrink-0 text-fw-small">· {t('runtimeStatus.moreRunning', { count: moreRunning })}</span> : null}
   </>
   return <div data-processing-status-slot className={sessionQueueLength > 0 ? 'flex min-h-14 items-end pt-4' : 'flex min-h-14 items-end'}>
