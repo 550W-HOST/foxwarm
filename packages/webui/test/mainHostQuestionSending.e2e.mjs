@@ -106,7 +106,11 @@ try {
     if (!button || button.disabled) throw new Error('no enabled button ' + label)
     button.click()
   }, FORM, label)
-  const pick = label => page.click(`${FORM} [data-question-option="${label}"]`)
+  const pick = async label => {
+    const option = `${FORM} [data-question-option="${label}"]`
+    await page.click(option)
+    await page.waitForSelector(option + '[aria-checked="true"]')
+  }
   const hold = (...names) => page.evaluate(names => { window.__reached = []; for (const name of names) window.__hold.add(name) }, names)
   const release = name => page.evaluate(name => { window.__hold.delete(name) }, name)
   const reached = name => page.waitForFunction(name => window.__reached.includes(name), {}, name)
@@ -335,6 +339,8 @@ try {
   await api('POST', '/api/webui/settings', { mode: 'simple' })
   await page.evaluate(() => { location.hash = '' })
   await page.reload({ waitUntil: 'domcontentloaded' })
+  // The dock can be there before the entry splash has gone, which takes the clicks until then.
+  await waitForWebUiReady(page)
   await page.waitForSelector(`[data-simple-app] .foxwarm-chat-root[data-chat-session-id="${topic}"]`)
   await fill()
   await sends('simple', () => press('Submit'), last)

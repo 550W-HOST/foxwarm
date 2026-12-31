@@ -471,7 +471,8 @@ for (const [name, back] of [
   await page.close()
 })
 
-for (const [query, last] of [['/?folded-short', 300], ['/?short', 4]]) test(`a swipe down at the end follows again where nothing can scroll (${query.slice(2)})`, async () => {
+// Where nothing can scroll no button tells whether the timeline follows: the next messages do.
+for (const [query, last, more] of [['/?folded-short', 300, 1000], ['/?short', 4, 100]]) for (const back of [true, false]) test(`${back ? 'a swipe up stops following' : 'a swipe down at the end follows again'} where nothing can scroll (${query.slice(2)})`, async () => {
   const page = await open(query, true), client = await page.createCDPSession()
   const touch = (type, y) => client.send('Input.dispatchTouchEvent', { type, touchPoints: y === undefined ? [] : [{ x: 180, y, id: 1 }] })
   // Slow and held before the finger lifts, so no momentum follows.
@@ -486,11 +487,23 @@ for (const [query, last] of [['/?folded-short', 300], ['/?short', 4]]) test(`a s
   await swipe(1)
   const before = await position()
   assert.ok(before[1] <= 1, `the rows added above leave the timeline at its end: ${before}`)
-  assert.ok(await page.$(bottomButton), 'reading back does not follow')
-  await swipe(-1)
-  assert.equal(await page.$(bottomButton), null)
-  await page.evaluate(() => window.commit(100))
-  await shown(page, last + 100)
-  await atBottom(page)
+  assert.equal(await page.$(bottomButton), null, 'nothing lies below')
+  if (!back) {
+    await swipe(-1)
+    assert.equal(await page.$(bottomButton), null)
+  }
+  const reading = await place(page)
+  await page.evaluate(count => window.commit(count), more)
+  if (back) {
+    await page.waitForSelector(bottomButton, { timeout: 5000 })
+    await pause(400)
+    assert.deepEqual(await place(page), reading, 'the reader stays')
+    assert.ok((await position())[1] > 100, 'the new messages are below')
+  } else {
+    await shown(page, last + more)
+    await atBottom(page)
+    assert.notDeepEqual(await place(page), reading, 'the new messages fill more than the view')
+    assert.equal(await page.$(bottomButton), null)
+  }
   await page.close()
 })
