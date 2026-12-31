@@ -53,7 +53,7 @@ import { createWorkbenchId, findAdjacentPanes, findPaneBelow, findPaneContaining
 import { AGENT_FILES_WORKSPACE, codeWorkspaceKey, type CodeFolderTarget } from '../../shared/src/codeFileTarget'
 import { codeTitle, makeVscodeWebUrl, normalizeCodePath, readCodeOpenInNewWindowPreference, readCodeWorkspaceNodePreference, readCodeWorkspacePathPreference, resolveSessionCodeTarget, resolveToolCodeFileTarget, codeTabId, writeCodeOpenInNewWindowPreference, writeCodeWorkspaceNodePreference, writeCodeWorkspacePathPreference, type CodeCommitTarget, type CodeFileRequest, type CodeOpenRequest } from './vscodeWeb'
 import type { AgentTab } from './components/SystemAgents'
-import { createAgent } from './createAgent'
+import { createAgentAndRefresh } from './createAgent'
 import { buildSessionCreationBody, type AgentCreationRequest, type AgentSummary, type SessionRuntimeSelection } from './agentCreation'
 import { defaultNodeTarget, getNodeTargetAvailability, missingNodeTarget, nodeMayOffer, normalizeNodeId } from './nodeTargets'
 import { refreshNodeDirectory, useNodeDirectoryState, useNodeDirectoryUpdates } from './useNodeDirectory'
@@ -1879,15 +1879,7 @@ function App({ initialSetupPending }: { initialSetupPending: boolean }) {
   }
 
   const handleCreateAgent = async (request: AgentCreationRequest) => {
-    // Lists that can't be read say nothing about whether the Agent was created.
-    const refresh = () => Promise.allSettled([fetchSessions(), fetchAgents()])
-    let sessionId: string
-    try { sessionId = await createAgent(request) } catch (error) {
-      // An Agent whose creation stopped halfway is in the lists all the same.
-      await refresh()
-      throw error
-    }
-    await refresh()
+    const sessionId = await createAgentAndRefresh(request, () => [fetchSessions(), fetchAgents()])
     if (!request.editRules) openChatTab(sessionId)
   }
 

@@ -83,23 +83,32 @@ export function describeAgentRules(agent: AgentSummary | undefined): PermissionS
   return { kind: isAllowlistLayer(rules) ? 'allowlist' : 'narrowed', count: rules.length }
 }
 
+/** The Node tools that make a Node useful. */
+const NODE_WORK = ['read', 'write', 'edit', 'exec']
+
 /**
- * Whether a layer plainly keeps its Agent from working on a Node: a deny that selects that Node, or
- * the Node tools there, and nothing narrower. Reasons, other rules and their number don't matter. It
- * isn't the rule engine: only an earlier rule that admits the Node tools in general takes it back.
+ * Whether a layer plainly keeps its Agent from working on the Node it starts on: a deny of that
+ * Node, or of the Node tools there, that selects nothing narrower. Reasons, other rules and their
+ * number don't matter. It isn't the rule engine: an earlier rule that plainly admits a file or
+ * command tool there takes it back, and what it can't tell counts as no refusal.
  */
 export function refusesWholeNode(rules: readonly unknown[], node: string): boolean {
   for (const raw of rules) {
     const rule = (raw && typeof raw === 'object' ? raw : {}) as Record<string, unknown>
     if (rule.enabled === false || rule.op !== undefined) continue
     const selectors = (rule.match && typeof rule.match === 'object' ? rule.match : rule) as Record<string, unknown>
-    const tool = selectors.tool as { source?: unknown; name?: unknown } | undefined
-    const wholeNodeTools = tool === undefined || !!tool && typeof tool === 'object' && tool.source === 'node' && tool.name === undefined
-    if (!wholeNodeTools || Object.keys(selectors).some(key => ![...RULE_META, 'tool', 'node'].includes(key))) continue
-    const matcher = selectors.node as { exact?: unknown; current?: unknown } | undefined
-    const names = [...namesOf(matcher), ...namesOf(matcher && typeof matcher === 'object' ? matcher.exact : undefined)]
-    if (rule.action === 'deny' && names.includes(node)) return true
-    if (rule.action !== 'deny' && (matcher === undefined || matcher?.current === true || names.includes(node))) return false
+    if (Object.keys(selectors).some(key => ![...RULE_META, 'tool', 'node', 'targetNode'].includes(key))) continue
+    const { tool, node: shorthand, targetNode } = selectors
+    const source = tool && typeof tool === 'object' && !Array.isArray(tool) ? tool as { source?: unknown; name?: unknown } : { name: tool }
+    if (source.source !== undefined && source.source !== 'node') continue
+    const { exact, current } = (shorthand && typeof shorthand === 'object' ? shorthand : {}) as { exact?: unknown; current?: unknown }
+    // Only the shorthand takes wildcards.
+    const here = shorthand === undefined && targetNode === undefined || current === true
+      || [...namesOf(exact), ...namesOf(targetNode)].includes(node) || namesOf(shorthand).some(pattern => globMatches(pattern, node))
+    if (!here) continue
+    if (rule.action !== 'deny') {
+      if (source.name === undefined || namesOf(source.name).some(name => NODE_WORK.includes(name))) return false
+    } else if (source.name === undefined && (source.source === 'node' || shorthand !== undefined || targetNode !== undefined)) return true
   }
   return false
 }

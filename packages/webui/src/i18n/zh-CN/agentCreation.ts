@@ -159,6 +159,7 @@ const zh: Translation<typeof en> = {
   'agentCreation.error.agentIdTaken': '这个 Agent ID 已经用过了，请换一个。',
   'agentCreation.error.fullPath': '目录要写完整路径，或者用 ~/ 开头，例如 ~/website。',
   'agentCreation.error.node': '还不能创建：它的权限不能在 master（安装 Foxwarm 的机器）上工作。',
+  'agentCreation.error.otherNode': '还不能创建：它的权限不能在“{node}”上工作。',
   'agentCreation.error.needsNode': '还不能创建：它需要一个节点。',
   'agentCreation.error.unknownResult': '没有收到回应，还不知道有没有建好。可以再点一次“创建”，不会重复创建。',
   'agentCreation.error.nodeOrMaster': '请选“{choice}”，或者先添加一个节点。',

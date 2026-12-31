@@ -9,7 +9,7 @@ import GlobalUiSettingsMenu from './components/GlobalUiSettingsMenu'
 import CreateTabButton from './components/CreateTabButton'
 import { API_BASE_PATH } from './config'
 import { useI18n } from './i18n/react'
-import { createAgent as postAgent } from './createAgent'
+import { createAgentAndRefresh } from './createAgent'
 import { publishAgentNames, sessionDisplayTitle } from './sessionTitle'
 import { buildSessionCreationBody, type AgentCreationRequest, type AgentSummary, type SessionRuntimeSelection } from './agentCreation'
 import { postFoxwarmEmbedHostMessage, readEmbeddedSessionLink, readFoxwarmActiveTargetMessage, readFoxwarmFocusModelsMessage, readFoxwarmShowAgentMessage, readFoxwarmVisibleSessionIdsMessage, type FoxwarmAgentPage, type FoxwarmActiveTarget, type FoxwarmEmbeddedTarget } from './embeddedWebUi'
@@ -113,10 +113,7 @@ export function EmbeddedSidebarApp({ target }: { target: Extract<FoxwarmEmbedded
   }
 
   const createAgent = async (request: AgentCreationRequest) => {
-    const refresh = () => Promise.all([fetchSessions(), fetchAgents()])
-    let sessionId: string
-    try { sessionId = await postAgent(request) } catch (error) { await refresh(); throw error }
-    await refresh()
+    const sessionId = await createAgentAndRefresh(request, () => [fetchSessions(), fetchAgents()])
     if (!request.editRules) openSession(sessionId)
   }
 

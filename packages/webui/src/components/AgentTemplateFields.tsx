@@ -32,9 +32,12 @@ export type AgentTemplateDraft = {
   memory: string | null
 }
 
+/** Where the Agent would start: null when the Node directory doesn't list that Node. An offline one is listed. */
+export const startingNode = (id: string | null, nodes: readonly WebUiNodeTarget[]): string | null => nodes.some(node => node.id === id) ? id : null
+
 /** What the form starts with. The first Node other than master is filled in when the template needs one. */
 export function templateDraft(source: AgentTemplate, nodes: readonly WebUiNodeTarget[], installDefaultNode: string | null | undefined): AgentTemplateDraft {
-  const separate = source.needs.includes('node') && (!installDefaultNode || installDefaultNode === 'master')
+  const separate = source.needs.includes('node') && (!installDefaultNode || installDefaultNode === 'master' || !startingNode(installDefaultNode, nodes))
     ? nodes.find(node => node.id !== 'master' && node.online)?.id : undefined
   return { source, name: '', answer: '', defaultNode: separate || '', defaultCwd: '', permissions: { preset: source.permissions, source: null }, onMaster: false, timer: false, displayName: null, agentId: null, memory: null }
 }
@@ -52,7 +55,7 @@ const FOLDER_PROBLEMS = { directoryMissing: 'agentCreation.folder.missing', dire
 export const isFolderProblem = (kind: TemplateProblem): kind is keyof typeof FOLDER_PROBLEMS => kind in FOLDER_PROBLEMS
 
 /** Whether the form has to know where the Agent starts before it can be submitted. */
-const dependsOnNode = (draft: AgentTemplateDraft) => draft.source.needs.includes('node') || startsWhereRefused(draft.permissions, 'master')
+const dependsOnNode = (draft: AgentTemplateDraft) => draft.source.needs.includes('node') || draft.permissions.preset === 'agent' || startsWhereRefused(draft.permissions, 'master')
 
 /** The first thing that keeps the form from being submitted. `startNode`: null for none, undefined while unknown. */
 export function templateProblem(draft: AgentTemplateDraft, startNode: string | null | undefined): TemplateProblem | null {
@@ -97,6 +100,7 @@ export default function AgentTemplateFields({ value, onChange, agents, takenIds,
   onChange: (next: AgentTemplateDraft) => void
   agents: readonly AgentSummary[]
   takenIds: readonly string[]
+  /** The registered Nodes; none until the directory has answered. */
   nodes: readonly WebUiNodeTarget[]
   nodeList: NodeListState
   onRetryNodes: () => void
@@ -122,8 +126,8 @@ export default function AgentTemplateFields({ value, onChange, agents, takenIds,
   const suggested = templateIdentity(source, value.name, agents, takenIds)
   const agentId = value.agentId?.trim() || suggested.agentId
 
-  const { noMaster, installDefault, startNode, value: nodeValue, listed } = useStartNode(templateNode(value), nodes, installDefaultNode)
-  const known = nodeList === 'ready', needsNode = source.needs.includes('node')
+  const { noMaster, installDefault, startNode: start, value: nodeValue, listed } = useStartNode(templateNode(value), nodes, installDefaultNode)
+  const known = nodeList === 'ready', startNode = known ? startingNode(start, nodes) : start, needsNode = source.needs.includes('node')
   // Another Node than master takes the template's own permissions again.
   const setNode = (defaultNode: string) => set({ defaultNode, ...(value.onMaster ? { onMaster: false, permissions: { preset: source.permissions, source: null } } : {}) })
   const masterLost = value.onMaster && known && startNode !== 'master'
@@ -131,15 +135,17 @@ export default function AgentTemplateFields({ value, onChange, agents, takenIds,
   const machineName = (id: string) => id === 'master' ? t('agentCreation.machine.master') : nodeDisplayName(listed, id)
   const machine = (id: string, chosen = id) => {
     const node = listed.find(item => item.id === id), label = machineName(id)
-    return { value: chosen, label: node && !node.online ? t('agentCreation.settings.offlineNode', { node: label }) : label, ...(label === id || id === 'master' ? {} : { detail: id }), online: node?.online !== false }
+    return { value: chosen, label: node && !node.online ? t('agentCreation.settings.offlineNode', { node: label }) : label, ...(label === id || id === 'master' ? {} : { detail: id }) }
   }
+  // An installation default that is gone leaves the Agent without a Node.
+  const noDefault = installDefault ? known && !startingNode(installDefault, nodes) : noMaster
   const machines = [
-    installDefault ? machine(installDefault, '') : noMaster ? { value: '', label: t('agentCreation.settings.noNode'), online: true } : machine('master', ''),
+    noDefault ? { value: '', label: t('agentCreation.settings.noNode') } : machine(installDefault ?? 'master', ''),
     ...(installDefault && !noMaster ? [machine('master')] : []),
     ...listed.filter(node => node.id !== 'master' && (node.id !== installDefault || node.id === value.defaultNode)).map(node => machine(node.id)),
   ]
-  const usable = machines.filter(item => item.online).length
-  const asksMachine = usable > 1 || needsNode && machines.length > 1
+  // An offline Node counts: it is within reach again once it is back.
+  const several = nodes.length > 1
   const refused = known && startsWhereRefused(permissions, startNode)
   const noNode = known && startNode === null
   const masterChoice = known && !!source.masterLabel && startNode === 'master' && (refused || value.onMaster)
@@ -205,11 +211,11 @@ export default function AgentTemplateFields({ value, onChange, agents, takenIds,
   const permissionSource = permissions.preset === 'agent' ? permissions.source : null
   const sameAs = permissionSource && t('agentCreation.ability.sameAs', { agent: agentDisplayName(permissionSource.id, permissionSource) })
   const ability = noNode && permissions.preset !== 'custom' && (sameAs || permissions.preset !== 'agent')
-    ? permissions.preset === 'none' ? t(usable > 1 ? 'agentCreation.ability.noNodeChosen' : 'agentCreation.ability.noNodeAll')
+    ? permissions.preset === 'none' ? t(nodes.length ? 'agentCreation.ability.noNodeChosen' : 'agentCreation.ability.noNodeAll')
       : sameAs ? t('common.sentences', { first: sameAs, second: t('agentCreation.ability.noNode') }) : t('agentCreation.ability.noNode')
     : sameAs ? sameAs
     : refused ? t('agentCreation.ability.refused', { place })
-    : permissions.preset === 'none' ? t(usable > 1 ? 'agentCreation.ability.everywhere' : 'agentCreation.ability.all', { place })
+    : permissions.preset === 'none' ? t(several ? 'agentCreation.ability.everywhere' : 'agentCreation.ability.all', { place })
     : permissions.preset === 'readOnly' ? t('agentCreation.ability.readOnly', { place })
     : permissions.preset === 'restrictedWorker' ? t('agentCreation.ability.ownMachine', { place })
     : permissions.preset === 'channelAssistant' ? t('agentCreation.ability.chat', { place })
@@ -225,7 +231,7 @@ export default function AgentTemplateFields({ value, onChange, agents, takenIds,
         </label>
       ) : null}
       {answerFirst ? answerField : null}
-      {asksMachine ? machineField : null}
+      {machineField}
       {masterChoice ? (
         <div className="rounded-fw-md border border-fw-border px-3 py-2.5">
           <label className="flex items-start gap-2 text-fw-control text-fw-text">
@@ -233,17 +239,17 @@ export default function AgentTemplateFields({ value, onChange, agents, takenIds,
               onChange={event => set({ onMaster: event.target.checked, permissions: { preset: event.target.checked ? 'none' : source.permissions, source: null } })} />
             <span><span className="font-medium text-fw-text-strong">{source.masterLabel}</span><span className={`mt-0.5 block ${hintClass}`}>{t('agentCreation.machine.onMaster')}</span></span>
           </label>
-          {usable > 1 || value.onMaster ? null : <p className={`mt-2 ${hintClass}`}>{t('agentCreation.machine.orAdd')} {addNode}</p>}
+          {several || value.onMaster ? null : <p className={`mt-2 ${hintClass}`}>{t('agentCreation.machine.orAdd')} {addNode}</p>}
         </div>
       ) : refused ? (
         <WarningNote data-permission-node-warning>
-          <p>{t(usable > 1 ? 'agentCreation.machine.refused' : 'agentCreation.machine.missing', { place })}</p>
-          {usable > 1 ? null : addNode}
+          <p>{t(several ? 'agentCreation.machine.refused' : 'agentCreation.machine.missing', { place })}</p>
+          {several ? null : addNode}
         </WarningNote>
       ) : noNode && needsNode ? (
         <WarningNote data-agent-needs-node>
-          <p>{t(listed.length ? 'agentCreation.machine.chooseNode' : 'agentCreation.machine.noNode')}</p>
-          {listed.length ? null : addNode}
+          <p>{t(nodes.length ? 'agentCreation.machine.chooseNode' : 'agentCreation.machine.noNode')}</p>
+          {nodes.length ? null : addNode}
         </WarningNote>
       ) : !known && dependsOnNode(value) ? (
         <div role="status" data-agent-node-list={nodeList} className={hintClass}>
@@ -287,7 +293,6 @@ export default function AgentTemplateFields({ value, onChange, agents, takenIds,
             <span className={`mt-1 block ${hintClass}`}>{t('agentCreation.agentIdHint')}</span>
           </label>
         </div>
-        {asksMachine ? null : machineField}
         {asksDirectory ? null : directoryField}
         <label className={labelClass}>
           {t('agentCreation.templates.prompt')}

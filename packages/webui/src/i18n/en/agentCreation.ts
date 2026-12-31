@@ -158,6 +158,7 @@ export default {
   'agentCreation.error.agentIdTaken': 'This agent ID has been used before. Choose another one.',
   'agentCreation.error.fullPath': 'Enter the folder’s full path, or one that starts with ~/, such as ~/website.',
   'agentCreation.error.node': 'It can’t be created yet: its permissions don’t work on master, the machine Foxwarm is installed on.',
+  'agentCreation.error.otherNode': 'It can’t be created yet: its permissions don’t work on {node}.',
   'agentCreation.error.needsNode': 'It can’t be created yet: it needs a node.',
   'agentCreation.error.unknownResult': 'There was no answer, so it isn’t known whether the agent was created. You can press Create again; it won’t be created twice.',
   'agentCreation.error.nodeOrMaster': 'Select “{choice}”, or add a node first.',

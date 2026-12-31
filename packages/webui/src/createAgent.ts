@@ -28,6 +28,8 @@ export async function createAgent(request: AgentCreationRequest): Promise<string
   const payload = await response.json().catch(() => { throw new AgentCreationUnknownError() })
   if (payload.agentCreated === true) throw new AgentPartlyCreatedError(request.agentId, payload.error || t('agentCreation.error.createAgent'))
   if (payload.code === 'AGENT_ID_TAKEN') throw new AgentIdTakenError()
+  // A server error may come from in between too, after Main has done its part.
+  if (response.status >= 500) throw new AgentCreationUnknownError()
   if (!response.ok || typeof payload.sessionId !== 'string') throw new Error(payload.error || t('agentCreation.error.createAgent'))
   if (request.firstMessage) {
     prefillComposer(payload.sessionId, request.firstMessage)
@@ -40,4 +42,12 @@ export async function createAgent(request: AgentCreationRequest): Promise<string
     if (!timer?.ok) throw new AgentPartlyCreatedError(request.agentId, (await timer?.json().catch(() => null))?.error || t('agentCreation.error.createTimer'), 'timer')
   }
   return payload.sessionId
+}
+
+/**
+ * `createAgent`, then reads the page's lists again, also after a failure: an Agent whose creation
+ * stopped halfway is in them all the same. Lists that can't be read don't change the outcome.
+ */
+export async function createAgentAndRefresh(request: AgentCreationRequest, lists: () => Promise<unknown>[]): Promise<string> {
+  try { return await createAgent(request) } finally { await Promise.allSettled(lists()) }
 }
