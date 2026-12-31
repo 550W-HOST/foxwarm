@@ -320,6 +320,7 @@ internal sealed partial class ProposalService
                     relations,
                     memory.ToString().TrimEnd(),
                     skills.ToString().TrimEnd(),
+                    Targets.NestedMemoryFiles(family),
                     PriorProposals(family),
                     factText,
                     FactPromotion.WindowDays,
@@ -420,8 +421,9 @@ internal sealed partial class ProposalService
             new ReviewJobRequest(
                 instruction,
                 purpose,
-                async (text, checkToken) =>
+                async (text, read, checkToken) =>
                 {
+                    validator.Read = read;
                     last = await validator.ValidateAsync(text, checkToken);
                     if (last.Valid)
                         return null;

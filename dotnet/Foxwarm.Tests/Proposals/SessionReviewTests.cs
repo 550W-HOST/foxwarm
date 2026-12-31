@@ -164,7 +164,7 @@ public sealed class SessionReviewTests
     {
         var bodies = new List<JsonObject>();
         await using var server = new ScriptedResponsesSequenceServer(
-            3,
+            4,
             (index, stream, request) =>
             {
                 lock (bodies)
@@ -176,12 +176,33 @@ public sealed class SessionReviewTests
                         Call("r1", "exec", new JsonObject { ["command"] = "true" }),
                         Call("r2", "ctl", new JsonObject { ["command"] = "memory read MEMORY.md" })
                     ),
+                    // The first answer names a file that doesn't exist and is sent back.
                     _ => new JsonArray(
                         ExternalChannelFixture.Output(
                             "```json\n"
                                 + new JsonObject
                                 {
                                     ["proposals"] = new JsonArray(
+                                        new JsonObject
+                                        {
+                                            ["kind"] = "note",
+                                            ["target"] =
+                                                index == 2
+                                                    ? new JsonObject
+                                                    {
+                                                        ["agent"] = "main",
+                                                        ["file"] = "docs/gone.md",
+                                                    }
+                                                    : new JsonObject
+                                                    {
+                                                        ["agent"] = "main",
+                                                        ["component"] = "exec",
+                                                    },
+                                            ["rule"] = "Correct the exec guide.",
+                                            ["reason"] = "It names an old command.",
+                                            ["basis"] = "repeated",
+                                            ["evidence"] = new JsonArray("msg#1", "msg#2"),
+                                        },
                                         new JsonObject
                                         {
                                             ["kind"] = "memory",
@@ -192,6 +213,9 @@ public sealed class SessionReviewTests
                                             },
                                             ["rule"] = "Run the build before the tests.",
                                             ["reason"] = "The tests read the build output.",
+                                            ["basis"] = "stated",
+                                            ["quote"] = "Build it.",
+                                            ["lasting"] = "Build",
                                             ["edits"] = new JsonArray(
                                                 new JsonObject
                                                 {
@@ -214,7 +238,8 @@ public sealed class SessionReviewTests
                                             ["reason"] = "It applies to every Agent.",
                                             ["create"] = true,
                                             ["content"] = "Build before testing.",
-                                            ["evidence"] = new JsonArray("msg#1-2"),
+                                            ["basis"] = "repeated",
+                                            ["evidence"] = new JsonArray("msg#1", "msg#2"),
                                         }
                                     ),
                                 }.ToJsonString()
@@ -277,7 +302,7 @@ public sealed class SessionReviewTests
         string summary;
         lock (replies)
             summary = Assert.Single(replies.Skip(1));
-        Assert.Contains("2 new proposal", summary);
+        Assert.Contains("3 new proposal", summary);
         var shared = Assert.Single(
             f.Manager.Proposals.Store.List(["@skills"], [ProposalStatuses.Open])
         );
@@ -311,9 +336,11 @@ public sealed class SessionReviewTests
             Assert.Equal(normalInput[index]!.ToJsonString(), reviewInput[index]!.ToJsonString());
         Assert.Contains("Review for lasting lessons", reviewInput[^1]!.ToJsonString());
         Assert.Contains("Review mode: only read", bodies[2].ToJsonString());
+        Assert.Contains("docs/gone.md was not found", bodies[3].ToJsonString());
 
         var proposal = Assert.Single(
-            f.Manager.Proposals.Store.List(["main"], [ProposalStatuses.Open])
+            f.Manager.Proposals.Store.List(["main"], [ProposalStatuses.Open]),
+            item => item.Draft.Kind == "memory"
         );
         Assert.Equal(("review", owner.Id), (proposal.Source, proposal.SourceSessionId));
         Assert.Equal(after.NextMessageSeq - 1, f.Manager.Proposals.Store.ReviewedThrough(owner.Id));

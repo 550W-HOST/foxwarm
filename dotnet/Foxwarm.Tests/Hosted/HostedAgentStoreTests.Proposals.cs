@@ -67,6 +67,21 @@ public sealed partial class HostedAgentStoreTests
     }
 
     [Fact]
+    public async Task Memory_proposals_reach_subdirectories_of_the_Agent_store()
+    {
+        await using var f = await StoreFixture.Create(true);
+        var service = f.Manager.Proposals;
+        var owner = f.Inner.Owner;
+        await f.Store.WriteAsync(owner.Agent, "memory/projects/site.md", "one\n"u8.ToArray(), null, default);
+        Assert.Equal($"- {owner.Agent}: projects/site.md", service.Targets.NestedMemoryFiles([owner.Agent]));
+        var draft = new ProposalDraft("memory", new(owner.Agent, File: "projects/site.md"), "Rule", "Why", [new("one\n", "one\ntwo\n")],
+            null, null, ["msg#1"], ProposalText.Sha256("one\n"));
+        var id = service.Store.File(draft, "review", owner.Agent, owner.Id, null).Proposal.Id;
+        Assert.Equal(AcceptOutcome.Applied, (await service.AcceptAsync(id, ProposalTools.Decider(f.Manager, owner), false, null, null)).Outcome);
+        Assert.Equal("one\ntwo\n", await f.Store.ReadTextAsync(owner.Agent, "memory/projects/site.md", default));
+    }
+
+    [Fact]
     public async Task Skill_decisions_keep_folder_authority_generations_and_quotas()
     {
         await using var f = await StoreFixture.Create(true);

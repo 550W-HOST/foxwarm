@@ -16,7 +16,16 @@
 .proposals-row[data-selected="true"] { background: var(--foxwarm-color-accent-surface); }
 .proposals-row:focus-visible { outline: 2px solid var(--foxwarm-color-focus-ring); outline-offset: -2px; }
 .proposals-row-main { min-width: 0; flex: 1; }
-.proposals-row-rule { font-size: 13px; line-height: 20px; font-weight: 500; color: var(--foxwarm-color-text); display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; overflow-wrap: anywhere; }
+.proposals-row-title { font-size: var(--foxwarm-control-font-size-px); line-height: 20px; font-weight: 600; color: var(--foxwarm-color-text-strong); overflow-wrap: anywhere; }
+.proposals-row-quote { margin-top: 4px; font-size: var(--foxwarm-small-font-size-px); line-height: 18px; color: var(--foxwarm-color-text-muted); display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; overflow-wrap: anywhere; }
+.proposals-notes { margin-top: 14px; }
+.proposals-notes h4 { font-size: var(--foxwarm-control-font-size-px); font-weight: 600; color: var(--foxwarm-color-text-strong); }
+.proposals-notes > p { margin: 2px 0 8px; font-size: var(--foxwarm-small-font-size-px); color: var(--foxwarm-color-text-muted); overflow-wrap: anywhere; }
+.proposals-detail-rule { font-size: var(--foxwarm-ui-font-size-px); line-height: 22px; color: var(--foxwarm-color-text); margin-bottom: 6px; overflow-wrap: anywhere; }
+.proposals-basis { margin-top: 14px; font-size: var(--foxwarm-control-font-size-px); }
+.proposals-basis > p { margin-top: 4px; color: var(--foxwarm-color-text-strong); }
+.proposals-basis blockquote { margin-top: 6px; padding-left: 10px; border-left: 2px solid var(--foxwarm-color-border); color: var(--foxwarm-color-text); white-space: pre-wrap; overflow-wrap: anywhere; }
+.proposals-row-rule { font-size: 13px; line-height: 20px; color: var(--foxwarm-color-text); display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; overflow-wrap: anywhere; }
 .proposals-row-meta { margin-top: 4px; display: flex; flex-wrap: wrap; gap: 4px 12px; font-size: 11px; color: var(--foxwarm-color-text-muted); }
 .proposals-row-meta > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 100%; }
 .proposals-row-side { flex: none; display: flex; flex-direction: column; align-items: flex-end; gap: 6px; font-size: 11px; color: var(--foxwarm-color-text-muted); }

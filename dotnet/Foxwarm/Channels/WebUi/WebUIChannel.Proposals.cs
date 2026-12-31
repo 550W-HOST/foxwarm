@@ -443,18 +443,7 @@ internal sealed partial class WebUIChannel
                     var produced = sessions.Proposals.Store.ByRuns([id]);
                     var row = RunRow(run, produced);
                     row["produced"] = new JsonArray(
-                        produced
-                            .Select(proposal =>
-                                (JsonNode?)
-                                    new JsonObject
-                                    {
-                                        ["id"] = proposal.Id,
-                                        ["rule"] = proposal.Draft.Rule,
-                                        ["status"] = proposal.Status,
-                                        ["kind"] = proposal.Draft.Kind,
-                                    }
-                            )
-                            .ToArray()
+                        produced.Select(proposal => (JsonNode?)ProposalRow(proposal)).ToArray()
                     );
                     row["process"] = await ReviewProcess.OverviewAsync(run, context.RequestAborted);
                     return Results.Json(row);

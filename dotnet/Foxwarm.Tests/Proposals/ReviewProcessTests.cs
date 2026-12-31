@@ -293,6 +293,7 @@ public sealed class ReviewProcessTests
             "- main",
             memory,
             "",
+            "- main: MEMORY.md",
             "- p1 [open] rule",
             "- fact:abc [pending] (fact; main/a B#1): One.",
             90,

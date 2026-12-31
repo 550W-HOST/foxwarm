@@ -94,9 +94,10 @@ new term appears and note where it came from. "Website" means the existing Chine
 | View (a file) / Rendered, Source (Markdown views) | 查看 / 渲染、源码 | Coordinator decision |
 | Open in new tab | 在新标签页中打开 | Coordinator decision |
 | Reject (a proposal) / rejected | 驳回 / 已驳回 | Proposed, as for approval requests |
-| Note (a proposal kind handed off as a Task) | 备忘 | Proposed |
+| Suggested tasks (proposals handed off as a Task) | 建议的任务 | Proposed |
 | Agent family (Agents linked by inheritance) | Agent 家族 | Proposed |
 | Evidence (of a proposal) | 依据 | Proposed |
+| Report (a Foxwarm problem) | 反馈 | Proposed |
 | Computer (the one a Node runs on) | 电脑 | Proposed |
 | Desktop control: Off / Selected windows / Entire desktop | 桌面控制：关闭 / 仅选中的窗口 / 整个桌面 | Coordinator decision, 2026-12-29 (as in the app's menu) |
 | Share / Stop sharing (a window) / All windows of X | 共享 / 停止共享 / X 的所有窗口 | Coordinator decision, 2026-12-29 (as in the app's menu) |

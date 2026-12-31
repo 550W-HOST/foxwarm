@@ -10,6 +10,8 @@ import type { Message } from './components/chatShared'
 export type ProposalStatus = 'open' | 'accepted' | 'rejected' | 'stale'
 export type ProposalKind = 'memory' | 'skill' | 'note'
 export type ProposalEdit = { oldText: string; newText: string }
+/** A note names a project `file` (relative to `root`) or a Foxwarm `component`; older notes only `about`. */
+export type ProposalTarget = { agent: string; file?: string; skill?: string; path?: string; about?: string; component?: string; root?: string; node?: string }
 
 export type Proposal = {
   id: string
@@ -19,7 +21,7 @@ export type Proposal = {
   sourceSessionId?: string | null
   runId?: string | null
   kind: ProposalKind
-  target: { agent: string; file?: string; skill?: string; path?: string; about?: string }
+  target: ProposalTarget
   targetAgent: string
   targetLabel: string
   rule: string
@@ -28,6 +30,9 @@ export type Proposal = {
   content?: string | null
   details?: string | null
   confidence?: string | null
+  basis?: 'repeated' | 'stated' | 'wrong' | string | null
+  /** The user's words, or for `wrong` the sentence that is wrong. */
+  quote?: string | null
   evidence: string[]
   createdAt: number
   updatedAt: number
@@ -100,7 +105,7 @@ export type ProcessBatch = { requests: number; startedAt: number; updatedAt: num
 
 /** One run with how it went: `not-kept` when its requests are gone, `none` when it had nothing to send. */
 export type ReviewRunDetail = ReviewRun & {
-  produced: { id: string; rule: string; status: ProposalStatus; kind: ProposalKind }[]
+  produced: Proposal[]
   process: { state: 'recorded' | 'not-kept' | 'none'; requests?: number; cost?: number | null; models?: string[]; batches?: ProcessBatch[] }
 }
 
@@ -330,7 +335,7 @@ export function useOpenProposalCount(enabled = true) {
 }
 
 /** The Session a note goes to by default: its Agent's main Session. */
-export const defaultHandoffSession = (proposal: Proposal) => `${proposal.target.agent}/main`
+export const defaultHandoffSession = (proposal: Pick<Proposal, 'target'>) => `${proposal.target.agent}/main`
 
 /** Text of the current file around an edit, before and after the change. */
 export function editSides(edit: PreviewEdit) {

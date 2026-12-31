@@ -12,13 +12,17 @@ namespace Foxwarm.Sessions;
 internal sealed record ReviewJobRequest(
     string Instruction,
     string JournalPurpose,
-    // Keep the model's repair instructions separate from the user-facing reason.
-    Func<string, CancellationToken, Task<ReviewCorrection?>> Check,
+    // Keep the model's repair instructions separate from the user-facing reason. The check can
+    // read files as the reviewing Session would.
+    Func<string, ReviewRead, CancellationToken, Task<ReviewCorrection?>> Check,
     int ReadRounds = 9,
     int MaxRepairs = 2,
     // A round whose input exceeds this multiple of the first round's input gets no more tools.
     double InputBudget = 3
 );
+
+// The result of the Session's own `read` of the first line of a path, on its current Node.
+internal delegate Task<JsonNode?> ReviewRead(string path, CancellationToken token);
 
 internal sealed record ReviewCorrection(string Prompt, string Failure, string Reason);
 
@@ -147,6 +151,23 @@ internal sealed partial class SessionManager
                 ? persistent
                 : clientOptions.Instructions + "\n\n" + persistent;
         }
+        async Task<JsonNode?> Read(string path, CancellationToken readToken) =>
+            (
+                await dispatcher.ExecuteAttributedAsync(
+                    new JsonObject
+                    {
+                        ["id"] = "review-check",
+                        ["name"] = "read",
+                        ["args"] = new JsonObject
+                        {
+                            ["filePath"] = path,
+                            ["startLine"] = 1,
+                            ["endLine"] = 1,
+                        },
+                    },
+                    readToken
+                )
+            ).Response;
         var context = new List<JsonObject>();
         void Instruct(string text) =>
             context.Add(
@@ -275,7 +296,7 @@ internal sealed partial class SessionManager
                 continue;
             }
             lastText = assistant is null ? "" : AssistantText(assistant).Trim();
-            var repair = await job.Check(lastText, token);
+            var repair = await job.Check(lastText, Read, token);
             if (repair is null)
                 return new(lastText, true, round + 1, usage, null, "completed");
             if (repairs >= job.MaxRepairs)

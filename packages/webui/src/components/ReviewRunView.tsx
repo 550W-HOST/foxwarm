@@ -3,7 +3,7 @@ import { ArrowLeft, ChevronRight, LoaderCircle } from 'lucide-react'
 import ChatTimeline from './ChatTimeline'
 import DiffPreview from './DiffPreview'
 import EmptyState from './EmptyState'
-import { ProposalChip, ProposalText, proposalKindLabel, proposalStatusLabel, reviewOutcomeDetail, runKindLabel, runStatusLabel } from './proposalLabels'
+import { ProposalChip, ProposalText, ProposalTitle, proposalBasisLabel, proposalStatusLabel, reviewOutcomeDetail, runKindLabel, runStatusLabel } from './proposalLabels'
 import type { Message } from './chatShared'
 import { formatCompactCount, formatCount, formatDateTime } from '../i18n'
 import { useI18n } from '../i18n/react'
@@ -79,20 +79,23 @@ function Parts({ runId, batch, parts }: { runId: string; batch: number; parts: P
   </section>
 }
 
-function targetLabel(kind: string, target: Record<string, unknown>) {
-  if (kind === 'note') return text(target.about)
-  return [text(target.agent), text(target.skill), text(target.file) || text(target.path)].filter(Boolean).join('/')
-}
-
 function AnswerProposal({ value }: { value: Record<string, unknown> }) {
   const { t } = useI18n()
-  const kind = text(value.kind)
   const target = record(value.target)
+  const quote = text(value.quote)
   const edits = records(value.edits)
   const path = text(target.file) || text(target.path) || undefined
+  const subject = {
+    kind: text(value.kind),
+    target: Object.fromEntries(Object.entries(target).map(([key, item]) => [key, text(item)])),
+    edits: edits.map(edit => ({ oldText: text(edit.oldText), newText: text(edit.newText) })),
+    creates: value.create === true,
+  }
+  const basis = proposalBasisLabel(text(value.basis))
   return <li className="review-run-proposal">
-    <div className="flex items-start gap-2"><p className="min-w-0 flex-1 font-medium"><ProposalText text={text(value.rule)} /></p><ProposalChip>{proposalKindLabel(kind)}</ProposalChip></div>
-    <p className="review-run-meta">{targetLabel(kind, target)}</p>
+    <p className="proposals-row-title"><ProposalTitle proposal={subject} /></p>
+    <p><ProposalText text={text(value.rule)} /></p>
+    {(basis || quote) && <p className="review-run-meta">{basis}{basis && quote && ' · '}{quote && t('proposals.quote', { text: quote })}</p>}
     {text(value.reason) && <p><ProposalText text={text(value.reason)} /></p>}
     {text(value.details) && <p className="whitespace-pre-wrap">{text(value.details)}</p>}
     {(edits.length > 0 || text(value.content)) && <Disclosure label={t('proposals.detail.changes')}>
@@ -280,8 +283,8 @@ export default function ReviewRunView({ id, phone = false, headerBack, onBack, o
         <dl>{facts.filter(([, value]) => value).map(([label, value]) => <div key={label}><dt>{label}</dt><dd>{value}</dd></div>)}</dl>
         {outcome && <p className="[overflow-wrap:anywhere]" data-review-run-outcome>{outcome}</p>}
         {run.produced.length > 0 && <div className="proposals-list" data-review-run-produced>{run.produced.map(proposal => <button key={proposal.id} type="button" className="proposals-row" data-review-run-proposal={proposal.id} onClick={() => onOpenProposal(proposal.id)}>
-          <span className="proposals-row-rule proposals-row-main"><ProposalText text={proposal.rule} /></span>
-          <span className="flex shrink-0 gap-1.5"><ProposalChip>{proposalKindLabel(proposal.kind)}</ProposalChip><ProposalChip tone={proposal.status}>{proposalStatusLabel(proposal.status)}</ProposalChip></span>
+          <span className="proposals-row-main"><span className="proposals-row-title block"><ProposalTitle proposal={proposal} /></span><span className="proposals-row-rule"><ProposalText text={proposal.rule} /></span></span>
+          <span className="flex shrink-0 gap-1.5"><ProposalChip tone={proposal.status}>{proposalStatusLabel(proposal.status)}</ProposalChip></span>
         </button>)}</div>}
       </header>
       {process?.state === 'recorded' ? <Batches run={run} batches={process.batches ?? []} phone={phone} onOpenSession={onOpenSession} />

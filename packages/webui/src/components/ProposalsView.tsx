@@ -9,10 +9,10 @@ import ProposalDetailPanel from './ProposalDetailPanel'
 import AgentReviewPanel from './AgentReviewPanel'
 import ReviewRunView from './ReviewRunView'
 import { MANAGEMENT_DETAIL_BACK_EVENT, MANAGEMENT_HEADER_BACK_ATTRIBUTE } from '../management/sectionActions'
-import { ProposalChip, ProposalText, PROPOSAL_STATUSES, proposalKindLabel, proposalStatusLabel } from './proposalLabels'
+import { ProposalChip, ProposalText, ProposalTitle, PROPOSAL_STATUSES, proposalBasisLabel, proposalStatusLabel } from './proposalLabels'
 import { formatDateTime } from '../i18n'
 import { useI18n } from '../i18n/react'
-import { proposalsApi, useProposalRead, type OpenProposalsDetail, type Proposal, type ProposalAgent, type ProposalList } from '../proposals'
+import { defaultHandoffSession, proposalsApi, useProposalRead, type OpenProposalsDetail, type Proposal, type ProposalAgent, type ProposalList } from '../proposals'
 import './TasksView.css'
 import './ProposalsView.css'
 
@@ -147,16 +147,17 @@ export default function ProposalsView({ phone, onOpenSession: navigateToSession,
   const row = (proposal: Proposal) => <button key={proposal.id} type="button" data-proposal-row={proposal.id} data-selected={panel?.kind === 'proposal' && panel.id === proposal.id || undefined}
     className="proposals-row" onClick={() => setPanel({ kind: 'proposal', id: proposal.id })}>
     <div className="proposals-row-main">
+      <div className="proposals-row-title" data-proposal-title><ProposalTitle proposal={proposal} /></div>
       <div className="proposals-row-rule" title={proposal.rule}><ProposalText text={proposal.rule} /></div>
+      {proposal.quote && <div className="proposals-row-quote" title={proposal.quote} data-proposal-quote>{proposalBasisLabel(proposal.basis)} · {t('proposals.quote', { text: proposal.quote })}</div>}
       <div className="proposals-row-meta">
-        <span>{proposal.kind === 'note' ? proposal.target.about : proposal.targetLabel}</span>
+        {!proposal.quote && proposalBasisLabel(proposal.basis) && <span data-proposal-basis={proposal.basis}>{proposalBasisLabel(proposal.basis)}</span>}
         <span>{proposal.source === 'direct' ? t('proposals.source.direct') : proposal.source === 'facts' ? t('proposals.source.facts') : proposal.sourceSessionId ? t('proposals.fromSession', { session: proposal.sourceSessionId }) : t('proposals.source.review')}</span>
         {proposal.occurrences && proposal.occurrences.length > 0 && <span>{t('proposals.proposedAgain', { count: proposal.occurrences.length })}</span>}
       </div>
     </div>
     <div className="proposals-row-side">
       <div className="flex gap-1.5">
-        <ProposalChip>{proposalKindLabel(proposal.kind)}</ProposalChip>
         {proposal.edited && <ProposalChip>{t('proposals.edited')}</ProposalChip>}
         {listStatus === 'all' && <ProposalChip tone={proposal.status}>{proposalStatusLabel(proposal.status)}</ProposalChip>}
       </div>
@@ -219,7 +220,12 @@ export default function ProposalsView({ phone, onOpenSession: navigateToSession,
                   <button type="button" className="task-button task-icon-button" data-tooltip aria-label={t('proposals.agent.settingsFor', { agent })} onClick={() => openSettings(agent)}><Settings2 size={14} /></button>
                 </div>}
               </div>
-              <div className="proposals-list">{proposals.map(row)}</div>
+              {proposals.some(proposal => proposal.kind !== 'note') && <div className="proposals-list" data-proposal-changes>{proposals.filter(proposal => proposal.kind !== 'note').map(row)}</div>}
+              {proposals.some(proposal => proposal.kind === 'note') && <div className="proposals-notes" data-proposal-notes>
+                <h4>{t('proposals.notes.title')}</h4>
+                {proposals.some(proposal => proposal.kind === 'note' && (proposal.status === 'open' || proposal.status === 'stale')) && <p>{t('proposals.notes.hint', { session: defaultHandoffSession({ target: { agent } }) })}</p>}
+                <div className="proposals-list">{proposals.filter(proposal => proposal.kind === 'note').map(row)}</div>
+              </div>}
             </section>)}
         </div>}
       </div>

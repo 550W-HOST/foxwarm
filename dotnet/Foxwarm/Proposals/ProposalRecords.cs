@@ -93,6 +93,8 @@ internal sealed partial class ProposalStore
             ["content"] = draft.Content,
             ["details"] = draft.Details,
             ["confidence"] = draft.Confidence,
+            ["basis"] = draft.Basis,
+            ["quote"] = draft.Quote,
             ["evidence"] = new JsonArray(draft.Evidence.Select(item => (JsonNode?)item).ToArray()),
             ["baseSha256"] = draft.BaseSha256,
             ["createdAt"] = proposal.CreatedAt,
@@ -132,7 +134,9 @@ internal sealed partial class ProposalStore
                 .OfType<string>()
                 .ToArray(),
             Text("baseSha256"),
-            Text("details")
+            Text("details"),
+            Text("basis"),
+            Text("quote")
         );
         return new Proposal(
             Text("id")!,
