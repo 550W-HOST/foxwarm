@@ -120,6 +120,10 @@ const zh: Translation<typeof en> = {
   'agentCreation.machine.master': 'master（安装 Foxwarm 的机器）',
   'agentCreation.machine.refused': '按现在的权限，它在{place}上几乎什么都做不了，所以还不能创建。请选另一个节点，或者更改下面的权限。',
   'agentCreation.machine.missing': '按现在的权限，它在{place}上几乎什么都做不了，所以还不能创建。先添加一个节点（另一台机器），或者更改下面的权限。',
+  'agentCreation.machine.noNode': '它要在一个节点上工作，现在还没有节点，所以还不能创建。先添加一个节点（一台机器）。',
+  'agentCreation.machine.chooseNode': '它要在一个节点上工作，所以还不能创建。请先选一个节点。',
+  'agentCreation.machine.listLoading': '正在读取节点列表，读到后才能创建。',
+  'agentCreation.machine.listFailed': '读不到节点列表，所以还不能创建。',
   'agentCreation.machine.onMaster': '也就是 master（安装 Foxwarm 的机器）。它能在上面运行任何命令。',
   'agentCreation.machine.orAdd': '要检查别的机器，就先添加一个节点（另一台机器）。',
   'agentCreation.place.master': '安装 Foxwarm 的机器',
@@ -132,6 +136,9 @@ const zh: Translation<typeof en> = {
   'agentCreation.ability.ownMachine': '能在{place}上读写文件、运行命令。不能用其他机器。',
   'agentCreation.ability.chat': '能在{place}上读写文件、运行命令，也能读取其他聊天里发给它的文件。不能用其他机器。',
   'agentCreation.ability.sameAs': '和 {agent} 的权限一样。',
+  'agentCreation.ability.noNode': '它还没有节点，所以不能读写文件或运行命令。',
+  'agentCreation.ability.noNodeAll': '能新建 Agent。它还没有节点，所以不能读写文件或运行命令。',
+  'agentCreation.ability.noNodeChosen': '能新建 Agent，也能用其他机器。没有选节点，所以开始时不能读写文件或运行命令。',
   'agentCreation.ability.refused': '能在另外的机器上读写文件、运行命令，不能在{place}上工作。',
 
   'agentCreation.folder.placeholder': '完整路径',
@@ -142,6 +149,8 @@ const zh: Translation<typeof en> = {
   'agentCreation.folder.use': '用这个目录',
   'agentCreation.folder.failed': '打不开这个目录。',
   'agentCreation.folder.missing': '这个目录不存在：{path}。可以改路径，也可以新建它。',
+  'agentCreation.folder.notMade': '没能确认目录已经建好：{path}。可以再试一次，或者改路径。',
+  'agentCreation.folder.noAccess': 'Foxwarm 没有权限使用这个目录：{path}。请改路径，或者调整目录的权限。',
   'agentCreation.folder.make': '新建这个目录并继续',
   'agentCreation.folder.notFolder': '“{path}”不是目录。请填写一个目录。',
   'agentCreation.folder.noHome': '那台机器没有回应，不知道“~”是哪个目录。请写完整路径，例如 /home/me/website。',
@@ -150,6 +159,8 @@ const zh: Translation<typeof en> = {
   'agentCreation.error.agentIdTaken': '这个 Agent ID 已经用过了，请换一个。',
   'agentCreation.error.fullPath': '目录要写完整路径，或者用 ~/ 开头，例如 ~/website。',
   'agentCreation.error.node': '还不能创建：它的权限不能在 master（安装 Foxwarm 的机器）上工作。',
+  'agentCreation.error.needsNode': '还不能创建：它需要一个节点。',
+  'agentCreation.error.unknownResult': '没有收到回应，还不知道有没有建好。可以再点一次“创建”，不会重复创建。',
   'agentCreation.error.nodeOrMaster': '请选“{choice}”，或者先添加一个节点。',
   'agentCreation.error.fillIn': '请填写“{field}”。',
   'agentCreation.error.createTimer': '无法创建定时器',
@@ -217,6 +228,8 @@ const zh: Translation<typeof en> = {
 
   'agentCreation.partly.title': '{agent} 已创建，但设置没有全部完成',
   'agentCreation.partly.body': '不要重复创建。请检查它的记忆、技能和会话，补上缺少的部分。',
+  'agentCreation.maybe.title': '“{agent}”可能已经建好了',
+  'agentCreation.maybe.body': '刚才没有收到回应，但列表里已经有它。先打开看看，第一条消息和定时器可能没有设好。要另建一个，请换个 Agent ID。',
   'agentCreation.partly.view': '查看 Agent',
 }
 

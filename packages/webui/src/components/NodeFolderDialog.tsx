@@ -3,7 +3,7 @@ import { useEffect, useId, useLayoutEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { ChevronRight, CornerLeftUp, Folder } from 'lucide-react'
 import { filterEntries, isDriveList, type DirectoryEntry } from '../composerMentions'
-import { FOLDER_TIMEOUT_MS, HOME, parentFolder, readFolder, writtenPath } from '../nodeFolders'
+import { expandHome, FOLDER_TIMEOUT_MS, HOME, parentFolder, readFolder, writtenPath } from '../nodeFolders'
 import { normalizeCodePath } from '../vscodeWeb'
 import { useI18n } from '../i18n/react'
 import { onDialogCancel, useBackdropDismiss } from './backdropDismiss'
@@ -19,7 +19,8 @@ export default function NodeFolderDialog({ node, nodeLabel, initial, onPick, onC
   onClose: () => void
 }) {
   const { t } = useI18n()
-  const start = normalizeCodePath(initial)
+  // `~/…` is written out once the Node has said where that is.
+  const start = normalizeCodePath(initial) ?? (/^~[\\/]/.test(initial.trim()) ? initial.trim() : null)
   const [asked, setAsked] = useState<{ path: string }>({ path: start ?? HOME })
   const [listing, setListing] = useState<Listing | null>(null)
   const [error, setError] = useState<string | null>(null)
@@ -36,7 +37,9 @@ export default function NodeFolderDialog({ node, nodeLabel, initial, onPick, onC
   useEffect(() => {
     const controller = new AbortController()
     setError(null)
-    readFolder(node, asked.path, null, AbortSignal.any([controller.signal, AbortSignal.timeout(FOLDER_TIMEOUT_MS)])).then(result => {
+    const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(FOLDER_TIMEOUT_MS)])
+    const path = asked.path === HOME ? Promise.resolve(HOME) : expandHome(node, asked.path, signal)
+    path.then(path => readFolder(node, normalizeCodePath(path) ?? HOME, null, signal)).then(result => {
       if (controller.signal.aborted) return
       setListing({ path: normalizeCodePath(result.path) ?? '/', entries: filterEntries(result.entries, '').filter(entry => entry.directory), asked })
     }, cause => {

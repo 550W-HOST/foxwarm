@@ -23,7 +23,7 @@ export type AgentTemplateDraft = {
   defaultNode: string
   defaultCwd: string
   permissions: PermissionChoice
-  /** The template's own choice of master, which came with the permissions for it. */
+  /** The template's own choice of master, which came with the permissions for it and holds only there. */
   onMaster: boolean
   timer: boolean
   /** As set under More settings; null, or an empty name or ID, follows the answers. */
@@ -39,19 +39,29 @@ export function templateDraft(source: AgentTemplate, nodes: readonly WebUiNodeTa
   return { source, name: '', answer: '', defaultNode: separate || '', defaultCwd: '', permissions: { preset: source.permissions, source: null }, onMaster: false, timer: false, displayName: null, agentId: null, memory: null }
 }
 
-export type TemplateProblem = 'name' | 'answer' | 'node' | 'directory' | 'directoryPath' | 'directoryMissing' | 'directoryNotFolder' | 'directoryNoHome' | 'agentId' | 'agentIdTaken' | 'permissions'
+/** The Node the draft asks for; empty for the installation's default. */
+export const templateNode = (draft: AgentTemplateDraft): string => draft.onMaster ? 'master' : draft.defaultNode
+
+/** `loading` until the Node directory has answered: where the Agent would start isn't known before. */
+export type NodeListState = 'loading' | 'ready' | 'failed'
+
+export type TemplateProblem = 'name' | 'answer' | 'nodeList' | 'node' | 'directory' | 'directoryPath' | 'directoryMissing' | 'directoryNotMade' | 'directoryNoAccess' | 'directoryNotFolder' | 'directoryNoHome' | 'agentId' | 'agentIdTaken' | 'permissions'
 
 /** What only the Node knows about the directory; said under the field. */
-const FOLDER_PROBLEMS = { directoryMissing: 'agentCreation.folder.missing', directoryNotFolder: 'agentCreation.folder.notFolder', directoryNoHome: 'agentCreation.folder.noHome' } as const
+const FOLDER_PROBLEMS = { directoryMissing: 'agentCreation.folder.missing', directoryNotMade: 'agentCreation.folder.notMade', directoryNoAccess: 'agentCreation.folder.noAccess', directoryNotFolder: 'agentCreation.folder.notFolder', directoryNoHome: 'agentCreation.folder.noHome' } as const
 export const isFolderProblem = (kind: TemplateProblem): kind is keyof typeof FOLDER_PROBLEMS => kind in FOLDER_PROBLEMS
 
-/** The first thing that keeps the form from being submitted. */
-export function templateProblem(draft: AgentTemplateDraft, startNode: string | null): TemplateProblem | null {
+/** Whether the form has to know where the Agent starts before it can be submitted. */
+const dependsOnNode = (draft: AgentTemplateDraft) => draft.source.needs.includes('node') || startsWhereRefused(draft.permissions, 'master')
+
+/** The first thing that keeps the form from being submitted. `startNode`: null for none, undefined while unknown. */
+export function templateProblem(draft: AgentTemplateDraft, startNode: string | null | undefined): TemplateProblem | null {
   const { source, defaultCwd } = draft, cwd = defaultCwd.trim()
   if (source.asksName && !draft.name.trim()) return 'name'
   // Once the prompt was edited, the answer is what was written there.
   if (source.field?.required && draft.memory === null && !draft.answer.trim()) return 'answer'
-  if (startsWhereRefused(draft.permissions, startNode)) return 'node'
+  if (startNode === undefined && dependsOnNode(draft)) return 'nodeList'
+  if (startNode === null && source.needs.includes('node') || draft.onMaster && startNode !== 'master' || startsWhereRefused(draft.permissions, startNode ?? null)) return 'node'
   if (source.directory && !cwd) return 'directory'
   if (cwd && !/^(?:\/|~(?:$|[\\/])|[A-Za-z]:[\\/])/.test(cwd)) return 'directoryPath'
   if (draft.agentId?.trim() && validateAgentId(draft.agentId)) return 'agentId'
@@ -63,7 +73,7 @@ export function templateCreationRequest(draft: AgentTemplateDraft, agents: reado
   const { source } = draft, suggested = templateIdentity(source, draft.name, agents, takenIds)
   return {
     agentId: draft.agentId?.trim() || suggested.agentId,
-    settings: agentSettingsChanges({ ...EMPTY_AGENT_SETTINGS, displayName: draft.displayName?.trim() || suggested.displayName, description: source.summary, defaultNode: draft.defaultNode, defaultCwd: draft.defaultCwd }),
+    settings: agentSettingsChanges({ ...EMPTY_AGENT_SETTINGS, displayName: draft.displayName?.trim() || suggested.displayName, description: source.summary, defaultNode: templateNode(draft), defaultCwd: draft.defaultCwd }),
     initialMemory: draft.memory ?? templateMemory(source, draft),
     firstMessage: templateFirstMessage(source, draft),
     ...(draft.timer && source.timer ? { timer: { cron: source.timer.cron, message: source.timerMessage! } } : {}),
@@ -82,12 +92,14 @@ export function TimerMessage({ text }: { text: string }) {
   )
 }
 
-export default function AgentTemplateFields({ value, onChange, agents, takenIds, nodes, installDefaultNode, searchesWeb, problem, onMakeFolder, onOpenSection, disabled = false }: {
+export default function AgentTemplateFields({ value, onChange, agents, takenIds, nodes, nodeList, onRetryNodes, installDefaultNode, searchesWeb, problem, onMakeFolder, onOpenSection, disabled = false }: {
   value: AgentTemplateDraft
   onChange: (next: AgentTemplateDraft) => void
   agents: readonly AgentSummary[]
   takenIds: readonly string[]
   nodes: readonly WebUiNodeTarget[]
+  nodeList: NodeListState
+  onRetryNodes: () => void
   installDefaultNode: string | null | undefined
   /** Whether the default model searches the web; null while unknown. */
   searchesWeb: boolean | null
@@ -110,9 +122,12 @@ export default function AgentTemplateFields({ value, onChange, agents, takenIds,
   const suggested = templateIdentity(source, value.name, agents, takenIds)
   const agentId = value.agentId?.trim() || suggested.agentId
 
-  const { noMaster, installDefault, startNode, value: nodeValue, listed } = useStartNode(value.defaultNode, nodes, installDefaultNode)
+  const { noMaster, installDefault, startNode, value: nodeValue, listed } = useStartNode(templateNode(value), nodes, installDefaultNode)
+  const known = nodeList === 'ready', needsNode = source.needs.includes('node')
   // Another Node than master takes the template's own permissions again.
   const setNode = (defaultNode: string) => set({ defaultNode, ...(value.onMaster ? { onMaster: false, permissions: { preset: source.permissions, source: null } } : {}) })
+  const masterLost = value.onMaster && known && startNode !== 'master'
+  useEffect(() => { if (masterLost) setNode(value.defaultNode) }, [masterLost])
   const machineName = (id: string) => id === 'master' ? t('agentCreation.machine.master') : nodeDisplayName(listed, id)
   const machine = (id: string, chosen = id) => {
     const node = listed.find(item => item.id === id), label = machineName(id)
@@ -124,13 +139,14 @@ export default function AgentTemplateFields({ value, onChange, agents, takenIds,
     ...listed.filter(node => node.id !== 'master' && (node.id !== installDefault || node.id === value.defaultNode)).map(node => machine(node.id)),
   ]
   const usable = machines.filter(item => item.online).length
-  const asksMachine = usable > 1 || source.needs.includes('node') && machines.length > 1
-  const refused = startsWhereRefused(permissions, startNode)
-  const masterChoice = !!source.masterLabel && startNode === 'master' && (refused || value.onMaster)
+  const asksMachine = usable > 1 || needsNode && machines.length > 1
+  const refused = known && startsWhereRefused(permissions, startNode)
+  const noNode = known && startNode === null
+  const masterChoice = known && !!source.masterLabel && startNode === 'master' && (refused || value.onMaster)
   const cannotSearch = source.needs.includes('webSearchModel') && searchesWeb === false
-  const place = startNode === null ? t('agentCreation.place.none') : startNode === 'master' ? t('agentCreation.place.master') : t('agentCreation.place.node', { node: nodeDisplayName(listed, startNode) })
+  const place = !known || startNode === null ? t('agentCreation.place.none') : startNode === 'master' ? t('agentCreation.place.master') : t('agentCreation.place.node', { node: nodeDisplayName(listed, startNode) })
   const startTarget = listed.find(node => node.id === startNode)
-  const canBrowse = !!startTarget && getNodeTargetAvailability(startTarget, 'vscode-fs').available
+  const canBrowse = known && !!startTarget && getNodeTargetAvailability(startTarget, 'vscode-fs').available
 
   const asksDirectory = source.directory || !!source.directoryLabel
   const answerFirst = !!source.field?.required
@@ -160,14 +176,14 @@ export default function AgentTemplateFields({ value, onChange, agents, takenIds,
     <div>
       <label htmlFor={directoryId} className={labelClass}>{source.directoryLabel ?? t('agentCreation.settings.cwd')}{source.directory ? null : optional}</label>
       <div className="mt-1 flex gap-2">
-        <input id={directoryId} data-agent-default-cwd data-template-field="directory" value={value.defaultCwd} disabled={disabled} aria-invalid={invalid('directory', 'directoryPath', 'directoryMissing', 'directoryNotFolder', 'directoryNoHome')} aria-describedby={folderProblem ? `${directoryId}-problem` : undefined} onChange={event => set({ defaultCwd: event.target.value })}
+        <input id={directoryId} data-agent-default-cwd data-template-field="directory" value={value.defaultCwd} disabled={disabled} aria-invalid={folderProblem ? true : invalid('directory', 'directoryPath')} aria-describedby={folderProblem ? `${directoryId}-problem` : undefined} onChange={event => set({ defaultCwd: event.target.value })}
           placeholder={t('agentCreation.folder.placeholder')} spellCheck={false} autoComplete="off" className="fw-field min-w-0 flex-1 font-mono placeholder:font-sans" />
         {canBrowse ? <button type="button" data-agent-choose-folder disabled={disabled} onClick={() => setBrowsing(true)} className="foxwarm-touch-target fw-button shrink-0"><FolderOpen className="h-4 w-4" aria-hidden="true" />{t('agentCreation.folder.choose')}</button> : null}
       </div>
       {folderProblem ? (
         <div id={`${directoryId}-problem`} role="alert" data-agent-folder-problem={folderProblem} className="mt-1 text-fw-small text-fw-danger">
           <p className="break-words">{t(FOLDER_PROBLEMS[folderProblem], { path: value.defaultCwd.trim() })}</p>
-          {folderProblem === 'directoryMissing' ? <button type="button" data-agent-make-folder disabled={disabled} onClick={onMakeFolder} className="foxwarm-touch-target mt-1 font-medium underline">{t('agentCreation.folder.make')}</button> : null}
+          {folderProblem === 'directoryMissing' || folderProblem === 'directoryNotMade' ? <button type="button" data-agent-make-folder disabled={disabled} onClick={onMakeFolder} className="foxwarm-touch-target mt-1 font-medium underline">{t('agentCreation.folder.make')}</button> : null}
         </div>
       ) : source.directoryHint ? <p className={`mt-1 ${hintClass}`}>{source.directoryHint}</p> : null}
       {browsing && startNode ? <Suspense fallback={null}>
@@ -187,13 +203,18 @@ export default function AgentTemplateFields({ value, onChange, agents, takenIds,
   const addNode = onOpenSection ? <button type="button" data-agent-template-add-node data-template-field="node" disabled={disabled} onClick={() => onOpenSection('nodes')} className="font-medium underline">{t('agentCreation.templates.addNode')}</button> : null
 
   const permissionSource = permissions.preset === 'agent' ? permissions.source : null
-  const ability = refused ? t('agentCreation.ability.refused', { place })
+  const sameAs = permissionSource && t('agentCreation.ability.sameAs', { agent: agentDisplayName(permissionSource.id, permissionSource) })
+  const ability = noNode && permissions.preset !== 'custom' && (sameAs || permissions.preset !== 'agent')
+    ? permissions.preset === 'none' ? t(usable > 1 ? 'agentCreation.ability.noNodeChosen' : 'agentCreation.ability.noNodeAll')
+      : sameAs ? t('common.sentences', { first: sameAs, second: t('agentCreation.ability.noNode') }) : t('agentCreation.ability.noNode')
+    : sameAs ? sameAs
+    : refused ? t('agentCreation.ability.refused', { place })
     : permissions.preset === 'none' ? t(usable > 1 ? 'agentCreation.ability.everywhere' : 'agentCreation.ability.all', { place })
     : permissions.preset === 'readOnly' ? t('agentCreation.ability.readOnly', { place })
     : permissions.preset === 'restrictedWorker' ? t('agentCreation.ability.ownMachine', { place })
     : permissions.preset === 'channelAssistant' ? t('agentCreation.ability.chat', { place })
     : permissions.preset === 'custom' ? t('agentCreation.permissions.customHint')
-    : permissionSource ? t('agentCreation.ability.sameAs', { agent: agentDisplayName(permissionSource.id, permissionSource) }) : t('agentCreation.error.permissionSource')
+    : t('agentCreation.error.permissionSource')
 
   return (
     <div ref={root} data-agent-template-fields={source.id} className="space-y-4">
@@ -219,6 +240,16 @@ export default function AgentTemplateFields({ value, onChange, agents, takenIds,
           <p>{t(usable > 1 ? 'agentCreation.machine.refused' : 'agentCreation.machine.missing', { place })}</p>
           {usable > 1 ? null : addNode}
         </WarningNote>
+      ) : noNode && needsNode ? (
+        <WarningNote data-agent-needs-node>
+          <p>{t(listed.length ? 'agentCreation.machine.chooseNode' : 'agentCreation.machine.noNode')}</p>
+          {listed.length ? null : addNode}
+        </WarningNote>
+      ) : !known && dependsOnNode(value) ? (
+        <div role="status" data-agent-node-list={nodeList} className={hintClass}>
+          {t(nodeList === 'failed' ? 'agentCreation.machine.listFailed' : 'agentCreation.machine.listLoading')}
+          {nodeList === 'failed' ? <> <button type="button" data-template-field="nodeList" onClick={onRetryNodes} disabled={disabled} className="font-medium text-fw-accent hover:underline">{t('common.retry')}</button></> : null}
+        </div>
       ) : null}
       {asksDirectory ? directoryField : null}
       {answerFirst ? null : answerField}

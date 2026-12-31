@@ -1,5 +1,5 @@
 import { useSyncExternalStore } from 'react'
-import { agentDisplayNames, repeatedAgentNames, type AgentSummary } from './agentCreation'
+import { distinctAgentNames, type AgentSummary } from './agentCreation'
 import { t } from './i18n/core'
 
 // The Agents' display names, as last read by the page's Agent list, since a title is asked for in
@@ -9,8 +9,7 @@ const listeners = new Set<() => void>()
 
 /** Records the display names from a `GET ./api/agents` list. */
 export function publishAgentNames(agents: readonly AgentSummary[]): void {
-  const repeated = repeatedAgentNames(agents)
-  const next = new Map([...agentDisplayNames(agents)].map(([id, name]) => [id, repeated.has(name) ? `${name} (${id})` : name]))
+  const next = distinctAgentNames(agents)
   if (next.size === agentNames.size && [...next].every(([id, name]) => agentNames.get(id) === name)) return
   agentNames = next
   for (const listener of [...listeners]) listener()

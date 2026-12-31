@@ -83,6 +83,31 @@ export function describeAgentRules(agent: AgentSummary | undefined): PermissionS
   return { kind: isAllowlistLayer(rules) ? 'allowlist' : 'narrowed', count: rules.length }
 }
 
+/**
+ * Whether a layer plainly keeps its Agent from working on a Node: a deny that selects that Node, or
+ * the Node tools there, and nothing narrower. Reasons, other rules and their number don't matter. It
+ * isn't the rule engine: only an earlier rule that admits the Node tools in general takes it back.
+ */
+export function refusesWholeNode(rules: readonly unknown[], node: string): boolean {
+  for (const raw of rules) {
+    const rule = (raw && typeof raw === 'object' ? raw : {}) as Record<string, unknown>
+    if (rule.enabled === false || rule.op !== undefined) continue
+    const selectors = (rule.match && typeof rule.match === 'object' ? rule.match : rule) as Record<string, unknown>
+    const tool = selectors.tool as { source?: unknown; name?: unknown } | undefined
+    const wholeNodeTools = tool === undefined || !!tool && typeof tool === 'object' && tool.source === 'node' && tool.name === undefined
+    if (!wholeNodeTools || Object.keys(selectors).some(key => ![...RULE_META, 'tool', 'node'].includes(key))) continue
+    const matcher = selectors.node as { exact?: unknown; current?: unknown } | undefined
+    const names = [...namesOf(matcher), ...namesOf(matcher && typeof matcher === 'object' ? matcher.exact : undefined)]
+    if (rule.action === 'deny' && names.includes(node)) return true
+    if (rule.action !== 'deny' && (matcher === undefined || matcher?.current === true || names.includes(node))) return false
+  }
+  return false
+}
+
+/** The rules a choice puts in force, as far as they are known; a script's are the ones it generates now. */
+export const rulesInForce = (choice: PermissionChoice): unknown[] =>
+  choice.preset === 'agent' ? expandedAgentRules(choice.source ?? undefined) : (chosenRules(choice) as unknown[] | null) ?? []
+
 /** The layer a choice stands for: null while it is incomplete, `[]` for no rules of its own. */
 export function chosenRules(choice: PermissionChoice): AgentRuleLayer | null {
   if (choice.preset === 'none' || choice.preset === 'custom') return []

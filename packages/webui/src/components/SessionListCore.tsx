@@ -1,5 +1,5 @@
 import { isMember, canWork } from '../memberAccess'
-import { agentDisplayNames, type AgentSummary, type SessionRuntimeKind } from '../agentCreation'
+import { agentDisplayNames, distinctAgentNames, type AgentSummary, type SessionRuntimeKind } from '../agentCreation'
 import { useState, useRef, useEffect, useMemo, type ReactNode } from 'react'
 import { usePrimaryPointerCoarse } from '../pointerQueries'
 import { useDndContext, useDraggable, useDroppable } from '@dnd-kit/core'
@@ -469,6 +469,9 @@ function DraggableSessionRow({
 export default function SessionListCore({ sessions, currentSession, onSelectSession, onKeepSession, mobileHeaderActions, toolbarActions, onOpenSearch, toolbarContainerClassName = 'p-2 pb-1', listContainerClassName = 'p-2 pt-1', dragEnabled = true, idleNotificationModes = {}, newResultIds = new Set(), onToggleIdleNotificationMode, onRequestSession, onOpenAgentSettings, onStartSession, agents, bounded }: SessionListCoreProps) {
   const agentNames = useMemo(() => agentDisplayNames(agents), [agents])
   const agentName = (agent: string) => agentNames.get(agent) || agent
+  // Two collapsed groups with one name couldn't be told apart.
+  const groupNames = useMemo(() => distinctAgentNames(agents), [agents])
+  const groupName = (agent: string) => groupNames.get(agent) || agent
   const frozenAgents = useMemo(() => new Set((agents || []).filter(agent => agent.frozenForTransfer).map(agent => agent.id)), [agents])
   const unfreeze = useUnfreezeAgent()
   const { t, rich } = useI18n()
@@ -1258,7 +1261,7 @@ export default function SessionListCore({ sessions, currentSession, onSelectSess
           const collapsed = disclosure === 'collapsed' || (disclosure !== 'expanded' && members.length === 0)
           const remaining = page ? Math.max(0, Math.min(GROUP_PAGE_STEP, page.total - page.ids.length)) : 0
           const agentGroup = view.grouping === 'agent'
-          const label = !agentGroup ? group.label : canWork(group.key) ? agentName(group.key) : `${agentName(group.key)} · ${t('members.chatOnly')}`
+          const label = !agentGroup ? group.label : canWork(group.key) ? groupName(group.key) : `${groupName(group.key)} · ${t('members.chatOnly')}`
           return (
             <section key={group.key} aria-label={label} data-session-group={group.key} data-session-group-kind={view.grouping} className="mb-1">
               <SessionListSectionHeader

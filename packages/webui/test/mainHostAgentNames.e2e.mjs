@@ -102,12 +102,14 @@ test('a child of another Agent\'s Session carries its Agent tag and a same-Agent
   await shoot('sidebar-agent-tags.png', '.foxwarm-sidebar-frame')
 })
 
-test('Agent group headers use the display name', async () => {
+test('Agent group headers use the display name, with the ID when several share it', async () => {
+  for (const agentId of ['shop', 'shop-2']) assert.equal((await host.api('POST', '/api/agents', { agentId, displayName: '网店' })).status, 201)
   await page.evaluate(() => localStorage.setItem('foxwarm_session_list_grouping_v1', 'agent'))
   await page.reload({ waitUntil: 'networkidle0' })
   await page.waitForSelector('[data-session-group="evals"] [data-session-group-label]')
   assert.equal(await text('[data-session-group="evals"] [data-session-group-label]'), '模型评测')
   assert.equal(await text('[data-session-group="coord"] [data-session-group-label]'), '开发协调')
+  for (const id of ['shop', 'shop-2']) assert.equal(await text(`[data-session-group="${id}"] [data-session-group-label]`), `网店 (${id})`)
   // Rows inside an Agent group carry no tag; the Pinned section above the groups keeps its tags.
   await page.waitForSelector('[data-session-group="evals"] ' + row('evals/notes'))
   assert.equal(await page.$(tag('evals/notes')), null)

@@ -84,7 +84,10 @@ public sealed class AgentTemplateSkillTests
         var sent = (string)run["result"]!["sent"]!;
         Assert.DoesNotContain("{{", sent);
         Assert.Contains("\nLaunch in June.\n", sent);
-        var received = Assert.Single((await fixture.Manager.RequiredAsync(template + "/main")).Entry.Snapshot().Queue);
+        // Project lead's memory tells a worker by its parent Session, so the lead must have none.
+        var main = await fixture.Manager.RequiredAsync(template + "/main");
+        Assert.Null(main.Metadata().ParentSessionId);
+        var received = Assert.Single(main.Entry.Snapshot().Queue);
         Assert.Contains("\n" + sent + "\n", received.Parts![0]["system"]!.GetValue<string>());
     }
 

@@ -443,7 +443,9 @@ export function useBoundedSessionList(options: { focusIds: string[]; exactIds?: 
   const visibleIds = loadState.status !== 'ready' ? [] : dedupe(trimmedQuery ? state.searchIds || [] : structuralIds(state))
   const groupView = useMemo<BoundedSessionGroupView>(() => ({ grouping, groups: state.groups, pages: state.groupPages, presentationGroups: { ...state.exactGroups, ...state.rootGroups }, disclosure: groupDisclosure, setGrouping, expandGroup, collapseGroup, revealGroup, loadMoreGroup }),
     [grouping, state.groups, state.groupPages, state.exactGroups, state.rootGroups, groupDisclosure, setGrouping, expandGroup, collapseGroup, revealGroup, loadMoreGroup])
-  return { missingExactIds: state.missingExactIds, sessions: visibleIds.map(id => state.rows.get(id)).filter((row): row is Session => !!row), knownSessions: [...state.rows.values()], mode, query, groupView,
+  // Rows change only with their Map, so what depends on the known Sessions isn't computed for every render.
+  const knownSessions = useMemo(() => [...state.rows.values()], [state.rows])
+  return { missingExactIds: state.missingExactIds, sessions: visibleIds.map(id => state.rows.get(id)).filter((row): row is Session => !!row), knownSessions, mode, query, groupView,
     hasMoreRoots: !query.trim() && !!state.rootCursor, childPages: query.trim() ? new Map() : state.childPages, branchLoadStates: query.trim() ? new Map() : branchLoadStates, descendantBusy: state.descendantBusy,
     invalidationVersion: state.invalidationVersion, setMode, setQuery, loadMoreRoots, loadMoreChildren, expandBranch, expandBranches, retryBranch, collapseBranch, refresh, invalidate, globalSummary, loadState, retryLoad }
 }

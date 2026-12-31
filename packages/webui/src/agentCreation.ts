@@ -127,6 +127,12 @@ export function agentDisplayNames(agents: readonly AgentSummary[] | undefined): 
   return names
 }
 
+/** Display names as `agentDisplayNames`, with the ID added to those several Agents share. */
+export function distinctAgentNames(agents: readonly AgentSummary[] | undefined): ReadonlyMap<string, string> {
+  const repeated = repeatedAgentNames(agents || [])
+  return new Map([...agentDisplayNames(agents)].map(([id, name]) => [id, repeated.has(name) ? `${name} (${id})` : name]))
+}
+
 /** A skill to copy into a new Agent: its name as `agent` finds it. */
 export type SkillCopy = { agent: string; name: string }
 

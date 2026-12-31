@@ -22,40 +22,59 @@ async function request(operation: string, node: string, path: string, init: Requ
   return payload
 }
 
-/** `unknown`: the Node didn't answer or doesn't let its files be read. */
-async function folderState(node: string, path: string): Promise<'folder' | 'missing' | 'notFolder' | 'unknown'> {
+/** `unknown`: the Node didn't answer or can't show its files. */
+export type FolderState = 'folder' | 'missing' | 'notFolder' | 'noAccess' | 'unknown'
+
+const codeOf = (cause: unknown) => (cause as { code?: unknown } | null)?.code
+
+async function folderState(node: string, path: string): Promise<FolderState> {
   try {
     const stat = await request('stat', node, path, { signal: AbortSignal.timeout(CHECK_TIMEOUT_MS) })
     // A link to a folder has both bits.
     return typeof stat?.type !== 'number' ? 'unknown' : stat.type & 2 ? 'folder' : 'notFolder'
   } catch (cause) {
-    const code = (cause as { code?: unknown })?.code
-    return code === 'FileNotFound' ? 'missing' : code === 'FileNotADirectory' ? 'notFolder' : 'unknown'
+    const code = codeOf(cause)
+    return code === 'FileNotFound' ? 'missing' : code === 'FileNotADirectory' ? 'notFolder' : code === 'NoPermissions' ? 'noAccess' : 'unknown'
   }
 }
 
 /**
- * Looks at a typed folder before it is saved. `path` is what to save: `~` stands for the home
- * directory of the account Foxwarm runs as on that Node. `noHome`: it can't be asked.
+ * A typed path with `~` written out as the home directory of the account Foxwarm runs as on that
+ * Node, or null when it can't be asked. Any other path comes back as it is.
  */
-export async function checkFolder(node: string | null, typed: string): Promise<{ state: 'folder' | 'missing' | 'notFolder' | 'unknown' | 'noHome'; path: string }> {
-  let path = typed.trim()
-  if (/^~(?:$|[\\/])/.test(path)) {
-    const home = node && await readFolder(node, HOME, null, AbortSignal.timeout(CHECK_TIMEOUT_MS)).then(listing => normalizeCodePath(listing.path), () => null)
-    if (!home) return { state: 'noHome', path }
-    // Only Windows separates folders with a backslash.
-    const rest = path.slice(1)
-    path = writtenPath(normalizeCodePath(`${home}/${/^\/[A-Za-z]:/.test(home) ? rest.replaceAll('\\', '/') : rest}`)!)
-  }
+export async function expandHome(node: string | null, typed: string, signal: AbortSignal = AbortSignal.timeout(CHECK_TIMEOUT_MS)): Promise<string | null> {
+  const path = typed.trim()
+  if (!/^~(?:$|[\\/])/.test(path)) return path
+  const home = node && await readFolder(node, HOME, null, signal).then(listing => normalizeCodePath(listing.path), () => null)
+  if (!home) return null
+  // Only Windows separates folders with a backslash.
+  const rest = path.slice(1)
+  return writtenPath(normalizeCodePath(`${home}/${/^\/[A-Za-z]:/.test(home) ? rest.replaceAll('\\', '/') : rest}`)!)
+}
+
+/** Looks at a typed folder before it is saved. `path` is what to save. `noHome`: `~` can't be written out. */
+export async function checkFolder(node: string | null, typed: string): Promise<{ state: FolderState | 'noHome'; path: string }> {
+  const path = await expandHome(node, typed)
+  if (path === null) return { state: 'noHome', path: typed.trim() }
   const normalized = normalizeCodePath(path)
   return { state: node && normalized ? await folderState(node, normalized) : 'unknown', path }
 }
 
-/** Makes a folder and those above it that are missing. */
-export async function createFolder(node: string, path: string): Promise<void> {
+/** Makes a folder and those above it that are missing. `made` only once the Node confirmed that it is there. */
+export async function createFolder(node: string, path: string): Promise<'made' | 'noAccess' | 'notMade'> {
   const missing = [normalizeCodePath(path)!]
   for (let parent = parentFolder(missing[0]); parent && await folderState(node, parent) === 'missing'; parent = parentFolder(parent)) missing.unshift(parent)
-  for (const folder of missing) await request('create-directory', node, folder, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}', signal: AbortSignal.timeout(FOLDER_TIMEOUT_MS) })
+  try {
+    for (const folder of missing) {
+      await request('create-directory', node, folder, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}', signal: AbortSignal.timeout(FOLDER_TIMEOUT_MS) })
+        // Someone else may have made it meanwhile.
+        .catch(cause => { if (codeOf(cause) !== 'FileExists') throw cause })
+    }
+  } catch (cause) {
+    if (codeOf(cause) === 'NoPermissions') return 'noAccess'
+    // The answer may be what was lost.
+  }
+  return await folderState(node, missing.at(-1)!) === 'folder' ? 'made' : 'notMade'
 }
 
 export async function readFolder(node: string, path: string, memberSession: string | null, signal: AbortSignal): Promise<{ path: string; entries: DirectoryEntry[] }> {

@@ -41,12 +41,17 @@ async function discard() {
   await page.waitForSelector('form[role="dialog"]', { hidden: true })
 }
 /** Another page whose Node directory lists these Nodes. */
-async function withNodes(nodes, run) {
+const withNodes = (nodes, run) => withDirectory(() => ({ nodes, masterNode: true }), run)
+/** Another page whose Node directory is what `answer` returns; without one it fails. */
+async function withDirectory(answer, run) {
   const other = await page.browser().newPage(), main = page
   await other.setViewport({ width: 1440, height: 900 })
   await other.setRequestInterception(true)
-  other.on('request', request => new URL(request.url()).pathname === '/api/nodes' && request.method() === 'GET'
-    ? request.respond({ contentType: 'application/json', body: JSON.stringify({ nodes, masterNode: true }) }) : request.continue())
+  other.on('request', async request => {
+    if (new URL(request.url()).pathname !== '/api/nodes' || request.method() !== 'GET') return request.continue()
+    const directory = await answer()
+    await request.respond(directory ? { contentType: 'application/json', body: JSON.stringify(directory) } : { status: 503, contentType: 'application/json', body: '{"error":"Not now."}' }).catch(() => {})
+  })
   await other.goto(host.origin)
   await waitForWebUiReady(other)
   page = other
@@ -195,6 +200,15 @@ test('the project folder can be picked', async () => {
   await page.keyboard.press('Escape')
   await page.waitForSelector('[data-node-folder-dialog]', { hidden: true })
   assert.equal(await value('[data-agent-default-cwd]'), '/no/such/folder')
+  // One under the home directory is where the picker starts.
+  await mkdir(join(home, 'sketches/logo'), { recursive: true })
+  await page.$eval('[data-agent-default-cwd]', input => input.select())
+  await page.keyboard.type('~/sketches')
+  await press('[data-agent-choose-folder]')
+  await visible('[data-node-folder="logo"]')
+  assert.equal(await text('[data-node-folder-path]'), join(home, 'sketches'))
+  await page.keyboard.press('Escape')
+  await page.waitForSelector('[data-node-folder-dialog]', { hidden: true })
   await discard()
 })
 
@@ -231,6 +245,122 @@ test('a typed folder is written out in full and looked at before the Agent is cr
   await until(() => agent('blog'), 'the Agent')
   assert.equal((await agent('blog')).defaultCwd, join(home, 'blog'))
   await page.waitForSelector('form[role="dialog"]', { hidden: true })
+})
+
+test('a folder that was asked for is there before the Agent is created', async () => {
+  const other = await page.browser().newPage(), main = page
+  await other.setViewport({ width: 1440, height: 900 })
+  await other.setRequestInterception(true)
+  let failing = {}
+  other.on('request', request => {
+    const operation = new URL(request.url()).pathname.split('/').at(-1), answer = failing[operation]
+    return answer ? request.respond({ status: answer.status, contentType: 'application/json', body: JSON.stringify(answer.body) }) : request.continue()
+  })
+  const problem = kind => visible(`[data-agent-folder-problem="${kind}"]`)
+  const unavailable = { status: 503, body: { error: 'The Node is away.', code: 'Unavailable' } }, denied = { status: 403, body: { error: 'Permission denied', code: 'NoPermissions' } }
+  await other.goto(host.origin)
+  await waitForWebUiReady(other)
+  page = other
+  try {
+    await start('project-lead')
+    await page.type('[data-agent-template-name]', 'Atelier')
+    await page.type('[data-agent-default-cwd]', join(home, 'atelier/plans'))
+    await create()
+    await problem('directoryMissing')
+    // The Node goes away between the look and the request, then only looks fail, then it refuses.
+    failing = { stat: unavailable, 'create-directory': unavailable }
+    await press('[data-agent-make-folder]')
+    await problem('directoryNotMade')
+    failing = { 'create-directory': denied }
+    await press('[data-agent-make-folder]')
+    await problem('directoryNoAccess')
+    assert.equal(await agent('atelier'), undefined)
+    // Refused access is said at the first look too.
+    failing = { stat: denied }
+    await create()
+    await problem('directoryNoAccess')
+    assert.equal(await agent('atelier'), undefined)
+    failing = {}
+    await create()
+    await problem('directoryMissing')
+    // Someone else makes it meanwhile.
+    await mkdir(join(home, 'atelier/plans'), { recursive: true })
+    await press('[data-agent-make-folder]')
+    await until(() => agent('atelier'), 'the Agent')
+    assert.equal((await agent('atelier')).defaultCwd, join(home, 'atelier/plans'))
+    await page.waitForSelector('form[role="dialog"]', { hidden: true })
+  } finally { page = main; await other.close(); await main.bringToFront() }
+})
+
+test('an answer that got lost doesn\'t create a second Agent', async () => {
+  // `reaches`: whether Main gets the request whose answer is lost.
+  const lose = reaches => page.evaluate(reaches => {
+    const real = window.fetch
+    window.fetch = async (input, init) => {
+      if (init?.method !== 'POST' || !new URL(String(input?.url ?? input), location.href).pathname.endsWith('/api/agents')) return real(input, init)
+      window.fetch = real
+      if (reaches) await real(input, init)
+      throw new TypeError('Failed to fetch')
+    }
+  }, reaches)
+  const atlases = async () => (await host.api('GET', '/api/agents')).body.agents.filter(row => row.id.startsWith('atlas')).map(row => [row.id, row.displayName])
+  await start('project-lead')
+  await page.type('[data-agent-template-name]', 'Atlas')
+  await page.type('[data-agent-default-cwd]', join(home, 'atlas'))
+  await create()
+  await visible('[data-agent-folder-problem="directoryMissing"]')
+  await lose(false)
+  await press('[data-agent-make-folder]')
+  // The folder is there now, so only the missing answer is left to say.
+  await page.waitForFunction(text => document.querySelector('form[role="dialog"] [role="alert"]')?.textContent === text, {}, texts.text('agentCreation.error.unknownResult'))
+  assert.deepEqual(await atlases(), [])
+  await lose(true)
+  await create()
+  await visible('[data-agent-maybe-created="atlas"]')
+  assert.equal(await page.$eval('form[role="dialog"] button[type="submit"]', button => button.disabled), true)
+  assert.equal(await page.$eval('[data-agent-id]', input => input.value), 'atlas')
+  assert.deepEqual(await atlases(), [['atlas', 'Atlas']])
+  // Another one is a decision of its own.
+  await more()
+  await page.$eval('[data-agent-id]', input => input.select())
+  await page.keyboard.type('atlas-b')
+  assert.equal(await page.$('[data-agent-maybe-created]'), null)
+  await page.$eval('[data-agent-id]', input => input.select())
+  await page.keyboard.type('atlas')
+  await press('[data-agent-maybe-created] [data-agent-view-created]')
+  await page.waitForSelector('form[role="dialog"]', { hidden: true })
+  await visible('[data-architecture-agent-id="atlas"]')
+  assert.equal((await atlases()).length, 1)
+})
+
+test('where a check runs is settled by the Node list, not by a guess before it', async () => {
+  let release, directory = new Promise(resolve => { release = resolve })
+  await withDirectory(() => directory, async () => {
+    await start('weekly-check')
+    await more()
+    await page.$eval('[data-agent-id]', input => input.select())
+    await page.keyboard.type('host-check')
+    await visible('[data-agent-node-list="loading"]')
+    assert.equal(await page.$('[data-agent-template-on-master]'), null)
+    await create()
+    assert.equal(await agent('host-check'), undefined)
+    assert.ok(await page.$('form[role="dialog"]'))
+    // The list couldn't be read; the next attempt names another Node as the default.
+    release(null)
+    await visible('[data-agent-node-list="failed"]')
+    directory = Promise.resolve({ nodes: [cliNode('studio')], masterNode: true, agentDefaultNode: 'studio' })
+    await press('[data-agent-node-list] button')
+    await page.waitForSelector('[data-agent-node-list]', { hidden: true })
+    assert.equal(await page.$('[data-agent-template-on-master]'), null)
+    assert.equal(await text('[data-agent-template-ability]'), texts.text('agentCreation.ability.ownMachine', { place: texts.text('agentCreation.place.node', { node: 'studio' }) }))
+    // Master is still a choice, and goes with the permissions for it.
+    await chooseSelectOption(page, '[data-agent-default-node]', 'master')
+    await press('[data-agent-template-on-master]')
+    await create()
+    await until(() => agent('host-check'), 'a check of master')
+    assert.equal((await agent('host-check')).defaultNode, 'master')
+    await page.waitForSelector('form[role="dialog"]', { hidden: true })
+  })
 })
 
 test('a node that does not answer holds up only a folder under its home directory', () => withNodes([cliNode('studio')], async () => {
@@ -329,6 +459,8 @@ test('a template fills in the form and Create makes the Agent, its timer and an 
   const agent = (await host.api('GET', '/api/agents')).body.agents.find(row => row.id === 'weekly-check')
   assert.deepEqual(agent.rules ?? [], [])
   assert.equal(agent.defaultCwd, home)
+  // What was agreed to is this machine, whatever the installation's default becomes.
+  assert.equal(agent.defaultNode, 'master')
   assert.match(await readFile(join(host.data, 'agents/weekly-check/memory/MEMORY.md'), 'utf8'), /^# Weekly check\n[\s\S]*\n### Also check for the user\n\nnginx must be running\n\n## How to report/)
   const [timer] = await timers()
   assert.deepEqual([timer.sessionId, timer.cron, timer.paused], ['weekly-check/main', '0 9 * * 1', false])
@@ -411,6 +543,22 @@ test('an Agent whose permissions refuse the only machine isn\'t created until th
   await page.waitForSelector('form[role="dialog"]', { hidden: true })
 })
 
+test('a copy of permissions that refuse the machine is held up however it is worded', async () => {
+  const [first, ...rest] = rules
+  assert.equal((await host.api('POST', '/api/agents', { agentId: 'fenced', rules: [{ ...first, reason: 'Never here.' }, ...rest] })).status, 201)
+  await page.evaluate(() => window.dispatchEvent(new Event('foxwarm:agents-changed')))
+  await start('project-lead')
+  await page.type('[data-agent-template-name]', 'Fence')
+  await press('[data-agent-template-permissions-toggle]')
+  await chooseSelectOption(page, '[data-agent-permission-preset]', 'agent')
+  await chooseSelectOption(page, '[data-agent-permission-source]', 'fenced')
+  await visible('[data-permission-node-warning]')
+  await create()
+  assert.equal(await alert(), texts.text('agentCreation.error.node'))
+  assert.equal(await agent('fence'), undefined)
+  await discard()
+})
+
 test('an edited prompt takes the place of the answer until it is restored', () => withNodes([cliNode('studio')], async () => {
   await start('channel-assistant')
   // A required answer is asked for before anything is created.
@@ -453,21 +601,31 @@ test('web search follows the default model, not its provider', async () => {
   }
 })
 
-test('without master and without any node, a node is named as missing', async () => {
-  const other = await page.browser().newPage()
-  await other.setViewport({ width: 1440, height: 900 })
-  await other.setRequestInterception(true)
-  other.on('request', request => new URL(request.url()).pathname === '/api/nodes' && request.method() === 'GET'
-    ? request.respond({ contentType: 'application/json', body: JSON.stringify({ nodes: [], masterNode: false }) }) : request.continue())
-  await other.goto(host.origin)
-  await waitForWebUiReady(other)
-  const main = page
-  page = other
-  try {
-    await choose('channel-assistant')
+test('without master and without any node, only what needs no node can be created', () => withDirectory(() => ({ nodes: [], masterNode: false }), async () => {
+  const ability = () => text('[data-agent-template-ability]')
+  for (const template of ['weekly-check', 'channel-assistant']) {
+    await choose(template)
     await visible('[data-agent-template-need="node"][data-ready="false"] button')
-  } finally { page = main; await other.close() }
-})
+    await press('[data-agent-template-use]')
+    await visible('[data-agent-needs-node] [data-agent-template-add-node]')
+    assert.equal(await page.$('[data-agent-template-on-master]'), null)
+    assert.equal(await ability(), texts.text('agentCreation.ability.noNode'))
+    if (template === 'channel-assistant') { await page.type('[data-agent-template-answer]', 'Answers'); await page.type('[data-agent-default-cwd]', '/srv/docs') }
+    const before = (await host.api('GET', '/api/agents')).body.agents.length
+    await create()
+    assert.equal(await alert(), texts.text('agentCreation.error.needsNode'))
+    assert.equal((await host.api('GET', '/api/agents')).body.agents.length, before)
+    await page.keyboard.press('Escape')
+    if (template === 'channel-assistant') await press('[data-confirm-dialog-confirm]')
+    await page.waitForSelector('form[role="dialog"]', { hidden: true })
+  }
+  await start('project-lead')
+  assert.equal(await ability(), texts.text('agentCreation.ability.noNodeAll'))
+  await page.type('[data-agent-template-name]', 'Cloud')
+  await create()
+  await until(() => agent('cloud'), 'the Agent')
+  await page.waitForSelector('form[role="dialog"]', { hidden: true })
+}))
 
 test('a shared template is offered after the built-in ones, and a broken one says why', async () => {
   await choose('shared:topic-watch')

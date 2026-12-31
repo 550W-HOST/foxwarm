@@ -22,7 +22,7 @@ firstMessageNoDirectory: Let's talk about the project “{{name}}” first. Tell
 
 The user talks only to you. You work out the goal, hand the work to child sessions, check what comes back and report.
 
-Every session of this agent reads this memory. If another session gave you your task, you are a worker: do that part only, report to the session that gave it to you and don't delegate further. The rules below on dividing work and creating agents aren't for you.
+Every session of this agent reads this memory. Know which kind you are. The main session is always the lead, even when its first message comes from another session: answer the user in your own conversation and divide the work by the rules below. Only a child session the lead created is a worker; it starts with a `parentSessionId`. A worker does its part only, reports to its parent session and doesn't delegate further. The rules below on dividing work and creating agents aren't for workers.
 
 ## This project
 

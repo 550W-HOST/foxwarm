@@ -5,7 +5,7 @@ import { Check, TriangleAlert, X } from 'lucide-react'
 import Select, { type SelectOption } from './Select'
 import { API_BASE_PATH } from '../config'
 import { agentDisplayName, type AgentSummary } from '../agentCreation'
-import { describeAgentRules, expandedAgentRules, joinNames, PERMISSION_TEMPLATES, rulesNamingAgent, uncopiedAncestors, type PermissionChoice, type PermissionSummary, type PermissionTemplate } from '../agentPermissions'
+import { describeAgentRules, expandedAgentRules, joinNames, PERMISSION_TEMPLATES, refusesWholeNode, rulesInForce, rulesNamingAgent, uncopiedAncestors, type PermissionChoice, type PermissionSummary, type PermissionTemplate } from '../agentPermissions'
 import { useMasterNodeOffered } from '../masterNode'
 import { useI18n } from '../i18n/react'
 
@@ -145,11 +145,9 @@ function chosenTemplate({ preset, source }: PermissionChoice): PermissionTemplat
   return summary?.kind === 'template' ? summary.template : null
 }
 
-/** Whether the Agent would start on master under a template that refuses everything there. */
-export function startsWhereRefused(choice: PermissionChoice, startNode: string | null): boolean {
-  const template = chosenTemplate(choice)
-  return startNode === 'master' && template !== null && template !== 'readOnly'
-}
+/** Whether the Agent would start on a Node where its permissions refuse almost everything. */
+export const startsWhereRefused = (choice: PermissionChoice, startNode: string | null): boolean =>
+  startNode !== null && refusesWholeNode(rulesInForce(choice), startNode)
 
 export default function AgentPermissionPicker({ value, onChange, agents, target, targetId = target?.id ?? '', startNode, startNodeLabel, explained = false, disabled = false }: {
   value: PermissionChoice

@@ -14,12 +14,18 @@ export class AgentIdTakenError extends Error {
   constructor() { super(t('agentCreation.error.agentIdTaken')) }
 }
 
+/** The request may have been carried out, but no answer says so. */
+export class AgentCreationUnknownError extends Error {
+  constructor() { super(t('agentCreation.error.unknownResult')) }
+}
+
 /** Creates an Agent, then its timer and first message, and returns its main Session's ID. */
 export async function createAgent(request: AgentCreationRequest): Promise<string> {
   const response = await fetch(`${API_BASE_PATH}/agents`, {
     method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(buildAgentCreationBody(request)),
-  })
-  const payload = await response.json().catch(() => ({}))
+  }).catch(() => { throw new AgentCreationUnknownError() })
+  // Main answers in JSON; anything else came from something in between.
+  const payload = await response.json().catch(() => { throw new AgentCreationUnknownError() })
   if (payload.agentCreated === true) throw new AgentPartlyCreatedError(request.agentId, payload.error || t('agentCreation.error.createAgent'))
   if (payload.code === 'AGENT_ID_TAKEN') throw new AgentIdTakenError()
   if (!response.ok || typeof payload.sessionId !== 'string') throw new Error(payload.error || t('agentCreation.error.createAgent'))

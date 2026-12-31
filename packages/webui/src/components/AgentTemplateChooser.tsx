@@ -31,8 +31,8 @@ function usePhoneLayout() {
   }, () => window.matchMedia(PHONE).matches)
 }
 
-/** What has to be set up first; a template that also works on master can do without another Node. */
-const needsOf = (template: AgentTemplate) => template.needs.filter(need => need !== 'node' || !template.masterLabel)
+/** What has to be set up first; a template that also works on master can do without another Node where there is a master. */
+const needsOf = (template: AgentTemplate, noMaster: boolean) => template.needs.filter(need => need !== 'node' || !template.masterLabel || noMaster)
 
 /** What the installation has; null while unknown. */
 type Readiness = Record<AgentTemplateNeed, boolean | null>
@@ -57,7 +57,7 @@ function useReadiness(nodes: readonly WebUiNodeTarget[], webSearchModel: boolean
 function Detail({ template, ready, onOpenSection }: { template: AgentTemplate; ready: Readiness; onOpenSection?: (section: ManagementSection) => void }) {
   const { t } = useI18n()
   const Icon = ICONS[template.icon]
-  const needs = needsOf(template)
+  const needs = needsOf(template, useMasterNodeOffered() === false)
   const part = (title: string, children: ReactNode) => <section className="mt-4"><h3 className="text-fw-control font-semibold text-fw-text-strong">{title}</h3><div className="mt-1 text-fw-control text-fw-text">{children}</div></section>
   return (
     <div data-agent-template-detail={template.id}>
@@ -126,6 +126,7 @@ export default function AgentTemplateChooser({ nodes, initial, canCopy, onChoose
   // A wide dialog always shows one template beside the list; a phone shows the list first.
   const shown = templates.find(template => template.id === picked) ?? (phone ? undefined : templates[0])
   const ready = useReadiness(nodes, searchesWeb)
+  const noMaster = useMasterNodeOffered() === false
   const dialogRef = useRef<HTMLDivElement>(null)
   const listRef = useRef<HTMLDivElement>(null)
   const detailRef = useRef<HTMLDivElement>(null)
@@ -152,7 +153,7 @@ export default function AgentTemplateChooser({ nodes, initial, canCopy, onChoose
             {loaded ? null : <SetupLoadState error={loadError} onRetry={() => { setLoadError(null); setAttempt(count => count + 1) }} />}
             {templates.map((template, index) => {
               const Icon = ICONS[template.icon]
-              const missing = needsOf(template).find(need => ready[need] === false)
+              const missing = needsOf(template, noMaster).find(need => ready[need] === false)
               const selected = !phone && template.id === shown?.id
               return (
                 <Fragment key={template.id}>

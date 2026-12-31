@@ -1879,7 +1879,8 @@ function App({ initialSetupPending }: { initialSetupPending: boolean }) {
   }
 
   const handleCreateAgent = async (request: AgentCreationRequest) => {
-    const refresh = () => Promise.all([fetchSessions(), fetchAgents()])
+    // Lists that can't be read say nothing about whether the Agent was created.
+    const refresh = () => Promise.allSettled([fetchSessions(), fetchAgents()])
     let sessionId: string
     try { sessionId = await createAgent(request) } catch (error) {
       // An Agent whose creation stopped halfway is in the lists all the same.
