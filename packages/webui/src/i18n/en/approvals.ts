@@ -31,7 +31,7 @@ export default {
   'approvals.origin.webhook': 'From a webhook',
   'approvals.args.loadFailedStatus': 'Arguments could not be loaded ({status})',
   'approvals.args.loadFailed': 'Arguments could not be loaded.',
-  'approvals.outcome.withRule': 'Approved, and a rule was added',
+  'approvals.outcome.withRule': 'Approved, and won’t ask again',
   'approvals.args.showRaw': 'Show original arguments',
   'approvals.args.hideRaw': 'Hide original arguments',
   'approvals.rules.missing': 'This rule no longer exists.',

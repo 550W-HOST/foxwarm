@@ -33,7 +33,7 @@ const zh: Translation<typeof en> = {
   'approvals.origin.webhook': '来自 Webhook',
   'approvals.args.loadFailedStatus': '无法加载参数（{status}）',
   'approvals.args.loadFailed': '无法加载参数。',
-  'approvals.outcome.withRule': '已批准，并添加规则',
+  'approvals.outcome.withRule': '已批准，以后直接允许',
   'approvals.args.showRaw': '显示原始参数',
   'approvals.args.hideRaw': '隐藏原始参数',
   'approvals.rules.missing': '这条规则已不存在。',
