@@ -1181,7 +1181,7 @@ public sealed partial class LocalSessionTurnHost
         && !(result.ConfirmedSteeringParent && result.FinishReason != "stop")
         && SessionForeground.Outcome(result) == ForegroundEnding.Completed
         && SessionTurnResult.SaysNothing(result.AssistantMessage)
-        && entry.WithState(state => SessionTurnResult.IsUnattended(state, turnFrom));
+        && entry.WithState(state => SessionTurnResult.IsUnattended(state, entry.TurnInputs, turnFrom));
 
     // Audit record of who started the turn, kept on each of its tool rows.
     private void NoteInitiator(IReadOnlyList<JsonObject> rows)

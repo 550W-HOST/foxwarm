@@ -33,25 +33,47 @@ internal static class SessionTurnResult
             part["functionCall"] is null && string.IsNullOrWhiteSpace(SessionWait.Text(part["text"])));
 
     /// <summary>
-    /// Whether no person's message is still unanswered in the turn that is ending: only
-    /// background notices, timers, other Sessions or external events have asked for it.
+    /// Whether no person's message is still without a reply in text as a turn ends, including one
+    /// an earlier turn left: only background notices, timers, other Sessions or external events
+    /// have asked for this turn.
     /// </summary>
+    /// <param name="inputs">Committed input rows of the turn.</param>
     /// <param name="from">The turn's first input, or null when a continued turn doesn't know it.</param>
-    internal static bool IsUnattended(SessionState state, long? from)
+    internal static bool IsUnattended(SessionState state, IReadOnlyList<JsonObject> inputs, long? from)
     {
         for (var index = state.History.Count - 1; index >= 0; index--)
         {
             var message = state.History[index];
-            if (message.Sequence < from)
-                break;
-            if (message.Role == "user" && Source(message.ToJson()) is TurnSource.User or TurnSource.Channel)
-                return false;
-            // An answer settles the input before it.
-            if (message.Role == "model" && message.IsModelVisible && !SessionContinuation.IsIncomplete([message]))
-                break;
+            var row = message.ToJson();
+            // Compaction replaced what came before, perhaps this turn's own input. A summary answers nobody.
+            if (row["__meta"]?["contextBlock"] is not null || row["__meta"]?["preservedFromBlockId"] is not null)
+                return !inputs.Any(FromPerson);
+            if (message.Role == "user")
+            {
+                if (FromPerson(row))
+                    return false;
+                if (SettlesEarlierInput(row))
+                    return true;
+            }
+            else if (SessionContinuation.EndedQuietly(message)
+                || SessionContinuation.Answers(message, earlierTurn: message.Sequence < from))
+                return true;
         }
         return true;
     }
+
+    private static bool FromPerson(JsonObject row) => Source(row) is TurnSource.User or TurnSource.Channel;
+
+    // A wait the Session set for itself ran out, or the rows before belong to the Session this one
+    // was created from.
+    private static bool SettlesEarlierInput(JsonObject row) =>
+        (row["parts"] as JsonArray ?? []).OfType<JsonObject>()
+            .Select(part => SessionWait.Text(part["system"]) ?? SessionWait.Text(part["text"]))
+            .Select(text => text is null ? null : SessionSequenceProjection.ParseWrapper(text))
+            .Any(wrapper => wrapper is { Tag: "foxwarm-system" }
+                && (wrapper.Attributes.GetValueOrDefault("type") == "wait-timeout"
+                    || wrapper.Attributes.GetValueOrDefault("kind") == "session-boundary"
+                        && wrapper.Attributes.GetValueOrDefault("event") is "new-child" or "history-inherited" or "user-child-created"));
 
     internal static void Remember(JsonObject meta, string[] viewers)
     {

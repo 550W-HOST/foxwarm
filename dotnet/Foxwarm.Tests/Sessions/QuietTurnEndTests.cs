@@ -126,6 +126,65 @@ public sealed class QuietTurnEndTests
         Assert.True(joined.Incomplete);
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task A_message_that_got_nothing_stays_continuable_after_queued_events_end_quietly(bool reasoning)
+    {
+        // The event was queued while the empty response was on its way.
+        var run = new Run();
+        run.Chat.QueueAwaitingResult();
+        await run.Queue(Typed);
+        var processing = run.Registry.Runner.ProcessQueueAsync("s");
+        await run.Chat.WaitForStarted("s");
+        await run.Queue(Notice);
+        run.Chat.QueueChatResult(Empty());
+        run.Chat.Complete(reasoning ? Reasoning() : Empty());
+        await processing;
+        Assert.Equal(2, run.Chat.Calls.Count);
+        Assert.True(run.Incomplete);
+        Assert.DoesNotContain(run.History, SessionContinuation.EndedQuietly);
+
+        // So it does after events that come later, until the message has its reply.
+        await run.Turn(Timer, Empty());
+        Assert.True(run.Incomplete);
+        await run.Turn(Notice, ChatResult.Text("The title is changed."));
+        await run.Turn(Notice, Empty());
+        Assert.False(run.Incomplete);
+    }
+
+    [Fact]
+    public void Earlier_messages_are_settled_by_a_reply_beside_a_handoff_a_wait_that_ran_out_or_a_new_session()
+    {
+        const string timeout = "<foxwarm-system kind=\"event\" type=\"wait-timeout\" seconds=\"60\">\nwait timeout\n</foxwarm-system>";
+        const string child = "<foxwarm-system kind=\"session-boundary\" event=\"new-child\" parentSessionId=\"p\" currentSessionId=\"s\" />";
+        static JsonObject User(string text) => new() { ["role"] = "user", ["parts"] = new JsonArray(new JsonObject { ["text"] = text }) };
+        static JsonObject Call(string? text, string name) => new()
+        {
+            ["role"] = "model",
+            ["parts"] = new JsonArray(new JsonObject { ["text"] = text ?? "" }, new JsonObject
+            {
+                ["functionCall"] = new JsonObject { ["id"] = "c", ["name"] = name, ["args"] = new JsonObject { ["waitAnySessions"] = new JsonArray("w") } },
+            }),
+        };
+        static bool Unattended(params JsonObject[] rows)
+        {
+            for (var index = 0; index < rows.Length; index++)
+                rows[index]["__meta"] = new JsonObject { ["seq"] = index + 1 };
+            var state = new Run().Entry.WithState(value => value);
+            foreach (var row in rows)
+                state.History.Add(HistoryMessage.FromJson(row));
+            return SessionTurnResult.IsUnattended(state, [rows[^1]], rows.Length);
+        }
+
+        Assert.True(Unattended(User(Typed), Call("Started; I'll report back.", "wait"), User(Peer)));
+        Assert.False(Unattended(User(Typed), Call(null, "wait"), User(Peer)));
+        // Words beside an ordinary call are no reply.
+        Assert.False(Unattended(User(Typed), Call("Let me look.", "exec"), User(Peer)));
+        Assert.True(Unattended(User(Typed), Call(null, "wait"), User(timeout)));
+        Assert.True(Unattended(User(Typed), User(child)));
+    }
+
     [Fact]
     public async Task Stopped_failed_and_truncated_turns_stay_continuable()
     {

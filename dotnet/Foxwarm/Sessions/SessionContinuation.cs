@@ -133,6 +133,21 @@ public static class SessionContinuation
         Text(Property(message, "role")) == "model"
         && Flag(Property(Property(message, "__meta"), SessionTurnResult.QuietEnd), true);
 
+    /// <summary>
+    /// Whether a model row gave the input before it a reply in text. In the turn that is ending,
+    /// text beside a call is only progress. In an earlier one it is the reply when that call ended
+    /// the turn, as in "Started, I'll report back" beside a wait.
+    /// </summary>
+    internal static bool Answers(HistoryMessage message, bool earlierTurn) =>
+        message.Role == "model" && message.IsModelVisible
+        && (!IsIncomplete([message])
+            || earlierTurn
+                && Parts(message.Data).Any(part => Meaningful(Property(part, "text")))
+                && Parts(message.Data).Select(part => Property(part, "functionCall"))
+                    .Any(call => Text(Property(call, "name")) == "wait" || TerminalCall(call)));
+
+    internal static bool EndedQuietly(HistoryMessage message) => QuietEnd(message.Data);
+
     private static bool Transparent(JsonElement message) =>
         Flag(Property(Property(message, "__meta"), "temporary"), true)
         || Flag(Property(Property(message, "__meta"), "optimistic"), true)
