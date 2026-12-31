@@ -102,7 +102,8 @@ try {
       const row = document.querySelector('[data-turn-files]').closest('[data-timeline-activity]')
       const line = button => {
         const box = button.getBoundingClientRect(), arrow = button.querySelector('svg').getBoundingClientRect(), text = document.createRange()
-        text.selectNodeContents(button.querySelector('span'))
+        // The letters themselves: a box around them is as high as its line, whatever the font.
+        text.selectNodeContents(document.createTreeWalker(button, NodeFilter.SHOW_TEXT).nextNode())
         const words = text.getBoundingClientRect()
         return { height: box.height, left: box.left, arrow: [arrow.left, arrow.width, arrow.top - box.top], text: [words.left, words.top - box.top], color: getComputedStyle(button).color, top: box.top, bottom: box.bottom, right: box.right }
       }
