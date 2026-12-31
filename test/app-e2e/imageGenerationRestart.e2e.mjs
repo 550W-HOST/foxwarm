@@ -104,11 +104,11 @@ test('generated images survive an application restart and still replay for anoth
   const anonymous = await fetch(`${baseUrl}/api${refs[0].apiPath}`)
   assert.equal(anonymous.status, 401)
 
-  // The WebUI still renders both stored images from the restarted server.
+  // The WebUI still renders thumbnails of both stored images from the restarted server.
   await openSession(sessionId)
   const rendered = await waitForRenderedImages(2)
   assert.deepEqual(rendered.map(image => image.loaded), [true, true])
-  assert.match(rendered[0].src, /\/api\/blobs\/[a-f0-9]{64}\.png$/)
+  for (const image of rendered) assert.match(image.src, /\/api\/blobs\/[a-f0-9]{64}\.png\?thumb=\d+$/)
 
   // Another edit still replays both original images as native calls: the scripted
   // provider fails the request unless both original byte strings arrive.

@@ -133,10 +133,10 @@ test('a hosted image reply renders in the WebUI, reloads, and replays its bytes 
   // The WebUI transport payload never carries raw image bytes.
   assert.equal(JSON.stringify(canonical).includes('iVBORw0KGgo'), false)
 
-  // The rendered image really decoded, and it came from the blob route.
+  // The rendered image really decoded, and it is the blob route's thumbnail.
   assert.equal(firstRendered.length, 1)
   assert.equal(firstRendered[0].loaded, true)
-  assert.match(firstRendered[0].src, /\/api\/blobs\/[a-f0-9]{64}\.png$/)
+  assert.match(firstRendered[0].src, /\/api\/blobs\/[a-f0-9]{64}\.png\?thumb=\d+$/)
 
   // The blob route serves the bytes to an authenticated caller and rejects anonymous access.
   const authorized = await fetchBlob(refs[0].apiPath, { Authorization: `Bearer ${token}` })

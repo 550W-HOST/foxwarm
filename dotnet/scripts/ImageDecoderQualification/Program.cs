@@ -45,7 +45,10 @@ var cropped = await worker.RunAsync(
 );
 if (cropped is not { Mime: "image/jpeg", Width: 3072, Height: 2048 })
     throw new Exception("large JPEG crop failed");
-Console.WriteLine("large JPEG conversion and crop passed");
+var thumbnail = await worker.RunAsync(DecodeOperation.Thumbnail, jpeg, "image/jpeg");
+if (thumbnail is not { Mime: "image/webp", Width: 640, Height: 480 })
+    throw new Exception("large JPEG thumbnail failed");
+Console.WriteLine("large JPEG conversion, crop and thumbnail passed");
 
 (string Name, string Diagnostic)[] cases =
 [
