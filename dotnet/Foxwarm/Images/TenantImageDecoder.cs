@@ -104,6 +104,17 @@ internal sealed class TenantImageDecoder(
         return new(r.Bytes, r.Mime, r.Width, r.Height);
     }
 
+    /// <summary>Whether decoding leaves this process, one at a time for the tenant.</summary>
+    internal bool Isolated => tenant is not null;
+
+    internal async Task<RasterCodec.Variant> ThumbnailAsync(byte[] bytes, string mime)
+    {
+        if (tenant is null)
+            return await Task.Run(() => RasterThumbnail.Create(bytes, mime));
+        var r = await Run(DecodeOperation.Thumbnail, bytes, mime, CancellationToken.None);
+        return new(r.Bytes, r.Mime, r.Width, r.Height);
+    }
+
     internal async Task<RasterCodec.Variant> CropAsync(
         byte[] bytes,
         string mime,

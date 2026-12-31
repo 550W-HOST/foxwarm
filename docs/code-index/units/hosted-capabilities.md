@@ -62,7 +62,7 @@ What each surface does when `MasterNode` is false.
 
 ## D-capability-scratch-guard
 
-**Approved plan §12 (scratch guard).** A replica's `FOXWARM_SCRATCH_DIR` may hold only `state/logs`, `state/provider-image-cache`, `foxwarm-uploads` and `.temp`. `HostedStartupTests.ScratchOutsideAllowlist` names everything else; the hosted turn scenario fails if anything is left there after a turn, a memory write and a Node-less exec.
+**Approved plan §12 (scratch guard).** A replica's `FOXWARM_SCRATCH_DIR` may hold only `state/logs`, `state/provider-image-cache`, `state/image-thumbnail-cache`, `foxwarm-uploads` and `.temp`. `HostedStartupTests.ScratchOutsideAllowlist` names everything else; the hosted turn scenario fails if anything is left there after a turn, a memory write and a Node-less exec.
 
 ## P1 limitations
 

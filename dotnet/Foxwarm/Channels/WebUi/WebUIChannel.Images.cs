@@ -203,12 +203,43 @@ internal sealed partial class WebUIChannel
             .WithMetadata(new WebUiDownloadResource("blob"));
     }
 
+    // `?thumb=<version>` on either blob route, after that route's own access check.
+    private async Task<IResult> ThumbnailResultAsync(string blobId, HttpContext context)
+    {
+        const string LongLived = "private, max-age=31536000, immutable";
+        var headers = context.Response.Headers;
+        var tag = ImageBlobStore.ThumbnailTag(blobId);
+        headers.XContentTypeOptions = "nosniff";
+        if (context.Request.Headers.IfNoneMatch.ToString() == tag)
+        {
+            headers.ETag = tag;
+            headers.CacheControl = LongLived;
+            return Results.StatusCode(304);
+        }
+        var thumbnail = await sessions.Images.ThumbnailAsync(blobId, context.RequestAborted);
+        if (!downloads.Authorizes(context))
+            WebUiAccess.Request(context)?.Require();
+        // A browser would paint the readable part of a damaged image, which looks like a real one.
+        if (thumbnail.Broken)
+        {
+            headers.CacheControl = "private, no-store";
+            return Results.Json(new JsonObject { ["error"] = "Image is damaged." }, statusCode: 422);
+        }
+        // An original sent because the thumbnail failed isn't kept under the thumbnail's URL.
+        headers.CacheControl = thumbnail.Settled ? LongLived : "private, no-store";
+        if (thumbnail.Settled)
+            headers.ETag = tag;
+        return Results.File(thumbnail.Bytes, thumbnail.MimeType);
+    }
+
     private async Task<IResult> BlobResultAsync(string blobId, HttpContext context)
     {
         try
         {
             if (!sessions.Images.Exists(blobId))
                 return Results.NotFound(new JsonObject { ["error"] = "Image is unavailable." });
+            if (context.Request.Query.ContainsKey("thumb") && ImageBlobStore.SafeMime(blobId) is not null)
+                return await ThumbnailResultAsync(blobId, context);
             var reference = new JsonObject { ["blobId"] = blobId, ["sha256"] = blobId[..64] };
             var bytes = await sessions.Images.ReadAsync(reference, context.RequestAborted);
             if (!downloads.Authorizes(context))

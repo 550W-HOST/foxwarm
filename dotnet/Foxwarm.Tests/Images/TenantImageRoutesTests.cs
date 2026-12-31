@@ -61,6 +61,10 @@ public sealed class TenantImageRoutesTests
                     hydrated["parts"]![0]!["inlineData"]!["mimeType"]!.ToString()
                 );
             }
+            // GIF always converts: through the tenant's isolated decoder in hosted mode.
+            var thumbnail = await f.Manager.Images.ThumbnailAsync(reference["blobId"]!.ToString(), default);
+            Assert.Equal(("image/webp", true), (thumbnail.MimeType, thumbnail.Settled));
+            Assert.True(File.Exists(f.Manager.Images.ThumbnailPath(reference["blobId"]!.ToString())));
             var crop = await f.Manager.CropImageAsync(
                 f.Owner,
                 new JsonObject

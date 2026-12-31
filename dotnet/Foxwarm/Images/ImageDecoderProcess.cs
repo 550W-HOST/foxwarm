@@ -139,6 +139,12 @@ internal sealed class ImageDecoderProcess(string executable, Action<string> diag
                         && limited
                         && origin == 0
                         && n is > 0 and <= MaxBytes,
+                    DecodeOperation.Thumbnail => Mimes[Math.Clamp(m, 0, Mimes.Length - 1)]
+                        == "image/webp"
+                        && w is > 0 and <= RasterThumbnail.MaxEdge
+                        && ht is > 0 and <= RasterThumbnail.MaxEdge
+                        && origin == 0
+                        && n is > 0 and <= MaxBytes,
                     DecodeOperation.Optimize => m is >= 1 and <= 4
                         && limited
                         && origin == 0

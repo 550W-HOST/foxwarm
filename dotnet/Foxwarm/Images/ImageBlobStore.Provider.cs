@@ -494,7 +494,7 @@ internal sealed partial class ImageBlobStore
                         await file.WriteAsync(converted.Bytes);
                 }
                 File.Move(temp, path, true);
-                TrimDerivedCache(root);
+                TrimDerivedCache(root, "*.cache", 512L * 1024 * 1024);
             }
             catch (Exception error) when (error is IOException or UnauthorizedAccessException) { }
             finally
@@ -509,7 +509,8 @@ internal sealed partial class ImageBlobStore
         }
     }
 
-    private static void TrimDerivedCache(string root)
+    // Down to three quarters of the limit, oldest first, at most every ten minutes.
+    internal static void TrimDerivedCache(string root, string pattern, long limit)
     {
         // A best-effort, process-exit-safe lease applies only to disposable variants.
         try
@@ -532,16 +533,16 @@ internal sealed partial class ImageBlobStore
             lease.SetLength(8);
             lease.Flush();
             var entries = new DirectoryInfo(root)
-                .EnumerateFiles("*.cache", SearchOption.AllDirectories)
+                .EnumerateFiles(pattern, SearchOption.AllDirectories)
                 .OrderBy(file => file.LastWriteTimeUtc)
                 .ToArray();
             var total = entries.Sum(file => file.Length);
-            if (total > 512L * 1024 * 1024)
+            if (total > limit)
                 foreach (var entry in entries)
                 {
                     total -= entry.Length;
                     entry.Delete();
-                    if (total <= 384L * 1024 * 1024)
+                    if (total <= limit / 4 * 3)
                         break;
                 }
         }

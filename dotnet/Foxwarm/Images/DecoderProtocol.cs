@@ -12,6 +12,7 @@ internal enum DecodeOperation
     RequireHeif,
     Crop,
     Identify,
+    Thumbnail,
 }
 
 internal static class DecoderProtocol

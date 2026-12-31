@@ -107,12 +107,7 @@ internal static class RasterCodec
         else
         {
             var probe = sourceProbe = Inspect(bytes, mime);
-            var swapped =
-                probe.Origin
-                is SKEncodedOrigin.LeftTop
-                    or SKEncodedOrigin.RightTop
-                    or SKEncodedOrigin.RightBottom
-                    or SKEncodedOrigin.LeftBottom;
+            var swapped = Swaps(probe.Origin);
             var width = swapped ? probe.Height : probe.Width;
             var height = swapped ? probe.Width : probe.Height;
             var pixels = (long)width * height;
@@ -187,14 +182,16 @@ internal static class RasterCodec
         }
     }
 
-    private static SKBitmap Orient(SKBitmap raw, SKEncodedOrigin origin)
-    {
-        var swap =
-            origin
+    internal static bool Swaps(SKEncodedOrigin origin) =>
+        origin
             is SKEncodedOrigin.LeftTop
                 or SKEncodedOrigin.RightTop
                 or SKEncodedOrigin.RightBottom
                 or SKEncodedOrigin.LeftBottom;
+
+    internal static SKBitmap Orient(SKBitmap raw, SKEncodedOrigin origin)
+    {
+        var swap = Swaps(origin);
         var result = new SKBitmap(
             swap ? raw.Height : raw.Width,
             swap ? raw.Width : raw.Height,

@@ -78,7 +78,9 @@ internal static partial class ConversationAttachments
             if (part["toolUseId"] is not null && (part["inlineDataRef"] ?? part["inlineData"]) is not null)
             {
                 item = Fields(part, "toolUseId");
-                if (part["inlineDataRef"] is JsonObject reference) item["inlineDataRef"] = reference.DeepClone();
+                // What the thumbnails and the viewer need. A running activity sends its list again with every change.
+                if (part["inlineDataRef"] is JsonObject reference)
+                    item["inlineDataRef"] = Fields(reference, "blobId", "path", "mimeType", "width", "height");
                 else item["inlineData"] = part["inlineData"]?.DeepClone();
             }
             if (part["functionCall"] is JsonObject call && Text(call["name"]) is "send_file" or "functions.send_file" or "call_tool" or "ctl"

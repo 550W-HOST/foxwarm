@@ -136,6 +136,28 @@ public abstract partial class ArchiveStoreContractTests
         Assert.DoesNotContain("hidden-output", page.ToJsonString());
     }
 
+    [Fact]
+    public async Task Conversation_activity_names_its_images_without_their_tool_output()
+    {
+        await using var archive = await CreateAsync();
+        static JsonObject Picture(int index) => new()
+        {
+            ["toolUseId"] = "look",
+            ["inlineDataRef"] = new JsonObject
+            {
+                ["imageId"] = "look#" + index, ["blobId"] = new string((char)('a' + index), 64) + ".png", ["format"] = "png", ["mimeType"] = "image/png",
+                ["byteLength"] = 5000, ["sha256"] = new string((char)('a' + index), 64), ["width"] = 1280, ["height"] = 800,
+            },
+            ["imageMeta"] = new JsonObject { ["imageId"] = "look#" + index },
+        };
+        var page = Conversation(archive.Session("parent"), Said("model", 1, CallPart("look")), Said("tool", 2, ResultPart("look"), Picture(0), Picture(1)))
+            .Page(new(), new())!;
+        var parts = page["rows"]![0]!["attachments"]![0]!["parts"]!.AsArray();
+        Assert.Equal(2, parts.Count);
+        Assert.Equal(["blobId", "height", "mimeType", "width"], parts[0]!["inlineDataRef"]!.AsObject().Select(field => field.Key).Order());
+        Assert.DoesNotContain("hidden-output", page.ToJsonString());
+    }
+
     [Theory]
     [InlineData("exec", false)]
     [InlineData("ctl", false)]

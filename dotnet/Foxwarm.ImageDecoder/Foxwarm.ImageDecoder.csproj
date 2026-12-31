@@ -14,7 +14,7 @@
     <ILLinkTreatWarningsAsErrors>true</ILLinkTreatWarningsAsErrors>
   </PropertyGroup>
   <ItemGroup>
-    <Compile Include="../Foxwarm/Images/RasterCodec.cs;../Foxwarm/Images/HeifDecoder.cs;../Foxwarm/Images/RasterCrop.cs;../Foxwarm/Images/DecoderProtocol.cs" />
+    <Compile Include="../Foxwarm/Images/RasterCodec.cs;../Foxwarm/Images/HeifDecoder.cs;../Foxwarm/Images/RasterCrop.cs;../Foxwarm/Images/RasterThumbnail.cs;../Foxwarm/Images/DecoderProtocol.cs" />
     <PackageReference Include="SkiaSharp" Version="4.153.1" />
     <PackageReference Include="SkiaSharp.NativeAssets.Linux.NoDependencies" Version="4.153.1" />
   </ItemGroup>
