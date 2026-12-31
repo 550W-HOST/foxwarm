@@ -53,10 +53,17 @@ public sealed class HostedOwnerRecoveryTests
                     var payload =
                         """{"type":"response.completed","response":{"id":"synthetic-startup","output":[{"type":"message","role":"assistant","content":[{"type":"output_text","text":"Synthetic work received."}]}],"usage":{"input_tokens":10,"output_tokens":3}}}""";
                     context.Response.ContentType = "text/event-stream";
-                    await context.Response.OutputStream.WriteAsync(
-                        Encoding.UTF8.GetBytes("data: " + payload + "\n\n")
-                    );
-                    context.Response.Close();
+                    try
+                    {
+                        await context.Response.OutputStream.WriteAsync(
+                            Encoding.UTF8.GetBytes("data: " + payload + "\n\n")
+                        );
+                        context.Response.Close();
+                    }
+                    catch (HttpListenerException)
+                    {
+                        // This client left, as a finished test's manager does; others may still come.
+                    }
                 }
             }
             catch (Exception error)
