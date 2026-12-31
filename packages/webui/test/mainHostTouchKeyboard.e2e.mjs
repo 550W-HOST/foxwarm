@@ -19,16 +19,25 @@ const picture = join(host.root, 'receipt.png')
 const errors = []
 let chromium
 
+const options = Array.from({ length: 6 }, (_, index) => ({ label: `Plan ${index + 1}`, description: 'What this plan costs, how long it takes and what it leaves for later.' }))
+const CALLS = {
+  questions: ['ask_user', { questions: [{ question: 'Which plan suits the trip?', options }, { question: 'And which one if it rains?', options }] }],
+  approval: ['exec', { summary: 'Remove the old bookings', command: Array.from({ length: 30 }, (_, index) => `echo booking ${index + 1}`).join('\n') }],
+}
+
 const model = createServer(async (request, response) => {
-  for await (const _ of request);
+  let raw = ''; for await (const chunk of request) raw += chunk
+  const call = JSON.parse(raw).input.at(-1)?.type !== 'function_call_output' && CALLS[/TRIP:(\w+)/.exec(raw)?.[1]]
+  const output = call ? { type: 'function_call', call_id: 'trip', name: call[0], arguments: JSON.stringify(call[1]) } : { type: 'message', role: 'assistant', content: [{ type: 'output_text', text: 'Noted.' }] }
   response.writeHead(200, { 'content-type': 'text/event-stream' })
-  response.end('data: ' + JSON.stringify({ type: 'response.completed', response: { output: [{ type: 'message', role: 'assistant', content: [{ type: 'output_text', text: 'Noted.' }] }], usage: { input_tokens: 4, output_tokens: 2 } } }) + '\n\n')
+  response.end('data: ' + JSON.stringify({ type: 'response.completed', response: { output: [output], usage: { input_tokens: 4, output_tokens: 2 } } }) + '\n\n')
 })
 model.listen(0, '127.0.0.1'); await once(model, 'listening')
 
 before(async () => {
   await writeFile(picture, Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==', 'base64'))
   await writeFile(host.modelPath, JSON.stringify({ default: 'local/wire', providers: { local: { providerType: 'openai-responses', baseUrl: `http://127.0.0.1:${model.address().port}`, models: ['wire', 'other'] } } }))
+  await writeFile(join(host.data, 'state/tool-authorization.yaml'), 'version: 1\nrules:\n  - id: confirm-exec\n    action: ask\n    op: env.exec\n')
   await host.start()
   assert.equal((await host.api('POST', '/api/sessions', { agentId: 'main', sessionId: 'ledger' })).status, 200)
   assert.equal((await host.api('POST', '/api/sessions', { agentId: 'main', sessionId: 'audit', parentSessionId: 'ledger' })).status, 200)
@@ -391,12 +400,68 @@ for (const [engine, phone, skip] of [['Chromium', phoneInChromium, false], ['Web
   }))
 }
 
+let trip
+/** A topic whose background work asks two questions and waits for an approval. */
+const planTrip = () => trip ??= (async () => {
+  assert.equal((await host.api('POST', '/api/sessions', { agentId: 'main', sessionId: 'trip' })).status, 200)
+  // Simple mode lists a topic once it has a message.
+  assert.equal((await host.api('POST', '/api/sessions/trip/message', { text: 'Plan the trip.' })).status, 202)
+  for (const kind of ['questions', 'approval']) {
+    assert.equal((await host.api('POST', '/api/sessions', { agentId: 'main', sessionId: 'trip-' + kind, parentSessionId: 'trip' })).status, 200)
+    assert.equal((await host.api('POST', `/api/sessions/trip-${kind}/message`, { text: 'TRIP:' + kind })).status, 202)
+  }
+})()
+
+const DOCK = '[data-question-dock]', BODY = '[data-question-dock-body]', FIELD = `${BODY} textarea`
 /** What main.tsx publishes for a keyboard in iOS Safari: 395 of the page's pixels are visible, from the 268th on. */
 const raiseKeyboard = page => page.evaluate(() => { const root = document.documentElement; root.style.setProperty('--foxwarm-app-height', '395px'); root.style.setProperty('--foxwarm-app-top-offset', '268px'); root.toggleAttribute('data-foxwarm-viewport-pinned', true) })
+const lowerKeyboard = page => page.evaluate(() => { const root = document.documentElement; root.style.removeProperty('--foxwarm-app-height'); root.style.setProperty('--foxwarm-app-top-offset', '0px'); root.toggleAttribute('data-foxwarm-viewport-pinned', false) })
+const boxes = (page, ...selectors) => page.evaluate(selectors => selectors.map(selector => {
+  const { top, bottom } = [...document.querySelectorAll(selector)].find(element => element.getClientRects().length).getBoundingClientRect()
+  return { top: Math.round(top), bottom: Math.round(bottom) }
+}), selectors)
 
 for (const [engine, phone, skip] of [['Chromium', phoneInChromium, false], ['WebKit', phoneInWebKit, !process.env.FOXWARM_WEBKIT && 'FOXWARM_WEBKIT is not set']]) {
   for (const mode of ['full', 'simple']) {
-    const header = mode === 'full' ? '.mobile-chat-floating-header' : '[data-simple-header]'
+    const header = mode === 'full' ? '.mobile-chat-floating-header' : '[data-simple-header]', FORM = '.foxwarm-chat-composer-form'
+    const start = async (page, visible) => {
+      await planTrip()
+      assert.equal((await host.api('POST', '/api/webui/settings', { mode })).status, 200)
+      await page.goto(host.origin); await waitForWebUiReady(page)
+      if (mode === 'full') return
+      await page.tap('[data-simple-drawer-open]'); await visible('[data-simple-topic="trip"]'); await page.tap('[data-simple-topic="trip"]')
+    }
+
+    test(`${engine}: a question or approval stays between the header and the keyboard (${mode} mode)`, { skip }, () => phone(async (page, { visible }) => {
+      await start(page, visible)
+      for (const kind of ['questions', 'approval']) {
+        if (mode === 'full') await page.evaluate(id => window.foxwarmTest.switchToSession(id), 'trip-' + kind)
+        else { const tab = `[data-dock-item-session="trip-${kind}"]`; await visible(tab); await page.tap(tab) }
+        await visible(kind === 'questions' ? FIELD : `${BODY} [data-approval-form]`)
+        // Simple mode's notice about another topic moves the page down for ten seconds.
+        await until(() => page.evaluate(() => !document.querySelector('[data-notice-stack] [role="status"]')), 'no notice')
+        const rest = JSON.stringify(await boxes(page, header, DOCK, BODY, FORM))
+        if (kind === 'questions') await page.tap(FIELD)
+        await raiseKeyboard(page)
+        const above = async () => {
+          const [head, dock, body, actions, form] = await boxes(page, header, DOCK, BODY, `${BODY} [data-dock-actions]`, FORM)
+          return { fits: dock.top >= head.bottom && body.bottom <= dock.bottom && dock.bottom <= form.top && form.bottom <= 268 + 395, whole: actions.bottom <= body.bottom && actions.top - body.top > 60, from: body.top, to: actions.top }
+        }
+        await until(async () => { const now = await above(); return now.fits && now.whole }, `the ${kind} to fit`)
+        if (kind === 'questions') await until(async () => { const { from, to } = await above(), [field] = await boxes(page, FIELD); return field.top >= from && field.bottom <= to }, 'the field being filled in to show')
+        // Everything else is a scroll away: the question and its options, or what is to be approved.
+        const parts = kind === 'questions' ? [`${BODY} legend`, ...options.map(option => `${BODY} [data-question-option="${option.label}"]`)] : [`${BODY} [data-approval-form] > *`]
+        for (const part of parts) {
+          await page.$eval(part, element => element.scrollIntoView({ block: 'nearest' }))
+          const { fits, from, to } = await above(), [box] = await boxes(page, part)
+          assert(fits && box.top >= from && box.top < to - 20, `${part} can be read: ${JSON.stringify({ box, from, to })}`)
+        }
+        await page.evaluate(() => document.activeElement.blur())
+        await lowerKeyboard(page)
+        await until(async () => JSON.stringify(await boxes(page, header, DOCK, BODY, FORM)) === rest, 'everything back in its place')
+      }
+    }))
+
     test(`${engine}: a notice stays in its strip above the page over a keyboard (${mode} mode)`, { skip }, () => phone(async page => {
       assert.equal((await host.api('POST', '/api/webui/settings', { mode })).status, 200)
       // A push target that no longer exists says so in a notice, in both modes, for 4.5 seconds.

@@ -485,6 +485,33 @@ html.dark {
   padding-bottom: max(1rem, var(--foxwarm-chat-composer-safe-area-bottom));
 }
 
+/* The composer ends below the Chat header, also with a keyboard up: the question dock gives way and
+   its body scrolls. The 2.5rem are the composer's own empty top padding. */
+.foxwarm-chat-composer {
+  display: flex;
+  flex-direction: column;
+  max-height: calc(100% - var(--chat-mobile-header-height, 0px) + 2.5rem);
+}
+.foxwarm-chat-composer-inner {
+  display: flex;
+  flex-direction: column;
+  justify-content: flex-end;
+  min-height: 0;
+}
+.foxwarm-chat-composer-inner > * { flex-shrink: 0; }
+.foxwarm-chat-composer-inner > [data-question-dock] {
+  display: flex;
+  flex-direction: column;
+  flex-shrink: 1;
+  min-height: 0;
+}
+.foxwarm-chat-composer-inner > [data-question-dock] > button { flex-shrink: 0; }
+.foxwarm-chat-composer-inner > [data-question-dock] > [data-question-dock-body] { min-height: 0; }
+/* Over a phone's keyboard an open request needs the room of simple mode's background work cards. */
+@media (max-width: 767px) {
+  html[data-foxwarm-viewport-pinned] .foxwarm-chat-composer-inner:has(> [data-question-dock-expanded="true"]) > [data-progress-cards] { display: none; }
+}
+
 /* Hide scrolled Timeline text below the floating composer and behind its lower edge.
    The fade starts near the form's middle so its upper part keeps the translucent look;
    the native scrollbar gutter stays uncovered. */

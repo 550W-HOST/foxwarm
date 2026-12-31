@@ -664,6 +664,19 @@ export function QuestionDockView({ items, approvalDock, onRuleOpenChange, resetK
     if (shownKeyRef.current === answered && isExpanded && current?.kind === 'question' && hasTimelineCard(current, ownSessionId, cards)) cards?.reveal(current.record)
   }, [items, current, isExpanded, cards, ownSessionId])
   useLayoutEffect(() => { shownKeyRef.current = isExpanded ? currentKey : null })
+  // A phone's keyboard shrinks the body after the field was focused, so the field is brought back into view.
+  const bodyRef = useRef<HTMLDivElement>(null)
+  const scrolls = !uncapped && isExpanded && !settled && !!current
+  useEffect(() => {
+    const body = bodyRef.current
+    if (!scrolls || !body) return
+    const observer = new ResizeObserver(() => {
+      const field = document.activeElement
+      if (isTextEntry(field) && body.contains(field)) field!.scrollIntoView({ block: 'nearest' })
+    })
+    observer.observe(body)
+    return () => observer.disconnect()
+  }, [scrolls])
   if (settled) return (
     <div role="status" data-approval-settled className="mb-2 flex items-center justify-between gap-2 rounded-lg border border-fw-border bg-fw-surface px-3 py-2 text-fw-control text-fw-text">
       {t('approvals.alreadySettled')}
@@ -691,7 +704,7 @@ export function QuestionDockView({ items, approvalDock, onRuleOpenChange, resetK
         <ChevronDown size={14} aria-hidden="true" className={`ml-auto shrink-0 text-fw-text-muted ${isExpanded ? 'rotate-180' : ''}`} />
       </button>
       {isExpanded && (
-        <div data-question-dock-body
+        <div ref={bodyRef} data-question-dock-body
           // The space below is content, not padding: the sticky buttons (DockActions) stop at padding, and text would show under them.
           className={`${uncapped ? '' : 'max-h-[min(55vh,28rem)] scroll-pb-16 overflow-y-auto '}border-t border-fw-border px-3 pt-2 after:block after:h-3 after:content-['']`}>
           {items.length > 1 && (
