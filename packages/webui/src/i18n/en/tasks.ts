@@ -35,6 +35,7 @@ export default {
   'tasks.notLoaded': '{count} additional tasks not loaded.',
   'tasks.noMatches': 'No tasks match these filters',
   'tasks.empty': 'No tasks',
+  'tasks.emptyHint': 'When one session hands work to another, this page shows who is doing it, how it’s going and the result. You can also create a task yourself and give it to a session.',
   'tasks.board.empty': 'No tasks in this column',
   'tasks.column.task': 'Task',
   'tasks.column.status': 'Status',

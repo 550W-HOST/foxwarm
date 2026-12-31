@@ -30,14 +30,14 @@ const zh: Translation<typeof en> = {
   'proposals.runFilter.clear': '显示全部提案',
 
   'proposals.empty.open': '没有待处理的提案',
-  'proposals.empty.openText': '复盘已结束的会话时，如果发现值得长期沿用的规则或笔记，会在这里列出，由你接受或驳回。',
+  'proposals.empty.openText': '提案是对记忆和技能的修改建议，由你决定要不要采纳。复盘已结束的会话时，如果发现值得长期记住的经验，会列在这里。',
   'proposals.empty.accepted': '没有已接受的提案',
   'proposals.empty.rejected': '没有已驳回的提案',
   'proposals.empty.stale': '没有已过期的提案',
   'proposals.empty.run': '这次运行没有产生提案',
   'proposals.empty.agentOff': '{agent} 的复盘已关闭。开启后，会复盘它的会话，从中提取可长期沿用的经验。',
   'proposals.empty.turnOn': '为 {agent} 开启复盘',
-  'proposals.empty.allOff': '所有 Agent 的复盘都已关闭。为某个 Agent 开启复盘后，提案会显示在这里。',
+  'proposals.empty.allOff': '提案是对记忆和技能的修改建议，由你决定要不要采纳。为某个 Agent 开启复盘后，它会从已结束的会话里找出值得长期记住的经验，列在这里。',
 
   'proposals.agent.title': '复盘设置',
   'proposals.agent.settingsFor': '{agent} 的复盘设置',

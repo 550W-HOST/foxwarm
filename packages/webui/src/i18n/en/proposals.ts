@@ -29,14 +29,14 @@ export default {
   'proposals.runFilter.clear': 'Show all proposals',
 
   'proposals.empty.open': 'No open proposals',
-  'proposals.empty.openText': 'When a review of finished sessions finds a lasting rule or note, it shows up here for you to accept or reject.',
+  'proposals.empty.openText': 'Proposals are suggested changes to memory and skills, for you to accept or reject. When a review of finished sessions finds a lasting lesson, it shows up here.',
   'proposals.empty.accepted': 'No accepted proposals',
   'proposals.empty.rejected': 'No rejected proposals',
   'proposals.empty.stale': 'No stale proposals',
   'proposals.empty.run': 'No proposals from this run',
   'proposals.empty.agentOff': 'Review is off for {agent}. Turn it on to review its sessions for lasting lessons.',
   'proposals.empty.turnOn': 'Turn on review for {agent}',
-  'proposals.empty.allOff': 'Review is off for every agent. Turn it on for an agent to start collecting proposals.',
+  'proposals.empty.allOff': 'Proposals are suggested changes to memory and skills, for you to accept or reject. Turn on review for an agent, and lasting lessons from its finished sessions show up here.',
 
   'proposals.agent.title': 'Review settings',
   'proposals.agent.settingsFor': 'Review settings for {agent}',
