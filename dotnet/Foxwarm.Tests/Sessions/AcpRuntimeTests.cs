@@ -19,6 +19,33 @@ public sealed partial class AcpRuntimeTests
         );
 
     [Fact]
+    public async Task Complete_record_on_a_full_pipe_read_does_not_need_more_output_or_eof()
+    {
+        using var temp = new TempDirectory();
+        var start = ExternalProcess.StartInfo("cat", temp.Path, []);
+        await using var process = ExternalProcess.Start(start, "peer");
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+
+        // Exactly 4096 bytes including LF. An agent waiting for a permission reply holds
+        // its output open and writes nothing else until the client handles this line.
+        var record = new string('界', 1365);
+        await process.Input.BaseStream.WriteAsync(
+            Encoding.UTF8.GetBytes(record + "\n"),
+            timeout.Token
+        );
+        Assert.Equal(record, await process.Output.ReadAsync(timeout.Token));
+
+        // A multibyte character across reads, CRLF and another record in the same write.
+        var next = new string('x', 8191) + "🦊";
+        await process.Input.BaseStream.WriteAsync(
+            Encoding.UTF8.GetBytes(next + "\r\nlast\n"),
+            timeout.Token
+        );
+        Assert.Equal(next, await process.Output.ReadAsync(timeout.Token));
+        Assert.Equal("last", await process.Output.ReadAsync(timeout.Token));
+    }
+
+    [Fact]
     public async Task New_context_commits_one_effect_and_the_next_run_resumes_with_only_new_input()
     {
         await using var f = await AcpRuntimeFixture.CreateAsync();
