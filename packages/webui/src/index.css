@@ -485,8 +485,10 @@ html.dark {
   padding-bottom: max(1rem, var(--foxwarm-chat-composer-safe-area-bottom));
 }
 
-/* The composer ends below the Chat header, also with a keyboard up: the question dock gives way and
-   its body scrolls. The 2.5rem are the composer's own empty top padding. */
+/* The composer ends below the Chat header, also with a keyboard up. The 2.5rem are its own empty top
+   padding. What doesn't fit is taken from its scrolling parts in proportion: the question dock's body,
+   the pending messages, the attachments and the editor. Each keeps a minimum, the dock's being its
+   buttons (DockActions measures them) and the field being filled in. */
 .foxwarm-chat-composer {
   display: flex;
   flex-direction: column;
@@ -503,13 +505,62 @@ html.dark {
   display: flex;
   flex-direction: column;
   flex-shrink: 1;
-  min-height: 0;
 }
+.foxwarm-chat-composer-inner > [data-question-dock-expanded="true"] { min-height: calc(var(--dock-actions-height, 57px) + 5.375rem); }
 .foxwarm-chat-composer-inner > [data-question-dock] > button { flex-shrink: 0; }
 .foxwarm-chat-composer-inner > [data-question-dock] > [data-question-dock-body] { min-height: 0; }
+.foxwarm-chat-composer-inner > :is([data-pending-messages], [data-composer-send-failure]) { flex-shrink: 1; min-height: 2rem; overflow-y: auto; }
+.foxwarm-chat-composer-form-anchor {
+  --composer-attachments-min: 0px;
+  --composer-notes-min: 0px;
+  --composer-hint-min: 0px;
+  display: flex;
+  flex-direction: column;
+  min-height: calc(5.375rem + var(--composer-attachments-min) + var(--composer-notes-min) + var(--composer-hint-min));
+}
+.foxwarm-chat-composer-inner > .foxwarm-chat-composer-form-anchor { flex-shrink: 1; }
+.foxwarm-chat-composer-form-anchor:has(.composer-attachment-grid) { --composer-attachments-min: 2.75rem; }
+.foxwarm-chat-composer-form-anchor:has([data-composer-notes]) { --composer-notes-min: 2.75rem; }
+.foxwarm-chat-composer-form-anchor:has(> form > :is([role="alert"], [role="status"])) { --composer-hint-min: 1.5rem; }
+.foxwarm-chat-composer-form { display: flex; flex-direction: column; min-height: 0; }
+.foxwarm-chat-composer-form > * { flex-shrink: 0; }
+.foxwarm-chat-composer-form > .composer-attachment-grid { flex-shrink: 1; min-height: 2.75rem; }
+.foxwarm-chat-composer-form > [data-composer-editor],
+.foxwarm-chat-composer-form > [data-composer-editor] > :first-child { display: flex; flex-direction: column; flex-shrink: 1; min-height: 0; }
+.foxwarm-chat-composer-form > [data-composer-editor] { min-height: 35px; }
+.foxwarm-chat-composer-form .foxwarm-inline-composer-editor { min-height: 0; }
+
+/* A low Chat with an expanded dock: small attachment tiles and one row of request tabs. */
+[data-compact-composer="true"] .foxwarm-chat-composer-inner:has(> [data-question-dock-expanded="true"]) .composer-attachment-grid { padding-top: 8px; }
+[data-compact-composer="true"] .foxwarm-chat-composer-inner:has(> [data-question-dock-expanded="true"]) .composer-attachment-tile { height: 56px; }
+[data-compact-composer="true"] .foxwarm-chat-composer-inner:has(> [data-question-dock-expanded="true"]) .composer-attachment-filename { display: none; }
+[data-compact-composer="true"] .foxwarm-chat-composer-inner > [data-question-dock] [role="tablist"] { flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; }
+[data-compact-composer="true"] .foxwarm-chat-composer-inner > [data-question-dock] [role="tablist"] > * { flex-shrink: 0; }
+/* The tabs already name the owner. */
+[data-compact-composer="true"] .foxwarm-chat-composer-inner > [data-question-dock] [role="tablist"] ~ [data-dock-item-owner] { display: none; }
+
+/* Hardly any room (ChatComposer sets data-composer-line): the input becomes one row. */
+.foxwarm-chat-composer[data-composer-line] .foxwarm-chat-composer-inner:has(> [data-question-dock-expanded="true"]) > [data-progress-cards] { display: none; }
+.foxwarm-chat-composer[data-composer-line] [data-question-dock-expanded="true"] ~ .foxwarm-chat-composer-form-anchor { min-height: 3rem; }
+.foxwarm-chat-composer[data-composer-line] [data-question-dock-expanded="true"] ~ * > .foxwarm-chat-composer-form { flex-direction: row; align-items: flex-end; }
+.foxwarm-chat-composer[data-composer-line] [data-question-dock-expanded="true"] ~ * > form > [data-composer-editor] { flex: 1 1 0; min-width: 6rem; align-self: stretch; justify-content: center; }
+.foxwarm-chat-composer[data-composer-line] [data-question-dock-expanded="true"] ~ * > form > [data-composer-toolbar] { flex-shrink: 0; }
+.foxwarm-chat-composer[data-composer-line] [data-question-dock-expanded="true"] ~ * > form > [role="status"] { display: none; }
+.foxwarm-chat-composer[data-composer-line] [data-question-dock-expanded="true"] ~ * > form > [data-composer-notes] { flex-shrink: 1; min-width: 2.75rem; overflow: hidden; }
+.foxwarm-chat-composer[data-composer-line] [data-question-dock-expanded="true"] ~ * > form > .composer-attachment-grid { display: flex; gap: 4px; min-height: 0; max-width: 88px; padding: 5px 0 5px 10px; overflow-x: auto; scrollbar-width: none; }
+.foxwarm-chat-composer[data-composer-line] [data-question-dock-expanded="true"] ~ * > form > .composer-attachment-grid > * { flex: 0 0 36px; height: 36px; }
+.foxwarm-chat-composer[data-composer-line] [data-question-dock-expanded="true"] ~ * > form .composer-attachment-remove { display: none; }
+
 /* Over a phone's keyboard an open request needs the room of simple mode's background work cards. */
 @media (max-width: 767px) {
   html[data-foxwarm-viewport-pinned] .foxwarm-chat-composer-inner:has(> [data-question-dock-expanded="true"]) > [data-progress-cards] { display: none; }
+}
+@container foxwarm-chat (max-width: 639px) {
+  /* Pressing Send for long opens the delivery choices too. */
+  .foxwarm-chat-composer[data-composer-line] [data-question-dock-expanded="true"] ~ * > form > [data-composer-toolbar] > :first-child > :not(:first-child),
+  .foxwarm-chat-composer[data-composer-line] [data-question-dock-expanded="true"] ~ * > form > [data-composer-toolbar] > .foxwarm-composer-send-options { display: none; }
+  .foxwarm-chat-composer[data-composer-line] [data-question-dock-expanded="true"] ~ * > form > [data-composer-toolbar] { padding-left: 0; }
+  .foxwarm-chat-composer[data-composer-line] [data-question-dock-expanded="true"] ~ * > form .cm-content { padding-inline: 10px 4px; }
 }
 
 /* Hide scrolled Timeline text below the floating composer and behind its lower edge.

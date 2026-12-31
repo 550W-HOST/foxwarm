@@ -414,8 +414,22 @@ const planTrip = () => trip ??= (async () => {
 
 const DOCK = '[data-question-dock]', BODY = '[data-question-dock-body]', FIELD = `${BODY} textarea`
 /** What main.tsx publishes for a keyboard in iOS Safari: 395 of the page's pixels are visible, from the 268th on. */
-const raiseKeyboard = page => page.evaluate(() => { const root = document.documentElement; root.style.setProperty('--foxwarm-app-height', '395px'); root.style.setProperty('--foxwarm-app-top-offset', '268px'); root.toggleAttribute('data-foxwarm-viewport-pinned', true) })
-const lowerKeyboard = page => page.evaluate(() => { const root = document.documentElement; root.style.removeProperty('--foxwarm-app-height'); root.style.setProperty('--foxwarm-app-top-offset', '0px'); root.toggleAttribute('data-foxwarm-viewport-pinned', false) })
+// A style sheet's !important, so that a headless WebKit's late first `resize` doesn't end it.
+const raiseKeyboard = page => page.evaluate(() => {
+  const root = document.documentElement, sheet = document.head.appendChild(document.createElement('style'))
+  sheet.id = 'test-keyboard'
+  sheet.textContent = ':root { --foxwarm-app-height: 395px !important; --foxwarm-app-top-offset: 268px !important }'
+  root.setAttribute('data-foxwarm-viewport-pinned', '')
+  root.toggleAttribute = () => true
+  // WebKit applies the sheet with its next frame.
+  return new Promise(done => requestAnimationFrame(() => requestAnimationFrame(() => setTimeout(done))))
+})
+const lowerKeyboard = page => page.evaluate(() => {
+  document.getElementById('test-keyboard').remove()
+  delete document.documentElement.toggleAttribute
+  document.documentElement.removeAttribute('data-foxwarm-viewport-pinned')
+  return new Promise(done => requestAnimationFrame(() => requestAnimationFrame(() => setTimeout(done))))
+})
 const boxes = (page, ...selectors) => page.evaluate(selectors => selectors.map(selector => {
   const { top, bottom } = [...document.querySelectorAll(selector)].find(element => element.getClientRects().length).getBoundingClientRect()
   return { top: Math.round(top), bottom: Math.round(bottom) }
@@ -440,7 +454,10 @@ for (const [engine, phone, skip] of [['Chromium', phoneInChromium, false], ['Web
         await visible(kind === 'questions' ? FIELD : `${BODY} [data-approval-form]`)
         // Simple mode's notice about another topic moves the page down for ten seconds.
         await until(() => page.evaluate(() => !document.querySelector('[data-notice-stack] [role="status"]')), 'no notice')
-        const rest = JSON.stringify(await boxes(page, header, DOCK, BODY, FORM))
+        // A headless WebKit's late first `resize` still moves things after they show.
+        const places = async () => JSON.stringify(await boxes(page, header, DOCK, BODY, FORM))
+        let rest
+        do { rest = await places(); await new Promise(done => setTimeout(done, 400)) } while (rest !== await places())
         if (kind === 'questions') await page.tap(FIELD)
         await raiseKeyboard(page)
         const above = async () => {

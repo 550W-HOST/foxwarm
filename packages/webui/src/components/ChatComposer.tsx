@@ -5,7 +5,7 @@ import ComposerVoiceButton from './ComposerVoiceButton'
 import AcpModelPicker, { type ChangeAcpSelection } from './AcpModelPicker'
 import { BEFORE_UPDATE_RELOAD } from '../updateReload'
 import { useMobileChatViewport } from '../chatPreferences'
-import { memo, useCallback, useEffect, useImperativeHandle, useMemo, useRef, useState, useSyncExternalStore } from 'react'
+import { memo, useCallback, useEffect, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
 import type { ReactNode, Ref } from 'react'
 import type { QuoteReference } from '../messageQuote'
 import { noteText, readNotes, removeNotes, serializeNotes, useNotes } from '../docNotes'
@@ -149,6 +149,9 @@ interface ChatComposerProps {
     cancel: () => void
   }>
 }
+
+/** CSS px between the header and the bottom of the Chat below which the input can't keep its usual layout under an open request. */
+const LINE_COMPOSER_ROOM = 300
 
 const ChatComposer = memo(function ChatComposer({
   sessionRuntime,
@@ -486,6 +489,21 @@ const ChatComposer = memo(function ChatComposer({
       observer.disconnect()
     }
   }, [onHeightChange])
+
+  // Between the header and the bottom of a low split pane, or over a keyboard with notices, an open
+  // request and the usual input don't both fit; index.css then lays the input out in one row.
+  useLayoutEffect(() => {
+    const root = rootRef.current, area = root?.parentElement
+    if (!root || !area) return
+    const measure = () => {
+      const header = parseFloat(getComputedStyle(root).getPropertyValue('--chat-mobile-header-height')) || 0
+      if (area.clientHeight) root.toggleAttribute('data-composer-line', area.clientHeight - header < LINE_COMPOSER_ROOM)
+    }
+    // Its first report comes before the first paint, but after the Chat has its size.
+    const observer = new ResizeObserver(measure)
+    observer.observe(area)
+    return () => observer.disconnect()
+  }, [])
 
   const slashCompletion = useMemo(
     () => webUiIdentityMode || isMember() || plainInput === null ? null : getSlashCommandCompletion(plainInput, availableCommands),
@@ -1234,7 +1252,7 @@ const ChatComposer = memo(function ChatComposer({
         {!!pending.rows.length && isKnownCommand(input.trim()) && <div className="px-3 pb-1 text-fw-small text-fw-warning" role="alert">{t('composer.pending.command')}</div>}
         {showImageInputHint && <div className="px-3 pb-1 text-xs text-fw-warning" role="status" data-image-input-hint="true">{t('composer.imageUnsupported')}</div>}
         {showAudioInputHint && <div className="px-3 pb-1 text-xs text-fw-warning" role="status" data-audio-input-hint="true">{t('composer.audioUnsupported')}</div>}
-        <div className="flex items-center justify-between gap-2 px-2 pb-1">
+        <div data-composer-toolbar className="flex items-center justify-between gap-2 px-2 pb-1">
           <div className="flex min-w-0 flex-1 items-center gap-1">
             <div className="flex min-w-0 shrink-0 items-center gap-1 pb-0.5">
               <button

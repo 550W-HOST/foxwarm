@@ -759,7 +759,14 @@ const InlineComposerEditor = forwardRef<InlineComposerEditorHandle, InlineCompos
     }
     // Registered after CodeMirror's own listener, which records the new DOM selection first.
     document.addEventListener('selectionchange', keepCaretInEditor)
+    // Making room for an open request or a keyboard, or wrapping anew, must not hide the line being typed.
+    const sizes = new ResizeObserver(() => {
+      const view = viewRef.current
+      if (view?.hasFocus) view.dispatch({ effects: EditorView.scrollIntoView(view.state.selection.main) })
+    })
+    sizes.observe(host)
     return () => {
+      sizes.disconnect()
       document.removeEventListener('selectionchange', keepCaretInEditor)
       if (compositionFrameRef.current !== null) cancelAnimationFrame(compositionFrameRef.current)
       compositionFrameRef.current = null
@@ -1018,6 +1025,7 @@ const InlineComposerEditor = forwardRef<InlineComposerEditorHandle, InlineCompos
 
   return (
     <div
+      data-composer-editor
       className="relative"
       onClick={handleClick}
       // Ticking keeps the caret, and a phone's keyboard, where they are.
