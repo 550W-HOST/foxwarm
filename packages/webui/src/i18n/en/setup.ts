@@ -333,6 +333,8 @@ export default {
   'setup.models.key.movedNotice': "The address changed but the key didn't, so nothing connects there yet.",
   'setup.models.key.scopeLoading': "Checking where else this key is used…",
   'setup.models.key.scopeFailed': "Couldn't check where else this key is used, so it can't be replaced yet.",
+  'setup.models.key.siteElsewhere': 'This provider also has keys in headers or single models. To switch sites, use Provider settings.',
+  'setup.models.key.changed': 'The configuration was just changed elsewhere. Check where this key is used, then save again.',
   'setup.models.key.sharedAlways': "This key is also used by: {usages}. They will all use the new key.",
   'setup.models.add.detectedUrl': 'Custom endpoint detected',
   'setup.models.add.detectedCurl': 'Connection details read from curl command',

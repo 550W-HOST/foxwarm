@@ -243,7 +243,7 @@ test('Setup YAML editors: schema and local assistance through the YAML language 
 
     // Typing on while the provider's model list loads still gets the listed models, filtered.
     listRequests.length = 0
-    await setDocument(page, 'models', `providers:\n  slow:\n    providerType: openai-responses\n    baseUrl: ${slowBaseUrl}\n    apiKey: synthetic-key\n    models:\n      - |`)
+    await setDocument(page, 'models', `providers:\n  slow:\n    providerType: openai-responses\n    baseUrl: ${slowBaseUrl}\n    apiKey: synthetic-slow-key\n    models:\n      - |`)
     await page.keyboard.type('g')
     await sleep(150)
     await page.keyboard.type('pt')

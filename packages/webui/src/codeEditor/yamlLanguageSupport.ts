@@ -70,7 +70,6 @@ const yamlServerCompletion: CompletionSource = async (context: CompletionContext
 }
 
 async function listProviderModels(connection: ProviderModelConnection, signal: AbortSignal): Promise<string[]> {
-  if (!modelListingGuard.allows(connection)) return []
   const response = await fetch(`${API_BASE_PATH}/setup/models/list`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
@@ -101,7 +100,7 @@ export function startYamlLanguageServer() {
 export function yamlEditorSupport(modelUri: string, initialValue: string): { extension: Extension; destroy: () => void } {
   const lsp = languageServer()
   const models = modelUri === MODELS_YAML_MODEL_URI || modelUri === HOSTED_MODELS_YAML_MODEL_URI
-    ? createModelsYamlCompletionSupport(modelUri, listProviderModels) : null
+    ? createModelsYamlCompletionSupport(modelUri, listProviderModels, (connection) => modelListingGuard.allows(connection)) : null
   models?.update(initialValue, true)
   return {
     extension: [

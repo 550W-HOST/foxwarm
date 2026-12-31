@@ -67,6 +67,14 @@ public sealed class HttpErrorClassificationTests
     [InlineData("Your account has a valid API key but no remaining credits.", false)]
     [InlineData("The API key is valid, but this model needs a paid plan.", false)]
     [InlineData("{\"error\":\"Unknown parameter\"}", false)]
+    [InlineData("[{\"error\":{\"code\":400,\"message\":\"Please pass a valid API key\",\"status\":\"INVALID_ARGUMENT\"}}]", true)]
+    [InlineData("{\"code\":\"invalid-argument\",\"error\":\"Incorrect API key provided.\"}", true)]
+    [InlineData("{\"error\":{\"code\":\"invalid_argument\",\"message\":\"Invalid schema for response_format\",\"input\":{\"enum\":[\"authentication_error\",\"rate_limit_error\"]}}}", false)]
+    [InlineData("{\"error\":{\"code\":\"bad_request\",\"message\":\"Rejected.\",\"input\":{\"type\":\"authentication_error\",\"text\":\"invalid api key\"}}}", false)]
+    [InlineData("{\"error\":{\"code\":\"insufficient_quota\",\"message\":\"Your API key is not valid for the free tier. Add credits.\"}}", false)]
+    [InlineData("{\"error\":{\"message\":\"Invalid value: 'incorrect api key'.\",\"param\":\"input\"}}", false)]
+    [InlineData("{\"error\":{\"message\":\"Rejected.\",\"input\":\"it says: invalid api key, and then", false)]
+    [InlineData("Incorrect API key provided.", true)]
     public void A_bad_request_counts_as_a_refused_key_only_when_it_says_so(string body, bool refused)
     {
         var failure = ModelAttemptFailure.Http(400, body);
@@ -80,6 +88,7 @@ public sealed class HttpErrorClassificationTests
     [InlineData(400, "{\"error\":{\"message\":\"Please pass a valid API key\"}}", 2)]
     [InlineData(401, "{\"error\":{\"message\":\"Unauthorized\"}}", 2)]
     [InlineData(400, "{\"error\":{\"message\":\"Unknown parameter\"}}", 1)]
+    [InlineData(400, "{\"error\":{\"code\":\"invalid_argument\",\"message\":\"Invalid schema\",\"input\":{\"enum\":[\"authentication_error\"]}}}", 1)]
     public async Task A_refused_key_moves_a_failover_route_to_its_next_target(int status, string body, int requests)
     {
         await using var peer = new ScriptedResponsesSequenceServer(requests, (index, stream, _) => index == 0

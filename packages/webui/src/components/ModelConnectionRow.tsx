@@ -1,26 +1,25 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { Code2, Eye, EyeOff, KeyRound, Loader2 } from 'lucide-react'
-import { API_BASE_PATH } from '../config'
 import { useI18n } from '../i18n/react'
 import { checkProvider } from '../providerFailure'
 import ProviderFailureText from './ProviderFailureText'
 import {
   buildModelTestRequest,
   createLatestGuard,
-  createUniqueSecret,
   extractHostDisplay,
   hasConnectionOverride,
   isConfigHttpUrl,
   isSecretReference,
   secretNameForModel,
   type EffectiveModelLeaf,
+  type CreateSecretResult,
   type KnownServiceRow,
   type EffectiveProvider,
   type ModelConnectionFields,
   type ModelConnectionPatch,
   type RawProviderInfo,
 } from '../setupModels'
-import { destination } from '../providerKeys'
+import type { KeyConnection } from '../providerKeys'
 import { ApiKeyChip, modelInlineFieldClass, SourcePill } from './modelUiHelpers'
 import MovedKeyChoice, { type MovedKey } from './MovedKeyChoice'
 import MovedKeyNotice from './MovedKeyNotice'
@@ -40,7 +39,10 @@ interface ModelConnectionRowProps {
   rowClass: string
   fromCellClass: string
   actionCellClass: string
-  onApply: (patch: ModelConnectionPatch, secretFallbackNotice?: string) => void
+  keysStay: (connection: KeyConnection) => boolean
+  createSecret: (baseName: string, value: string) => Promise<CreateSecretResult>
+  /** `keyConfirmed`: the user entered the key for this address or agreed to send it there. */
+  onApply: (patch: ModelConnectionPatch, secretFallbackNotice: string | undefined, keyConfirmed: boolean) => void
   onReplaceKey: () => void
   /** The draft has a new address and still an old key, so Test waits for the user's word. */
   keyMoved: boolean
@@ -60,6 +62,8 @@ export default function ModelConnectionRow({
   rowClass,
   fromCellClass,
   actionCellClass,
+  keysStay,
+  createSecret,
   onApply,
   onReplaceKey,
   keyMoved,
@@ -160,10 +164,13 @@ export default function ModelConnectionRow({
     setEditing(true)
   }
 
-  // The model's own key stays with the address it was saved for, unless the user says otherwise.
-  const addressOf = (url: string | undefined) => destination(url?.trim()
-    ? { baseUrl: url } : { service: provider?.serviceDeclared ?? rawProvider?.service, baseUrl: rawProvider?.baseUrl, providerType: provider?.providerType })
-  const ownKeyMoved = !!connection?.apiKey?.trim() && addressOf(urlDraft) !== addressOf(connection.baseUrl)
+  // The model's own key stays with the addresses it is used at, unless the user says otherwise.
+  const ownKeyMoved = !!connection?.apiKey?.trim() && !keysStay({
+    ...(urlDraft.trim() ? { baseUrl: urlDraft }
+      : { service: provider?.serviceDeclared ?? rawProvider?.service, baseUrl: rawProvider?.baseUrl, providerType: provider?.providerType }),
+    apiKey: connection.apiKey,
+  })
+  const forwardsProviderKey = !!urlDraft.trim() && !ownKeyMoved && !keepSavedKey && !keyDraft.trim() && providerHasKey
 
   const apply = async () => {
     if (!canMutate || busy) return
@@ -182,7 +189,7 @@ export default function ModelConnectionRow({
     let notice: string | undefined
     if (keyEntered && (ownKeyMoved || saveAsSecret) && key && !isSecretReference(key)) {
       setBusy(true)
-      const stored = await createUniqueSecret(API_BASE_PATH, secretNameForModel(leaf.providerKey, leaf.modelId), key)
+      const stored = await createSecret(secretNameForModel(leaf.providerKey, leaf.modelId), key)
       if (!submitGuard.isCurrent(token)) return
       setBusy(false)
       if (stored.ok) {
@@ -200,7 +207,9 @@ export default function ModelConnectionRow({
     if (keyEntered && key !== (connection?.apiKey ?? '').trim()) patch.apiKey = key || null
     pendingEditFocusRef.current = true
     setEditing(false)
-    if (patch.baseUrl !== undefined || patch.apiKey !== undefined) onApply(patch, notice)
+    if (patch.baseUrl !== undefined || patch.apiKey !== undefined || ownKeyMoved) {
+      onApply(patch, notice, forwardsProviderKey || ownKeyMoved || (keyEntered && key !== ''))
+    }
   }
 
   const runTest = async () => {
@@ -288,7 +297,7 @@ export default function ModelConnectionRow({
           </label>
         )}
       </div>
-      {urlDraft.trim() && !ownKeyMoved && !keepSavedKey && !keyDraft.trim() && providerHasKey && (
+      {forwardsProviderKey && (
         <p data-sheet-connection-forwards className="text-xs text-fw-warning">
           {t('setup.models.sheet.connectionKeyForwarded', { provider: leaf.providerKey })}
         </p>
@@ -409,7 +418,7 @@ export default function ModelConnectionRow({
           type="button"
           data-sheet-reset="connection"
           disabled={!canMutate}
-          onClick={() => onApply({ baseUrl: null, apiKey: null })}
+          onClick={() => onApply({ baseUrl: null, apiKey: null }, undefined, false)}
           className="rounded-md border border-fw-border px-2 py-1 text-xs text-fw-text-muted hover:bg-fw-hover hover:text-fw-text-strong disabled:opacity-50"
         >
           {t('setup.models.sheet.reset')}

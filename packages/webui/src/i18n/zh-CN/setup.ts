@@ -317,6 +317,8 @@ const setup: Translation<typeof en> = {
   'setup.models.key.movedNotice': '地址改过了，密钥还是原来的，所以暂时不会连接。',
   'setup.models.key.scopeLoading': '正在查看这个密钥还用在哪里…',
   'setup.models.key.scopeFailed': '查不到这个密钥还用在哪里，暂时不能更换。',
+  'setup.models.key.siteElsewhere': '这个 Provider 的请求头或单个模型里还有别的密钥。要换站点，请到 Provider 设置里换。',
+  'setup.models.key.changed': '配置刚刚在别处改过。请核对这个密钥还用在哪里，再保存一次。',
   'setup.models.key.sharedAlways': '这个密钥还用在：{usages}。更换后，这些地方都会用新密钥。',
   'setup.models.add.detectedUrl': '识别到自定义服务地址',
   'setup.models.add.detectedCurl': '已从 curl 命令读取连接信息',

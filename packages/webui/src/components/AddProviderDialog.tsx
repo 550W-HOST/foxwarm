@@ -18,7 +18,6 @@ import {
 import { API_BASE_PATH } from '../config'
 import { useI18n } from '../i18n/react'
 import {
-  createUniqueSecret,
   deleteSecret,
   defaultServiceSite,
   extractHostDisplay,
@@ -42,6 +41,7 @@ import {
   uniqueProviderKey,
   type AddProviderInput,
   type KnownModelRow,
+  type CreateSecretResult,
   type KnownServiceRow,
   type ListedProviderModel,
   type RawProviderInfo,
@@ -98,6 +98,7 @@ interface AddProviderDialogProps {
     providerKey: string,
     models: Array<string | { id: string; contextLimit?: number; maxOutput?: number; imageInput?: boolean }>
   ) => void
+  createSecret: (baseName: string, value: string) => Promise<CreateSecretResult>
   /** The existing provider's draft has a new address and still an old key: don't list with it yet. */
   keyMoved?: boolean
   onKeepKey?: () => void
@@ -116,6 +117,7 @@ export default function AddProviderDialog({
   busy = false,
   onAddProvider,
   onAddModels,
+  createSecret,
   keyMoved = false,
   onKeepKey,
   onClose,
@@ -762,7 +764,7 @@ export default function AddProviderDialog({
       const stored = storedSecretRef.current
       const secretRes = stored?.provider === pKey
         ? await replaceSecretValue(API_BASE_PATH, stored.name, finalApiKey)
-        : await createUniqueSecret(API_BASE_PATH, secretNameForProvider(pKey), finalApiKey)
+        : await createSecret(secretNameForProvider(pKey), finalApiKey)
       if (save.signal.aborted) {
         // The dialog closed while the key was being stored, so nothing refers to it.
         if (secretRes.ok) void deleteSecret(API_BASE_PATH, secretRes.name)

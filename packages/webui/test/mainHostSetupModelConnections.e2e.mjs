@@ -136,6 +136,11 @@ providers:
     assert.match(overriddenRow, /Secret relay-fast-key/)
     assert.match(overriddenRow, /This model/)
 
+    // The provider's header would reach the new endpoint too, so that waits for the user's word.
+    await page.waitForSelector('[data-model-sheet] [data-key-moved]')
+    assert.ok(await page.$('[data-sheet-connection-test]:disabled'))
+    assert.equal(modelPeer.requests.length, 0)
+    await page.click('[data-model-sheet] [data-key-moved-keep]')
     // Test sends the draft's merged connection to the model's endpoint only.
     await page.waitForSelector('[data-sheet-connection-test]:enabled')
     await page.click('[data-sheet-connection-test]:enabled')

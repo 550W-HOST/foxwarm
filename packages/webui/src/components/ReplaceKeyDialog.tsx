@@ -1,8 +1,8 @@
 import { useEffect, useRef, useState } from 'react'
 import { ExternalLink, X } from 'lucide-react'
 import { useI18n } from '../i18n/react'
-import { secretNameFromReference, serviceSites, type KnownServiceRow, type ModelsYamlOutline } from '../setupModels'
-import { keyCheckRequest, targetId, useSecretScope, type KeyConnection, type KeyTarget } from '../providerKeys'
+import { secretNameFromReference, serviceSites, type KnownServiceRow } from '../setupModels'
+import { headersWithKey, keyCheckRequest, targetId, useSecretScope, type KeyConnection, type KeyTarget, type SecretPlace } from '../providerKeys'
 import { checkProvider, keyRefused, type ProviderCheck, type ProviderFailure } from '../providerFailure'
 import { ServiceMark } from './BrandMarks'
 import { ModelDialog } from './modelUiHelpers'
@@ -19,30 +19,36 @@ export interface KeyReplacement {
   service?: KnownServiceRow
   /** What the check before the save found; null when there was none. */
   check: ProviderCheck | null
+  /** The other uses of the secret the dialog showed. */
+  others: readonly SecretPlace[]
 }
 
-export type KeyReplacementResult = { ok: true } | { ok: false; error: string; detail?: string }
+/** `changed`: the configuration or the key's uses are no longer what the dialog showed, so nothing was saved. */
+export type KeyReplacementResult = { ok: true } | { ok: false; error: string; detail?: string; changed?: boolean }
 
 /**
  * Replaces the key of a provider, or of a model that has its own, in a single step: checks the new
  * key, then saves it. A refused key stops here with the choice to save it anyway; a check that
  * couldn't finish doesn't stop the save.
  */
-export default function ReplaceKeyDialog({ target, connection, resolved, outline, services, siteEditable, inPlace, canSeparate, checkable, onSave, onOpenYaml, onClose }: {
+export default function ReplaceKeyDialog({ target, connection, resolved, draft, services, siteEditable, hasOtherKeys, inPlace, canSeparate, keysStay, onSave, onOpenSettings, onOpenYaml, onClose }: {
   target: KeyTarget
   connection: KeyConnection
   /** The endpoint Main resolved for this draft; null while it is unknown. */
   resolved: { service?: string | null; baseUrl?: string | null; providerType?: string } | null
-  outline: ModelsYamlOutline
+  /** The unsaved models YAML. */
+  draft: string
   services: readonly KnownServiceRow[]
   siteEditable: boolean
+  /** Other keys go to the provider's address too, so Provider settings asks about them when it changes. */
+  hasOtherKeys: boolean
   /** The key's secret may take the new value; otherwise the new key gets a secret of its own. */
   inPlace: boolean
   /** The key field can be written here, so the new key can be stored apart from a shared secret. */
   canSeparate: boolean
-  /** False while the address would also receive keys the user hasn't agreed to send there. */
-  checkable: boolean
+  keysStay: (connection: KeyConnection) => boolean
   onSave: (replacement: KeyReplacement) => Promise<KeyReplacementResult>
+  onOpenSettings: () => void
   onOpenYaml: () => void
   onClose: () => void
 }) {
@@ -50,14 +56,16 @@ export default function ReplaceKeyDialog({ target, connection, resolved, outline
   const declared = services.find((service) => service.id === connection.service) ?? null
   const service = declared ?? services.find((row) => row.id === resolved?.service) ?? null
   // Only a declared service can switch sites here; a written address belongs to Provider settings.
-  const sites = declared && siteEditable ? serviceSites(declared, services) : []
+  const allSites = declared && siteEditable ? serviceSites(declared, services) : []
+  const sites = hasOtherKeys ? [] : allSites
   const [siteId, setSiteId] = useState(declared?.id ?? '')
   const site = sites.find((row) => row.id === siteId) ?? service
   const siteChanged = !!declared && !!site && site.id !== declared.id
   const [value, setValue] = useState('')
   // Another site's key gets its own secret, saved together with the site: neither is ever used alone.
   const overwrites = inPlace && !siteChanged
-  const scope = useSecretScope(inPlace ? secretNameFromReference(connection.apiKey) : null, target, outline)
+  const secret = secretNameFromReference(connection.apiKey)
+  const scope = useSecretScope(inPlace ? secret : null, target, draft)
   const shared = overwrites ? scope.others : []
   const [onlyHere, setOnlyHere] = useState(false)
   const [phase, setPhase] = useState<'idle' | 'checking' | 'saving'>('idle')
@@ -72,14 +80,21 @@ export default function ReplaceKeyDialog({ target, connection, resolved, outline
   }, [])
 
   const key = value.trim()
-  const canSave = !busy && key !== '' && !locked && (!overwrites || scope.status === 'ready')
+  const canSave = !busy && key !== '' && !locked && scope.status === 'ready'
 
   const save = async (saveRefusedKey = false) => {
     if (!canSave) return
     setRefused(null)
     setError(null)
-    const request = checkable && (!site || site.listModels)
-      ? keyCheckRequest({ target, connection, resolved, apiKey: key, ...(siteChanged ? { service: site!.id } : {}) }) : null
+    const separate = onlyHere && shared.length > 0 && canSeparate
+    // The connection as it will be: a header that refers to the replaced secret has the new key too.
+    const next: KeyConnection = {
+      ...connection,
+      ...(siteChanged ? { service: site!.id } : {}),
+      extraHeaders: headersWithKey(connection.extraHeaders, overwrites && !separate ? secret : null, key),
+    }
+    const request = keysStay({ ...next, apiKey: undefined }) && (!site || site.listModels)
+      ? keyCheckRequest({ target, connection: next, resolved, apiKey: key }) : null
     let check: ProviderCheck | null = refused ? { ok: false, failure: refused } : null
     if (!saveRefusedKey && request) {
       setPhase('checking')
@@ -93,10 +108,11 @@ export default function ReplaceKeyDialog({ target, connection, resolved, outline
       }
     }
     setPhase('saving')
-    const saved = await onSave({ value: key, onlyHere: onlyHere && shared.length > 0 && canSeparate, check, ...(siteChanged && site ? { service: site } : {}) })
+    const saved = await onSave({ value: key, onlyHere: separate, check, others: scope.others, ...(siteChanged && site ? { service: site } : {}) })
     if (!saved.ok) {
       setPhase('idle')
       setError({ message: saved.error, detail: saved.detail })
+      if (saved.changed) scope.retry()
     }
   }
 
@@ -134,6 +150,12 @@ export default function ReplaceKeyDialog({ target, connection, resolved, outline
               <p className="mt-1 text-fw-small text-fw-text-muted">{t('setup.models.region.help')}</p>
             </div>
           )}
+          {hasOtherKeys && allSites.length > 1 && (
+            <div data-replace-key-site-elsewhere className="flex flex-wrap items-center gap-2 text-fw-small text-fw-text-muted">
+              <span className="min-w-0 flex-1 basis-48">{t('setup.models.key.siteElsewhere')}</span>
+              <button type="button" disabled={busy} onClick={onOpenSettings} className="fw-button fw-button-compact">{t('setup.models.providerSettings')}</button>
+            </div>
+          )}
           <div>
             <div className="flex items-center justify-between gap-2">
               <label htmlFor="replace-key-value" className="text-fw-control font-medium text-fw-text-strong">{t('setup.models.key.new')}</label>
@@ -161,10 +183,10 @@ export default function ReplaceKeyDialog({ target, connection, resolved, outline
               <button type="button" onClick={onOpenYaml} className="fw-button fw-button-compact">{t('setup.models.openYaml')}</button>
             </div>
           )}
-          {overwrites && scope.status === 'loading' && (
+          {scope.status === 'loading' && (
             <p role="status" data-replace-key-scope-loading className="text-fw-small text-fw-text-muted">{t('setup.models.key.scopeLoading')}</p>
           )}
-          {overwrites && scope.status === 'failed' && (
+          {scope.status === 'failed' && (
             <div role="alert" data-replace-key-scope-failed className="flex flex-wrap items-center gap-2 rounded-fw-md border border-fw-danger-border bg-fw-danger-surface px-3 py-2 text-fw-small text-fw-danger">
               <span className="min-w-0 flex-1 basis-48">{t('setup.models.key.scopeFailed')}</span>
               <button type="button" data-replace-key-scope-retry onClick={scope.retry} className="fw-button fw-button-compact">{t('common.retry')}</button>
