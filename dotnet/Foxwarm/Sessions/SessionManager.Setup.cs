@@ -430,7 +430,11 @@ internal sealed partial class SessionManager
                             1,
                             "failure",
                             null,
-                            new JsonObject { ["kind"] = "request-error", ["message"] = error.Message }
+                            new JsonObject
+                            {
+                                ["kind"] = "request-error",
+                                ["message"] = ConfiguredModelRequests.SafeReason(error.Message, model),
+                            }
                         );
                     }
                     catch (Exception journalError)

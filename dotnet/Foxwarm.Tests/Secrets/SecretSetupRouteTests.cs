@@ -119,4 +119,38 @@ public sealed class SecretSetupRouteTests
         Assert.Equal("[[FW_SECRET:node-pairing-token]]", manager.Secrets.Redactor.Redact(pairing));
     }
 
+    [Fact]
+    public void Provider_usages_name_each_field_and_model_that_refers_to_a_secret()
+    {
+        using var temp = new TempDirectory();
+        Directory.CreateDirectory(Path.Combine(temp.Path, "state"));
+        File.WriteAllText(
+            Path.Combine(temp.Path, "state", "models.yaml"),
+            """
+            default: relay/slow
+            providers:
+              relay:
+                providerType: openai-completions
+                baseUrl: http://127.0.0.1:9/v1
+                apiKey: ${secret:shared}
+                extraHeaders: { X-Relay-Token: "${secret:shared}" }
+                models:
+                  - slow
+                  - { id: fast, apiKey: "${secret:shared}" }
+              other:
+                providerType: openai-completions
+                baseUrl: http://127.0.0.1:9/v1
+                apiKey: ${secret:shared}
+                models: [slow]
+            """
+        );
+        var configuration = new ModelConfiguration(HostPaths.ForDataRoot(temp.Path, environment: _ => null));
+        var usages = configuration.SecretUsages(new JsonObject())["shared"];
+        Assert.Equal(
+            """
+            [{"kind":"provider","id":"relay","at":[{"field":"apiKey"},{"field":"extraHeaders"},{"field":"apiKey","model":"fast"}]},{"kind":"provider","id":"other","at":[{"field":"apiKey"}]}]
+            """,
+            new JsonArray(usages.Select(item => (JsonNode)item.DeepClone()).ToArray()).ToJsonString()
+        );
+    }
 }

@@ -38,6 +38,11 @@ interface ModelSheetProps {
   onSetField: (field: string, value: unknown) => void
   onRemoveField: (field: string) => void
   onApplyConnection: (patch: ModelConnectionPatch, secretFallbackNotice?: string) => void
+  onReplaceKey: () => void
+  keyMoved: boolean
+  onKeepKey: () => void
+  /** The key dialog is open on top and takes Escape. */
+  covered?: boolean
   onOpenYaml: () => void
   onClose: () => void
 }
@@ -71,6 +76,10 @@ export default function ModelSheet({
   onSetField,
   onRemoveField,
   onApplyConnection,
+  onReplaceKey,
+  keyMoved,
+  onKeepKey,
+  covered = false,
   onOpenYaml,
   onClose,
 }: ModelSheetProps) {
@@ -523,7 +532,7 @@ export default function ModelSheet({
   const actionCellClass = 'flex justify-end max-md:col-start-2 [&_button]:min-h-[30px]'
 
   return (
-    <ModelDialog aria-labelledby="model-sheet-title" data-model-sheet={leaf.key} onClose={onClose}>
+    <ModelDialog aria-labelledby="model-sheet-title" data-model-sheet={leaf.key} onClose={covered ? undefined : onClose}>
       <div ref={sheetRootRef} className="flex max-h-[88vh] w-full max-w-[820px] flex-col overflow-hidden rounded-xl border border-fw-border bg-fw-surface shadow-2xl">
         {/* Header */}
         <div className="flex items-center gap-3 border-b border-fw-border px-5 py-4">
@@ -885,6 +894,9 @@ export default function ModelSheet({
             fromCellClass={fromCellClass}
             actionCellClass={actionCellClass}
             onApply={onApplyConnection}
+            onReplaceKey={onReplaceKey}
+            keyMoved={keyMoved}
+            onKeepKey={onKeepKey}
             onOpenYaml={() => {
               onClose()
               onOpenYaml()

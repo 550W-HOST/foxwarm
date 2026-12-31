@@ -93,7 +93,7 @@ HTTP 400, 413, and 422 are terminal and do not affect route health unless the bo
 
 Configuration failures count toward failover health but are never repeated on the same target ([D-model-routing-configuration-failures](#d-model-routing-configuration-failures)):
 
-- HTTP 401 (`authentication`, refined to `missing-api-key` when the leaf sent no key) and HTTP 403 (`permission`), including a Responses WebSocket handshake rejected with those statuses;
+- HTTP 401 or a [400 that refuses the key](../units/webui-model-keys.md#d-setup-key-check) (`authentication`, refined to `missing-api-key` when the leaf sent no key) and HTTP 403 (`permission`), including a Responses WebSocket handshake rejected with those statuses;
 - model-not-found responses (`model-not-found`), identified by nested structured error code/type, Anthropic's `not_found_error` with a `model: <id>` message, or bounded model-specific text patterns, including on HTTP 400 and 404.
 
 [ChatGPT plan failures](../units/chatgpt-plan.md#requests-and-errors) add their own causes; a rejected token is renewed and resent once before it counts.

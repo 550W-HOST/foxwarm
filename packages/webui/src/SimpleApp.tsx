@@ -522,7 +522,7 @@ export default function SimpleApp() {
             <Chat key={topicId} sessionId={topicId} webUiIdentityMode={!canWork(subtree?.root?.agent)} canonicalSessionId={topicId} sessionDisplayName={title} surface="simple" aboveInput={aboveInput} onLatestUserInput={noteUserInput}
               sendKeyMode={preferences.sendKeyMode} onSendKeyModeChange={preferences.setSendKeyMode} timelineView="conversation" showUsageBadge={false}
               showUserMessageMetadata={false} showInterAgentMessages={false} showCommentary={preferences.showCommentary} fullWidth={false}
-              onOpenModelSettings={modelKey => openSettings('models', modelKey ? { modelKey } : undefined)} onOpenConnections={() => openSettings('connections')} onOpenCommandSession={openCommandSession} />
+              onOpenModelSettings={isMember() ? undefined : modelKey => openSettings('models', modelKey ? { modelKey } : undefined)} onOpenConnections={() => openSettings('connections')} onOpenCommandSession={openCommandSession} />
           </WebUiImageSessionContext.Provider>
         ) : !startError ? <div className="flex h-full items-center justify-center text-sm text-fw-text-muted">{t('common.loading')}</div> : null}
       </main>

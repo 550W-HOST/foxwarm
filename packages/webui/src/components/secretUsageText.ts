@@ -1,9 +1,20 @@
 import { t } from '../i18n/core'
-import type { SecretUsage } from '../setupModels'
+import type { SecretPlace } from '../providerKeys'
 
-const usageKinds = { provider: 'secrets.usage.provider', channel: 'secrets.usage.channel', mcp: 'secrets.usage.mcp', setting: 'secrets.usage.setting' } as const
+const placeKinds = {
+  provider: 'secrets.usage.provider',
+  model: 'secrets.usage.model',
+  channel: 'secrets.usage.channel',
+  mcp: 'secrets.usage.mcp',
+  setting: 'secrets.usage.setting',
+  agent: 'secrets.usage.agent',
+} as const
 
-/** Where a secret is referenced, as one readable list. */
-export const secretUsageText = (usages: readonly SecretUsage[]) => usages
-  .map(usage => usage.kind in usageKinds ? t(usageKinds[usage.kind as keyof typeof usageKinds], { id: usage.id }) : `${usage.kind} ${usage.id}`)
-  .join(t('secrets.usageSeparator'))
+function placeText({ kind, id, field }: SecretPlace): string {
+  const place = kind in placeKinds ? t(placeKinds[kind as keyof typeof placeKinds], { id }) : `${kind} ${id}`
+  return field === 'extraHeaders' ? t('secrets.usage.headers', { place })
+    : field === 'textRedaction' ? t('secrets.usage.textRedaction', { place }) : place
+}
+
+/** Where a secret is used, as one readable list. */
+export const secretUsageText = (places: readonly SecretPlace[]) => places.map(placeText).join(t('secrets.usageSeparator'))

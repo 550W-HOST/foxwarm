@@ -56,6 +56,9 @@ internal sealed record ConcreteHostModel(
     internal bool DropsMismatchedThinking { get; init; }
     internal IReadOnlyList<string> MissingSecrets { get; init; } = [];
 
+    /// <summary>Stored secrets this model's key and headers resolved to, for masking them in errors.</summary>
+    internal IReadOnlyList<string> SecretValues { get; init; } = [];
+
     internal void RequireSecrets()
     {
         if (MissingSecrets.Count > 0)

@@ -27,6 +27,9 @@ internal sealed class ModelAttemptFailure(
     internal bool ContextRejected { get; init; }
     internal ModelStop? Stop { get; init; }
 
+    /// <summary>The message is a provider's body cut at the diagnostic limit.</summary>
+    internal bool Truncated { get; init; }
+
     /// <summary>The attempt ended before its request was prepared, so nothing was sent.</summary>
     internal bool BeforeSend { get; init; }
 
@@ -62,7 +65,7 @@ internal sealed class ModelAttemptFailure(
     internal static ModelAttemptFailure Http(int status, string body)
     {
         var (retryable, countable) = ClassifyHttp(status, body);
-        var diagnostic = DiagnosticBody(body).Body;
+        var (diagnostic, truncated) = DiagnosticBody(body);
         return new ModelAttemptFailure(
             body.Length == 0
                 ? "HTTP " + status
@@ -72,7 +75,7 @@ internal sealed class ModelAttemptFailure(
             countable,
             status.ToString(CultureInfo.InvariantCulture),
             cause: ConfigurationCause(status, body)
-        ) { ContextRejected = RequestSizeDiagnostics.ContextRejected(body) };
+        ) { ContextRejected = RequestSizeDiagnostics.ContextRejected(body), Truncated = truncated };
     }
 
     /// <summary>
@@ -87,14 +90,18 @@ internal sealed class ModelAttemptFailure(
 
     /// <summary>
     /// The provider refused the key itself. Some answer 400 instead of 401 (xAI "Incorrect API key
-    /// provided", Google "Please pass a valid API key"), which only the text tells apart.
+    /// provided", Google "Please pass a valid API key"), which only an error code or a clear
+    /// refusal in the text tells apart from other bad requests.
     /// </summary>
     internal static bool KeyRejected(int status, string body) =>
         status == 401
         || status == 400
             && Regex.IsMatch(
                 body,
-                "(incorrect|invalid|valid) api[ _-]?key|api[ _-]?key not valid|api_key_invalid",
+                "\"(invalid_api_key|incorrect_api_key|api_key_invalid|invalid_authentication(_error)?|authentication_error)\""
+                    + "|\\b(incorrect|invalid) api[ _-]?key\\b"
+                    + "|\\bapi[ _-]?key( is| was)? (not valid|invalid|incorrect)\\b"
+                    + "|\\bplease (pass|provide|use) a valid api[ _-]?key\\b",
                 RegexOptions.IgnoreCase | RegexOptions.CultureInvariant
             );
 
@@ -164,7 +171,7 @@ internal sealed class ModelAttemptFailure(
 
     internal static (bool Retryable, bool Countable) ClassifyHttp(int status, string body)
     {
-        if (ModelNotFound(body))
+        if (ModelNotFound(body) || KeyRejected(status, body))
             return (true, true);
         if (status is 400 or 413 or 422)
             return (false, false);
