@@ -3,7 +3,6 @@ import type { ReactNode } from 'react'
 import { FileJson, Download, Timer, Copy, Check, Image as ImageIcon, Music } from 'lucide-react'
 import {
   IconToggleButton,
-  copyTextToClipboard,
   MiniToggleButton,
   ToolTag,
   ToolTagList,
@@ -25,6 +24,7 @@ import {
   type ToolScriptSubCall,
   type ToolTagItem,
 } from './chatShared'
+import { copyTextToClipboard } from '../clipboard'
 import { ToolCallActivityContext } from './ToolCallActivityContext'
 import type { ToolCallOutcome } from '../toolCallActivity'
 import { ToolScriptProgressContext } from './ToolScriptProgressContext'

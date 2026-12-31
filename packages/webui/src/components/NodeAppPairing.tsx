@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from 'react'
 import { Check, Copy, ExternalLink } from 'lucide-react'
 import { nodeAppPairingLink, type NodePairing } from '../nodeAppPairing'
+import { copyTextToClipboard } from '../clipboard'
 import { t } from '../i18n'
 import { useI18n } from '../i18n/react'
 
@@ -17,7 +18,7 @@ export default function NodeAppPairing({ pairing, elsewhere = false }: { pairing
   useEffect(() => { setCopied(false); setError('') }, [link])
   const copy = () => {
     setError('')
-    void navigator.clipboard.writeText(link).then(() => setCopied(true)).catch(() => { setCopied(false); setError(t('nodeSetup.app.copyFailed')) })
+    void copyTextToClipboard(link).then(() => setCopied(true)).catch(() => { setCopied(false); setError(t('nodeSetup.app.copyFailed')) })
   }
   return <div className="space-y-3" data-node-app-pairing>
     <div className="flex flex-wrap items-center gap-2">

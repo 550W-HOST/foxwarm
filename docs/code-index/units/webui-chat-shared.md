@@ -1,6 +1,6 @@
 # Unit: webui-chat-shared
 
-Files: packages/webui/src/components/chatShared.tsx, packages/webui/src/components/markdownRenderer.ts, packages/webui/src/inlineCodePaths.ts, packages/webui/src/components/markdownCodeBlocks.ts, packages/webui/src/codeEditor/highlight.ts, packages/webui/src/components/webSearchCitations.ts, packages/webui/src/components/MarkdownHtmlSegment.tsx, packages/webui/src/components/mermaidPolicy.ts, packages/webui/test/chatSharedMetadata.test.mjs, packages/webui/test/markdownRenderer.test.mjs, packages/webui/test/mermaidPolicy.test.mjs, packages/webui/test/toolResponseStatus.test.mjs, packages/webui/test/chatMarkdownBlocks.e2e.mjs
+Files: packages/webui/src/components/chatShared.tsx, packages/webui/src/clipboard.ts, packages/webui/src/components/markdownRenderer.ts, packages/webui/src/inlineCodePaths.ts, packages/webui/src/components/markdownCodeBlocks.ts, packages/webui/src/codeEditor/highlight.ts, packages/webui/src/components/webSearchCitations.ts, packages/webui/src/components/MarkdownHtmlSegment.tsx, packages/webui/src/components/mermaidPolicy.ts, packages/webui/test/chatSharedMetadata.test.mjs, packages/webui/test/markdownRenderer.test.mjs, packages/webui/test/mermaidPolicy.test.mjs, packages/webui/test/toolResponseStatus.test.mjs, packages/webui/test/chatMarkdownBlocks.e2e.mjs
 Secondary files: packages/webui/src/components/SpecialBlock.tsx
 
 ## Purpose
@@ -22,7 +22,6 @@ Shared utilities, types, and rendering helpers for the chat UI components. Provi
 - `MarkdownHtmlSegment` — memoized sanitized-HTML leaf whose stable token key lets unchanged streamed blocks retain DOM identity. Before replacing an existing leaf, read its parent's height to settle earlier mutations in the same commit. Otherwise WebKit can lay out a size container while the old paragraph is absent and clamp a reader inside a long reply to the temporary end. New leaves need no measurement. The work-clock case in `chatScroll.e2e.mjs` exercises this with an earlier text change and a growing paragraph.
 - `handleMarkdownLinkClick` — click handler that intercepts links with a confirmation dialog; in app windows it names a new window or the browser ([app windows](./webui-app.md#app-windows-and-new-window-copy))
 - `IconToggleButton`, `MiniToggleButton` — small toggle button components
-- `copyTextToClipboard` — clipboard utility with fallback
 - `getSlashCommandCompletions` — produces autocomplete suggestions for slash commands
 - `formatToolResponseSummary` — summarizes tool responses for display
 - `getToolResponseStatus` — success/error status of one tool result, shared by tool cards, counted group tags, timeline group summaries and the context scrollbar. A result is an error exactly when it carries a non-null top-level `error` (the string or the legacy `{type, message}` object of [D-tool-error-shape](./tools-registry.md#d-tool-error-shape)); receipt text such as `edit`'s single-replacement or patch summary is never compared, because every host reports `edit` failures through `error`.
@@ -55,7 +54,7 @@ Shared utilities, types, and rendering helpers for the chat UI components. Provi
 | `IconToggleButton(props)` | ~193 | Small icon toggle button component |
 | `MiniToggleButton(props)` | ~200 | Tiny text toggle button component |
 | `SessionHashLink({ sessionId })` / `renderSystemTextWithSessionLinks(text)` | ~210 | SPA hash links for recognized session-id text patterns |
-| `copyTextToClipboard(text)` | ~207 | Copies text to clipboard with execCommand fallback |
+| `copyTextToClipboard(text)` | clipboard.ts | Every copy button's writer: the Clipboard API, then the browser's copy command answered through its `copy` event, then a temporary selected field. Browsers offer the API only on HTTPS and loopback, so a page another device opens over HTTP uses the fallbacks. Focus and scrolling stay as they were, and it rejects when nothing worked, which the caller reports |
 | `formatStructuredSystemText(system)` | ~225 | Formats legacy system text with bracket prefix while passing through foxwarm metadata tag lines |
 | `isSystemLikeText(text)` | ~229 | Checks if text looks like legacy system text or a foxwarm metadata tag line |
 | `parseFoxwarmMetadataLine(text)` / `isLightweightFoxwarmMetadataLine(text)` | ~230 | Parses foxwarm tag attrs and decides whether metadata is lightweight vs collapsible-heavy |

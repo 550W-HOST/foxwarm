@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react'
 import { Check, Copy } from 'lucide-react'
+import { copyTextToClipboard } from '../clipboard'
 import { useI18n } from '../i18n/react'
 
 /** One line to copy, such as a command or an address. It wraps instead of scrolling sideways. */
@@ -14,7 +15,7 @@ export default function CopyLine({ value, label, copyLabel, ...rest }: {
   const [state, setState] = useState<'copied' | 'failed' | null>(null)
   useEffect(() => { setState(null) }, [value])
   const copy = async () => {
-    try { await navigator.clipboard.writeText(value); setState('copied') } catch { setState('failed') }
+    try { await copyTextToClipboard(value); setState('copied') } catch { setState('failed') }
   }
   return <div {...rest}>
     <div className="flex items-center gap-2 rounded-fw-md border border-fw-border bg-fw-canvas py-1 pl-3 pr-1">

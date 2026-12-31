@@ -27,7 +27,6 @@ Owns the layout tree, tab store, split resizing, directional collapse, tab/pane 
 | `TabIcon({ type })` | ~38–42 | Returns icon component based on tab type |
 | `isHorizontallyFullyVisible(element, container)` | ~44–49 | Checks if element is fully visible within container bounds |
 | `getNormalizedWheelDelta(event, container)` | ~51–60 | Normalizes wheel event delta across delta modes |
-| `copyTextToClipboard(text)` | useWorkbenchTabMenu.tsx | Copies text to clipboard with fallback to execCommand |
 | `getTabCopyId(tab)` | useWorkbenchTabMenu.tsx | Returns copyable identifier for a tab |
 | `getTabCopyPath(tab)` | useWorkbenchTabMenu.tsx | Returns copyable cwd for terminal tabs |
 | `TabStripRow(props)` | ~92–165 | Renders the pane's single row of sortable tabs |

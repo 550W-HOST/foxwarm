@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } fro
 import { Check, Code2, Copy, Download, ExternalLink, Eye } from 'lucide-react'
 import ContextMenu, { type ContextMenuEntry } from './ContextMenu'
 import FileViewerDialog, { fileMediaKind } from './FileViewerDialog'
-import { copyTextToClipboard } from './chatShared'
+import { copyTextToClipboard } from '../clipboard'
 import { readCodeLink, type CodeLinkActivate, type CodeLinkData, type OpenCodeFileHandler } from './CodeFileLink'
 import { CODE_READ_LIMIT_BYTES, downloadNodeFile, fileBaseName, mainServerPreviewUrl, nativeFilePath, nodeDownloadOverLimit, nodeFileUrl, overReadLimit, rawFileViewAvailable, statNodeFile, type NodeFileRef, type NodeFileStat } from '../nodeFiles'
 import { formatCount } from '../i18n/format'

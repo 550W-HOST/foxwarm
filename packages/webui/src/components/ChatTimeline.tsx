@@ -34,7 +34,6 @@ import { File as FileIcon, Image as ImageIcon, Eye, Code, FileJson, Copy, Check,
 import { TimelineUsagePopover, UsageReferenceCopyButton, useCopiedFeedback } from './TimelineUsagePopover'
 import {
   IconToggleButton,
-  copyTextToClipboard,
   clampContentStyle,
   formatStructuredSystemText,
   getLlmErrorMessageDetails,
@@ -52,6 +51,7 @@ import {
   type OpenAIResponsesAnnotation,
   type ViewMode,
 } from './chatShared'
+import { copyTextToClipboard } from '../clipboard'
 import ImageParts, { ImageItem, imagePartMimeType, imagePartSource, isImagePart, WebUiImageSessionContext } from './ImageParts'
 import { AudioCard } from './AudioParts'
 import ReasoningCard from './ReasoningCard'

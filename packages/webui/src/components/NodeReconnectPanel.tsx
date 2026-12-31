@@ -2,6 +2,7 @@
 // existing Node, which keeps its ID, children, Agent references and Session placement.
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
 import { Check, Copy, RefreshCw } from 'lucide-react'
+import { copyTextToClipboard } from '../clipboard'
 import { API_BASE_PATH } from '../config'
 import Select from './Select'
 import NodeAppPairing from './NodeAppPairing'
@@ -173,7 +174,7 @@ export default function NodeReconnectPanel({ nodeId, method, options, onOptionsC
   }
   const copy = async (text: string, kind: string) => {
     setError(''); setCopied('')
-    try { await navigator.clipboard.writeText(text); if (mounted.current) setCopied(kind) }
+    try { await copyTextToClipboard(text); if (mounted.current) setCopied(kind) }
     catch { if (mounted.current) setError(t('nodeSetup.actions.error.copy')) }
   }
   const setOption = (key: keyof NodeSetupOptions, value: boolean) => {

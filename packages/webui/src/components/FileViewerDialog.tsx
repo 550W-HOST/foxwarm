@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useId, useMemo, useRef, useState, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
 import { Check, Code2, Copy, Download, ExternalLink, File as FileIcon, MessageSquarePlus, MoreHorizontal, Music, RefreshCw, WrapText, X } from 'lucide-react'
-import { copyTextToClipboard } from './chatShared'
+import { copyTextToClipboard } from '../clipboard'
 import ImagePreviewDialog, { isSafeImagePreviewMime } from './ImagePreviewDialog'
 import { MarkdownContent, MessageMarkdownSurface } from './AssistantMarkdown'
 import type { CodeLinkActivate } from './CodeFileLink'

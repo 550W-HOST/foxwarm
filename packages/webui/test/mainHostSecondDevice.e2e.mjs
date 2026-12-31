@@ -355,6 +355,84 @@ test('a loopback url is replaced for another computer, and Main on a public addr
   }
 })
 
+test('copy buttons work on a page open from another device over HTTP', async t => {
+  const lan = (await host.api('GET', '/api/nodes/onboarding/listener')).body.networkAddresses[0]
+  if (!lan) return t.skip('this machine has no network address')
+  const config = join(host.data, 'state/config.yaml'), original = await readFile(config, 'utf8')
+  const local = page, dialog = '[role="dialog"]'
+  const restart = async text => { await host.stop(); await writeFile(config, text); await host.start() }
+  await restart(original.replace(/httpHost: .*/, 'httpHost: 0.0.0.0'))
+  // A real clipboard, read by pasting into a plain page.
+  const scratch = await local.browser().newPage(); await scratch.setContent('<textarea></textarea>')
+  const clipboard = async () => {
+    await scratch.bringToFront(); await scratch.$eval('textarea', element => { element.value = ''; element.focus() })
+    await scratch.keyboard.down('Control'); await scratch.keyboard.press('v'); await scratch.keyboard.up('Control')
+    const text = await scratch.$eval('textarea', element => element.value)
+    await page.bringToFront(); return text
+  }
+  const position = () => page.evaluate(selector => [document.querySelector(selector).scrollTop, document.scrollingElement.scrollTop, scrollY], dialog)
+  // Presses a copy button of the dialog. The dialog stays where it is, and so does focus.
+  const press = async find => {
+    const button = await page.evaluateHandle(find); await button.evaluate(element => element.scrollIntoView({ block: 'center' }))
+    const before = await position(); await button.click(); await sleep(150)
+    assert.equal(await button.evaluate(element => document.activeElement === element), true, 'focus stays on the button')
+    assert.deepEqual(await position(), before, 'nothing scrolls')
+    assert.equal(await page.$('body > textarea, [role="dialog"] textarea'), null)
+  }
+  const copies = async (find, expected, label) => {
+    await press(find)
+    assert.equal(await page.$(`${dialog} [role="alert"]`), null, label)
+    assert.ok(expected, label); assert.equal(await clipboard(), expected, label)
+  }
+  const named = name => `[...document.querySelectorAll('[role="dialog"] button')].find(button => (button.getAttribute('aria-label') || button.textContent) === ${JSON.stringify(name)})`
+  const text = selector => page.$eval(selector, node => node.value ?? node.textContent)
+  try {
+    page = await local.browser().newPage(); page.on('pageerror', error => pageErrors.push(error.message))
+    await desktop(); await page.goto(`http://${lan}:${host.port}`, { waitUntil: 'networkidle0' })
+    // The test before may have signed in at this address already.
+    if (await page.$('input[type="password"]')) { await page.type('input[type="password"]', host.token); await page.click('button[type="submit"]') }
+    await waitForWebUiReady(page); await setLocale('en')
+    assert.deepEqual(await page.evaluate(() => [isSecureContext, typeof navigator.clipboard]), [false, 'undefined'])
+
+    await openNodesMenu(); await page.click('[data-nodes-footer-action="new"]')
+    await until(async () => !!await address().catch(() => ''), 'the address')
+    await clickEnabled('[data-node-platform="linux"]'); await page.waitForSelector('[data-node-command]')
+    await copies(named('Copy command'), await text('[data-node-command]'), 'setup command')
+    await clickEnabled('[data-node-platform="browser"]'); await page.waitForSelector('[aria-label="Copy pairing token"]:not(:disabled)')
+    await copies(named('Copy Main server address'), await text('#browser-main-address'), 'extension address')
+    await copies(named('Copy pairing token'), await text('#browser-pairing-token'), 'extension token')
+    await clickEnabled('[data-node-platform="windows"]'); await page.waitForSelector('[data-node-app-download-address]')
+    await copies(`document.querySelector('[data-node-app-download-address] [data-copy-line]')`, 'https://foxwarm.net/node/windows', 'download address')
+    await clickEnabled('[data-node-app-connect]'); await page.waitForSelector('[data-node-app-copy]')
+    await copies(`document.querySelector('[data-node-app-copy]')`, await text('input[aria-label="Foxwarm Node pairing code"]'), 'pairing code')
+    await page.keyboard.press('Escape')
+
+    await page.evaluate(() => { location.hash = '#nodes' })
+    await page.waitForSelector('[data-node-menu="worker-one"]', { visible: true }); await page.click('[data-node-menu="worker-one"]')
+    await page.waitForSelector('[role="menu"] [data-context-menu-key="reconnect"]'); await page.click('[role="menu"] [data-context-menu-key="reconnect"]')
+    await page.waitForSelector('[data-node-start-command]')
+    const command = await text('[data-node-start-command]')
+    await copies(named('Copy command'), command, 'reconnect command')
+
+    // A browser that sends no copy event without a selection gets a temporary field.
+    await scratch.bringToFront(); await scratch.$eval('textarea', element => { element.value = 'something else'; element.select() })
+    await scratch.keyboard.down('Control'); await scratch.keyboard.press('c'); await scratch.keyboard.up('Control'); await page.bringToFront()
+    await page.evaluate(() => { const native = document.execCommand.bind(document); document.execCommand = name => { if (document.activeElement?.tagName !== 'TEXTAREA') return false; window.usedField = true; return native(name) } })
+    await copies(named('Copied'), command, 'through a field')
+    assert.equal(await page.evaluate(() => window.usedField), true)
+    // No way left: said so, with the text there to select.
+    await page.evaluate(() => { document.execCommand = () => false })
+    await press(named('Copied'))
+    assert.equal(await page.$eval(`${dialog} [role="alert"]`, node => node.textContent), 'Copy failed. Select the text and copy it manually.')
+    await page.keyboard.press('Escape')
+  } finally {
+    await scratch.close()
+    if (page !== local) { await page.close(); page = local }
+    await restart(original)
+    await page.bringToFront(); await page.reload({ waitUntil: 'networkidle0' }); await openSession()
+  }
+})
+
 test('the config file page says how to restart when a saved setting needs it', async () => {
   const { body } = await host.api('GET', '/api/setup/status')
   assert.equal(typeof body.restart.kind, 'string')

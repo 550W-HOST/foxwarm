@@ -6,6 +6,7 @@ import NodeAppPairing from './NodeAppPairing'
 import { nodeAppPairingLink, openNodeAppPairingLink, uniqueNodeName } from '../nodeAppPairing'
 import NodeSetupQr from './NodeSetupQr'
 import NodeAddressNotice, { NodePublicAddressNotice } from './NodeAddressNotice'
+import { copyTextToClipboard } from '../clipboard'
 import NodeNetworkAccess, { useNetworkAccess } from './NodeNetworkAccess'
 import CopyLine from './CopyLine'
 import SegmentedControl from './SegmentedControl'
@@ -394,7 +395,7 @@ export default function NodeOnboardingModal({ pending, onClose, onNodesChanged, 
   const copyBrowserDetail = async (field: 'address' | 'token') => {
     setBrowserCopied(null); setError('')
     try {
-      await navigator.clipboard.writeText(field === 'address' ? baseUrl : pairingToken)
+      await copyTextToClipboard(field === 'address' ? baseUrl : pairingToken)
       if (mounted.current) setBrowserCopied(field)
     } catch { if (mounted.current) setError(field === 'address' ? t('nodeSetup.error.copyAddress') : t('nodeSetup.error.copyToken')) }
   }
@@ -564,7 +565,7 @@ export default function NodeOnboardingModal({ pending, onClose, onNodesChanged, 
           <h3 className={`mt-6 ${stepClass}`}>{t('nodeSetup.cli.run')}</h3>
           {publicAddress ? null : <p className="mt-2 text-fw-control">{command ? platformId === 'windows' ? t('nodeSetup.cli.runWindows') : t('nodeSetup.cli.runTerminal') : direct && !created ? t('nodeSetup.cli.createFirst') : t('nodeSetup.cli.updateFirst')}</p>}
         </> : null}
-        {command && method !== 'android' ? <div className="mt-3 rounded-xl border border-fw-border bg-fw-canvas"><div className="flex items-center justify-between gap-2 border-b border-fw-border px-3 py-2"><span className="text-xs text-fw-text-muted">{t(selected.label)}</span><button type="button" onClick={() => { void navigator.clipboard.writeText(command).then(() => { if (mounted.current) setCopied(true) }).catch(() => { if (mounted.current) setError(t('nodeSetup.error.copyCommand')) }) }} className="inline-flex items-center gap-1.5 text-xs font-medium text-fw-accent">{copied ? <Check className="h-3.5 w-3.5" /> : <Copy className="h-3.5 w-3.5" />}{copied ? t('nodeSetup.copied') : t('nodeSetup.copyCommand')}</button></div><pre data-node-command className="overflow-x-auto whitespace-pre-wrap break-all p-3 text-xs leading-5"><code>{command}</code></pre></div> : null}
+        {command && method !== 'android' ? <div className="mt-3 rounded-xl border border-fw-border bg-fw-canvas"><div className="flex items-center justify-between gap-2 border-b border-fw-border px-3 py-2"><span className="text-xs text-fw-text-muted">{t(selected.label)}</span><button type="button" onClick={() => { void copyTextToClipboard(command).then(() => { if (mounted.current) setCopied(true) }).catch(() => { if (mounted.current) setError(t('nodeSetup.error.copyCommand')) }) }} className="inline-flex items-center gap-1.5 text-xs font-medium text-fw-accent">{copied ? <Check className="h-3.5 w-3.5" /> : <Copy className="h-3.5 w-3.5" />}{copied ? t('nodeSetup.copied') : t('nodeSetup.copyCommand')}</button></div><pre data-node-command className="overflow-x-auto whitespace-pre-wrap break-all p-3 text-xs leading-5"><code>{command}</code></pre></div> : null}
         <p className="mt-2 text-xs text-fw-text-muted">{method === 'android' ? t('nodeSetup.keepQrPrivate') : t('nodeSetup.keepCommandsPrivate')}</p>
         </> : error ? <p role="alert" className="mt-3 text-sm text-fw-danger">{error}</p> : null}
         </>}

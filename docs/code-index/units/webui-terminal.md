@@ -45,7 +45,7 @@ Renders an interactive terminal session in the browser using xterm.js, connectin
 | `terminalFontSizeShortcutDelta(...)` | terminalPinchZoom.ts | Maps Ctrl plus physical Minus/Equal keydown events to one-pixel steps |
 | `terminalShortcutAction(...)` | terminalShortcuts.ts | Maps a keydown to copy, native paste, word erase or font reset, or leaves it to xterm |
 | `attachTerminalUnloadGuard(...)` | terminalShortcuts.ts | Registers `beforeunload` only while xterm's textarea has focus and the view is attached, off Apple platforms and outside Desktop hosts |
-| `copyTerminalText(...)` | terminalShortcuts.ts | Copies through the browser copy command, falling back to the Clipboard API |
+| `copyTerminalText(...)` | terminalShortcuts.ts | Copies through the browser copy command (`copyThroughEvent` in [clipboard.ts](./webui-chat-shared.md)), falling back to the Clipboard API |
 | `parseTerminalRegistry(...)` / `terminalShellName(...)` | terminalRegistry.ts | Normalize `/terminals` rows and format list details; the row age uses `formatAge` ([WebUI i18n](./webui-i18n.md)) |
 | `requestTerminalKill(...)` | terminalRegistry.ts | Sends the terminal DELETE; an already missing terminal counts as ended |
 | `TerminalList(props)` | TerminalList.tsx | Renders running terminals (cwd, Node, PID, shell, age, Open badge) with always-visible kill controls |

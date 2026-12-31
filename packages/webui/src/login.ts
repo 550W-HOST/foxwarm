@@ -1,4 +1,5 @@
 import { currentLocale, LOCALE_STORAGE_KEY } from './i18n/locale'
+import { copyTextToClipboard } from './clipboard'
 import { capturePushArrival, keepPushForSignIn } from './pushArrival'
 import { loginText, type LoginKey } from './loginText'
 import { recoverBrowserCookie, signedInDestination, writeBrowserAuthCookie } from './browserAuth'
@@ -283,8 +284,7 @@ function mountLogin() {
         document.getElementById('saveTitle')!.focus()
         copy.onclick = async () => {
           field.select()
-          try { await navigator.clipboard.writeText(field.value) }
-          catch { if (!document.execCommand('copy')) return }
+          try { await copyTextToClipboard(field.value) } catch { return }
           copyKey = 'login.copied'
           copy.textContent = loginText(copyKey)
         }

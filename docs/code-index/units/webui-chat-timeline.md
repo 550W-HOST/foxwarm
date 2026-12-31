@@ -53,7 +53,7 @@ Row derivation, timing, and thread-card families are documented in [webui-timeli
 
 ## Dependencies
 
-- `./chatShared` — shared utilities (`renderMarkdown`, `formatToolLabel`, `isSystemLikeText`, `copyTextToClipboard`, `IconToggleButton`, types `Message`, `ToolTagItem`, `ViewMode`, etc.)
+- `./chatShared` — shared utilities (`renderMarkdown`, `formatToolLabel`, `isSystemLikeText`, `IconToggleButton`, types `Message`, `ToolTagItem`, `ViewMode`, etc.)
 - `./userMessageSource` — direct user message source extraction and localized label from the channel envelope and sender meta
 - `./timelineRows` — the timeline row model (`buildTimelineRows`, `TimelineRowView`, `TimelineGroupView`, usage normalization/attribution helpers)
 - `./timelineTime` — next request-start/timestamp comparisons against the preceding persisted timestamp, strict structured CTX range-start metadata, and English local clock/date formatting; never parses message content.
