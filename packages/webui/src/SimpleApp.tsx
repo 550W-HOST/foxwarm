@@ -190,6 +190,12 @@ export default function SimpleApp() {
     setSetupSection({ section, focus })
     setSetupNonce(value => value + 1)
   }, [])
+  // Leaves an open Settings for a conversation, unless the user keeps an unsaved Models draft there.
+  const leaveSettings = () => {
+    if (setupOpen.current && !confirmDiscardModels()) return false
+    setSetupNonce(0)
+    return true
+  }
   const pageCatalog = useSimplePageCatalog(openSettings)
   const [sidebarCollapsed, setSidebarCollapsed] = useState(() => {
     try { const stored = localStorage.getItem(SIDEBAR_COLLAPSED_KEY); return stored === null ? window.innerWidth < 1024 : stored === 'true' } catch { return false }
@@ -238,7 +244,8 @@ export default function SimpleApp() {
     storeTopic(sessionId)
   }, [])
 
-  const focusComposer = () => window.setTimeout(() => document.querySelector<HTMLElement>('[data-simple-app] .foxwarm-chat-root .cm-content')?.focus(), 0)
+  // Not under an open Settings, where a conversation can start by itself.
+  const focusComposer = () => window.setTimeout(() => !setupOpen.current && document.querySelector<HTMLElement>('[data-simple-app] .foxwarm-chat-root .cm-content')?.focus(), 0)
 
   const canCreate = !isMember() || workAgents().length > 0
   const newTopic = useCallback(async () => {
@@ -306,8 +313,7 @@ export default function SimpleApp() {
   const { closeNotification } = useSessionIdleNotifications(notified, { visibleSessionIds: visibleTopic, onOpenSession: openTopic })
   useNewResults(notified, { visibleSessionIds: visibleTopic, onSeen: closeNotification })
   const pushNotice = usePushNavigation(({ topic, session, request }) => {
-    if (setupNonce && !confirmDiscardModels()) return
-    setSetupNonce(0)
+    if (!leaveSettings()) return
     setDrawerOpen(false)
     setStartError(null)
     openTopic(topic)
@@ -381,6 +387,7 @@ export default function SimpleApp() {
   // scrolls to the message once its history is ready. The topic's composer takes focus; the
   // background work's view is read-only and focuses its Close button.
   const openHit = useCallback((hit: MessageHit) => {
+    if (!leaveSettings()) { closeSearch(true); return }
     closeSearch(false)
     setMessageGone(0)
     const topic = hit.topicId || hit.sessionId
@@ -538,7 +545,7 @@ export default function SimpleApp() {
       </NoticeToast>}
       {notice && !messageGone && <TopicNoticeToast notice={notice} onDismiss={dismissNotice} onOpen={id => { openTopic(id); setTopicName(null) }} />}
       {searchOpen && <PageCatalog.Provider value={pageCatalog}><GlobalSearchPalette variant="simple" onClose={() => closeSearch(true)} onOpenedPage={() => closeSearch(false)}
-        onOpenSession={id => { closeSearch(false); if (id !== topicId) { openTopic(id); setTopicName(null) } else setDetail(null); beginComposerFocus()(id) }}
+        onOpenSession={id => { if (!leaveSettings()) { closeSearch(true); return } closeSearch(false); if (id !== topicId) { openTopic(id); setTopicName(null) } else setDetail(null); beginComposerFocus()(id) }}
         onOpenHit={openHit} /></PageCatalog.Provider>}
       {setupNonce > 0 && (
         <div data-simple-setup className="fixed inset-0 z-50 flex flex-col bg-fw-canvas">

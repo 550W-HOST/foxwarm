@@ -497,6 +497,24 @@ test('a Session opened from search is ready to type in', async () => {
     assert.equal(await focused(), null)
     await delay(page, {})
 
+    // Nor does a composer take focus while something lies over it.
+    await show(fix)
+    await find('invoice pdf')
+    await page.waitForSelector(row('session', pdf))
+    await page.evaluate(() => {
+      const cover = Object.assign(document.createElement('div'), { id: 'test-cover' })
+      cover.style.cssText = 'position:fixed;inset:0;z-index:2147483647'
+      document.body.append(cover)
+    })
+    await page.keyboard.press('Enter')
+    await closed(page)
+    await chatOpen(page, pdf)
+    await settle()
+    assert.equal(await focused(), null)
+    // A native confirmation blurs the window too, sometimes only after it was answered.
+    await page.evaluate(() => { window.dispatchEvent(new Event('blur')); document.getElementById('test-cover').remove() })
+    await typesInComposer(page, pdf)
+
     // Side by side, only the opened Session's composer takes focus.
     await page.evaluate((key, left, right) => {
       const pane = (id, session) => ({ id, kind: 'pane', tabIds: [`chat:${session}`], activeTabId: `chat:${session}`, collapsed: false })
@@ -585,6 +603,55 @@ test('a Session opened from search is ready to type in', async () => {
     await revealed(page, fork, 'ORIGINAL-010:')
     await settle()
     assert.equal(await page.evaluate(() => document.activeElement?.hasAttribute('data-child-view-close')), true)
+    await page.click('[data-child-view-close]')
+
+    // From Settings: it closes first, so the typing is seen. A Models draft the user keeps stays,
+    // with the conversation as it was.
+    const settings = async () => {
+      await page.click('[data-simple-account-card]')
+      await page.waitForSelector('[data-simple-menu-model]', { visible: true })
+      await page.click('[data-simple-menu-model]')
+      await page.waitForSelector('[data-simple-setup] [data-models-view="yaml"]', { visible: true })
+    }
+    const openings = [
+      ['session', fix, async () => { await find('failing') }],
+      ['message', long, async () => { await find('persisted'); await page.keyboard.press('Enter') }],
+    ]
+    for (const [kind, topic, search] of openings) {
+      await settings()
+      await search()
+      await page.waitForSelector(row(kind, topic))
+      await page.click(row(kind, topic))
+      await closed(page)
+      assert.equal(await page.$('[data-simple-setup]'), null)
+      await typesInComposer(page, topic)
+    }
+    await settings()
+    await page.click('[data-models-view="yaml"]')
+    await page.waitForSelector('#setup-panel-models [role="textbox"]', { visible: true })
+    await page.click('#setup-panel-models [role="textbox"]')
+    await page.keyboard.type('# ')
+    await page.waitForSelector('[data-models-unsaved]')
+    const dialogs = []
+    let keep = true
+    page.on('dialog', dialog => { dialogs.push(dialog.type()); void (keep ? dialog.dismiss() : dialog.accept()) })
+    for (const [kind, topic, search] of [['session', fix, openings[0][2]], ['message', long, openings[1][2]]]) {
+      await search()
+      await page.waitForSelector(row(kind, topic))
+      await page.click(row(kind, topic))
+      await closed(page)
+      await settle()
+      assert.ok(await page.$('[data-simple-setup] [data-models-unsaved]'))
+      assert.equal(await focused(), null)
+      assert.ok(await page.$(`.foxwarm-chat-root[data-chat-session-id="${long}"]`), 'the conversation behind is still the same')
+    }
+    keep = false
+    await openings[0][2]()
+    await page.waitForSelector(row('session', fix))
+    await page.click(row('session', fix))
+    await closed(page)
+    await typesInComposer(page, fix)
+    assert.deepEqual(dialogs, ['confirm', 'confirm', 'confirm'])
     assert.deepEqual(errors, [])
   } catch (error) {
     await fixture.retainDiagnostics()
