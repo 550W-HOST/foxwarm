@@ -65,14 +65,22 @@ internal sealed class NetworkAccess(
     /// is reached directly: not Desktop, a container, a configured public address or a listener
     /// on one chosen address.
     /// </summary>
-    private bool Switchable =>
+    /// <param name="closing">
+    /// Whether it is about turning off. An installation that never set <c>bot.httpHost</c> listens
+    /// on every address by default; it gets the switch only to close that on the internet.
+    /// </param>
+    private bool Switchable(bool closing) =>
         listener.Configurable
         && !listener.Container
         && (!Uri.TryCreate(ConfiguredUrl, UriKind.Absolute, out var url) || url.IsLoopback)
         && (
             listener.LocalOnly
-            || Sessions.SessionWait.Text(configuration.AppConfiguration["bot"]?["httpHost"])
-                == HttpServerSettings.WildcardAddress
+            || Sessions.SessionWait.Text(configuration.AppConfiguration["bot"]?["httpHost"]) switch
+            {
+                HttpServerSettings.WildcardAddress => true,
+                null => closing,
+                _ => false,
+            }
         );
 
     internal JsonObject ToJson()
@@ -92,7 +100,7 @@ internal sealed class NetworkAccess(
         var json = listener.ToJson(ConfiguredUrl, served);
         json["localOnly"] = !Open;
         json["publicNetwork"] = exposed;
-        json["networkAccess"] = Switchable && (!exposed || Open || saved)
+        json["networkAccess"] = Switchable(closing: exposed) && (!exposed || Open || saved)
             ? new JsonObject
             {
                 ["open"] = Open,
@@ -110,7 +118,7 @@ internal sealed class NetworkAccess(
     // computer can have moved to another network since. Never a public one the switch opens.
     private IReadOnlyList<string> ServedAddresses(IReadOnlyList<NodeListener.HostAddress>? network)
     {
-        if (Switchable)
+        if (Switchable(closing: true))
             network = network?.Where(item => !item.Public).ToArray();
         if (added.Length == 0)
             return listener.NetworkAddresses(network);
@@ -139,7 +147,7 @@ internal sealed class NetworkAccess(
         await gate.WaitAsync();
         try
         {
-            if (!Switchable)
+            if (!Switchable(closing: !allow))
                 throw new InvalidDataException("This installation's listener can't be changed here.");
             if (!allow)
                 return await SaveAsync(listener.LocalOnly ? listener.BindAddress : "127.0.0.1");

@@ -142,12 +142,15 @@ public sealed class NetworkAccessTests : IDisposable
 
     [Theory]
     // Opened with the switch before the computer got a public address.
-    [InlineData(true)]
+    [InlineData(Local, true)]
     // Written into the config file and already listened on.
-    [InlineData(false)]
-    public async Task On_the_internet_an_open_Main_can_only_be_closed(bool opened)
+    [InlineData("bot:\n  httpHost: 0.0.0.0\n", false)]
+    // Never set, which listens on every address too.
+    [InlineData("bot:\n  httpPort: 3001\n", false)]
+    [InlineData("vector: false\n", false)]
+    public async Task On_the_internet_an_open_Main_can_only_be_closed(string yaml, bool opened)
     {
-        var configuration = Configuration(opened ? Local : Local.Replace("127.0.0.1", "0.0.0.0"));
+        var configuration = Configuration(yaml);
         var access = Access(configuration, bind: opened ? "127.0.0.1" : "0.0.0.0", addresses: ["192.168.1.20"]);
         if (opened)
             Assert.Null(await access.SetAsync(true));
@@ -172,6 +175,22 @@ public sealed class NetworkAccessTests : IDisposable
         interfaces = [Network("wwan0", "203.0.113.9")];
         Assert.Null(Switch(restarted));
         Assert.True(restarted.ToJson()["publicNetwork"]!.GetValue<bool>());
+    }
+
+    [Fact]
+    public async Task Without_a_set_address_the_switch_is_only_there_to_close_on_the_internet()
+    {
+        const string yaml = "bot:\n  httpPort: 3001\n";
+        var configuration = Configuration(yaml);
+        var access = Access(configuration, bind: "0.0.0.0", addresses: ["192.168.1.20"]);
+        Assert.Null(Switch(access));
+        Assert.Equal(["192.168.1.20"], access.ToJson()["networkAddresses"]!.AsArray().Select(item => item!.GetValue<string>()));
+        await Assert.ThrowsAsync<InvalidDataException>(() => access.SetAsync(true));
+        Assert.Equal(yaml, File.ReadAllText(ConfigPath));
+        // Shown a moment ago; closing works even when the interfaces can't be read now.
+        interfaces = null;
+        Assert.Null(await access.SetAsync(false));
+        Assert.Equal("127.0.0.1", configuration.SavedListenAddress());
     }
 
     [Fact]
