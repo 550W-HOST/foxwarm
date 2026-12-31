@@ -128,10 +128,16 @@ public static class SessionContinuation
         && ManualForkOpening.IsMatch(text)
         && text.EndsWith("</foxwarm-system>", StringComparison.Ordinal);
 
+    // The turn ended normally with nothing to say and nobody waiting (SessionTurnResult.QuietEnd).
+    private static bool QuietEnd(JsonElement message) =>
+        Text(Property(message, "role")) == "model"
+        && Flag(Property(Property(message, "__meta"), SessionTurnResult.QuietEnd), true);
+
     private static bool Transparent(JsonElement message) =>
         Flag(Property(Property(message, "__meta"), "temporary"), true)
         || Flag(Property(Property(message, "__meta"), "optimistic"), true)
         || !Retry(message)
+            && !QuietEnd(message)
             && (
                 Flag(Property(message, "modelVisible"), false)
                 || Compact(message)
@@ -342,6 +348,8 @@ public static class SessionContinuation
             return !TerminalTools(messages, index);
         if (role != "model")
             return true;
+        if (QuietEnd(message))
+            return false;
         var parts = Parts(message);
         var calls = parts.Any(part => Truthy(Property(part, "functionCall")));
         var complete = Property(Property(Property(message, "__meta"), "llmSegment"), "complete");

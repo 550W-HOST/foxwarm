@@ -32,6 +32,8 @@ export interface ContinuationMessage {
     goalReminder?: boolean;
     goalReminderKind?: string;
     taskReminder?: boolean;
+    /** The turn ended normally with nothing to say and nobody waiting for a reply. */
+    quietEnd?: boolean;
     llmSegment?: { complete: boolean; [key: string]: unknown };
     [key: string]: unknown;
   };
@@ -122,9 +124,14 @@ function isManualForkNotice(message: ContinuationMessage): boolean {
     && text.endsWith('</foxwarm-system>');
 }
 
+/** Recorded by the server when a turn no person waits for ends normally without a reply. */
+function isQuietEnd(message: ContinuationMessage): boolean {
+  return message.role === 'model' && message.__meta?.quietEnd === true;
+}
+
 function isTransparentMessage(message: ContinuationMessage): boolean {
   if (isTransientClientMessage(message)) return true;
-  if (isLlmRetryNotice(message)) return false;
+  if (isLlmRetryNotice(message) || isQuietEnd(message)) return false;
   // A Task reminder is appended immediately before a provider request, and a fork notice records a
   // finished user command; the history before either decides.
   return message.modelVisible === false || isCompactCompletedMessage(message) || isTaskReminderMessage(message)
@@ -265,6 +272,7 @@ export function isSessionTurnIncomplete(messages: readonly ContinuationMessage[]
   if (isLlmRetryNotice(lastMessage)) return true;
   if (lastMessage.role === 'user') return !endsWithSessionOpening(messages, lastIndex);
 
+  if (isQuietEnd(lastMessage)) return false;
   if (lastMessage.role === 'model') {
     const hasOrdinaryText = lastMessage.parts.some(part => typeof part.text === 'string' && part.text.trim().length > 0);
     const hasFunctionCall = lastMessage.parts.some(part => !!part.functionCall);

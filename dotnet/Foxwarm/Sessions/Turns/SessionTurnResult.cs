@@ -15,6 +15,43 @@ internal static class SessionTurnResult
     // Private Session metadata, never projected to a prompt, wait declaration or list row.
     // False: awaiting the first reply. True: already notified, awaiting only completion.
     internal const string Recipients = "completionViewers";
+    // Message metadata: the turn ended normally here, without a reply and with nobody waiting
+    // for one. SessionContinuation reads it, so such a turn is not taken for an interrupted one.
+    internal const string QuietEnd = "quietEnd";
+
+    /// <summary>The record of a quiet end whose response had no content to append.</summary>
+    internal static JsonObject QuietEndRow() => new()
+    {
+        ["role"] = "model",
+        ["modelVisible"] = false,
+        ["parts"] = new JsonArray(),
+        ["__meta"] = new JsonObject { [QuietEnd] = true },
+    };
+
+    internal static bool SaysNothing(JsonObject? assistant) =>
+        (assistant?["parts"] as JsonArray ?? []).OfType<JsonObject>().All(part =>
+            part["functionCall"] is null && string.IsNullOrWhiteSpace(SessionWait.Text(part["text"])));
+
+    /// <summary>
+    /// Whether no person's message is still unanswered in the turn that is ending: only
+    /// background notices, timers, other Sessions or external events have asked for it.
+    /// </summary>
+    /// <param name="from">The turn's first input, or null when a continued turn doesn't know it.</param>
+    internal static bool IsUnattended(SessionState state, long? from)
+    {
+        for (var index = state.History.Count - 1; index >= 0; index--)
+        {
+            var message = state.History[index];
+            if (message.Sequence < from)
+                break;
+            if (message.Role == "user" && Source(message.ToJson()) is TurnSource.User or TurnSource.Channel)
+                return false;
+            // An answer settles the input before it.
+            if (message.Role == "model" && message.IsModelVisible && !SessionContinuation.IsIncomplete([message]))
+                break;
+        }
+        return true;
+    }
 
     internal static void Remember(JsonObject meta, string[] viewers)
     {
