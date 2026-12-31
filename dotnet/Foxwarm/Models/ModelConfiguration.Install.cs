@@ -117,12 +117,13 @@ internal sealed partial class ModelConfiguration
     )
     {
         var (config, access) = await PersistAppAsync(candidate, token, webhooksLocked, acceptCommittedApp);
-        var restart = app.Select(pair => pair.Key)
+        var running = RunningApp();
+        var restart = running.Select(pair => pair.Key)
             .Concat(config.Select(pair => pair.Key))
             .Distinct(StringComparer.Ordinal)
             .Where(key =>
                 key is not ("access" or "channels" or "sessionAutoTitle" or "agentDefaultNode")
-                && !JsonNode.DeepEquals(app[key], config[key])
+                && !JsonNode.DeepEquals(running[key], config[key])
             )
             .ToList();
         if (!JsonNode.DeepEquals(app["channels"]?["webui"], config["channels"]?["webui"]))

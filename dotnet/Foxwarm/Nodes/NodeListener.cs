@@ -50,7 +50,8 @@ internal sealed record NodeListener(string BindAddress, bool Configurable, bool 
         string Name,
         bool Up,
         bool Loopback,
-        IReadOnlyList<IPAddress> Addresses
+        IReadOnlyList<IPAddress> Addresses,
+        bool Gateway = false
     );
 
     /// <param name="publicAddress">The configured public <c>url</c>, which reaches Main through a proxy or tunnel.</param>
@@ -67,7 +68,7 @@ internal sealed record NodeListener(string BindAddress, bool Configurable, bool 
                 ? null
                 : publicAddress.TrimEnd('/'),
             ["networkAddresses"] = new JsonArray(
-                NetworkAddresses(interfaces ?? SystemInterfaces)
+                NetworkAddresses(interfaces)
                     .Select(item => (JsonNode?)JsonValue.Create(item))
                     .ToArray()
             ),
@@ -79,7 +80,7 @@ internal sealed record NodeListener(string BindAddress, bool Configurable, bool 
     /// addresses of active non-loopback interfaces, without link-local and bridge addresses.
     /// Desktop can't open its listener and a container's addresses are its own, so they list none.
     /// </summary>
-    internal IReadOnlyList<string> NetworkAddresses(Func<IEnumerable<Interface>> interfaces)
+    internal IReadOnlyList<string> NetworkAddresses(Func<IEnumerable<Interface>>? interfaces = null)
     {
         if (!Configurable || Container)
             return [];
@@ -90,9 +91,40 @@ internal sealed record NodeListener(string BindAddress, bool Configurable, bool 
             && !bound.Equals(IPAddress.IPv6Any)
         )
             return [HttpServerSettings.UrlHost(BindAddress)];
+        return Addresses(interfaces).Select(address => address.ToString()).Take(MaxAddresses).ToArray();
+    }
+
+    /// <summary>
+    /// Every address <c>0.0.0.0</c> would open to other computers, including those beyond the
+    /// few <see cref="NetworkAddresses"/> suggests.
+    /// </summary>
+    internal IReadOnlyList<string> OpenableAddresses(Func<IEnumerable<Interface>>? interfaces = null) =>
+        LocalOnly && Configurable && !Container
+            ? Addresses(interfaces).Select(address => address.ToString()).ToArray()
+            : [];
+
+    /// <summary>
+    /// This computer has a public IPv4 address of its own, as many cloud servers do: listening
+    /// on every address would put an unencrypted Main on the internet.
+    /// </summary>
+    internal bool PublicNetwork(Func<IEnumerable<Interface>>? interfaces = null) =>
+        Configurable && !Container && Addresses(interfaces).Any(address => !Private(address));
+
+    // RFC 1918, and the shared range that carriers and VPNs such as Tailscale use.
+    private static bool Private(IPAddress address) =>
+        address.GetAddressBytes() switch
+        {
+            [10, ..] or [192, 168, ..] => true,
+            [172, >= 16 and <= 31, ..] => true,
+            [100, >= 64 and <= 127, ..] => true,
+            _ => false,
+        };
+
+    private static IPAddress[] Addresses(Func<IEnumerable<Interface>>? interfaces)
+    {
         try
         {
-            return interfaces()
+            return (interfaces ?? SystemInterfaces)()
                 .Where(item =>
                     item.Up
                     && !item.Loopback
@@ -100,15 +132,16 @@ internal sealed record NodeListener(string BindAddress, bool Configurable, bool 
                         item.Name.StartsWith(prefix, StringComparison.OrdinalIgnoreCase)
                     )
                 )
+                // The network with a gateway is the one other computers are on, before virtual
+                // switches and VPNs.
+                .OrderByDescending(item => item.Gateway)
                 .SelectMany(item => item.Addresses)
                 .Where(address =>
                     address.AddressFamily == AddressFamily.InterNetwork
                     && !IPAddress.IsLoopback(address)
                     && !address.ToString().StartsWith("169.254.", StringComparison.Ordinal)
                 )
-                .Select(address => address.ToString())
                 .Distinct()
-                .Take(MaxAddresses)
                 .ToArray();
         }
         catch (NetworkInformationException)
@@ -120,10 +153,18 @@ internal sealed record NodeListener(string BindAddress, bool Configurable, bool 
     private static IEnumerable<Interface> SystemInterfaces() =>
         NetworkInterface
             .GetAllNetworkInterfaces()
-            .Select(item => new Interface(
-                item.Name,
-                item.OperationalStatus == OperationalStatus.Up,
-                item.NetworkInterfaceType == NetworkInterfaceType.Loopback,
-                item.GetIPProperties().UnicastAddresses.Select(address => address.Address).ToArray()
-            ));
+            .Select(item =>
+            {
+                var properties = item.GetIPProperties();
+                return new Interface(
+                    item.Name,
+                    item.OperationalStatus == OperationalStatus.Up,
+                    item.NetworkInterfaceType == NetworkInterfaceType.Loopback,
+                    properties.UnicastAddresses.Select(address => address.Address).ToArray(),
+                    properties.GatewayAddresses.Any(gateway =>
+                        gateway.Address.AddressFamily == AddressFamily.InterNetwork
+                        && !gateway.Address.Equals(IPAddress.Any)
+                    )
+                );
+            });
 }

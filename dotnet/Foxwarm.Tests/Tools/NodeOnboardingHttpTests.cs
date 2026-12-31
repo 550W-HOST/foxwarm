@@ -80,6 +80,21 @@ public sealed partial class NodeOnboardingHttpTests
     }
 
     [Fact]
+    public async Task Only_an_administrator_reads_or_changes_network_access()
+    {
+        await using var fixture = await Fixture.Start();
+        using var reader = new HttpClient { BaseAddress = fixture.Admin.BaseAddress };
+        reader.DefaultRequestHeaders.Authorization = new("Bearer", "synthetic-onboarding-reader");
+        using var read = await reader.GetAsync("api/nodes/onboarding/listener");
+        Assert.False(read.IsSuccessStatusCode);
+        using var change = await reader.PostAsJsonAsync("api/nodes/onboarding/network-access", new { allow = true });
+        Assert.False(change.IsSuccessStatusCode);
+        // Desktop always listens on loopback.
+        await fixture.Post("network-access", new { allow = true }, HttpStatusCode.BadRequest);
+        await fixture.Post("network-access", new { }, HttpStatusCode.BadRequest);
+    }
+
+    [Fact]
     public async Task Explicit_creation_and_regeneration_share_persisted_credentials_for_every_original_launcher()
     {
         await using var fixture = await Fixture.Start();

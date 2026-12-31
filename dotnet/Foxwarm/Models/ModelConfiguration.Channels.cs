@@ -70,6 +70,20 @@ internal sealed class ChannelDocument
         return Apply(new JsonObject { ["access"] = new JsonObject { ["identities"] = identities } });
     }
 
+    internal string SetListenAddress(string address)
+    {
+        try
+        {
+            return Apply(new JsonObject { ["bot"] = new JsonObject { ["httpHost"] = address } });
+        }
+        catch (InvalidDataException)
+        {
+            throw new InvalidDataException(
+                $"The config file can't be changed safely here. Set bot.httpHost to {address} in it."
+            );
+        }
+    }
+
     private string Apply(JsonObject patch)
     {
         string next;

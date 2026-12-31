@@ -126,6 +126,8 @@ public sealed class ForwardedWebUiTests
             var script = await http.GetStringAsync("node/run.sh");
             Assert.Contains("https://alpha.test/bot", script);
             Assert.DoesNotContain("untrusted.test", script);
+            using var networkAccess = await http.PostAsJsonAsync("api/nodes/onboarding/network-access", new { allow = true });
+            Assert.False(networkAccess.IsSuccessStatusCode);
             using var commands = await http.PostAsJsonAsync("api/nodes/onboarding/commands", new { });
             commands.EnsureSuccessStatusCode();
             var command = (await commands.Content.ReadFromJsonAsync<JsonObject>())!;

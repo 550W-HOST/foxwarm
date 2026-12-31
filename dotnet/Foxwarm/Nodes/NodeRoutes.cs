@@ -13,7 +13,7 @@ internal static class NodeRoutes
         SessionManager sessions,
         PublicWebAddress address,
         bool usePublicTemplateUrl = false,
-        NodeListener? listener = null
+        NetworkAccess? networkAccess = null
     )
     {
         var hub = sessions.Nodes;
@@ -141,6 +141,44 @@ internal static class NodeRoutes
                 );
             }
         );
+        // Without a configured or entered address, a new Node starts from the browser's, or from
+        // this computer's network address where the browser's only works on this computer.
+        JsonObject Reachable(JsonObject body)
+        {
+            if (networkAccess?.ReachableAddress(SessionWait.Text(body["fallbackUrl"])) is { } reachable)
+                body["fallbackUrl"] = reachable;
+            return body;
+        }
+        JsonObject Listener(NetworkAccess access)
+        {
+            var result = access.ToJson();
+            result["restart"] = sessions.Restart?.ToJson();
+            return result;
+        }
+        if (networkAccess is not null)
+        {
+            app.MapGet(
+                "/api/nodes/onboarding/listener",
+                (HttpContext context) =>
+                {
+                    context.Response.Headers.CacheControl = "no-store";
+                    return Results.Ok(Listener(networkAccess));
+                }
+            );
+            MapPost(
+                app,
+                "/api/nodes/onboarding/network-access",
+                async (body, _) =>
+                {
+                    if (body["allow"] is not JsonValue value || !value.TryGetValue<bool>(out var allow))
+                        throw new InvalidDataException("allow must be a boolean.");
+                    var unavailable = await networkAccess.SetAsync(allow);
+                    var result = Listener(networkAccess);
+                    result["unavailableAddress"] = unavailable;
+                    return result;
+                }
+            );
+        }
         MapPost(
             app,
             "/api/nodes/onboarding/browser",
@@ -148,7 +186,7 @@ internal static class NodeRoutes
                 Task.FromResult(
                     new JsonObject
                     {
-                        ["baseUrl"] = NodeBootstrap.OnboardingBaseUrl(body, configuredBaseUrl),
+                        ["baseUrl"] = NodeBootstrap.OnboardingBaseUrl(Reachable(body), configuredBaseUrl),
                         ["pairingToken"] = hub.Registry.PairingToken,
                     }
                 )
@@ -158,7 +196,7 @@ internal static class NodeRoutes
             "/api/nodes/onboarding/commands",
             (body, _) =>
             {
-                var input = CommandInput(body, configuredBaseUrl);
+                var input = CommandInput(Reachable(body), configuredBaseUrl);
                 var result = bootstrap.Commands(
                     input.Url,
                     input.Id,
@@ -168,8 +206,8 @@ internal static class NodeRoutes
                         : null
                 );
                 result["appDownloads"] = NodeBootstrap.AppDownloads();
-                if (listener is not null)
-                    result["listener"] = listener.ToJson(configuredBaseUrl);
+                if (networkAccess is not null)
+                    result["listener"] = Listener(networkAccess);
                 return Task.FromResult(result);
             }
         );
@@ -265,7 +303,7 @@ internal static class NodeRoutes
                 var record = ApprovedRecord(id);
                 if (SessionWait.Text(record["nodeType"]) is not ("cli-node" or "shell-node"))
                     throw new InvalidDataException("This Node has no command-line launcher.");
-                var url = NodeBootstrap.OnboardingBaseUrl(body, configuredBaseUrl);
+                var url = NodeBootstrap.OnboardingBaseUrl(Reachable(body), configuredBaseUrl);
                 var launch = bootstrap.ExistingLaunch(record, body);
                 // Validate all command inputs before replacing the credential.
                 var result = bootstrap.ExistingCommand(url, id, launch);

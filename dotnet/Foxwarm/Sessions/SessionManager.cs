@@ -46,6 +46,9 @@ internal sealed partial class SessionManager : IAsyncDisposable
     internal Foxwarm.Nodes.NodeConnectionHub Nodes { get; }
     internal Foxwarm.Nodes.NodeProviderRegistry NodeProviders { get; }
     internal Foxwarm.Nodes.NodeBootstrap? Bootstrap { get; set; }
+
+    /// <summary>How the user restarts this installation; null where its operator does.</summary>
+    internal InstallationRestart? Restart { get; set; }
     private readonly ModelRouting modelRouting = new();
     private readonly ModelInteractionDiagnostics diagnostics;
     internal ILlmJournalStore Journal { get; }

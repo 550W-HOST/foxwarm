@@ -67,6 +67,7 @@ internal sealed partial class WebUIChannel
                             ["models"] = models,
                             ["config"] = config,
                             ["channels"] = channels,
+                            ["restart"] = sessions.Restart?.ToJson(),
                             ["sharedChannelAccess"] = JsonData.WebNode(sessions.ChannelAuthorization?.SharedTypes ?? []),
                             ["capabilities"] = new JsonObject
                             {
