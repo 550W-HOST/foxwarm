@@ -185,6 +185,37 @@ test('CJK emphasis leaves code, links, plain English and unfinished text as they
   }
 })
 
+test('CJK emphasis pairs around formulas and bare URLs, streamed or final', () => {
+  const html = (source, streaming) => renderAssistantMarkdownSegmentsWithSanitizer(source, identitySanitizer, { streaming })
+    .map(segment => segment.html ?? '').join('').trim().replaceAll(' target="_blank" rel="noopener noreferrer"', '')
+  const formulas = value => [...value.matchAll(/<annotation encoding="application\/x-tex">([^<]*)</g)].map(match => match[1])
+  const links = value => [...value.matchAll(/href="([^"]*)"/g)].map(match => match[1])
+  for (const streaming of [true, false]) {
+    for (const [source, tag, formula] of [
+      ['取**\\(x^* = 1\\)**为最优解。', 'strong', 'x^* = 1'],
+      ['取*\\(x^*\\)*为最优解。', 'em', 'x^*'],
+      ['取**\\[x^* = 1\\]**为最优解。', 'strong', 'x^* = 1'],
+      ['取**「\\(a^* b\\)」**为最优解。', 'strong', 'a^* b'],
+      ['取~~\\(a ~~ b\\)~~为最优解。', 'del', 'a ~~ b'],
+    ]) {
+      const result = html(source, streaming)
+      assert.deepEqual(formulas(result), [formula], source)
+      assert.match(result, new RegExp(`^<p>取<${tag}>.*</${tag}>为最优解。</p>$`, 's'), source)
+      // A formula still being written shows as it did, without emphasis inside it.
+      for (let end = 1; end < source.indexOf('\\', 5); end++) assert.doesNotMatch(html(source.slice(0, end), streaming), /<(em|strong|del)>/, source.slice(0, end))
+    }
+    assert.equal(html('读取*（https://example.test/a*b）*后', streaming), '<p>读取<em>（<a href="https://example.test/a*b">https://example.test/a*b</a>）</em>后</p>')
+    assert.deepEqual(links(html('读取**「https://example.test/**/x?q=*&n=1」**后', streaming)), ['https://example.test/**/x?q=*&n=1'])
+    // Emphasis that ends at a URL still ends there, and code keeps what looks like a formula.
+    assert.equal(html('**https://example.test/a**后面和**「乙」**丙', streaming), '<p><strong><a href="https://example.test/a">https://example.test/a</a></strong>后面和<strong>「乙」</strong>丙</p>')
+    assert.equal(html('写 `\\(` 和**「乙」**丙，再写 `\\)`', streaming), '<p>写 <code>\\(</code> 和<strong>「乙」</strong>丙，再写 <code>\\)</code></p>')
+    assert.equal(html('**用 \\( 开头**，正文', streaming), '<p><strong>用 ( 开头</strong>，正文</p>')
+    assert.equal(html('**用 \\( 开头**，用 \\) 结尾', streaming), '<p><strong>用 ( 开头</strong>，用 ) 结尾</p>')
+    // A lone asterisk doesn't pair into a formula.
+    assert.deepEqual(formulas(html('*（\\(x^* = 1\\)）为注', streaming)), ['x^* = 1'])
+  }
+})
+
 test('Markdown after an autolink still parses', () => {
   const html = renderMarkdownWithSanitizer('http://example.test/a。**粗体**', identitySanitizer)
   assert.match(html, /href="http:\/\/example\.test\/a">http:\/\/example\.test\/a<\/a>。<strong>粗体<\/strong><\/p>/)

@@ -288,8 +288,67 @@ const autolinkTokenizer = {
   },
 }
 
+// Marked masks escapes, code and links before it pairs emphasis, but knows neither our math nor bare
+// URLs, and a mask hook doesn't get the source to find them in. So the emphasis tokenizers mask them.
+// In a URL, ** is more likely to close bold than to be part of the address, except as a glob (/**/).
+const PROTECTED_START = /\\[\s\S]|(?:https?|ftp):\/\/|www\./gi
+const URL_ASTERISK = /(?<!\*)\*(?=[/.&=%?-]*[a-z0-9])|\*\*(?=\/)/gi
+let protectedMask = { source: '', mask: '', all: '', certain: '' }
+/** `certain` leaves out a formula still being written and one that may be prose about \( and \). */
+function maskMathAndUrls(tokenizer: Tokenizer, source: string, mask: string): { all: string; certain: string } {
+  if (!/\\[([]|:\/\/|www\./i.test(source)) return { all: mask, certain: mask }
+  const cached = protectedMask
+  if (cached.mask === mask && cached.source.endsWith(source)) return cached
+  const base = mask.length - source.length
+  let all = mask, certain = mask
+  const cover = (value: string, start: number, end: number, pattern: RegExp) =>
+    value.slice(0, base + start) + value.slice(base + start, base + end).replace(pattern, run => 'a'.repeat(run.length)) + value.slice(base + end)
+  PROTECTED_START.lastIndex = 0
+  for (let found; (found = PROTECTED_START.exec(source));) {
+    const { index, 0: opening } = found
+    if (opening[0] === '\\') {
+      // Marked's mask shows an escape outside code and links as ++.
+      const close = opening === '\\(' ? '\\)' : opening === '\\[' ? '\\]' : ''
+      if (!close || !mask.startsWith('++', base + index)) continue
+      // While a reply streams, a formula reaches as far as the text does.
+      const closed = source.indexOf(close, index + 2)
+      const end = closed < 0 ? source.length : closed + 2
+      all = cover(all, index, end, /[*_~]/g)
+      // As in: **start with \( here**, end with \).
+      if (closed >= 0 && !source.slice(index, end).includes('**')) certain = cover(certain, index, end, /[*_~]/g)
+      PROTECTED_START.lastIndex = end
+    } else if (mask.startsWith(opening, base + index)) {
+      const url = autolinkTokenizer.url.call(tokenizer, source.slice(index))
+      if (!url) continue
+      all = cover(all, index, index + url.raw.length, URL_ASTERISK)
+      certain = cover(certain, index, index + url.raw.length, URL_ASTERISK)
+      PROTECTED_START.lastIndex = index + url.raw.length
+    }
+  }
+  protectedMask = { source, mask, all, certain }
+  return protectedMask
+}
+
+type PairTokenizer<T> = (this: Tokenizer, source: string, mask: string, previous?: string) => T | undefined
+
 // CommonMark doesn't let ** close between CJK punctuation and a letter, as in **设置（可选）**页.
-const markdown = new Marked(markedCjkFriendly(), {
+const cjkFriendly = markedCjkFriendly()
+function protecting<T>(pair: PairTokenizer<T | false>, marked: PairTokenizer<T>): PairTokenizer<T | false> {
+  return function (source, mask, previous) {
+    if (!/^[*_~]/.test(source)) return false
+    const { all, certain } = maskMathAndUrls(this, source, mask)
+    const native = (mask: string) => marked.call(this, source, mask, previous)
+    // `false` asks for Marked's own pairing.
+    let token = pair.call(this, source, all, previous)
+    if (token === false) token = native(all)
+    return token || (all === certain ? undefined : native(certain))
+  }
+}
+cjkFriendly.tokenizer = {
+  emStrong: protecting(cjkFriendly.tokenizer!.emStrong!, Tokenizer.prototype.emStrong),
+  del: protecting(cjkFriendly.tokenizer!.del!, Tokenizer.prototype.del),
+}
+const markdown = new Marked(cjkFriendly, {
   breaks: true,
   gfm: true,
   tokenizer: autolinkTokenizer,
