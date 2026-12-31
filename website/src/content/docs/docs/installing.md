@@ -78,7 +78,7 @@ Download [Foxwarm Node for Windows](https://foxwarm.net/node/windows). The app i
 
 Setup installs Foxwarm Node for your Windows account, without administrator rights, into `%LOCALAPPDATA%\Programs\Foxwarm Node`, and adds it to the Start menu and to **Settings → Apps**. **Start Foxwarm Node when I sign in to Windows** is selected by default. Once installed, the app starts without these questions.
 
-To connect this computer, open **Nodes → New nodes** in the WebUI (Full mode), choose **Windows** and **Foxwarm Node app**, check the name and choose **Connect**. When Edge asks whether to open Foxwarm Node, choose **Open**; Edge selects **Cancel** by default. Foxwarm Node names the server and the Node and asks you to confirm; choose **Connect**. Agents on that server can then run commands and read and change files on this computer without asking. To connect another computer, choose **Copy pairing code** in the WebUI, then **Paste pairing code** in Foxwarm Node's menu on that computer. One computer can connect to up to five Foxwarm servers, as a Node on each: connect from another server's **New nodes** the same way. A pairing code from a server that is already connected replaces that connection.
+To connect this computer, open **Nodes → New nodes** in the WebUI (Full mode), choose **Windows**, **Foxwarm Node app** and **The one I'm using now**, check the name and choose **Connect**. When Edge asks whether to open Foxwarm Node, choose **Open**; Edge selects **Cancel** by default. Foxwarm Node names the server and the Node and asks you to confirm; choose **Connect**. Agents on that server can then run commands and read and change files on this computer without asking. To connect another computer, choose **Another computer** and **Create pairing code** in the WebUI, copy the code, then choose **Paste pairing code** in Foxwarm Node's menu on that computer. One computer can connect to up to five Foxwarm servers, as a Node on each: connect from another server's **New nodes** the same way. A pairing code from a server that is already connected replaces that connection.
 
 Foxwarm Node keeps Agent files in `%USERPROFILE%\Foxwarm\agents` (for further servers, `%USERPROFILE%\Foxwarm\<server>\agents`), and its connections, settings and logs in `%LOCALAPPDATA%\Foxwarm\Node`. Its menu shows each connection and its running commands, and can pause a connection, pause all of them or stop commands; with several servers, each has its own submenu. When it shows **Update available**, choose it to download the new setup and run it; the update keeps the connections. To uninstall, select Foxwarm Node in **Settings → Apps**. Uninstall asks whether to remove this computer's connections too, and keeps the files in the Agent folders.
 
@@ -96,7 +96,7 @@ Download [Foxwarm Node for macOS](https://foxwarm.net/node/macos), open the ZIP 
 
 If you prefer Terminal, remove the quarantine from the app you decided to trust instead: `xattr -dr com.apple.quarantine "/Applications/Foxwarm Node.app"`.
 
-To connect this Mac, open **Nodes → New nodes** in the WebUI (Full mode), choose **macOS** and **Foxwarm Node app**, check the name and choose **Connect**. When Safari asks **Do you want to allow this website to open “Foxwarm Node”?**, choose **Allow**; **Always Allow** skips this question for that server next time. Foxwarm Node names the server and the Node and asks you to confirm; choose **Connect**. To connect another Mac, choose **Copy pairing code** in the WebUI, then **Paste pairing code** in Foxwarm Node's menu on that Mac. One Mac can connect to up to five Foxwarm servers, as a Node on each: connect from another server's **New nodes** the same way. A pairing code from a server that is already connected replaces that connection; with several servers, each has its own submenu.
+To connect this Mac, open **Nodes → New nodes** in the WebUI (Full mode), choose **macOS**, **Foxwarm Node app** and **The one I'm using now**, check the name and choose **Connect**. When Safari asks **Do you want to allow this website to open “Foxwarm Node”?**, choose **Allow**; **Always Allow** skips this question for that server next time. Foxwarm Node names the server and the Node and asks you to confirm; choose **Connect**. To connect another Mac, choose **Another computer** and **Create pairing code** in the WebUI, copy the code, then choose **Paste pairing code** in Foxwarm Node's menu on that Mac. One Mac can connect to up to five Foxwarm servers, as a Node on each: connect from another server's **New nodes** the same way. A pairing code from a server that is already connected replaces that connection; with several servers, each has its own submenu.
 
 macOS asks before a command or file operation from Foxwarm Node uses your Documents, Desktop or Downloads folder or a removable or network volume, or before a command controls another app; the Agent waits until you answer. Agent files are in `~/Foxwarm/agents` (for further servers, `~/Foxwarm/<server>/agents`), outside those folders. To let Agents use protected folders without asking, turn on Foxwarm Node in **System Settings → Privacy & Security → Full Disk Access**. Because the app isn't signed, macOS may ask again after an update.
 
@@ -230,7 +230,13 @@ http://127.0.0.1:3001/#token=...
 
 If you no longer have it, print it again with `./foxwarm/foxwarmctl link` (`.\foxwarm\foxwarmctl.cmd link` on Windows), or read the token from `state/token` in your data directory. Treat the token and the link like a password.
 
-A new installation listens on port 3001 of this computer only: the installer writes `bot.httpHost: 127.0.0.1` into `state/config.yaml`. To let other devices connect, set `httpHost` to `0.0.0.0` and restart:
+<a id="other-devices"></a>
+
+A new installation listens on port 3001 of this computer only. To let other devices connect, open the WebUI on this computer, go to **Nodes › New nodes** and turn on **Allow other devices to connect**. It takes effect at once and stays on after a restart. Every device on the same network can then open the sign-in page, and the connection isn't encrypted, so use it only on a network you trust. Turning it off takes effect after a [restart](#restart).
+
+The switch isn't shown where Foxwarm is reached another way: behind a configured `url`, in a container, in the desktop app, or on a computer with a public IP address of its own. For access over the internet, use a [reverse proxy](#reverse-proxy) with HTTPS.
+
+The switch edits `bot.httpHost` in `state/config.yaml`. You can also set it yourself and restart:
 
 ```yaml
 bot:
@@ -241,6 +247,8 @@ bot:
 Without a `bot.httpHost` setting, Foxwarm listens on all network addresses (`0.0.0.0`). Installations created by earlier installers and the Docker image work this way; updating an installation never changes its address or its `config.yaml`. Anyone who can reach the port still needs the token.
 
 `httpHost` takes an IPv4 or IPv6 address of this computer, such as `127.0.0.1`, `::1` or one of its LAN addresses. Host names, including `localhost`, are not accepted. The desktop app ignores both settings.
+
+<a id="reverse-proxy"></a>
 
 ### Behind a reverse proxy
 
@@ -255,6 +263,8 @@ Alternatively, have the proxy pass the original `Host` header, or send it as `X-
 The WebUI can't be embedded in a frame on another site; it only allows frames from its own address.
 
 On a new installation, Foxwarm opens **Connect a model**. Follow [Set up your first model](/docs/model-setup/) to connect a provider.
+
+<a id="restart"></a>
 
 ## Start, stop, update and inspect
 

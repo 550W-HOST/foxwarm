@@ -107,7 +107,7 @@ QQ Bot groups need an @mention by default; set `requireMention: false` to handle
 
 ### I saved the config file. Do I need to restart?
 
-Saving in **Management › Config file** applies Channel changes, access identities and `sessionAutoTitle` immediately. Startup settings, such as the HTTP port, Node providers and semantic search, need a restart. Model changes in **Management › Models** never need one.
+Saving in **Management › Config file** applies Channel changes, access identities and `sessionAutoTitle` immediately. Startup settings, such as the HTTP port, Node providers and semantic search, need a restart; the page then shows [how to restart](/docs/installing/#restart) your installation. Model changes in **Management › Models** never need one.
 
 With Docker, changing the port also means updating the port mapping (and, with Compose, the healthcheck). See [Docker](/docs/installing/#docker).
 

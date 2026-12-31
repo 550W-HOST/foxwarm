@@ -19,6 +19,7 @@ Use this skill to explain, bootstrap, troubleshoot, or coordinate development wo
 - **Restricted Agent teams:** [delegated trees](examples/container/README.md#delegated-trees) use a local Docker Provider with one root per team, fixed resource budgets and separate workspaces. For a temporary team, load `ctl skill load agent-management references/LEAD-AND-WORKERS.md` and use its `scripts/team.py` workflow. A coordinator creates a worker with `ctl node create --provider-id sandbox --node-id sandbox/job-1 --parent-node sandbox/team-1 --parameters @profile`; supply `{"profile":"leaf"}` in `values.profile`. Keep the full Node IDs. Collect results before `ctl node destroy sandbox/team-1 --cascade --confirmation "destroy node sandbox/team-1"`. Split mixed-Provider trees at the boundary and remove their children first.
 </foxwarm-if>
 - **Existing Linux machines:** read [the Linux SSH adapter guide](examples/linux-ssh/README.md). It includes opt-in registration for existing hosts; it is neither a default backend nor an OS/network sandbox. Python 3 and OpenSSH are administrator prerequisites.
+- **A user asks how to connect a computer:** follow [Guide a user through New nodes](#guide-a-user-through-new-nodes), which has the current button names.
 - **Pairing and bootstrap:** use the sections below. Policy syntax belongs to `access-control`; Agent lifecycle, local rules and restricted-worker templates belong to `agent-management`.
 
 ## First: tools vs commands
@@ -82,7 +83,7 @@ The pairing and agent-management helpers are `ctl node` commands; `ctl node --he
 lists them.
 </foxwarm-if>
 <foxwarm-if master-node="false">
-Use that tool when you want LLM-friendly bootstrap info instead of re-parsing prose help text. In this deployment it can't write the pairing token to a file, so ask the user to pair a new Node in the WebUI, under Management Center › Nodes › New nodes.
+Use that tool when you want LLM-friendly bootstrap info instead of re-parsing prose help text. In this deployment it can't write the pairing token to a file, so ask the user to pair a new Node in the WebUI, under Management › Nodes › New nodes (管理 › 节点 › 添加节点); see [Guide a user through New nodes](#guide-a-user-through-new-nodes).
 </foxwarm-if>
 
 <foxwarm-if master-node="true">
@@ -560,8 +561,24 @@ Check the `FOXWARM_DATA_DIR` its compose file sets; a different data directory i
 
 Use **`agent-management`** for Agent creation, local rules, the restricted-worker and channel-assistant templates, migration, cleanup and snapshot refresh. Use **`access-control`** for policy syntax and identities.
 
-## WebUI onboarding
+## Guide a user through New nodes
 
-Open **Management Center › Nodes**. This view shows Node identity, type, connection/compatibility status and available services without Session rows or inspectors. **New nodes** opens setup methods for Linux CLI, interactive CLI, Shell, Docker and Windows. The address defaults to `config.url`, or the current browser address including its deployment path. You can explicitly change it for the new Node's network.
+When the user asks how to connect another computer, walk them through the WebUI. It is the recommended way; use the commands above when they ask for them or can't use the WebUI. Name the buttons in the language of their interface; the Chinese labels are in parentheses. Say for each step whether it happens in Foxwarm or on the computer to connect. Never ask for the pairing code or a setup command in chat: both contain a credential.
 
-Copy a setup command and keep it private. CLI clients using pairing appear in **Pending approvals**; approve only requests you recognize. The button's pending count excludes already approved clients waiting to reconnect. Shell setup instead requires an explicit **Create** action, which reserves a Node name and shows its one-time per-node credential in the command. Copy that command before closing; closing the dialog discards its credentials.
+1. In Foxwarm, open **Nodes › New nodes** (**节点 › 添加节点**) at the top of the sidebar, or **Management › Nodes › New nodes** (**管理 › 节点 › 添加节点**). It needs Full mode; in Simple mode, first choose **Switch to full mode** (**切换到完整模式**) in the **Foxwarm** menu at the bottom left.
+2. Choose the system of the computer to connect: **Windows**, **macOS**, **Linux**, **Android** or **Browser** (**浏览器**). The method marked **Recommended** (**推荐**) is selected; **Other methods** (**其他方式**) has the rest.
+<foxwarm-if master-node="true">
+3. If **Allow other devices to connect** (**允许其他设备连接**) is shown and off, turn it on. It takes effect at once, without a restart. Every device on the same network can then open the sign-in page, over an unencrypted connection, so it is for trusted networks. It appears only on the computer that runs Foxwarm, and not behind a configured public address, in a container or on a computer with a public IP address.
+</foxwarm-if>
+
+Then, for **Windows** and **macOS** (Apple silicon), the recommended Foxwarm Node app:
+
+- For another computer, keep **Another computer** (**另一台电脑**) selected:
+  1. On that computer, open `https://foxwarm.net/node/windows` or `https://foxwarm.net/node/macos` and install the app. No sign-in is needed.
+  2. In Foxwarm, enter a **Node name** (**节点名称**), choose **Create pairing code** (**创建配对码**), then **Copy pairing code** (**复制配对码**).
+  3. On that computer, choose **Paste pairing code** (**粘贴配对码**) in the menu of Foxwarm Node's icon (notification area on Windows, menu bar on macOS) and confirm. New nodes then says the Node is connected. No approval is needed.
+- For the computer the user is on now, choose **The one I'm using now** (**正在用的这台**), install the app, then choose **Connect** (**连接**).
+
+For **Linux**, and the command-line methods of other systems: in Foxwarm choose **Copy command** (**复制命令**), run the command in a terminal on the computer to connect, then choose **Approve** (**批准**) under step 3 of New nodes. After changing a field, choose **Update command** (**更新命令**) first. Shell methods and **Pre-created token** (**预先创建的令牌**) use **Create** (**创建**) instead and need no approval.
+
+A pairing code keeps working until its Node is deleted or its connection is replaced, and serves one computer at a time. To connect an existing Node again, use **Reconnect…** (**重新连接…**) in its row menu under **Management › Nodes**.
