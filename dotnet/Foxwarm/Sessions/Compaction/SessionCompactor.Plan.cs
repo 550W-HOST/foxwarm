@@ -78,6 +78,15 @@ internal sealed partial class SessionCompactor
                 PublishRuntime(run);
             }
         }
+        // A file on a Node that went away can't be repaired, so the model gives the fields directly.
+        async Task<bool> DropUnreachableRepairFile()
+        {
+            if (repairFile is null || repairFile.NodeConnected)
+                return false;
+            await repairFile.DisposeAsync();
+            repairFile = null;
+            return true;
+        }
         try
         {
             for (var round = 0; round < 15; round++)
@@ -226,21 +235,14 @@ internal sealed partial class SessionCompactor
                         }
                         prompt = RepairInstructions(repairFile);
                     }
-                    catch (Exception error)
-                        when (error
-                                is InvalidDataException
-                                    or IOException
-                                    or UnauthorizedAccessException
-                                    or ArgumentException
-                                    or NotSupportedException
-                                    or ToolAuthorizationDeniedException
-                        )
+                    catch (Exception error) when (CompactPlanFiles.IsFileFailure(error))
                     {
                         AppendToolFeedback(
                             detached,
                             calls[0]!,
                             $"Compact repair failed: {error.Message}"
                         );
+                        await DropUnreachableRepairFile();
                         prompt = RepairInstructions(repairFile);
                     }
                     continue;
@@ -344,37 +346,24 @@ internal sealed partial class SessionCompactor
                             repairFile = replacement;
                             prompt = PlanRejected(error.Message, repairFile);
                         }
-                        catch (Exception saveError)
-                            when (saveError
-                                    is InvalidDataException
-                                        or IOException
-                                        or UnauthorizedAccessException
-                                        or ArgumentException
-                                        or NotSupportedException
-                                        or ToolAuthorizationDeniedException
-                            )
+                        catch (Exception saveError) when (CompactPlanFiles.IsFileFailure(saveError))
                         {
                             prompt =
                                 PlanRejected(error.Message, null)
                                 + " Plan file staging failed: "
                                 + saveError.Message;
+                            await DropUnreachableRepairFile();
                         }
                     }
                     AppendRejectedCalls(detached, calls, prompt);
                 }
-                catch (Exception error)
-                    when (error
-                            is InvalidDataException
-                                or IOException
-                                or UnauthorizedAccessException
-                                or ArgumentException
-                                or NotSupportedException
-                                or ToolAuthorizationDeniedException
-                    )
+                catch (Exception error) when (CompactPlanFiles.IsFileFailure(error))
                 {
                     Progress(round, "rejected");
                     requestStep = "waiting-for-revision";
                     prompt = "Plan file input failed: " + error.Message;
+                    if (await DropUnreachableRepairFile())
+                        prompt += " " + RepairInstructions(null);
                     AppendRejectedCalls(
                         detached,
                         calls,

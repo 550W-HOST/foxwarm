@@ -28,6 +28,7 @@ internal sealed class CompactPlanRepairFile : IAsyncDisposable
     internal string FilePath { get; }
     internal string Node => files.Node;
     internal string? Cwd => files.Cwd;
+    internal bool NodeConnected => files.NodeConnected;
     internal bool StructuredFallback { get; }
 
     internal string Preview()

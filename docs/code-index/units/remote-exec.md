@@ -1,6 +1,6 @@
 # Unit: External exec authority and Node Session events
 
-Files: `dotnet/Foxwarm/Nodes/NodeConnectionHub.Exec.cs`, `dotnet/Foxwarm/Nodes/NodeConnectionHub.ExecControl.cs`, `dotnet/Foxwarm/Nodes/RemoteExecAuthority.cs`, `dotnet/Foxwarm/Sessions/SessionManager.NodeEvents.cs`
+Files: `dotnet/Foxwarm/Nodes/NodeConnectionHub.Exec.cs`, `dotnet/Foxwarm/Nodes/NodeOperationException.cs`, `dotnet/Foxwarm/Nodes/NodeConnectionHub.ExecControl.cs`, `dotnet/Foxwarm/Nodes/RemoteExecAuthority.cs`, `dotnet/Foxwarm/Sessions/SessionManager.NodeEvents.cs`
 
 ## Purpose
 

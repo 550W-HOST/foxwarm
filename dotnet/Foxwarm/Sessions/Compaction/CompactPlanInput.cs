@@ -1,6 +1,7 @@
 using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
+using Foxwarm.Nodes;
 using Foxwarm.Tools;
 
 namespace Foxwarm.Sessions;
@@ -83,6 +84,21 @@ internal sealed class CompactPlanFiles(
     WorkspaceTools files
 )
 {
+    // What the model can be told about a plan file that wasn't saved, read or changed. An error of
+    // the file or its Node, or a denial, is one; an unavailable policy or a fault in Main is not.
+    internal static bool IsFileFailure(Exception error) =>
+        error
+            is InvalidDataException
+                or IOException
+                or UnauthorizedAccessException
+                or ArgumentException
+                or NotSupportedException
+                or ToolAuthorizationDeniedException
+                or NodeOperationException;
+
+    // Whether the Node is still there to repair a file on.
+    internal bool NodeConnected => sessions.NodeProviders.Connected(node);
+
     internal async Task<string> ReadAsync(string path, CancellationToken token)
     {
         using var scope = ToolApprovalScope.EnterFiles(owner, node, cwd);

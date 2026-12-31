@@ -399,9 +399,7 @@ internal sealed partial class NodeProviderRegistry
     private void RequireAuthorizationAncestry(string id)
     {
         if (!HasAuthorizationAncestry(id))
-            throw new InvalidOperationException(
-                "Node authorization metadata is not admitted: " + id
-            );
+            throw new NodeOperationException("Node authorization metadata is not admitted: " + id);
     }
 
     internal async Task<NodeAuthorizationForest> PrepareAuthorizationForestAsync(
@@ -420,9 +418,7 @@ internal sealed partial class NodeProviderRegistry
         foreach (var id in providerEndpoints)
         {
             if (!forest.Contains(id))
-                throw new InvalidOperationException(
-                    "Node authorization metadata is not admitted: " + id
-                );
+                throw new NodeOperationException("Node authorization metadata is not admitted: " + id);
             _ = forest.Chain(id);
         }
         return forest;
@@ -597,13 +593,13 @@ internal sealed partial class NodeProviderRegistry
     {
         var descriptor =
             await ResolveForToolCallAsync(node, token)
-            ?? throw new InvalidOperationException("Node is unavailable: " + node);
+            ?? throw new NodeOperationException("Node is unavailable: " + node);
         RequireAuthorizationAncestry(node);
         if (
             SessionWait.Text(descriptor["availability"]) != "ready"
             || write && SessionWait.Text(descriptor["filesystem"]) != "read-write"
         )
-            throw new InvalidOperationException("Node file capability is unavailable: " + node);
+            throw new NodeOperationException("Node file capability is unavailable: " + node);
         var slash = node.IndexOf('/');
         var defaultCwd = SessionWait.Text(descriptor["defaultCwd"]);
         return new ProviderFileOperations(providers[node[..slash]], node[(slash + 1)..], cwd)

@@ -26,7 +26,7 @@ internal sealed partial class NodeConnectionHub
     internal const string SecretEnvFeature = "secretEnv";
 
     private sealed class NodeToolException(JsonNode? error, bool? started)
-        : InvalidOperationException(
+        : NodeOperationException(
             "Node tool failed: "
                 + (
                     SessionWait.Text(error)

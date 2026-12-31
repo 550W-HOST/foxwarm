@@ -227,9 +227,9 @@ internal sealed partial class NodeConnectionHub : IDisposable
     private Connection Require(string id)
     {
         if (!nodes.TryGetValue(id, out var connection) || connection.Retired || !connection.Open)
-            throw new InvalidOperationException("Node is offline: " + id);
+            throw new NodeOperationException("Node is offline: " + id);
         if (!connection.Executable)
-            throw new InvalidOperationException("Node protocol is incompatible: " + id);
+            throw new NodeOperationException("Node protocol is incompatible: " + id);
         return connection;
     }
 

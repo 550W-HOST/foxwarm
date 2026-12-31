@@ -100,15 +100,7 @@ internal sealed partial class SessionToolExecutor
                     ["message"] = saveError.Message,
                 };
             }
-            catch (Exception saveError)
-                when (saveError
-                        is InvalidDataException
-                            or IOException
-                            or UnauthorizedAccessException
-                            or ArgumentException
-                            or NotSupportedException
-                            or ToolAuthorizationDeniedException
-                )
+            catch (Exception saveError) when (CompactPlanFiles.IsFileFailure(saveError))
             {
                 result["stagingError"] = new JsonObject
                 {
