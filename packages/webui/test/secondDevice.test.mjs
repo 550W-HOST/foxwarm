@@ -11,7 +11,7 @@ async function load(entry) {
   return import(`data:text/javascript;base64,${Buffer.from(result.outputFiles[0].text).toString('base64')}`)
 }
 
-const { loopbackHost, addressWithHost, networkAccessView } = await load('../src/nodeSetupAddress.ts')
+const { loopbackHost, addressWithHost, networkAccessView, usesOwnListener } = await load('../src/nodeSetupAddress.ts')
 
 test('loopback addresses are recognized by host', () => {
   for (const [address, host] of [
@@ -43,4 +43,12 @@ test('the network switch shows only where it applies', () => {
   origin('http://192.168.1.20:3001')
   assert.equal(networkAccessView(listener), null)
   origin('http://localhost')
+})
+
+test('only an address on this computer needs its listener opened', () => {
+  const listener = { localOnly: true, configurable: true, networkAddresses: ['192.168.1.20'] }
+  window.location.origin = 'http://127.0.0.1:3001'
+  for (const address of ['http://127.0.0.1:3001', 'http://localhost:3001', 'http://192.168.1.20:3001']) assert.equal(usesOwnListener(address, listener), true, address)
+  for (const address of ['https://fox.example.com', 'http://192.168.1.30:3001', 'https://192.168.1.20', '']) assert.equal(usesOwnListener(address, listener), false, address)
+  window.location.origin = 'http://localhost'
 })

@@ -6,11 +6,11 @@ import NodeAppPairing from './NodeAppPairing'
 import { nodeAppPairingLink, openNodeAppPairingLink, uniqueNodeName } from '../nodeAppPairing'
 import NodeSetupQr from './NodeSetupQr'
 import NodeAddressNotice from './NodeAddressNotice'
-import NodeNetworkAccess from './NodeNetworkAccess'
+import NodeNetworkAccess, { useNetworkAccess } from './NodeNetworkAccess'
 import CopyLine from './CopyLine'
 import SegmentedControl from './SegmentedControl'
 import NodePendingList, { type PendingRequest } from './NodePendingList'
-import { loopbackHost, networkAccessView, onMainComputer, type NodeSetupListener } from '../nodeSetupAddress'
+import { networkAccessView, onMainComputer, usesOwnListener, type NodeSetupListener } from '../nodeSetupAddress'
 import { API_BASE_PATH } from '../config'
 import Select from './Select'
 import { useBackdropDismiss } from './backdropDismiss'
@@ -25,6 +25,9 @@ import { canReconnectNode, type WebUiNodeTarget } from '../nodeTargets'
  * The website redirects them to the newest app; the download button here links Main's own channel.
  */
 const APP_DOWNLOAD_PAGES = { windows: 'https://foxwarm.net/node/windows', macos: 'https://foxwarm.net/node/macos' }
+
+/** The address this page is open at, which Main turns into one another computer can use. */
+const browserUrl = () => `${window.location.origin}${API_BASE_PATH.slice(0, -4)}`
 
 const BROWSER_PACKAGES = [{ value: 'chrome', label: 'Chrome / Chromium' }, { value: 'firefox', label: 'Firefox 153+' }]
 
@@ -126,6 +129,8 @@ export default function NodeOnboardingModal({ pending, onClose, onNodesChanged, 
   const [target, setTarget] = useState<WebUiNodeTarget | null>(reconnect ?? null)
   const [previous, setPrevious] = useState<NodeLaunchCommand | null>(null)
   const [previousError, setPreviousError] = useState('')
+  const [previousRound, setPreviousRound] = useState(0)
+  const previousOf = useRef<WebUiNodeTarget | null>(null)
   const [reconnectLocked, setReconnectLocked] = useState(false)
   const [replaceCandidate, setReplaceCandidate] = useState<WebUiNodeTarget | null>(null)
   const [conflict, setConflict] = useState('')
@@ -139,6 +144,9 @@ export default function NodeOnboardingModal({ pending, onClose, onNodesChanged, 
   const selected = platform.methods.find(item => item.id === methodId) || platform.methods[0]
   const method = selected.kind
   const [baseUrl, setBaseUrl] = useState('')
+  // An address Main chose follows its listener; one the user entered or picked stays.
+  const addressEdited = useRef(false)
+  const editAddress = (value: string) => { addressEdited.current = true; setBaseUrl(value); setCommands({}); setCopied(false); setBrowserCopied(null) }
   const [nodeId, setNodeId] = useState('my-node')
   // Null until edited: each platform then shows Main's default and requests omit the directory.
   const [installDir, setInstallDir] = useState<string | null>(null)
@@ -214,8 +222,7 @@ export default function NodeOnboardingModal({ pending, onClose, onNodesChanged, 
     dialogRef.current?.querySelector<HTMLElement>('button')?.focus()
     document.addEventListener('keydown', escape)
     setBusy(true)
-    const fallbackUrl = `${window.location.origin}${API_BASE_PATH.slice(0, -4)}`
-    void post('commands', { fallbackUrl }).then(payload => {
+    void post('commands', { fallbackUrl: browserUrl() }).then(payload => {
       if (mounted.current) applyCommands(payload)
     }).catch(failure => { if (mounted.current) setError(failure instanceof Error ? failure.message : t('nodeSetup.error.loadCommands')) })
       .finally(() => { if (mounted.current) setBusy(false) })
@@ -226,9 +233,11 @@ export default function NodeOnboardingModal({ pending, onClose, onNodesChanged, 
   useEffect(() => {
     if (!target) return
     const controller = new AbortController(); requests.current.add(controller)
-    setPrevious(null); setPreviousError('')
-    const fallbackUrl = `${window.location.origin}${API_BASE_PATH.slice(0, -4)}`
-    void fetch(`${API_BASE_PATH}/nodes/${encodeURIComponent(target.id)}/restart-command`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ fallbackUrl }), signal: controller.signal, cache: 'no-store' })
+    // Read again for the same Node, the panel stays with what the user entered.
+    if (previousOf.current !== target) setPrevious(null)
+    previousOf.current = target
+    setPreviousError('')
+    void fetch(`${API_BASE_PATH}/nodes/${encodeURIComponent(target.id)}/restart-command`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ fallbackUrl: browserUrl() }), signal: controller.signal, cache: 'no-store' })
       .then(async response => {
         const payload = await response.json()
         if (!response.ok) throw new Error(payload.error || t('nodeSetup.error.request'))
@@ -237,22 +246,24 @@ export default function NodeOnboardingModal({ pending, onClose, onNodesChanged, 
       .catch(failure => { if (mounted.current && !controller.signal.aborted) setPreviousError(failure instanceof Error ? failure.message : t('nodeSetup.error.request')) })
       .finally(() => requests.current.delete(controller))
     return () => controller.abort()
-  }, [target])
+  }, [target, previousRound])
 
-  /** Once other devices can connect, an address that only works on this computer becomes one they can use. */
+  /** The addresses other computers can use changed: one that Main chose, and its commands, follow. */
   const listenerChanged = async (next: NodeSetupListener) => {
-    const opened = !!listener?.localOnly && !next.localOnly
+    const reach = (value: NodeSetupListener | undefined) => JSON.stringify([value?.localOnly, value?.networkAddresses])
+    const same = reach(listener) === reach(next)
     setListener(next)
-    if (!opened) return
-    if (target) { if (!reconnectLocked) setTarget({ ...target }); return }
-    if (created || !loopbackHost(baseUrl)) return
+    if (same) return
+    if (target) { setPreviousRound(round => round + 1); return }
+    if (addressEdited.current) return
     setBusy(true); setError(''); setCopied(false)
     try {
-      const payload = await post('commands', { fallbackUrl: baseUrl, nodeId, ...directoryInput })
-      if (mounted.current) applyCommands(payload)
+      const payload = await post('commands', { fallbackUrl: browserUrl(), nodeId, ...directoryInput })
+      if (mounted.current && !addressEdited.current) applyCommands(payload)
     } catch (failure) { if (mounted.current) setError(failure instanceof Error ? failure.message : t('nodeSetup.error.loadCommands')) }
     finally { if (mounted.current) setBusy(false) }
   }
+  const network = useNetworkAccess(listener, next => void listenerChanged(next))
   const updateCommands = async () => {
     setBusy(true); setError(''); setCopied(false)
     try {
@@ -419,13 +430,13 @@ export default function NodeOnboardingModal({ pending, onClose, onNodesChanged, 
   </p> : null
   const elsewhere = where === 'other'
   // A code for another computer would carry an address that only works on this one.
-  const networkFirst = elsewhere && !!listener?.localOnly && networkAccessView(listener) === 'switch'
+  const networkFirst = elsewhere && !!listener?.localOnly && networkAccessView(listener) === 'switch' && usesOwnListener(baseUrl, listener)
   const appPanel = <>
     <div className="mt-4 flex flex-wrap items-center gap-x-3 gap-y-2">
       <span className="text-fw-control font-medium text-fw-text-strong">{t('nodeSetup.app.where')}</span>
       <SegmentedControl label={t('nodeSetup.app.where')} attribute="data-node-app-where" value={where} onChange={setWhere} options={[{ value: 'other', label: t('nodeSetup.app.whereOther') }, { value: 'this', label: t('nodeSetup.app.whereThis') }]} />
     </div>
-    {elsewhere ? <NodeNetworkAccess listener={listener} onListener={next => void listenerChanged(next)} onOpenConfig={openConfig} /> : null}
+    {elsewhere ? <NodeNetworkAccess listener={listener} network={network} disabled={busy || reconnectLocked} onOpenConfig={openConfig} /> : null}
     <div className="mt-5">{elsewhere ? appInstallElsewhere(t('nodeSetup.app.installOther')) : <div className="space-y-3" data-node-app-install="this">
       <h3 className={stepClass}>{t('nodeSetup.app.install')}</h3>
       {appDownload ? <a href={appDownload} data-node-app-download className="fw-button"><Download className="h-4 w-4" />{appPlatform === 'macos' ? t('nodeSetup.app.downloadMacos') : t('nodeSetup.app.downloadWindows')}</a> : null}
@@ -435,13 +446,13 @@ export default function NodeOnboardingModal({ pending, onClose, onNodesChanged, 
     <p className="mt-2 text-fw-control">{elsewhere ? t('nodeSetup.app.createCodeIntro') : t('nodeSetup.app.connectIntro')}</p>
     <div className="mt-3 grid gap-3 sm:grid-cols-2">
       <label className="text-xs font-medium">{t('nodeSetup.nodeName')}<input aria-label={t('nodeSetup.nodeName')} disabled={busy || !!created} value={created ? created.nodeId : appNodeName} onChange={event => setAppName(event.target.value)} className={fieldClass} /></label>
-      <label className="text-xs font-medium">{t('nodeSetup.reachableAddress')}<input aria-label={t('nodeSetup.reachableAddress')} disabled={busy || !!created} value={created ? created.baseUrl : baseUrl} onChange={event => { setBaseUrl(event.target.value); setCommands({}); setCopied(false) }} className={fieldClass} /></label>
+      <label className="text-xs font-medium">{t('nodeSetup.reachableAddress')}<input aria-label={t('nodeSetup.reachableAddress')} disabled={busy || !!created} value={created ? created.baseUrl : baseUrl} onChange={event => editAddress(event.target.value)} className={fieldClass} /></label>
     </div>
     {/* On this computer a loopback address works when Foxwarm runs here too. */}
-    {elsewhere || !onMainComputer() ? <NodeAddressNotice address={created ? created.baseUrl : baseUrl} listener={listener} editable={!busy && !created} onUseAddress={next => { setBaseUrl(next); setCommands({}); setCopied(false) }} /> : null}
+    {elsewhere || !onMainComputer() ? <NodeAddressNotice address={created ? created.baseUrl : baseUrl} listener={listener} editable={!busy && !created} onUseAddress={editAddress} /> : null}
     {existsNotice}
     {!created ? <div className="mt-3 flex flex-wrap items-center gap-2">
-      <button type="button" data-node-app-connect disabled={busy || !baseUrl || !appNodeName || !!existingId || networkFirst} onClick={() => void connectApp()} className="fw-button fw-button-primary">{elsewhere ? <Plus className="h-4 w-4" /> : <Link className="h-4 w-4" />}{elsewhere ? t('nodeSetup.app.createCodeButton') : t('nodeSetup.app.connectButton')}</button>
+      <button type="button" data-node-app-connect disabled={busy || network.busy || !baseUrl || !appNodeName || !!existingId || networkFirst} onClick={() => void connectApp()} className="fw-button fw-button-primary">{elsewhere ? <Plus className="h-4 w-4" /> : <Link className="h-4 w-4" />}{elsewhere ? t('nodeSetup.app.createCodeButton') : t('nodeSetup.app.connectButton')}</button>
       {busy ? <span role="status" className="text-fw-small text-fw-text-muted">{t('nodeSetup.loading')}</span>
         : networkFirst ? <span data-node-network-first className="text-fw-small text-fw-text-muted">{t('nodeSetup.network.first')}</span> : null}
     </div> : <div className="mt-4"><NodeAppPairing pairing={created.androidPairing} elsewhere={elsewhere} /></div>}
@@ -484,7 +495,7 @@ export default function NodeOnboardingModal({ pending, onClose, onNodesChanged, 
           {others.length ? <button type="button" data-node-other-methods aria-expanded={othersOpen} onClick={() => setOthersOpen(open => !open)} className="inline-flex items-center gap-1 rounded-lg py-1 text-sm font-medium text-fw-text-muted hover:text-fw-text-strong">{othersOpen ? <ChevronDown className="h-4 w-4" /> : <ChevronRight className="h-4 w-4" />}{t('nodeSetup.method.other')}</button> : null}
           {others.filter(item => othersOpen || item.id === selected.id).map(item => methodChoice(item, false))}
         </div>
-        {method === 'app' && !target ? null : <NodeNetworkAccess listener={listener} onListener={next => void listenerChanged(next)} onOpenConfig={openConfig} />}
+        {method === 'app' && !target ? null : <NodeNetworkAccess listener={listener} network={network} disabled={busy || reconnectLocked} onOpenConfig={openConfig} />}
         {target ? method === 'android' || method === 'browser' ? <p className="mt-4 text-sm" data-node-reconnect-unsupported>{t('nodeSetup.reconnect.unsupported')}</p>
           : previous ? <NodeReconnectPanel key={selected.id} nodeId={target.id} method={selected} options={{ systemd: install, background }} onOptionsChange={next => { setInstall(next.systemd); setBackground(next.background) }} previous={previous} defaultInstallDirs={defaultInstallDirs} install={method === 'app' ? appInstallElsewhere(t('nodeSetup.reconnect.installApp')) : undefined} onLockChange={setReconnectLocked} onNodesChanged={onNodesChanged} listener={listener} />
             : previousError ? <p role="alert" className="mt-4 text-sm text-fw-danger">{previousError}</p> : <p role="status" className="mt-4 text-xs text-fw-text-muted">{t('nodeSetup.loading')}</p>
@@ -503,8 +514,8 @@ export default function NodeOnboardingModal({ pending, onClose, onNodesChanged, 
           {busy ? <span role="status" className="text-xs text-fw-text-muted">{t('nodeSetup.loading')}</span> : null}
           <div>
             <div className="flex items-center justify-between gap-2"><label htmlFor="browser-main-address" className="text-xs font-medium">{t('nodeSetup.mainAddress')}</label><button type="button" aria-label={t('nodeSetup.browser.copyAddress')} disabled={busy || !baseUrl} onClick={() => void copyBrowserDetail('address')} className="inline-flex items-center gap-1.5 text-xs font-medium text-fw-accent disabled:opacity-50">{browserCopied === 'address' ? <Check className="h-3.5 w-3.5" /> : <Copy className="h-3.5 w-3.5" />}{browserCopied === 'address' ? t('nodeSetup.copied') : t('nodeSetup.copy')}</button></div>
-            <input id="browser-main-address" aria-label={t('nodeSetup.browser.address')} disabled={busy} value={baseUrl} onChange={event => { setBaseUrl(event.target.value); setCommands({}); setBrowserCopied(null) }} className={fieldClass} />
-            <NodeAddressNotice address={baseUrl} listener={listener} editable={!busy} onUseAddress={next => { setBaseUrl(next); setCommands({}); setBrowserCopied(null) }} />
+            <input id="browser-main-address" aria-label={t('nodeSetup.browser.address')} disabled={busy} value={baseUrl} onChange={event => editAddress(event.target.value)} className={fieldClass} />
+            <NodeAddressNotice address={baseUrl} listener={listener} editable={!busy} onUseAddress={editAddress} />
           </div>
           <div>
             <div className="flex items-center justify-between gap-2"><label htmlFor="browser-pairing-token" className="text-xs font-medium">{t('nodeSetup.browser.token')}</label><button type="button" aria-label={t('nodeSetup.browser.copyToken')} disabled={!pairingToken} onClick={() => void copyBrowserDetail('token')} className="inline-flex items-center gap-1.5 text-xs font-medium text-fw-accent disabled:opacity-50">{browserCopied === 'token' ? <Check className="h-3.5 w-3.5" /> : <Copy className="h-3.5 w-3.5" />}{browserCopied === 'token' ? t('nodeSetup.copied') : t('nodeSetup.copy')}</button></div>
@@ -525,11 +536,11 @@ export default function NodeOnboardingModal({ pending, onClose, onNodesChanged, 
         {cli ? <h3 className={`mt-5 ${stepClass}`}>{t('nodeSetup.cli.prepare')}</h3> : null}
         {!shellOnly && method !== 'android' ? <fieldset disabled={busy} className="mt-3 flex flex-wrap gap-4 text-sm"><legend className="mb-1 text-xs font-medium">{t('nodeSetup.auth.legend')}</legend>{[{ value: false, label: t('nodeSetup.auth.pairing') }, { value: true, label: t('nodeSetup.auth.token') }].map(mode => <label key={String(mode.value)} className="flex items-center gap-2"><input type="radio" name="node-authentication" checked={tokenMode === mode.value} onChange={() => { setTokenMode(mode.value); setCopied(false); setError('') }} />{mode.label}</label>)}</fieldset> : null}
         <div className="mt-4 grid gap-3 sm:grid-cols-2">
-          <label className="text-xs font-medium">{method === 'android' ? t('nodeSetup.mainAddress') : t('nodeSetup.reachableAddress')}<input aria-label={method === 'android' ? t('nodeSetup.mainAddress') : t('nodeSetup.reachableAddress')} readOnly={method === 'android' && !!created} disabled={busy || (direct && !!created && method !== 'android')} value={address} onChange={event => { setBaseUrl(event.target.value); setCommands({}); setCopied(false) }} className={fieldClass} /></label>
+          <label className="text-xs font-medium">{method === 'android' ? t('nodeSetup.mainAddress') : t('nodeSetup.reachableAddress')}<input aria-label={method === 'android' ? t('nodeSetup.mainAddress') : t('nodeSetup.reachableAddress')} readOnly={method === 'android' && !!created} disabled={busy || (direct && !!created && method !== 'android')} value={address} onChange={event => editAddress(event.target.value)} className={fieldClass} /></label>
           <label className="text-xs font-medium">{method === 'android' ? t('nodeSetup.nodeId') : t('nodeSetup.nodeName')}<input aria-label={method === 'android' ? t('nodeSetup.nodeId') : t('nodeSetup.nodeName')} readOnly={method === 'android' && !!created} value={name} onChange={event => { setNodeId(event.target.value); setCommands({}); setCopied(false) }} disabled={busy || (direct && !!created && method !== 'android')} className={fieldClass} /></label>
           {method === 'bareMetal' ? <label className="text-xs font-medium">{t('nodeSetup.installDir')}<input aria-label={t('nodeSetup.installDir')} disabled={busy} value={directory} onChange={event => { setInstallDir(event.target.value); setCommands({}); setCreated(current => current ? { ...current, commands: { ...current.commands, bareMetal: '', bareMetalBackground: '', bareMetalInstall: '', macos: '', macosBackground: '' } } : null); setCopied(false) }} className={fieldClass} /></label> : null}
         </div>
-        <NodeAddressNotice address={address} listener={listener} editable={!busy && !(direct && created)} onUseAddress={next => { setBaseUrl(next); setCommands({}); setCopied(false) }} />
+        <NodeAddressNotice address={address} listener={listener} editable={!busy && !(direct && created)} onUseAddress={editAddress} />
         {existsNotice}
         {selected.options.includes('systemd') ? <label className="mt-3 flex items-center gap-2 text-sm"><input type="checkbox" disabled={busy} checked={install} onChange={event => { setInstall(event.target.checked); setCopied(false) }} />{t('nodeSetup.systemd')}</label> : null}
         {selected.options.includes('background') ? <label className="mt-3 flex items-center gap-2 text-sm"><input type="checkbox" disabled={busy} checked={background} onChange={event => { setBackground(event.target.checked); setCopied(false) }} />{t('nodeSetup.background')}</label> : null}

@@ -587,7 +587,7 @@ internal sealed class HttpServer
         if (!publicOriginOnly && sessions.Models.ConfigurationOwner is { } installation)
         {
             var container = !desktop && Foxwarm.Nodes.NodeListener.DetectContainer();
-            sessions.Restart = InstallationRestart.Detect(installation.Paths.ApplicationRoot, desktop, container);
+            sessions.Restart = () => InstallationRestart.Detect(installation.Paths.ApplicationRoot, desktop, container);
             networkAccess = new(
                 installation,
                 new(bindAddress, Configurable: !desktop, Container: container),

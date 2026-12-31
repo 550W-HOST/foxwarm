@@ -55,10 +55,10 @@ internal sealed record NodeListener(string BindAddress, bool Configurable, bool 
     );
 
     /// <param name="publicAddress">The configured public <c>url</c>, which reaches Main through a proxy or tunnel.</param>
-    internal JsonObject ToJson(
-        string? publicAddress = null,
-        Func<IEnumerable<Interface>>? interfaces = null
-    ) =>
+    internal JsonObject ToJson(string? publicAddress = null, Func<IEnumerable<Interface>>? interfaces = null) =>
+        ToJson(publicAddress, NetworkAddresses(interfaces));
+
+    internal JsonObject ToJson(string? publicAddress, IReadOnlyList<string> networkAddresses) =>
         new()
         {
             ["localOnly"] = LocalOnly,
@@ -68,7 +68,7 @@ internal sealed record NodeListener(string BindAddress, bool Configurable, bool 
                 ? null
                 : publicAddress.TrimEnd('/'),
             ["networkAddresses"] = new JsonArray(
-                NetworkAddresses(interfaces)
+                networkAddresses
                     .Select(item => (JsonNode?)JsonValue.Create(item))
                     .ToArray()
             ),
@@ -80,7 +80,16 @@ internal sealed record NodeListener(string BindAddress, bool Configurable, bool 
     /// addresses of active non-loopback interfaces, without link-local and bridge addresses.
     /// Desktop can't open its listener and a container's addresses are its own, so they list none.
     /// </summary>
-    internal IReadOnlyList<string> NetworkAddresses(Func<IEnumerable<Interface>>? interfaces = null)
+    /// <param name="usable">Keeps only the addresses Main serves now, where that isn't all of them.</param>
+    internal IReadOnlyList<string> NetworkAddresses(
+        Func<IEnumerable<Interface>>? interfaces = null,
+        Func<string, bool>? usable = null
+    ) => NetworkAddresses(HostAddresses(interfaces), usable);
+
+    internal IReadOnlyList<string> NetworkAddresses(
+        IReadOnlyList<HostAddress>? network,
+        Func<string, bool>? usable = null
+    )
     {
         if (!Configurable || Container)
             return [];
@@ -91,64 +100,72 @@ internal sealed record NodeListener(string BindAddress, bool Configurable, bool 
             && !bound.Equals(IPAddress.IPv6Any)
         )
             return [HttpServerSettings.UrlHost(BindAddress)];
-        return Addresses(interfaces).Select(address => address.ToString()).Take(MaxAddresses).ToArray();
+        return (network ?? [])
+            .Where(item => !item.Virtual && usable?.Invoke(item.Address) != false)
+            .Select(item => item.Address)
+            .Take(MaxAddresses)
+            .ToArray();
     }
 
-    /// <summary>
-    /// Every address <c>0.0.0.0</c> would open to other computers, including those beyond the
-    /// few <see cref="NetworkAddresses"/> suggests.
-    /// </summary>
-    internal IReadOnlyList<string> OpenableAddresses(Func<IEnumerable<Interface>>? interfaces = null) =>
-        LocalOnly && Configurable && !Container
-            ? Addresses(interfaces).Select(address => address.ToString()).ToArray()
-            : [];
+    /// <param name="Address">An IPv4 address <c>0.0.0.0</c> opens to others.</param>
+    /// <param name="Public">Routable on the internet.</param>
+    /// <param name="Virtual">On a bridge or tunnel another computer normally can't use.</param>
+    internal sealed record HostAddress(string Address, bool Public, bool Virtual);
 
     /// <summary>
-    /// This computer has a public IPv4 address of its own, as many cloud servers do: listening
-    /// on every address would put an unencrypted Main on the internet.
+    /// This computer's own IPv4 addresses other than loopback and link-local ones, those on
+    /// bridges included: a server can hold its public address on one. The network with a gateway
+    /// comes first, since that is the one other computers are on. Null when the system couldn't
+    /// say, which is no evidence that opening Main is safe.
     /// </summary>
-    internal bool PublicNetwork(Func<IEnumerable<Interface>>? interfaces = null) =>
-        Configurable && !Container && Addresses(interfaces).Any(address => !Private(address));
+    internal static IReadOnlyList<HostAddress>? HostAddresses(Func<IEnumerable<Interface>>? interfaces = null)
+    {
+        try
+        {
+            return (interfaces ?? SystemInterfaces)()
+                .Where(item => item.Up && !item.Loopback)
+                .OrderByDescending(item => item.Gateway)
+                .SelectMany(item =>
+                {
+                    var bridge = BridgePrefixes.Any(prefix =>
+                        item.Name.StartsWith(prefix, StringComparison.OrdinalIgnoreCase)
+                    );
+                    return item.Addresses.Select(address => (address, bridge));
+                })
+                .Where(item =>
+                    item.address.AddressFamily == AddressFamily.InterNetwork
+                    && !IPAddress.IsLoopback(item.address)
+                    && !item.address.ToString().StartsWith("169.254.", StringComparison.Ordinal)
+                )
+                .DistinctBy(item => item.address)
+                .Select(item =>
+                {
+                    var bytes = item.address.GetAddressBytes();
+                    // 198.18.0.0/15 isn't routed; proxy tools give it to their tunnel interface.
+                    var tunnel = bytes is [198, 18 or 19, ..];
+                    return new HostAddress(
+                        item.address.ToString(),
+                        Public: !tunnel && !Private(bytes),
+                        Virtual: item.bridge || tunnel
+                    );
+                })
+                .ToArray();
+        }
+        catch (NetworkInformationException)
+        {
+            return null;
+        }
+    }
 
     // RFC 1918, and the shared range that carriers and VPNs such as Tailscale use.
-    private static bool Private(IPAddress address) =>
-        address.GetAddressBytes() switch
+    private static bool Private(byte[] address) =>
+        address switch
         {
             [10, ..] or [192, 168, ..] => true,
             [172, >= 16 and <= 31, ..] => true,
             [100, >= 64 and <= 127, ..] => true,
             _ => false,
         };
-
-    private static IPAddress[] Addresses(Func<IEnumerable<Interface>>? interfaces)
-    {
-        try
-        {
-            return (interfaces ?? SystemInterfaces)()
-                .Where(item =>
-                    item.Up
-                    && !item.Loopback
-                    && !BridgePrefixes.Any(prefix =>
-                        item.Name.StartsWith(prefix, StringComparison.OrdinalIgnoreCase)
-                    )
-                )
-                // The network with a gateway is the one other computers are on, before virtual
-                // switches and VPNs.
-                .OrderByDescending(item => item.Gateway)
-                .SelectMany(item => item.Addresses)
-                .Where(address =>
-                    address.AddressFamily == AddressFamily.InterNetwork
-                    && !IPAddress.IsLoopback(address)
-                    && !address.ToString().StartsWith("169.254.", StringComparison.Ordinal)
-                )
-                .Distinct()
-                .ToArray();
-        }
-        catch (NetworkInformationException)
-        {
-            return [];
-        }
-    }
 
     private static IEnumerable<Interface> SystemInterfaces() =>
         NetworkInterface

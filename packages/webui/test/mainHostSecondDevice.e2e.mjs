@@ -14,7 +14,7 @@ import { createServer } from 'node:http'
 import { connect } from 'node:net'
 import { once } from 'node:events'
 import { spawn } from 'node:child_process'
-import { mkdir, readFile, writeFile } from 'node:fs/promises'
+import { chmod, mkdir, readFile, writeFile } from 'node:fs/promises'
 import { join, resolve } from 'node:path'
 import { createHostFixture, chooseManagementSection, until, sleep } from './mainHostFixture.mjs'
 import { functionCall } from './ctlModelCalls.mjs'
@@ -59,6 +59,18 @@ const openNewNodes = async () => {
   await openNodesMenu(); await page.click('[data-nodes-footer-action="new"]')
   await commandsLoaded(); await clickEnabled('[data-node-platform="linux"]')
   await commandsLoaded()
+}
+const enter = (label, value) => page.$eval(`input[aria-label="${label}"]`, (input, next) => { Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(input, next); input.dispatchEvent(new Event('input', { bubbles: true })) }, value)
+// Holds the next POST to a path until released; `answer` replaces Main's.
+const hold = async (path, answer) => {
+  let waiting
+  const intercept = request => { if (!waiting && request.method() === 'POST' && request.url().endsWith(path)) waiting = request; else void request.continue() }
+  await page.setRequestInterception(true); page.on('request', intercept)
+  const release = async () => {
+    if (answer) await waiting.respond(answer); else await waiting.continue()
+    page.off('request', intercept); await page.setRequestInterception(false)
+  }
+  return Object.assign(release, { held: () => !!waiting })
 }
 const address = () => page.$eval('input[aria-label="Reachable address"]', input => input.value)
 
@@ -142,6 +154,35 @@ test('the app method connects this computer with one click, and offers an unused
   await openSession()
 })
 
+test('an address reached another way needs no switch, and a failed change is explained', async () => {
+  await openNodesMenu(); await page.click('[data-nodes-footer-action="new"]')
+  await commandsLoaded(); await clickEnabled('[data-node-platform="windows"]'); await page.waitForSelector('[data-node-network="closed"]')
+  await page.waitForSelector('[data-node-app-connect]:disabled')
+  await enter('Reachable address', 'https://fox.example.com')
+  await page.waitForSelector('[data-node-app-connect]:not(:disabled)')
+  await enter('Reachable address', host.origin)
+  await page.waitForSelector('[data-node-app-connect]:disabled')
+
+  const alert = () => page.waitForSelector('[data-node-network] [role="alert"]').then(node => node.evaluate(element => element.textContent))
+  const checked = () => page.$eval('[data-node-network] [role="switch"]', node => node.getAttribute('aria-checked'))
+  const state = join(host.data, 'state'), config = await readFile(join(state, 'config.yaml'), 'utf8')
+  if (process.platform !== 'win32' && process.getuid() !== 0) {
+    await chmod(state, 0o555)
+    try {
+      await clickEnabled('[data-node-network] [role="switch"]')
+      assert.match(await alert(), /couldn’t write its config file/)
+    } finally { await chmod(state, 0o755) }
+    assert.equal(await checked(), 'false')
+    assert.equal(await readFile(join(state, 'config.yaml'), 'utf8'), config)
+  }
+  // An answer that isn't JSON never shows as a parse error.
+  const release = await hold('/onboarding/network-access', { status: 500, body: '' })
+  await clickEnabled('[data-node-network] [role="switch"]'); await until(() => release.held(), 'the switch request'); await release()
+  await page.waitForFunction(() => document.querySelector('[data-node-network] [role="alert"]')?.textContent.startsWith('Couldn’t change this setting.'))
+  assert.equal(await checked(), 'false')
+  await page.keyboard.press('Escape')
+})
+
 test('the switch opens Main at once, and another computer connects with a pairing code', async t => {
   const lan = (await host.api('GET', '/api/nodes/onboarding/listener')).body.networkAddresses[0]
   if (!lan) return t.skip('this machine has no network address')
@@ -162,8 +203,16 @@ test('the switch opens Main at once, and another computer connects with a pairin
   const socket = connect(host.port, '127.0.0.1'); await once(socket, 'connect')
   const ask = async () => { socket.write(`GET /health HTTP/1.1\r\nHost: 127.0.0.1:${host.port}\r\nAuthorization: Bearer ${host.token}\r\n\r\n`); return String((await once(socket, 'data'))[0]) }
   assert.match(await ask(), /^HTTP\/1\.1 200/)
-  await page.click('[data-node-network] [role="switch"]')
+  // Choosing another platform while the switch works loses neither its result nor the address.
+  const release = await hold('/onboarding/network-access')
+  await clickEnabled('[data-node-network] [role="switch"]')
+  await until(() => release.held(), 'the switch request')
+  await page.click('[data-node-platform="linux"]')
+  await page.waitForSelector('[data-node-network] [role="switch"]:disabled')
+  await release()
   await page.waitForSelector('[data-node-network="open"]:not([data-node-network-waiting])')
+  await until(async () => (await page.$eval('[data-node-command]', node => node.textContent).catch(() => '')).includes(`http://${lan}:${host.port}`), 'the command with the network address')
+  await clickEnabled('[data-node-platform="windows"]'); await page.waitForSelector('[data-node-network="open"]')
   assert.match(await ask(), /^HTTP\/1\.1 200/)
   socket.destroy()
   assert.equal((await fetch(`http://${lan}:${host.port}/health`, { headers: { authorization: 'Bearer ' + host.token } })).status, 200)
@@ -190,6 +239,28 @@ test('turning it off waits for a restart, which the open dialog notices', async 
   await host.stop(); await host.start()
   await page.waitForSelector('[data-node-network="closed"]:not([data-node-network-waiting])', { timeout: 30000 })
   assert.equal(await page.$('[data-restart-steps]'), null)
+  // The address Main chose goes back with it, and so does the command.
+  await until(async () => await address() === host.origin, 'the local address')
+  await until(async () => (await page.$eval('[data-node-command]', node => node.textContent).catch(() => '')).includes(host.origin), 'the local command')
+  // One the user entered stays, whatever the switch does.
+  await enter('Reachable address', 'http://my-tunnel.example.com:8080')
+  await clickEnabled('[data-node-network] [role="switch"]'); await page.waitForSelector('[data-node-network="open"]:not([data-node-network-waiting])')
+  await sleep(300)
+  assert.equal(await address(), 'http://my-tunnel.example.com:8080')
+  await page.keyboard.press('Escape')
+
+  // Reconnecting a Node follows the switch the same way and keeps the other fields.
+  await page.evaluate(() => { location.hash = '#nodes' })
+  await page.waitForSelector('[data-node-menu="worker-one"]', { visible: true }); await page.click('[data-node-menu="worker-one"]')
+  await page.waitForSelector('[role="menu"] [data-context-menu-key="reconnect"]'); await page.click('[role="menu"] [data-context-menu-key="reconnect"]')
+  const main = () => page.$eval('[data-node-reconnect] input[aria-label="Main server address"]', input => input.value).catch(() => '')
+  await until(async () => (await main()).startsWith('http://') && await main() !== host.origin, 'the network address for the existing Node')
+  await enter('Installation directory', '/srv/kept')
+  await clickEnabled('[data-node-network] [role="switch"]'); await page.waitForSelector('[data-node-network-waiting]')
+  await host.stop(); await host.start()
+  await page.waitForSelector('[data-node-network="closed"]:not([data-node-network-waiting])', { timeout: 30000 })
+  await until(async () => await main() === host.origin, 'the local address for the existing Node')
+  assert.equal(await page.$eval('[data-node-reconnect] input[aria-label="Installation directory"]', input => input.value), '/srv/kept')
   await page.keyboard.press('Escape')
   await page.reload({ waitUntil: 'networkidle0' }); await openSession()
 })

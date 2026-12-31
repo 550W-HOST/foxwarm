@@ -110,6 +110,18 @@ export default function NodeReconnectPanel({ nodeId, method, options, onOptionsC
   const mounted = useRef(true)
   const requests = useRef(new Set<AbortController>())
   const nodesChanged = useRef(onNodesChanged); nodesChanged.current = onNodesChanged
+  // Read again when other devices may or may no longer connect: an address and command Main chose
+  // follow, what the user entered stays, and so does an issued replacement.
+  const addressEdited = useRef(false)
+  const launchEdited = useRef(false)
+  const shown = useRef(previous)
+  const follow = useRef<() => void>(() => {})
+  follow.current = () => {
+    if (addressEdited.current || issued) return
+    setAddress(previous.baseUrl); setConfirm(false); setCopied('')
+    setSaved(savedApplies && !launchEdited.current && previous.command ? previous.command : '')
+  }
+  useEffect(() => { if (shown.current !== previous) { shown.current = previous; follow.current() } }, [previous])
   const endpoint = `${API_BASE_PATH}/nodes/${encodeURIComponent(nodeId)}`
   const request = useCallback(async (suffix: string, body?: object) => {
     const controller = new AbortController(); requests.current.add(controller)
@@ -148,7 +160,7 @@ export default function NodeReconnectPanel({ nodeId, method, options, onOptionsC
   }, [issued, connected, request])
 
   const body = () => ({ baseUrl: address, method: launchMethod, ...Object.fromEntries(launchFields(launchMethod).filter(key => key !== 'mode' || fields.mode).map(key => [key, fields[key] || ''])) })
-  const edit = (key: string, value: string) => { setFields(current => ({ ...current, [key]: value })); setSaved(''); setCopied(''); setConfirm(false) }
+  const edit = (key: string, value: string) => { launchEdited.current = true; setFields(current => ({ ...current, [key]: value })); setSaved(''); setCopied(''); setConfirm(false) }
   const run = async (reissue: boolean) => {
     setBusy(true); setError(''); setCopied('')
     try {
@@ -165,6 +177,7 @@ export default function NodeReconnectPanel({ nodeId, method, options, onOptionsC
     catch { if (mounted.current) setError(t('nodeSetup.actions.error.copy')) }
   }
   const setOption = (key: keyof NodeSetupOptions, value: boolean) => {
+    launchEdited.current = true
     // A Node starts either through systemd or in the background.
     onOptionsChange(key === 'systemd' ? { systemd: value, background: value ? false : options.background } : { background: value, systemd: value ? false : options.systemd })
     setSaved(''); setCopied(''); setConfirm(false)
@@ -187,10 +200,10 @@ export default function NodeReconnectPanel({ nodeId, method, options, onOptionsC
     {app ? <h3 className="text-sm font-semibold text-fw-text-strong">{t('nodeSetup.reconnect.connectApp')}</h3> : null}
     <fieldset disabled={busy || !!issued} className="space-y-3 disabled:opacity-70">
       <div className="grid gap-3 sm:grid-cols-2">
-        <label className="text-xs font-medium">{t('nodeSetup.mainAddress')}<input aria-label={t('nodeSetup.mainAddress')} value={address} onChange={event => { setAddress(event.target.value); setSaved(''); setConfirm(false) }} className={fieldClass} /></label>
+        <label className="text-xs font-medium">{t('nodeSetup.mainAddress')}<input aria-label={t('nodeSetup.mainAddress')} value={address} onChange={event => { addressEdited.current = true; setAddress(event.target.value); setSaved(''); setConfirm(false) }} className={fieldClass} /></label>
         {cli ? <label className="text-xs font-medium">{optionalDirectory ? t('nodeSetup.reconnect.workingDir') : t('nodeSetup.installDir')}<input aria-label={optionalDirectory ? t('nodeSetup.reconnect.workingDir') : t('nodeSetup.installDir')} value={fields.installDir || ''} placeholder={optionalDirectory ? t('nodeSetup.reconnect.currentDir') : undefined} onChange={event => edit('installDir', event.target.value)} className={fieldClass} /></label> : null}
       </div>
-      <NodeAddressNotice address={address} listener={listener} editable={!busy && !issued} onUseAddress={next => { setAddress(next); setSaved(''); setConfirm(false) }} />
+      <NodeAddressNotice address={address} listener={listener} editable={!busy && !issued} onUseAddress={next => { addressEdited.current = true; setAddress(next); setSaved(''); setConfirm(false) }} />
       {systemd ? <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={options.systemd} onChange={event => setOption('systemd', event.target.checked)} />{t('nodeSetup.systemd')}</label> : null}
       {background ? <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={options.background} onChange={event => setOption('background', event.target.checked)} />{t('nodeSetup.background')}</label> : null}
       {launchMethod === 'bareMetalInstall' ? <label className="block text-xs font-medium">{t('nodeSetup.actions.serviceScope')}<Select aria-label={t('nodeSetup.actions.serviceScope')} className={fieldClass} value={fields.serviceScope || 'user'} onChange={value => edit('serviceScope', value)} options={SERVICE_SCOPES.map(([value, label]) => ({ value, label: t(label) }))} /></label> : null}

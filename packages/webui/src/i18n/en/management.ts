@@ -141,6 +141,7 @@ export default {
   'management.config.restart': 'Saved. Restart Foxwarm to apply the remaining changes.',
   'management.restart.terminal': 'On the computer where Foxwarm is installed, open a terminal and run:',
   'management.restart.powershell': 'On the computer where Foxwarm is installed, open PowerShell and run:',
+  'management.restart.foreground': 'In the terminal where Foxwarm is running, press Ctrl+C, then run it again:',
   'management.restart.container': 'On the computer that runs the container, run this command. If your container isn’t called foxwarm, use its name.',
   'management.restart.desktopWindows': 'Right-click the Foxwarm icon in the notification area, choose Exit, then open Foxwarm again.',
   'management.restart.desktopMacos': 'Choose Foxwarm › Quit Foxwarm in the menu bar, then open Foxwarm again.',

@@ -8,6 +8,7 @@ export type RestartGuide = { kind: string; command?: string | null }
 const STEPS: Record<string, PlainMessageKey> = {
   terminal: 'management.restart.terminal',
   powershell: 'management.restart.powershell',
+  foreground: 'management.restart.foreground',
   container: 'management.restart.container',
   'desktop-windows': 'management.restart.desktopWindows',
   'desktop-macos': 'management.restart.desktopMacos',

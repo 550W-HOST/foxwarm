@@ -152,7 +152,7 @@ internal static class NodeRoutes
         JsonObject Listener(NetworkAccess access)
         {
             var result = access.ToJson();
-            result["restart"] = sessions.Restart?.ToJson();
+            result["restart"] = sessions.Restart?.Invoke().ToJson();
             return result;
         }
         if (networkAccess is not null)
@@ -172,9 +172,9 @@ internal static class NodeRoutes
                 {
                     if (body["allow"] is not JsonValue value || !value.TryGetValue<bool>(out var allow))
                         throw new InvalidDataException("allow must be a boolean.");
-                    var unavailable = await networkAccess.SetAsync(allow);
+                    var failure = await networkAccess.SetAsync(allow);
                     var result = Listener(networkAccess);
-                    result["unavailableAddress"] = unavailable;
+                    result["failure"] = failure?.ToJson();
                     return result;
                 }
             );

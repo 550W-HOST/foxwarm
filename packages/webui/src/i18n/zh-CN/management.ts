@@ -141,6 +141,7 @@ const zh: Translation<typeof en> = {
   'management.config.restart': '已保存。重启 Foxwarm 后，其余更改才会生效。',
   'management.restart.terminal': '在安装 Foxwarm 的电脑上打开终端，运行：',
   'management.restart.powershell': '在安装 Foxwarm 的电脑上打开 PowerShell，运行：',
+  'management.restart.foreground': '在运行 Foxwarm 的终端里按 Ctrl+C，再重新运行：',
   'management.restart.container': '在运行容器的电脑上执行这条命令。如果容器不叫 foxwarm，换成它的名称。',
   'management.restart.desktopWindows': '右键点击通知区域的 Foxwarm 图标，选择“Exit”，再重新打开 Foxwarm。',
   'management.restart.desktopMacos': '在菜单栏选择“Foxwarm › Quit Foxwarm”，再重新打开 Foxwarm。',

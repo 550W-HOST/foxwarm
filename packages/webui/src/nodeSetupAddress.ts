@@ -17,10 +17,11 @@ export type NodeSetupListener = {
   /** This computer has a public IPv4 address of its own. */
   publicNetwork?: boolean
   /**
-   * "Allow other devices to connect": whether they can now, and whether the saved setting lets
-   * them after the next start. Null where Main is reached another way (a proxy, a container).
+   * "Allow other devices to connect": whether they can now, whether the saved setting lets them
+   * after the next start, and whether this computer has moved to a network Main doesn't serve
+   * yet. Null where Main is reached another way (a proxy, a container).
    */
-  networkAccess?: { open: boolean; saved: boolean } | null
+  networkAccess?: { open: boolean; saved: boolean; changed?: boolean } | null
   restart?: RestartGuide | null
 }
 
@@ -58,6 +59,18 @@ export function loopbackHost(address: string): string | null {
   if (host === '[::1]') return url.hostname
   if (/^127(?:\.\d{1,3}){3}$/.test(host)) return url.hostname
   return null
+}
+
+/**
+ * The address leads to Main's own listener on this computer, by loopback or one of its network
+ * addresses, so another computer needs the listener opened. Anything else, such as a reverse
+ * proxy or tunnel the user entered, reaches Main its own way.
+ */
+export function usesOwnListener(address: string, listener: NodeSetupListener | undefined): boolean {
+  if (loopbackHost(address)) return true
+  const url = addressUrl(address)
+  const port = (value: URL) => value.port || (value.protocol === 'https:' ? '443' : '80')
+  return !!url && !!listener?.networkAddresses.includes(url.hostname) && port(url) === port(new URL(window.location.origin))
 }
 
 /** The address with its host replaced, keeping scheme, port and path. */

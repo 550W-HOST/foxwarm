@@ -1,4 +1,5 @@
 using System.Net;
+using System.Net.NetworkInformation;
 using System.Text.Json.Nodes;
 using Foxwarm.Models;
 using Foxwarm.Nodes;
@@ -11,7 +12,8 @@ public sealed class NetworkAccessTests : IDisposable
     private const string Local = "# mine\nbot:\n  # who can connect\n  httpHost: 127.0.0.1\n  httpPort: 3001\n";
     private readonly TempDirectory temp = new();
     private readonly NetworkEndpoints endpoints = new();
-    private readonly List<string> bound = ["http://127.0.0.1:3001"];
+    private readonly HashSet<string> busy = [];
+    private NodeListener.Interface[]? interfaces = [];
 
     public void Dispose() => temp.Dispose();
 
@@ -24,21 +26,35 @@ public sealed class NetworkAccessTests : IDisposable
         return new(HostPaths.ForDataRoot(temp.Path, temp.Path, environment: _ => null));
     }
 
+    private static NodeListener.Interface Network(string name, params string[] addresses) =>
+        new(name, Up: true, Loopback: false, addresses.Select(IPAddress.Parse).ToArray());
+
+    // Serves the configured endpoints the way Kestrel does: all but the ones in use elsewhere.
+    private bool Serves(string host) =>
+        !busy.Contains(host) && endpoints.TryGet($"Kestrel:Endpoints:Network http_//{host}_3001:Url", out _);
+
     private NetworkAccess Access(
         ModelConfiguration configuration,
         string bind = "127.0.0.1",
         bool desktop = false,
         bool container = false,
         params string[] addresses
-    ) =>
-        new(
+    )
+    {
+        interfaces = [Network("eth0", addresses)];
+        return new(
             configuration,
             new(bind, Configurable: !desktop, Container: container),
             endpoints,
             3001,
-            () => bound,
-            () => [new("eth0", Up: true, Loopback: false, addresses.Select(IPAddress.Parse).ToArray())]
+            () =>
+                new[] { "192.168.1.20", "10.0.0.5", "10.7.0.9" }
+                    .Where(Serves)
+                    .Select(host => $"http://{host}:3001")
+                    .Prepend("http://127.0.0.1:3001"),
+            () => interfaces ?? throw new NetworkInformationException()
         );
+    }
 
     private static JsonObject? Switch(NetworkAccess access) => access.ToJson()["networkAccess"] as JsonObject;
 
@@ -52,13 +68,11 @@ public sealed class NetworkAccessTests : IDisposable
         var access = Access(configuration, addresses: ["192.168.1.20", "10.0.0.5"]);
         Assert.Equal((false, false), State(access));
         Assert.Equal("http://127.0.0.1:3001", access.ReachableAddress("http://127.0.0.1:3001"));
-        bound.AddRange(["http://192.168.1.20:3001", "http://10.0.0.5:3001"]);
 
         Assert.Null(await access.SetAsync(true));
         Assert.Equal((true, true), State(access));
         Assert.False(access.ToJson()["localOnly"]!.GetValue<bool>());
-        Assert.True(endpoints.TryGet("Kestrel:Endpoints:Network http_//192.168.1.20_3001:Url", out var url));
-        Assert.Equal("http://192.168.1.20:3001", url);
+        Assert.True(Serves("192.168.1.20") && Serves("10.0.0.5"));
         Assert.Equal("http://192.168.1.20:3001", access.ReachableAddress("http://localhost:3001"));
         Assert.Equal("https://fox.example.com", access.ReachableAddress("https://fox.example.com"));
         Assert.Equal(Local.Replace("127.0.0.1", "\"0.0.0.0\""), File.ReadAllText(ConfigPath));
@@ -69,15 +83,16 @@ public sealed class NetworkAccessTests : IDisposable
         Assert.Null(await access.SetAsync(false));
         Assert.Equal((true, false), State(access));
         Assert.Equal("127.0.0.1", configuration.SavedListenAddress());
-        Assert.True(endpoints.TryGet("Kestrel:Endpoints:Network http_//192.168.1.20_3001:Url", out _));
+        Assert.True(Serves("192.168.1.20"));
     }
 
     [Fact]
     public async Task An_address_that_cannot_be_used_changes_nothing()
     {
         var access = Access(Configuration(Local), addresses: ["192.168.1.20", "10.0.0.5"]);
-        bound.Add("http://192.168.1.20:3001");
-        Assert.Equal("10.0.0.5:3001", await access.SetAsync(true));
+        busy.Add("10.0.0.5");
+        Assert.Equal(new NetworkAccess.Failure("address", "10.0.0.5:3001"), await access.SetAsync(true));
+        Assert.False(Serves("192.168.1.20"));
         Assert.Equal((false, false), State(access));
         Assert.Equal(Local, File.ReadAllText(ConfigPath));
     }
@@ -113,6 +128,88 @@ public sealed class NetworkAccessTests : IDisposable
         Assert.Equal(Local, File.ReadAllText(ConfigPath));
     }
 
+    [Fact]
+    public async Task A_public_address_on_a_bridge_counts_although_it_is_not_suggested()
+    {
+        var access = Access(Configuration(Local));
+        interfaces = [Network("br-wan", "203.0.113.9")];
+        Assert.Null(Switch(access));
+        Assert.True(access.ToJson()["publicNetwork"]!.GetValue<bool>());
+        Assert.Empty(access.ToJson()["networkAddresses"]!.AsArray());
+        await Assert.ThrowsAsync<InvalidDataException>(() => access.SetAsync(true));
+        Assert.Equal(Local, File.ReadAllText(ConfigPath));
+    }
+
+    [Fact]
+    public async Task Unreadable_interfaces_refuse_to_open_and_allow_closing()
+    {
+        var configuration = Configuration(Local);
+        var access = Access(configuration, addresses: ["192.168.1.20"]);
+        interfaces = null;
+        Assert.Equal((false, false), State(access));
+        Assert.Equal(new NetworkAccess.Failure("interfaces"), await access.SetAsync(true));
+        Assert.Equal(Local, File.ReadAllText(ConfigPath));
+        // The next try works.
+        interfaces = [Network("eth0", "192.168.1.20")];
+        Assert.Null(await access.SetAsync(true));
+        interfaces = null;
+        Assert.Null(await access.SetAsync(false));
+        Assert.Equal("127.0.0.1", configuration.SavedListenAddress());
+    }
+
+    [Fact]
+    public async Task On_another_network_only_served_addresses_are_suggested_until_it_is_turned_on_again()
+    {
+        var access = Access(Configuration(Local), addresses: ["192.168.1.20"]);
+        Assert.Null(await access.SetAsync(true));
+        Assert.False(Switch(access)!["changed"]!.GetValue<bool>());
+
+        interfaces = [Network("eth0", "10.7.0.9")];
+        Assert.True(Switch(access)!["changed"]!.GetValue<bool>());
+        Assert.Empty(access.ToJson()["networkAddresses"]!.AsArray());
+        Assert.Equal("http://127.0.0.1:3001", access.ReachableAddress("http://127.0.0.1:3001"));
+
+        // A failed attempt keeps what was already served.
+        busy.Add("10.7.0.9");
+        Assert.Null(await access.SetAsync(false));
+        Assert.Equal(new NetworkAccess.Failure("address", "10.7.0.9:3001"), await access.SetAsync(true));
+        Assert.True(Serves("192.168.1.20"));
+        Assert.Equal((true, false), State(access));
+
+        busy.Clear();
+        Assert.Null(await access.SetAsync(true));
+        Assert.True(Serves("192.168.1.20") && Serves("10.7.0.9"));
+        Assert.False(Switch(access)!["changed"]!.GetValue<bool>());
+        Assert.Equal("http://10.7.0.9:3001", access.ReachableAddress("http://127.0.0.1:3001"));
+    }
+
+    [Theory]
+    // Not writable: nothing changes.
+    [InlineData(UnixFileMode.UserRead | UnixFileMode.UserExecute, false)]
+    // Writable but not readable: the file is replaced, then its directory can't be synced.
+    [InlineData(UnixFileMode.UserWrite | UnixFileMode.UserExecute, true)]
+    public async Task A_failed_save_is_named_and_leaves_the_real_state_to_read(UnixFileMode mode, bool replaced)
+    {
+        if (OperatingSystem.IsWindows() || Environment.UserName == "root")
+            return;
+        var access = Access(Configuration(Local), addresses: ["192.168.1.20"]);
+        var state = Path.GetDirectoryName(ConfigPath)!;
+        var original = File.GetUnixFileMode(state);
+        File.SetUnixFileMode(state, mode);
+        try
+        {
+            Assert.Equal(new NetworkAccess.Failure("save"), await access.SetAsync(true));
+        }
+        finally
+        {
+            File.SetUnixFileMode(state, original);
+        }
+        Assert.False(Serves("192.168.1.20"));
+        Assert.Equal((false, replaced), State(access));
+        Assert.Null(await access.SetAsync(true));
+        Assert.Equal((true, true), State(access));
+    }
+
     [Theory]
     [InlineData("10.1.2.3", false)]
     [InlineData("172.16.0.1", false)]
@@ -120,54 +217,71 @@ public sealed class NetworkAccessTests : IDisposable
     [InlineData("192.168.1.20", false)]
     [InlineData("100.64.0.7", false)]
     [InlineData("100.128.0.7", true)]
+    // A proxy tool's tunnel.
+    [InlineData("198.18.0.1", false)]
     [InlineData("8.8.8.8", true)]
     public void Public_addresses_are_told_from_private_ones(string address, bool expected) =>
         Assert.Equal(
             expected,
-            new NodeListener("127.0.0.1", Configurable: true).PublicNetwork(() =>
-                [new("eth0", Up: true, Loopback: false, [IPAddress.Parse(address)])]
-            )
+            Assert.Single(NodeListener.HostAddresses(() => [Network("eth0", address)])!).Public
         );
 
     [Fact]
-    public void The_network_with_a_gateway_comes_first_and_every_address_opens()
+    public void The_network_with_a_gateway_comes_first_and_virtual_ones_are_not_suggested()
     {
         NodeListener.Interface[] interfaces =
         [
-            new("tun2", Up: true, Loopback: false, [IPAddress.Parse("172.20.0.1")]),
-            new("tun0", Up: true, Loopback: false, [IPAddress.Parse("10.8.0.2")]),
-            new("tun1", Up: true, Loopback: false, [IPAddress.Parse("10.9.0.2")]),
-            new("Wi-Fi", Up: true, Loopback: false, [IPAddress.Parse("192.168.1.20")], Gateway: true),
+            Network("vEthernet (WSL)", "172.20.0.1"),
+            Network("Meta", "198.18.0.1"),
+            Network("tun0", "10.8.0.2"),
+            Network("Wi-Fi", "192.168.1.20") with { Gateway = true },
         ];
         var listener = new NodeListener("127.0.0.1", Configurable: true);
-        Assert.Equal(["192.168.1.20", "172.20.0.1", "10.8.0.2"], listener.NetworkAddresses(() => interfaces));
-        Assert.Equal(4, listener.OpenableAddresses(() => interfaces).Count);
+        Assert.Equal(["192.168.1.20", "10.8.0.2"], listener.NetworkAddresses(() => interfaces));
+        Assert.Equal(4, NodeListener.HostAddresses(() => interfaces)!.Count);
     }
 
     [Fact]
     public void The_launcher_decides_the_restart_command()
     {
+        static InstallationRestart Launcher(string root, bool windows, bool controlled = true, bool terminal = false) =>
+            InstallationRestart.Launcher(root, windows, controlled, terminal);
+
         var root = Path.Combine(temp.Path, "my foxwarm");
         Directory.CreateDirectory(Path.Combine(root, "runtime", "current"));
-        Assert.Equal(new InstallationRestart("unknown"), InstallationRestart.Launcher(root, windows: false));
+        Assert.Equal(new InstallationRestart("unknown"), Launcher(root, windows: false));
         File.WriteAllText(Path.Combine(root, "runtime", "current", "release.json"), "{}");
         File.WriteAllText(Path.Combine(root, "foxwarmctl"), "");
         File.WriteAllText(Path.Combine(root, "foxwarmctl.cmd"), "");
+        var script = $"'{Path.Combine(root, "foxwarmctl")}'";
+        var windowsScript = $"& '{Path.Combine(root, "foxwarmctl.cmd")}'";
+        Assert.Equal(new InstallationRestart("terminal", script + " restart"), Launcher(root, windows: false));
+        Assert.Equal(new InstallationRestart("powershell", windowsScript + " restart"), Launcher(root, windows: true));
+        // `foxwarmctl run` in a terminal: the control script can't stop it.
         Assert.Equal(
-            new InstallationRestart("terminal", $"'{Path.Combine(root, "foxwarmctl")}' restart"),
-            InstallationRestart.Launcher(root, windows: false)
+            new InstallationRestart("foreground", script + " run"),
+            Launcher(root, windows: false, controlled: false, terminal: true)
         );
         Assert.Equal(
-            new InstallationRestart("powershell", $"& '{Path.Combine(root, "foxwarmctl.cmd")}' restart"),
-            InstallationRestart.Launcher(root, windows: true)
+            new InstallationRestart("foreground", windowsScript + " run"),
+            Launcher(root, windows: true, controlled: false, terminal: true)
         );
-        var source = Path.Combine(temp.Path, "source");
+        Assert.Equal(new InstallationRestart("unknown"), Launcher(root, windows: false, controlled: false));
+
+        var source = Path.Combine(temp.Path, "source [1]");
         Directory.CreateDirectory(Path.Combine(source, ".git"));
         Directory.CreateDirectory(Path.Combine(source, "scripts"));
         File.WriteAllText(Path.Combine(source, "scripts", "restart.sh"), "");
         Assert.Equal(
-            new InstallationRestart("terminal", $"cd {source} && npm run restart"),
-            InstallationRestart.Launcher(source, windows: false)
+            new InstallationRestart("terminal", $"cd '{source}' && npm run restart"),
+            Launcher(source, windows: false)
+        );
+        Assert.Equal(
+            new InstallationRestart(
+                "powershell",
+                $"Set-Location -LiteralPath '{source}' -ErrorAction Stop; npm run restart:windows"
+            ),
+            Launcher(source, windows: true)
         );
     }
 

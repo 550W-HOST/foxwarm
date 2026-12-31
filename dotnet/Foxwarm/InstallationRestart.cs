@@ -10,7 +10,8 @@ namespace Foxwarm;
 /// </summary>
 /// <param name="Kind">
 /// <c>desktop-windows</c>, <c>desktop-macos</c>, <c>container</c>, <c>terminal</c> (a POSIX
-/// shell), <c>powershell</c> or <c>unknown</c>; the WebUI has the wording for each.
+/// shell), <c>powershell</c>, <c>foreground</c> (<c>foxwarmctl run</c> in an open terminal; the
+/// command starts it again there) or <c>unknown</c>; the WebUI has the wording for each.
 /// </param>
 internal sealed partial record InstallationRestart(string Kind, string? Command = null)
 {
@@ -29,7 +30,29 @@ internal sealed partial record InstallationRestart(string Kind, string? Command 
                 == Environment.ProcessId.ToString(System.Globalization.CultureInfo.InvariantCulture)
                 ? Systemd(File.ReadAllText("/proc/self/cgroup"))
                 : null
-        ) ?? Launcher(root, OperatingSystem.IsWindows());
+        ) ?? Launcher(
+            root,
+            OperatingSystem.IsWindows(),
+            StartedByControlScript(root),
+            terminal: !Console.IsInputRedirected
+        );
+
+    // `foxwarmctl start` records Main in its PID file, or on Windows gives it a control pipe;
+    // `foxwarmctl run` does neither, and then stop and restart can't find it.
+    private static bool StartedByControlScript(string root)
+    {
+        if (OperatingSystem.IsWindows())
+            return !string.IsNullOrEmpty(Environment.GetEnvironmentVariable("FOXWARM_WINDOWS_CONTROL_PIPE"));
+        try
+        {
+            return File.ReadAllText(Path.Combine(root, "foxwarm.pid")).Trim()
+                == Environment.ProcessId.ToString(System.Globalization.CultureInfo.InvariantCulture);
+        }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException)
+        {
+            return false;
+        }
+    }
 
     // The documented `docker run` and the repository's Compose file both name it `foxwarm`.
     internal static InstallationRestart Container(bool podman, bool orchestrated) =>
@@ -52,16 +75,21 @@ internal sealed partial record InstallationRestart(string Kind, string? Command 
     }
 
     /// <summary>A release package's control script, or a source checkout's npm script.</summary>
-    internal static InstallationRestart Launcher(string root, bool windows)
+    /// <param name="controlled">The control script started this Main and can stop it.</param>
+    /// <param name="terminal">Main runs in an open terminal.</param>
+    internal static InstallationRestart Launcher(string root, bool windows, bool controlled, bool terminal)
     {
         var control = Path.Combine(root, windows ? "foxwarmctl.cmd" : "foxwarmctl");
         if (File.Exists(control) && File.Exists(Path.Combine(root, "runtime", "current", "release.json")))
-            return windows
-                ? new("powershell", $"& {Quote(control, windows)} restart")
-                : new("terminal", $"{Quote(control, windows)} restart");
+        {
+            var script = windows ? $"& {Quote(control, windows)}" : Quote(control, windows);
+            return controlled ? new(windows ? "powershell" : "terminal", script + " restart")
+                : terminal ? new("foreground", script + " run")
+                : new("unknown");
+        }
         if (HostPaths.IsSourceCheckout(root) && File.Exists(Path.Combine(root, "scripts", "restart.sh")))
             return windows
-                ? new("powershell", $"cd {Quote(root, windows)}; npm run restart:windows")
+                ? new("powershell", $"Set-Location -LiteralPath {Quote(root, windows)} -ErrorAction Stop; npm run restart:windows")
                 : new("terminal", $"cd {Quote(root, windows)} && npm run restart");
         return new("unknown");
     }
