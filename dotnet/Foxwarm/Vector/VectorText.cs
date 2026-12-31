@@ -201,11 +201,13 @@ internal static class VectorText
             {
                 var system = SystemText(Text(part["system"]), out var channel);
                 if (system is not null)
-                    lines.Add(system);
+                    lines.Add(Foxwarm.Channels.ChannelFileNames.WithoutHints(system));
                 if (channel)
                     continue;
             }
             var text = Text(part["text"]);
+            if (role == "user")
+                text = Foxwarm.Channels.ChannelFileNames.WithoutHints(text);
             if (
                 Trim(text).Length > 0
                 && !text.Contains(

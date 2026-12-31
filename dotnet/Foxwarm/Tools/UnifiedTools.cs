@@ -409,7 +409,7 @@ internal static partial class UnifiedTools
             flags +=
                 source == "mcp"
                     ? " --server " + Part("server", scope)
-                    : " --node-id " + Part("nodeId", scope);
+                    : " --node-id " + (scope == AgentStorePaths.Endpoint ? scope : Part("nodeId", scope));
         return values.Count == 0 ? flags : flags + " with values {" + string.Join(", ", values) + "}";
     }
 

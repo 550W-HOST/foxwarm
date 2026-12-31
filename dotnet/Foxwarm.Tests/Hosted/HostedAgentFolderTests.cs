@@ -232,7 +232,7 @@ public sealed class HostedAgentFolderTests(ITestOutputHelper output)
         Assert.Contains("no-list", actual.Seen[^1]);
     }
 
-    private static string Template(string name) =>
+    internal static string Template(string name) =>
         File.ReadAllText(
             Path.Combine(AppContext.BaseDirectory, "skills", "agent-management", "references", "memory-templates", name + ".rules.json")
         );

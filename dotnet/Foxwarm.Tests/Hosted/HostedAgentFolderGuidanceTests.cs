@@ -241,6 +241,99 @@ public sealed class HostedAgentFolderGuidanceTests(ITestOutputHelper output)
         Assert.Contains("on the Node", (await mode.Call("read", new() { ["filePath"] = "$fw_agentdir/docs/a.md" })).ToJsonString());
     }
 
+    [Fact]
+    public async Task A_Provider_Node_refuses_the_Agent_folder_and_points_to_the_server()
+    {
+        await using var mode = await Mode.CreateAsync(master: false);
+        await mode.Inner.Manager.SelectNodeAsync(mode.Inner.Owner, "fixture/target");
+        var expected = "Native Agent path variables are unavailable on this Node. " + ReadHint.Replace("Node remote", "Node fixture/target");
+        Assert.Equal(expected, (await mode.Call("read", new() { ["filePath"] = Received })).FailureMessage());
+        Assert.Contains(expected, (await mode.Script($"return call_tool('read', {{'filePath': '{Received}'}})")).FailureMessage());
+        Assert.DoesNotContain("This looked on Node", (await mode.Call("read", new() { ["filePath"] = "missing.txt" })).FailureMessage()!);
+
+        await using var file = await Mode.CreateAsync(master: true);
+        await file.Inner.Manager.SelectNodeAsync(file.Inner.Owner, "fixture/target");
+        Assert.DoesNotContain("This looked on Node", (await file.Call("read", new() { ["filePath"] = Received })).FailureMessage()!);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Tool_search_and_call_take_the_Agent_folder_as_their_Node(bool master)
+    {
+        await using var mode = await Mode.CreateAsync(master);
+        async Task<string> Run(string command, string? agent = null)
+        {
+            var values = Values(new() { ["filePath"] = "docs/a.md" });
+            if (agent is not null)
+                values["agent"] = agent;
+            return (await mode.Call("ctl", new() { ["command"] = command, ["values"] = values })).ToJsonString();
+        }
+        var read = await Run("tool call --source node --name read --node-id @agent --args @a");
+        Assert.Contains("a\\n", read);
+        Assert.Equal(await Run("tool call --source node --name read --node-id @@agent --args @a"), read);
+        Assert.Contains("not advertised by Node", await Run("tool call --source node --name read --node-id @agent --args @a", "nowhere"));
+        async Task<string> Search(string node) =>
+            SessionWait.Text((await mode.Call("ctl", new() { ["command"] = $"tool search --node-id {node} --source node --limit 20" }))["output"])!;
+        var found = await Search("@agent");
+        Assert.Contains("--source node --name read --node-id @agent", found);
+        Assert.Equal(await Search("@@agent"), found);
+    }
+
+    // A clip read back is audio for a model that hears it, from a script as from a direct read.
+    [Fact]
+    public async Task Received_files_carry_the_reading_hint_and_the_call_reads_each_kind()
+    {
+        await using var mode = await Mode.CreateAsync(master: false);
+        await mode.ConnectAsync();
+        foreach (var (name, mime, bytes, tag, expected) in new[]
+        {
+            ("photo.png", "image/png", HostedWebUiFileDeliveryTests.Png, "foxwarm-image", "image/png"),
+            ("note.txt", "text/plain", "words"u8.ToArray(), "foxwarm-file", "words"),
+            ("voice.wav", "audio/wav", AudioClipTests.Wav(1), "foxwarm-audio", "audio/wav"),
+        })
+        {
+            var parts = await mode.Inner.Manager.SaveInboundChannelFileAsync("telegram", "room", bytes, name, mime, "", default);
+            var descriptor = SessionWait.Text(parts[0]["channelMarkup"] ?? parts[0]["text"])!;
+            output.WriteLine(descriptor);
+            Assert.StartsWith("<" + tag, descriptor.Trim());
+            Assert.Contains("hint=\"On the Foxwarm server", descriptor);
+            var path = System.Text.RegularExpressions.Regex.Match(descriptor, "path=\"([^\"]+)\"").Groups[1].Value;
+            var result = await mode.Script($"return call_tool('node:@agent/read', {{'filePath': '{path}'}})");
+            var text = result.ToJsonString();
+            output.WriteLine(text[..Math.Min(500, text.Length)]);
+            Assert.Null(result.FailureMessage());
+            Assert.Contains(expected, text);
+        }
+        await using var file = await Mode.CreateAsync(master: true);
+        var saved = await file.Inner.Manager.SaveInboundChannelFileAsync("telegram", "room", "words"u8.ToArray(), "note.txt", "text/plain", "", default);
+        Assert.DoesNotContain("hint=", SessionWait.Text(saved[0]["channelMarkup"] ?? saved[0]["text"]));
+    }
+
+    // The template's rules deny every tool they don't name; its memory tells the assistant to read
+    // received files from a script.
+    [Fact]
+    public async Task The_channel_assistant_template_reads_a_received_file_as_its_memory_says()
+    {
+        await using var mode = await Mode.CreateAsync(master: false);
+        await mode.Inner.Manager.CreateAgentAsync(
+            "assistant", createMainSession: false, rules: JsonNode.Parse(Template("channel-assistant"))!.AsArray()
+        );
+        await SeedAsync(mode.Inner, "assistant");
+        var owner = await mode.Inner.Manager.CreateNamedAsync("assistant", "s", null, null);
+        owner.Registry.TriggerOverride = _ => Task.CompletedTask;
+        async Task<JsonObject> Read(string path) =>
+            await mode.Inner.Call(
+                "run_script",
+                new() { ["code"] = $"return call_tool(\"node:@agent/read\", {{\"filePath\": \"{path}\"}})" },
+                mode.Inner.Executor(owner)
+            );
+        var received = await Read("$fw_agentdir/.temp/channel-files/in.txt");
+        Assert.Null(received.FailureMessage());
+        Assert.Contains("in\\n", received.ToJsonString());
+        Assert.NotNull((await Read("$fw_agentdir/docs/a.md")).FailureMessage());
+    }
+
     // What the prompt says about a received image, with a Node selected.
     [Fact]
     public async Task The_prompts_calls_read_and_copy_a_received_image_while_a_Node_is_selected()

@@ -742,7 +742,8 @@ internal sealed class ToolRegistry(
     }
 
     // Without master, `$fw_agentdir` in a read on the current Node is that Node's directory, not
-    // the Agent's folder; a missing file there says where the folder is.
+    // the Agent's folder; a missing file there says where the folder is. A Provider Node has no such
+    // directory and refuses the variable, which a direct read reports only as an invalid path.
     private async Task<JsonNode?> WithAgentFolderHintAsync(ResolvedTool resolved, string currentNode, Task<JsonNode?> call)
     {
         if (
@@ -752,13 +753,21 @@ internal sealed class ToolRegistry(
             || !AgentFolderPaths.NamesFolder(Text(resolved.Args, "filePath"))
         )
             return await call;
+        var hint = RuntimeCapabilities.AgentFolderReadHint(resolved.ExecutionNode);
+        var refused = TargetFileContent.FolderVariablesUnavailable + " " + hint;
+        var provider = providers?.IsProviderNode(resolved.ExecutionNode) == true;
         try
         {
-            return await call;
+            var result = await call;
+            return provider && SessionWait.Text((result as JsonObject)?["error"]) == "Invalid path."
+                ? ToolFailure.Result(refused)
+                : result;
         }
-        catch (Exception error)
-            when (NodeConnectionHub.MissingFileWithHint(error, RuntimeCapabilities.AgentFolderReadHint(resolved.ExecutionNode))
-                is { } hinted)
+        catch (ArgumentException) when (provider)
+        {
+            throw new ArgumentException(refused);
+        }
+        catch (Exception error) when (NodeConnectionHub.MissingFileWithHint(error, hint) is { } hinted)
         {
             throw hinted;
         }

@@ -507,11 +507,11 @@ public sealed class HostedAgentFolderEdgeTests(ITestOutputHelper output)
             output.WriteLine(help.ToJsonString());
             Assert.Null(help.FailureMessage());
             Assert.Contains("filePath", help.ToJsonString());
-            var search = await fixture.Call("ctl", new() { ["command"] = "tool search --node-id @@agent --source node --limit 20" });
+            var search = await fixture.Call("ctl", new() { ["command"] = "tool search --node-id @agent --source node --limit 20" });
             output.WriteLine(search.ToJsonString());
             Assert.Null(search.FailureMessage());
             foreach (var name in new[] { "read", "write", "edit" })
-                Assert.Contains($"--source node --name {name} --node-id @@agent", SessionWait.Text(search["output"]));
+                Assert.Contains($"--source node --name {name} --node-id @agent", SessionWait.Text(search["output"]));
         }
     }
 }

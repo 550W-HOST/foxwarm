@@ -126,7 +126,7 @@ public sealed partial class HostedAgentStoreTests
 
     [Theory]
     [InlineData(false, "Use read to inspect it.")]
-    [InlineData(true, "Use node:@agent/read to inspect it.")]
+    [InlineData(true, "Use node:@agent/read in run_script to inspect it.")]
     public async Task A_guarded_result_names_the_read_that_reaches_its_folder(bool selected, string instruction)
     {
         await using var f = await StoreFixture.Create(store: true);

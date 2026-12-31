@@ -345,7 +345,8 @@ internal sealed partial class ImageBlobStore
                 || path.Length == 0
             )
                 continue;
-            lines[index] = ChannelFileNames.Descriptor(name, path, mime, node, false);
+            // A message stored without the hint is sent as before.
+            lines[index] = ChannelFileNames.Descriptor(name, path, mime, node, false, attributes.ContainsKey("hint"));
             return string.Join('\n', lines);
         }
         return null;

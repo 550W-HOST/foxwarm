@@ -13,6 +13,11 @@ export interface AttachmentDisplay {
   node?: string
 }
 
+/** A file descriptor without the reading hint it carries for the model. */
+export const withoutDescriptorHints = (text: string): string => text.includes(' node="@agent"')
+  ? text.replace(/(<foxwarm-(?:image|file|audio) [^<>]*? node="@agent" [^<>]*?) hint="[^"<>]*"(?=[^<>]*\/>)/g, '$1')
+  : text
+
 export function collectAttachmentRefs(text: string): string[] {
   const refs: string[] = []
   for (const match of text.matchAll(ATTACHMENT_REF_RE)) refs.push(match[1])

@@ -228,7 +228,7 @@ internal static partial class WebUiTurnIndex
                     : system;
             if (string.IsNullOrWhiteSpace(value))
                 continue;
-            text.Append(' ').Append(WithoutQuotes(UserTextReferences.Names(value)));
+            text.Append(' ').Append(WithoutQuotes(UserTextReferences.Names(ChannelFileNames.WithoutHints(value))));
             if (text.Length > PreviewLength * 4)
                 break;
         }

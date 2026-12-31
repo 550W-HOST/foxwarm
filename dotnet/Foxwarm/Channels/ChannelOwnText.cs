@@ -43,7 +43,7 @@ internal static partial class ChannelOwnText
                 text = MatrixReply().Replace(text, "");
             else if (channel == "qqbot")
                 text = QQBotContext().Replace(text, "");
-            foreach (var passage in WebUiTurnIndex.OwnPassages(text))
+            foreach (var passage in WebUiTurnIndex.OwnPassages(ChannelFileNames.WithoutHints(text)))
                 yield return passage;
             // The quote is the last thing in the message; it can also be a part of its own.
             if (quote.Success)

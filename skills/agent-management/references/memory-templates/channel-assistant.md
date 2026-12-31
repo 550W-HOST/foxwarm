@@ -16,6 +16,6 @@ This Agent answers conversations in <channel or group>. Its Sessions run on <Nod
 ## Limits
 
 - This Agent's rules allow tools only on its current Node, plus reading files people send, sending files from that Node to the current conversation, its own history, and reading skills and copying their files to its Node. Everything else is denied.
-- Files people send are saved on `master`; read one with `ctl tool call node:master/read --args @args` and `values.args.filePath` set to the path given in the message.
+- Read a file people send from `run_script`, with the node and path given in the message: `return call_tool("node:<node>/read", {"filePath": "<path>"})`.
 - These rules cover Foxwarm tools only: web search or image generation built into a model are controlled by its model configuration, so this Agent should run on a model without them.
 - This Agent's memory is read-only for its Sessions, so a conversation cannot change these instructions.

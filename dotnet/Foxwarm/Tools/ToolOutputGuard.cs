@@ -301,7 +301,7 @@ internal static class ToolOutputGuard
 
     private static string Location(SavedOutput saved) =>
         saved.Node == AgentStorePaths.Endpoint
-            ? $"Tool output truncated; the complete output is in this Agent's folder: {saved.Path}. Use {(saved.NodeSelected ? "node:@agent/read" : "read")} to inspect it."
+            ? $"Tool output truncated; the complete output is in this Agent's folder: {saved.Path}. Use {(saved.NodeSelected ? "node:@agent/read in run_script" : "read")} to inspect it."
         : $"Tool output truncated; complete output on Node {saved.Node}: {saved.Path}. Use read on that Node to inspect it."
         + (
             saved.Relative

@@ -35,6 +35,8 @@
     { "command": "node pending", "descriptor": { "toolId": "builtin:node_pair_list", "args": {} } },
     { "command": "node approve pair_1 --node-id box", "descriptor": { "toolId": "builtin:node_pair_approve", "args": { "pendingId": "pair_1", "nodeId": "box" } } },
     { "command": "node copy master a.txt win C:\\work\\b.txt", "descriptor": { "toolId": "builtin:copy_between_nodes", "args": { "sourceNode": "master", "sourcePath": "a.txt", "targetNode": "win", "targetPath": "C:\\work\\b.txt" } } },
+    { "command": "tool call --source node --name read --node-id @agent --args @a", "values": { "a": { "filePath": "x.txt" } }, "descriptor": { "source": "node", "name": "read", "nodeId": "@agent", "args": { "filePath": "x.txt" } } },
+    { "command": "tool call --source node --name read --node-id @agent --args @a", "values": { "agent": "box", "a": { "filePath": "x.txt" } }, "descriptor": { "source": "node", "name": "read", "nodeId": "box", "args": { "filePath": "x.txt" } } },
     { "command": "node copy @agent docs/a.png box /tmp/a.png", "descriptor": { "toolId": "builtin:copy_between_nodes", "args": { "sourceNode": "@agent", "sourcePath": "docs/a.png", "targetNode": "box", "targetPath": "/tmp/a.png" } } },
     { "command": "node copy --source-node=@agent a.png --target-node @@agent b.png", "descriptor": { "toolId": "builtin:copy_between_nodes", "args": { "sourceNode": "@agent", "sourcePath": "a.png", "targetNode": "@agent", "targetPath": "b.png" } } },
     { "command": "node copy @agent a.png @@agent b.png", "values": { "agent": "box" }, "descriptor": { "toolId": "builtin:copy_between_nodes", "args": { "sourceNode": "box", "sourcePath": "a.png", "targetNode": "@agent", "targetPath": "b.png" } } },

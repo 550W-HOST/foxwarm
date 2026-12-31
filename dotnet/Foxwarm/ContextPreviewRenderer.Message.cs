@@ -119,6 +119,8 @@ internal sealed partial class ContextPreviewRenderer
             var textIncluded = parts.Contains(linked ? "tools" : "text");
             void AddText(string text)
             {
+                if (role == "user")
+                    text = Foxwarm.Channels.ChannelFileNames.WithoutHints(text);
                 if (!textIncluded || text.Length == 0)
                     return;
                 if (!linked || detail != "names")

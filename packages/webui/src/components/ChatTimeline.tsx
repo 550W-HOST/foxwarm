@@ -89,7 +89,7 @@ import { MessageQuoteBlock, QuoteMessageButton, quoteSource } from './MessageQuo
 import { formatTimelineTimeMarker, type TimelineTimeMarker } from './timelineTime'
 import { formatUsdCost } from '../usageCost'
 import { projectSessionSearchFields, type SessionSearchMatch } from './chatSessionSearch'
-import { splitGeneratedAttachmentName } from '../attachmentRefs'
+import { splitGeneratedAttachmentName, withoutDescriptorHints } from '../attachmentRefs'
 import {
   formatCompactDuration,
   formatDetailedDuration,
@@ -443,7 +443,7 @@ type AttachmentCorrelation = {
 }
 
 export function getPartDisplayText(part: Message['parts'][number]): string {
-  return part.text || (part.system ? formatStructuredSystemText(part.system) : '')
+  return withoutDescriptorHints(part.text || (part.system ? formatStructuredSystemText(part.system) : ''))
 }
 
 function isWrappedDirectChannelText(system: string): boolean {
@@ -465,7 +465,7 @@ export function getConversationUserPartText(part: Message['parts'][number], lite
     const openingEnd = source.indexOf('\n')
     const closingStart = source.lastIndexOf('\n')
     return {
-      text: source.slice(openingEnd + 1, closingStart),
+      text: withoutDescriptorHints(source.slice(openingEnd + 1, closingStart)),
       literalText: true,
       wrapper: { opening: source.slice(0, openingEnd), closing: source.slice(closingStart + 1) },
     }
@@ -1171,7 +1171,7 @@ const MessageRow = memo(function MessageRow({
         {part.system
           && !hasInlineAttachmentFlow
           && !isWrappedDirectChannelText(part.system)
-          ? <InlineMetaPart systemText={formatStructuredSystemText(part.system)} isUser={true} showUserMessageMetadata={showUserMessageMetadata} />
+          ? <InlineMetaPart systemText={getPartDisplayText({ system: part.system })} isUser={true} showUserMessageMetadata={showUserMessageMetadata} />
           : <UserMessageText part={part} notified={msg.__meta?.notifiedSessions as string[] | undefined} seq={msg.__meta?.temporary || msg.__meta?.queuedPreview ? undefined : msg.__meta?.seq} conversationText={row.literalUserText === undefined ? undefined : getConversationUserPartText(part, row.literalUserText)} showUserMessageMetadata={showUserMessageMetadata} correlations={attachmentCorrelations} inlineFlow={hasInlineAttachmentFlow} searchPartIndex={msg.parts.indexOf(part)} searchSurface={rowSearchTarget?.surface} searchPastedIndex={rowSearchTarget?.pastedIndex} searchReveal={(rowSearchTarget?.surface === 'user' || rowSearchTarget?.surface === 'pasted') && rowSearchTarget.partIndex === msg.parts.indexOf(part)} />}
         {showUserMessageMetadata && inlineUserWrapperBoundaries?.open === partIdx && <UserWrapperBoundaryBreak afterMetadata />}
       </div>

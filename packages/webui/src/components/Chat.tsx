@@ -1,3 +1,4 @@
+import { withoutDescriptorHints } from '../attachmentRefs'
 import { useMemberNode } from '../useMemberNode'
 import { canWork, isMember } from '../memberAccess'
 import { externalContextUsage, externalRuntimeLabel, isExternalRuntime } from '../agentCreation'
@@ -260,7 +261,7 @@ type PendingViewportRestore = { state: ChatViewportState; interactionVersion: nu
 
 function getMessagePlainText(message: Message): string {
   return message.parts
-    .map((part) => part.text?.trim() || '')
+    .map((part) => withoutDescriptorHints(part.text || '').trim())
     .filter(Boolean)
     .join('\n')
     .trim()
