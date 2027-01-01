@@ -30,7 +30,8 @@ function sidebarGate(page) {
     void request.continue()
   })
   gate.release = async () => { gate.mode = 'pass'; for (const request of gate.held.splice(0)) await request.continue() }
-  gate.fail = async () => { gate.mode = 'pass'; for (const request of gate.held.splice(0)) await request.respond({ status: 503, contentType: 'application/json', body: JSON.stringify({ error: 'Synthetic outage' }) }) }
+  gate.failHeld = async () => { for (const request of gate.held.splice(0)) await request.respond({ status: 503, contentType: 'application/json', body: JSON.stringify({ error: 'Synthetic outage' }) }) }
+  gate.fail = async () => { gate.mode = 'pass'; await gate.failHeld() }
   return gate
 }
 
@@ -253,25 +254,33 @@ test('a changed view: grouped Flat mode and ungrouping load in place, and a fail
     await page.waitForFunction((rows, ids) => ids.every(id => [...document.querySelectorAll(rows)].some(row => row.dataset.sessionId === id)), { timeout: 15_000 }, ROWS, [alpha, bravo])
 
     // Grouped Flat mode with a selected Session: loading in place of the old view, then Retry.
-    gate.match = url => url.searchParams.get('mode') === 'flat-time'; gate.mode = 'hold'
+    gate.match = () => true; gate.mode = 'hold'
     await chooseDisplay(page, '平铺')
     await page.waitForSelector(LOADING, { visible: true })
     await noRows(page); assert.equal(await page.$(START), null)
-    await gate.fail()
+    for (let i = 0; i < 100 && !gate.held.length; i++) await sleep(100)
+    assert.ok(gate.held.length > 0, 'the Flat mode request is held')
+    await gate.failHeld()
     await page.waitForSelector(FAILED, { visible: true })
     await noRows(page); assert.equal(await page.$(START), null)
-    gate.match = () => true
+    // Hold every response through the Retry click so a successful background refresh can't dismiss it first.
     await page.click(`${FAILED} [data-session-list-retry]`)
+    await page.waitForSelector(FAILED, { hidden: true })
+    await gate.release()
     await page.waitForSelector(`${LIST} [data-session-group]`, { visible: true })
     await page.waitForFunction((rows, ids) => ids.every(id => [...document.querySelectorAll(rows)].some(row => row.dataset.sessionId === id)), { timeout: 15_000 }, ROWS, [alpha, bravo])
 
     // Ungrouping that fails shows the failure rather than the grouped rows; Retry loads the plain list.
-    gate.mode = 'fail'
+    gate.mode = 'hold'
     await chooseDisplay(page, '不分组')
+    for (let i = 0; i < 100 && !gate.held.length; i++) await sleep(100)
+    assert.ok(gate.held.length > 0, 'the ungrouping request is held')
+    await gate.failHeld()
     await page.waitForSelector(FAILED, { visible: true })
     await noRows(page); assert.equal(await page.$(`${LIST} [data-session-group]`), null)
-    gate.mode = 'pass'
     await page.click(`${FAILED} [data-session-list-retry]`)
+    await page.waitForSelector(FAILED, { hidden: true })
+    await gate.release()
     await page.waitForFunction((rows, count) => document.querySelectorAll(rows).length >= count, { timeout: 15_000 }, ROWS, 2)
     assert.equal(await page.$(`${LIST} [data-session-group]`), null)
 
