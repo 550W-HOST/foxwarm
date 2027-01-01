@@ -98,6 +98,15 @@ try {
       await sharp(images, { join: { animated: true } }).webp({ quality: 85, loop: 0, delay: frames.map((frame, index) => Math.max(10, Math.round((frames[index + 1]?.at ?? frame.at + 1500) - frame.at))) }).toFile(path)
     }
   }
+  // The line starts where the text of the messages does.
+  const aligned = async (target, label) => {
+    const at = await target.evaluate(() => {
+      const text = [...document.querySelectorAll('[data-chat-timeline="committed"] p')].find(element => element.textContent.startsWith('The exports folder')), range = document.createRange()
+      range.selectNodeContents(text)
+      return [range.getClientRects()[0].left, document.querySelector('[data-background-line]').firstElementChild.getBoundingClientRect().left].map(Math.round)
+    })
+    assert.equal(at[1], at[0], label)
+  }
   const shot = name => shots && page.screenshot({ path: join(shots, name + '.png'), captureBeyondViewport: false })
 
   await open()
@@ -120,7 +129,10 @@ try {
   await send('lead', 'PLAN'); await until(() => gate('think').reached, 'the plan'); await page.waitForSelector('[data-runtime-caption] .fw-copy-wipe-layer[data-decorative]')
   await sleep(1500)
   const busyPlaces = await places(); assert.equal(busyPlaces.slotHeight, 56); assert.equal(busyPlaces.line, busyPlaces.slot + 32)
-  assert.equal(await page.$eval('[data-running-commands-control]', element => Math.round(element.getBoundingClientRect().left)), busyPlaces.text, 'in line with the status text')
+  await aligned(page, 'full width')
+  await page.evaluate(() => { localStorage.setItem('foxwarm_chat_full_width_v1', 'false') }); await open(); await reads('1 command · 2 child sessions running'); await aligned(page, 'limited width')
+  await page.evaluate(() => { localStorage.removeItem('foxwarm_chat_full_width_v1') }); await open(); await reads('1 command · 2 child sessions running'); await sleep(500)
+  assert.deepEqual(await places(), busyPlaces)
   await shot('desktop-light-both')
   const recording = shots && await record(join(shots, 'status-changes.webp'), await page.$eval('[data-processing-status-slot]', element => { const { left, top } = element.getBoundingClientRect(); return { left: Math.round(left) - 12, top: Math.round(top) - 70, width: 640, height: 150 } }))
   const steps = [['Comparing the two exports', () => release('think')], ['Count the rows', () => release('call')], ['Check the totals', () => writeFile(join(fixture.work, 'counted'), '')], ['until the second export', () => writeFile(join(fixture.work, 'checked'), '')]]
@@ -153,7 +165,7 @@ try {
     await alone.goto(new URL('/?' + query + '&sessionId=lead', page.url()).href, { waitUntil: 'domcontentloaded' })
     const aloneReads = text => alone.waitForFunction(text => document.querySelector('[data-background-line]')?.textContent === text, { timeout: 15000 }, text)
       .catch(async () => { throw new Error(`${query} reads ${await alone.$eval('[data-background-line]', element => element.textContent).catch(String)}, not ${text}`) })
-    await aloneReads('1 command · 1 child session running')
+    await aloneReads('1 command · 1 child session running'); await aligned(alone, query)
     assert.equal(await alone.$('button[data-running-children]'), null)
     gates.delete('alone'); await busy('towns', 'alone'); await aloneReads('1 command · 2 child sessions running')
     release('alone'); await aloneReads('1 command · 1 child session running')
@@ -162,7 +174,7 @@ try {
 
   // A phone: no panel, one line, and touch areas past it.
   await page.setViewport({ width: 390, height: 844, isMobile: true, hasTouch: true, deviceScaleFactor: 2 }); await open()
-  await reads('1 command · 1 child session running')
+  await reads('1 command · 1 child session running'); await aligned(page, 'phone')
   assert.equal(await page.$('button[data-running-children]'), null)
   const touch = await page.$eval('[data-running-commands-control] button', element => { const box = element.getBoundingClientRect(), x = box.left + box.width / 2; return { height: Math.round(box.height), hits: [box.top - 3, box.bottom + 14].map(y => element.contains(document.elementFromPoint(x, y))) } })
   assert(touch.height <= 24); assert.deepEqual(touch.hits, [true, true])

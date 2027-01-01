@@ -19,7 +19,7 @@ Shows a Session's [background commands](./tools-local-io.md#d-exec-list-stop) wi
 
 ### The line under the status
 
-**[2027-01-01, user request; coordinator design]** The count used to follow the status text and moved whenever that text changed length. It now stands in a second line of small muted text, together with the number of running child Sessions, starting where the status text starts (past the fox).
+**[2027-01-01, user request; coordinator design]** The count used to follow the status text and moved whenever that text changed length. It now stands in a second line of small muted text, together with the number of running child Sessions, starting where the text of the messages above starts, as a control's outcome does. (User decision, same day: indented past the fox, it was the only line out of place.)
 
 - Copy: `1 command running`, `2 child sessions running`, together `1 command · 2 child sessions running`; a zero part is left out. On a narrow screen the end is cut, never wrapped.
 - Nothing moves: the status slot is 56px, a 32px status line and this 24px line, which stays empty while nothing runs. A Session without a status keeps its text line empty too. A control's outcome (a failed Stop) takes the line while it is free, else one more below it.

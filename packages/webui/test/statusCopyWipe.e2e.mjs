@@ -169,7 +169,7 @@ test('the line under the status keeps its place whatever runs and whatever the s
     for (const row of rows) {
       if (row.failed) { assert.equal(row.slot, row.running ? 72 : 56); continue }
       assert.deepEqual([row.slot, row.line], [56, 32], JSON.stringify(row))
-      if (row.running) assert.equal(row.left, 34); assert(row.right <= width - 20)
+      if (row.running) assert.equal(row.left, 8); assert(row.right <= width - 20)
     }
     assert.deepEqual(rows.slice(0, 4).map(row => row.text), ['', '1 command running', '2 child sessions running', '12 commands · 34 child sessions running'])
     await page.close()
