@@ -149,6 +149,7 @@ internal static partial class CompactPrompt
             "",
             "Summary writing guidance:",
             "Write each summary as a continuation brief, not a narrative. Keep the goal and current state, decisions and their reasons, constraints and user preferences, open items and commitments, and the identifiers needed to find details later: Task IDs, files, commits, Session IDs and msg# ranges.",
+            "Record the user's decisions as the user gave them, and don't present the assistant's own precautions as the user's conditions.",
             "Write each summary in the main language of its sources, as memory facts already do; keep code, identifiers and technical terms as they are.",
             "When a fact is already recorded in Agent memory, a Task, the Code Index, a document or a commit, write one line saying where it is instead of restating it.",
             "A new level-1 block is the most detailed: keep the working state of this stretch, including procedures still in progress, error signatures and exact values the next turns may need.",

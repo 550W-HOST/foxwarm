@@ -94,7 +94,7 @@ internal static class AskUserToolDefinitions
                                             {
                                                 ["type"] = "string",
                                                 ["description"] =
-                                                    "What choosing this option means.",
+                                                    "What happens if the user picks this. Don't narrow a permission on your own; the user will say so if they want a limit.",
                                             },
                                             ["recommended"] = new JsonObject
                                             {
