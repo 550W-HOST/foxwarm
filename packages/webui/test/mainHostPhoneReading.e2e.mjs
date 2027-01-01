@@ -50,9 +50,10 @@ before(async () => {
   await writeFile(host.modelPath, JSON.stringify({ default: 'local/wire', providers: { local: { providerType: 'openai-responses', baseUrl: `http://127.0.0.1:${model.address().port}`, models: ['wire', 'other'] } } }))
   await mkdir(join(host.work, 'memory'), { recursive: true }); await writeFile(join(host.work, 'memory/ONBOOT.md'), ' \n')
   await host.start()
-  for (const sessionId of ['refunds', 'deploy']) assert.equal((await host.api('POST', '/api/sessions', { agentId: 'main', sessionId })).status, 200)
+  for (const sessionId of ['refunds', 'deploy', 'invoices']) assert.equal((await host.api('POST', '/api/sessions', { agentId: 'main', sessionId })).status, 200)
   for (let turn = 1; turn <= 8; turn++) { await say('refunds', `Question ${turn}`, long(`Answer ${turn}`)); await sleep(50); await idle('refunds') }
   await say('deploy', 'Is the build ready?', 'The build is ready.'); await sleep(50); await idle('deploy')
+  await say('invoices', 'Any overdue invoices?', 'None this month.'); await sleep(50); await idle('invoices')
   chromium = await host.openApp()
   chromium.on('pageerror', error => errors.push(error.message))
 })
@@ -111,7 +112,7 @@ const below = (page, text) => page.evaluate(text => {
   const walker = document.createTreeWalker([...document.querySelectorAll('.foxwarm-chat-messages')].find(element => element.clientHeight), NodeFilter.SHOW_TEXT)
   while (walker.nextNode()) if (walker.currentNode.data.includes(text)) {
     const range = document.createRange(); range.selectNodeContents(walker.currentNode)
-    return Math.round(range.getBoundingClientRect().top - document.querySelector('[data-mobile-chat-header]').getBoundingClientRect().bottom)
+    return Math.round(range.getBoundingClientRect().top - document.querySelector('[data-mobile-chat-header], [data-simple-header]').getBoundingClientRect().bottom)
   }
   return null
 }, text)
@@ -179,3 +180,95 @@ for (const [engine, phone, skip] of [['Chromium', phoneInChromium, false], ['Web
     assert.equal(await shown(page, NEW_REPLY), 0, 'a reply opened while it was written is not new again')
   }))
 }
+
+const BACK = { full: '[data-mobile-chat-header] .mobile-header-back', simple: '[data-simple-back]' }
+const DRAFT = '.foxwarm-chat-composer-form .cm-content'
+/** A tap on a notification about \`session\`, as the push worker passes it on. The server part is given. */
+const notification = (page, arrival) => page.evaluate(arrival => {
+  const target = Array.from({ length: 32 }, () => Math.floor(Math.random() * 16).toString(16)).join('')
+  const arrivals = window.arrivals ??= new Map()
+  arrivals.set(target, arrival)
+  if (!window.pushFetch) {
+    window.pushFetch = window.fetch
+    window.fetch = (input, init) => String(input).endsWith('/push/resolve') ? Promise.resolve(Response.json(window.arrivals.get(JSON.parse(init.body).target))) : window.pushFetch.call(window, input, init)
+  }
+  const worker = Object.create(ServiceWorker.prototype, { scriptURL: { value: new URL('./push/worker.js', location.href).href } })
+  const event = Object.defineProperties(new Event('message'), { data: { value: { type: 'foxwarm-open-push', target } }, origin: { value: location.origin }, source: { value: worker }, ports: { value: [] } })
+  navigator.serviceWorker.dispatchEvent(event)
+}, { topic: arrival.session, kind: 'result', request: null, seen: false, ...arrival })
+/** Waits for a Session to be the one on screen. */
+const showing = (page, id) => page.waitForFunction(id => {
+  const chat = document.querySelector(`[data-chat-session-id="${id}"]`), box = chat?.getBoundingClientRect()
+  return !!box?.width && chat.contains(document.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2))
+}, {}, id)
+
+for (const [engine, phone, skip] of [['Chromium', phoneInChromium, false], ['WebKit', phoneInWebKit, !process.env.FOXWARM_WEBKIT && 'FOXWARM_WEBKIT is not set']])
+  for (const mode of ['full', 'simple']) test(`${engine}, ${mode} mode: Back from a notification returns to the place and draft it was tapped in`, { skip }, () => phone(async page => {
+    const back = BACK[mode]
+    await start(page, mode)
+    const go = async id => {
+      if (mode === 'full') { await open(page, id); return }
+      await page.waitForSelector('[data-simple-drawer-open]', { visible: true })
+      await page.tap('[data-simple-drawer-open]')
+      await page.waitForSelector(`[data-simple-topic="${id}"]`, { visible: true }); await restingBox(page, `[data-simple-topic="${id}"]`)
+      await page.tap(`[data-simple-topic="${id}"]`)
+      await showing(page, id)
+    }
+    await go('refunds')
+    await page.waitForSelector('[data-chat-session-id="refunds"] [data-conversation-body]', { visible: true })
+    if (!await page.$eval(DRAFT, element => element.textContent)) { await page.tap(DRAFT); await page.keyboard.type('half a thought') }
+    await page.evaluate(() => document.activeElement.blur())
+    await scroll(page, -1500)
+    const text = await reading(page), before = await below(page, text)
+    const returned = async what => {
+      await showing(page, 'refunds')
+      await until(async () => Math.abs(await below(page, text) - before) <= 1, what)
+      assert.equal(await page.$eval(DRAFT, element => element.textContent), 'half a thought')
+    }
+
+    // Already handled elsewhere: the notice floats, so nothing under it moves, and goes by itself.
+    const input = '.foxwarm-chat-composer-form', resting = (await restingBox(page, input)).top
+    await notification(page, { session: 'deploy', kind: 'question' })
+    await showing(page, 'deploy')
+    await page.waitForSelector('[data-notice-stack="over"] [role="status"]', { visible: true })
+    const [notice, head] = await page.evaluate(mode => ['[data-notice-stack="over"] [role="status"]', mode === 'full' ? '[data-mobile-chat-header]' : '[data-simple-header]'].map(selector => {
+      const { top, bottom } = document.querySelector(selector).getBoundingClientRect(); return { top, bottom } }), mode)
+    assert(notice.top >= head.bottom - 12 && notice.top < head.bottom + 30, `under the header: ${JSON.stringify([notice, head])}`)
+    if (mode === 'simple') assert.equal(await shown(page, '[data-simple-drawer-open]'), 0, 'Back stands in for the menu')
+    else assert.equal((await restingBox(page, input)).top, resting, 'the page stays')
+    await page.waitForSelector(back, { visible: true })
+    await page.tap(back)
+    await returned('the paragraph, after Back')
+    if (mode === 'simple') await page.waitForSelector('[data-simple-drawer-open]', { visible: true })
+    await page.waitForSelector('[data-notice-stack="over"] [role="status"]', { hidden: true })
+
+    // The system's Back does the same, one notification after another.
+    await notification(page, { session: 'deploy' }); await showing(page, 'deploy')
+    await notification(page, { session: 'invoices' }); await showing(page, 'invoices')
+    await page.evaluate(() => history.back()); await showing(page, 'deploy')
+    await page.evaluate(() => history.back()); await returned('the paragraph, after the system Back')
+
+    if (mode === 'full') {
+      await page.tap(back)
+      await page.waitForSelector('[data-mobile-chat-header]', { hidden: true })
+      // From a page that isn't a conversation, Back leads to that page.
+      await page.tap('#mobile-tab-manage')
+      await page.waitForSelector('[data-management-nav="tasks"]', { visible: true })
+      await notification(page, { session: 'deploy' }); await showing(page, 'deploy')
+      await page.tap(back)
+      await page.waitForSelector('[data-management-nav="tasks"]', { visible: true })
+    } else {
+      // Forward opens it again. A topic the user starts there is a place of its own: the menu is
+      // back, and the system's Back doesn't leave it.
+      await notification(page, { session: 'deploy' }); await showing(page, 'deploy')
+      await page.evaluate(() => history.back()); await returned('the paragraph, before Forward')
+      await page.evaluate(() => history.forward()); await showing(page, 'deploy')
+      await page.waitForSelector(back, { visible: true })
+      await page.tap('[data-simple-new-topic]')
+      await page.waitForSelector('[data-simple-drawer-open]', { visible: true })
+      const topic = await page.$eval('[data-chat-session-id]', element => element.dataset.chatSessionId)
+      assert(!['deploy', 'refunds', 'invoices'].includes(topic))
+      await page.evaluate(() => history.back()); await sleep(300)
+      assert.equal(await page.$eval('[data-chat-session-id]', element => element.dataset.chatSessionId), topic)
+    }
+  }))

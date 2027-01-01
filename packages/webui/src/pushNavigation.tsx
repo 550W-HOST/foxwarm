@@ -23,7 +23,7 @@ export function usePushNavigation(open: (target: Arrival) => void, ready = true)
   const [notice, setNotice] = useState<'handled' | 'missing' | null>(null)
   useEffect(() => {
     if (!notice) return
-    const dismiss = setTimeout(() => setNotice(null), 4500)
+    const dismiss = setTimeout(() => setNotice(null), 4000)
     return () => clearTimeout(dismiss)
   }, [notice])
   const latest = useRef('')
@@ -44,7 +44,7 @@ export function usePushNavigation(open: (target: Arrival) => void, ready = true)
     if (target) void navigate(target)
     return stop
   }, [ready])
-  return notice && <NoticeToast onClose={() => setNotice(null)}>{t(notice === 'handled' ? 'notifications.push.handled' : 'notifications.push.missing')}</NoticeToast>
+  return notice && <NoticeToast over={notice === 'handled'} onClose={() => setNotice(null)}>{t(notice === 'handled' ? 'notifications.push.handled' : 'notifications.push.missing')}</NoticeToast>
 }
 
 // Check only this registration's still-displayed notifications. Match the exact event, so

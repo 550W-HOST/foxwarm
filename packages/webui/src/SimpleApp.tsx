@@ -1,7 +1,7 @@
 import { DocNotesContext } from './docNotesContext'
 import { isMember, canWork, workAgents } from './memberAccess'
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { ChevronRight, LayoutPanelLeft, Menu, NotebookText, SquarePen, X } from 'lucide-react'
+import { ArrowLeft, ChevronRight, LayoutPanelLeft, Menu, NotebookText, SquarePen, X } from 'lucide-react'
 import { BriefReader } from './components/SessionBrief'
 import { codeFileHref, type OpenCodeFileHandler } from './components/CodeFileLink'
 import { hasBrief, useBriefUnread } from './sessionBrief'
@@ -57,6 +57,15 @@ const TOPIC_AGENT = 'main'
 const SIDEBAR_COLLAPSED_KEY = 'foxwarm_simple_sidebar_collapsed_v1'
 /** Marks the history entry that an open phone overlay (drawer, background-work view, Settings) holds. */
 const OVERLAY_STATE = 'simpleOverlay'
+// In `history.state`: the ID of the `TopicVisit` this entry belongs to.
+const VISIT_STATE = 'simpleVisit'
+
+/** A topic a notification opened over another one, which Back returns to. */
+interface TopicVisit {
+  id: string
+  to: string
+  from: { topicId: string; name: string; detail: SubtreeSession | 'brief' | null }
+}
 
 /**
  * Whether the topics' Agent is frozen for a transfer (an export from Setup). Read again after
@@ -238,11 +247,20 @@ export default function SimpleApp() {
     if (state === 'failed' || state === 'stopped') updateCardMemory(memory => ({ ...memory, opened: { ...memory.opened, [session.id]: session.lastMessageTime ?? 0 } }))
   }, [updateCardMemory])
 
-  const openTopic = useCallback((sessionId: string) => {
+  const showTopic = useCallback((sessionId: string) => {
     setTopicId(sessionId)
     setDetail(null)
     storeTopic(sessionId)
   }, [])
+  // Topics opened by notifications, oldest first; the first `at` of them are open over one another.
+  const visits = useRef<{ list: TopicVisit[]; at: number }>({ list: [], at: 0 })
+  const [visiting, setVisiting] = useState(false)
+  // A topic the user chooses is a place of its own: there is nothing to return to from it.
+  const openTopic = useCallback((sessionId: string) => {
+    visits.current = { list: [], at: 0 }
+    setVisiting(false)
+    showTopic(sessionId)
+  }, [showTopic])
 
   // Not under an open Settings, where a conversation can start by itself.
   const focusComposer = () => window.setTimeout(() => !setupOpen.current && document.querySelector<HTMLElement>('[data-simple-app] .foxwarm-chat-root .cm-content')?.focus(), 0)
@@ -315,8 +333,21 @@ export default function SimpleApp() {
   const pushNotice = usePushNavigation(({ topic, session, request }) => {
     if (!leaveSettings()) return
     setDrawerOpen(false)
+    closeSearch(false)
     setStartError(null)
-    openTopic(topic)
+    if (isMobile && topicId && topic !== topicId) {
+      const visit = { id: String(Date.now() + Math.random()), to: topic, from: { topicId, name: rootName, detail } }
+      const { list, at } = visits.current
+      visits.current = { list: [...list.slice(0, at), visit], at: at + 1 }
+      setVisiting(true)
+      // An overlay that was open has an entry already, and closes now.
+      const { [OVERLAY_STATE]: overlay, ...state } = window.history.state ?? {}
+      window.history[overlay ? 'replaceState' : 'pushState']({ ...state, [VISIT_STATE]: visit.id }, '')
+      showTopic(topic)
+      // The view opened with it, if any, needs an entry above the new one.
+      setHistoryTick(value => value + 1)
+    } else if (topic !== topicId) openTopic(topic)
+    else setDetail(null)
     setTopicName(null)
     if (session !== topic && !request) setDetail({ id: session, displayName: null })
   }, !!topicId || !!startError)
@@ -450,6 +481,19 @@ export default function SimpleApp() {
   useEffect(() => {
     const onPop = () => {
       if (reclaiming.current) { reclaiming.current = false; return }
+      const { list, at } = visits.current
+      const now = list.findIndex(visit => visit.id === window.history.state?.[VISIT_STATE]) + 1
+      if (now !== at) {
+        visits.current.at = now
+        setVisiting(now > 0)
+        const from = now < at ? list[now].from : null
+        showTopic(from ? from.topicId : list[now - 1].to)
+        setTopicName(from?.name || null)
+        setDetail(from?.detail ?? null)
+        setDrawerOpen(false)
+        setHistoryTick(value => value + 1)
+        return
+      }
       if (window.history.state?.[OVERLAY_STATE] === true) return
       const open = overlays.current
       if (open.setup) { if (confirmDiscardModels()) setSetupNonce(0) }
@@ -496,7 +540,11 @@ export default function SimpleApp() {
         : <SimpleSidebar variant="panel" {...sidebarProps} onToggle={toggleSidebar} account={accountCard('panel')} />)}
       <div className="flex min-h-0 min-w-0 flex-1 flex-col">
       <header data-simple-header data-frame-row="inline" data-frame-drag className="flex shrink-0 items-center gap-2 border-b border-fw-border px-3 py-2">
-        {isMobile && <button type="button" data-simple-drawer-open onClick={openDrawer}
+        {isMobile && visiting && <button type="button" data-simple-back onClick={() => window.history.back()} aria-label={t('chat.header.back')} data-tooltip
+          className="relative inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-full text-fw-text-strong hover:bg-fw-hover">
+          <ArrowLeft className="h-5 w-5" aria-hidden="true" />
+        </button>}
+        {isMobile && !visiting && <button type="button" data-simple-drawer-open onClick={openDrawer}
           aria-label={attention > 0 ? t('simple.header.menuAttention', { count: attention }) : t('simple.header.menu')} data-tooltip={t('simple.header.menu')}
           className="relative inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-full text-fw-text-strong hover:bg-fw-hover">
           <Menu className="h-5 w-5" aria-hidden="true" />

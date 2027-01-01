@@ -311,6 +311,9 @@ function readHashRoute(): RouteState {
   return { view: 'tab', tabId: `chat:${hash}` }
 }
 
+// In `history.state`: the page before this entry is the one it was opened from.
+const RETURN_STATE = 'foxwarmReturn'
+
 function setTabHash(tabId?: string | null) {
   if (!tabId) {
     setAppHash('')
@@ -1168,6 +1171,13 @@ function App({ initialSetupPending }: { initialSetupPending: boolean }) {
     return showChatTab(sessionId)
   }
 
+  // Marks the history entry a phone opened, so Back gives it up instead of going to the list.
+  const openReturning = (open: () => void) => {
+    const before = window.location.hash
+    open()
+    if (isMobile && window.location.hash !== before) window.history.replaceState({ ...window.history.state, [RETURN_STATE]: true }, '')
+  }
+
   const showChatTab = async (sessionId: string) => {
     if (pendingChatRef.current?.sessionId === sessionId) return
     cancelPendingChatNavigation()
@@ -1363,7 +1373,7 @@ function App({ initialSetupPending }: { initialSetupPending: boolean }) {
   openSessionAtMessageRef.current = openSessionAtMessage
   const openCopiedMessage = useCallback((sessionId: string, seq: number) => openSessionAtMessageRef.current(sessionId, seq), [])
   notificationOpenSessionRef.current = (sessionId) => openChatTab(sessionId)
-  const pushNotice = usePushNavigation(({ session }) => openChatTab(session), !setupOobe)
+  const pushNotice = usePushNavigation(({ session }) => { openReturning(() => openChatTab(session)) }, !setupOobe)
   // Global search's Code page: the focused Session's folder, as its Code action opens it, else
   // the sidebar launcher's folder; only a Node whose folders Code can open now, by the rule the
   // launch buttons use. Not on the phone.
@@ -1942,6 +1952,12 @@ function App({ initialSetupPending }: { initialSetupPending: boolean }) {
     }
   }
 
+  // On a phone, Back leads to the list, and from a page opened by a notification to where that was tapped.
+  const handlePhoneBack = () => {
+    if (window.history.state?.[RETURN_STATE]) window.history.back()
+    else handleBackToList()
+  }
+
   const handleBackToList = () => {
     setAppHash('')
     setShowSessionList(true)
@@ -2468,7 +2484,7 @@ function App({ initialSetupPending }: { initialSetupPending: boolean }) {
     const props = getPaneProps(pane.id, getPaneCollapseDirection(root, pane.id))!
     return <WorkbenchContentHost key={tab.id} {...props} tab={tab} visible={visible}
       navigationPending={pendingChatNavigation?.paneId === pane.id ? pendingChatNavigation : null}
-      renderContent={() => renderTabContent(tab, isMobile ? handleBackToList : undefined, visible)} />
+      renderContent={() => renderTabContent(tab, isMobile ? handlePhoneBack : undefined, visible)} />
   })}</WorkbenchContentLayer>
 
   const renderWorkbenchSurface = (content: ReactNode) => (
