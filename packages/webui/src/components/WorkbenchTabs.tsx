@@ -382,6 +382,8 @@ function SortableTab({
   onMiddleCloseTab: (tabId: string) => void
 }) {
   const isPreview = tab.type === 'chat' && tab.preview
+  const select = () => onSelectTab(tab.id)
+  const keep = () => onKeepTab(tab.id)
   const { attributes, listeners, setNodeRef, transform, transition, isDragging } = useSortable({
     id: tab.id,
     disabled: !dragEnabled,
@@ -389,6 +391,8 @@ function SortableTab({
       type: 'tab',
       paneId,
       label: tab.title,
+      onClick: select,
+      onDoubleClick: keep,
     },
   })
 
@@ -411,8 +415,8 @@ function SortableTab({
       closeTabIndex={tabStop ? 0 : -1}
       data-tab-id={tab.id}
       style={style}
-      onClick={() => onSelectTab(tab.id)}
-      onDoubleClick={() => onKeepTab(tab.id)}
+      onClick={select}
+      onDoubleClick={keep}
       onContextMenu={(event) => onOpenContextMenu(tab.id, event)}
       onMouseUp={(event) => {
         if (event.button === 1) {

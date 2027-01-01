@@ -1,11 +1,11 @@
 # Unit: webui-session-drag
 
-Files: packages/webui/src/sessionListDrag.ts, packages/webui/test/mainHostSessionDrag.e2e.mjs
-Secondary files: packages/webui/src/components/SessionListCore.tsx, packages/webui/src/components/dragAccessibility.ts, packages/webui/src/App.tsx, packages/webui/test/mainHostDragOverlay.e2e.mjs
+Files: packages/webui/src/sessionListDrag.ts, packages/webui/src/dragPress.ts, packages/webui/test/mainHostSessionDrag.e2e.mjs
+Secondary files: packages/webui/src/components/SessionListCore.tsx, packages/webui/src/components/WorkbenchTabs.tsx, packages/webui/src/components/dragAccessibility.ts, packages/webui/src/App.tsx, packages/webui/test/mainHostDragOverlay.e2e.mjs
 
 ## Purpose
 
-Dragging Session rows out of the [Session list](./webui-session-list.md) into a pane, or onto another row to change the parent. Pane targets, tab drags and the shared overlay belong to the [workbench](./webui-workbench.md).
+Dragging Session rows out of the [Session list](./webui-session-list.md) into a pane, or onto another row to change the parent. Pane targets, tab drags and the shared overlay belong to the [workbench](./webui-workbench.md); what makes a press on a row or a tab a click is [here](#d-drag-click-slip) for both.
 
 ## Function Index
 
@@ -14,6 +14,9 @@ Dragging Session rows out of the [Session list](./webui-session-list.md) into a 
 | `shouldEnableSessionListDrag(requested, primaryPointerCoarse)` | sessionListDrag.ts | Disables row drag affordances when the list opts out or the primary pointer is coarse |
 | `useSessionListAutoScroll(dragging)` | sessionListDrag.ts | dnd-kit auto-scroll options for the workbench: when the list may scroll during a drag |
 | `sessionRowAt(point)`, `isSessionRowInView(sessionId)` | sessionListDrag.ts | The Session whose row can be seen at a point, and whether a row can be seen in the list |
+| `PressSensor` | dragPress.ts | dnd-kit's pointer sensor for the whole workbench; also follows each press from pointer-down, and drops the browser's own click and double-click once the press became a drag |
+| `slippedClick(active)` | dragPress.ts | At the end of a drag: the click to run instead when the pointer only slipped, else null |
+| `elementUnderDrag(point)` | dragPress.ts | The topmost element at a point, ignoring the dragged card |
 | `shouldActivateSessionListDrag(enabled, pointerType)` | sessionListDrag.ts | Lets only mouse pointer events activate the dnd-kit row sensor, preventing touch/pen swipe activation |
 
 ## Behavior
@@ -39,7 +42,18 @@ The same rule covers what else moved the list or acted unasked:
 
 - **Scrolling.** The list scrolls during a drag only while the pointer is within its width and has moved about a row toward that edge; dnd-kit alone scrolled it for any drag at that height, also outside the sidebar. A drag that ends with its row out of view leaves the list where it is.
 - **Drops.** Only the row that can be seen under the pointer takes a drop (`sessionRowAt`, a hit test that ignores the dragged row). Rows scrolled out of the list don't, although their boxes lie behind the toolbar and the areas below, and neither does a row under the [question hint](./webui-session-question-hint.md) that floats over the list.
-- **Clicks.** A press opens the row unless it became a drag.
+- **Clicks.** A press opens the row unless the pointer really dragged it somewhere ([D-drag-click-slip](#d-drag-click-slip)).
+
+### D-drag-click-slip
+
+[2027-01-01] User-reported: with a touchpad a click on a row easily became a drag, and the Session didn't open. A drag starts after 6 px, so it still counts as a click of the row or tab it began on when, until the release,
+
+- the pointer never left that row or tab, however far it moved along it; or
+- it stayed within 16 px of the press (`CLICK_SLIP_PX`), even if it ends on the next row or tab. From the middle of a Normal row (40 px, 2 px apart) the next row takes a drop only after 33 px, and tabs are at least 88 px wide, so an intended move is longer.
+
+Such a click does what a plain one does (preview tab, focus), changes no parent and no tab order, and the card goes at once instead of flying back. It also counts in a double-click: the tab is kept when the second click slips. After a slipped first click the browser decides as always, by how near the two presses are; otherwise they are two clicks and the tab stays a preview. A pointer that left the row and came back, or Escape, cancels: nothing opens, also when the button is released later.
+
+Rows don't open on press, as Firefox's and VS Code's tabs do: dragging a Session into a pane or onto another Session would first replace the Chat being read.
 
 ### D-session-drag-pinned
 
@@ -47,4 +61,4 @@ The same rule covers what else moved the list or acted unasked:
 
 ## Tests
 
-`mainHostSessionDrag.e2e.mjs` drags with a real mouse and compares rows, list box and scroll position every frame, from the middle and both edges of the list; it also covers the cursor, scrolling at the edges, cancelled drags, drops over the toolbar, clicks and dropping on a row. A second test covers drops on pinned rows, grouped and not, and the rows' hover text. A third covers two drops in turn with the number of list requests, a refused move, a late answer and a drop on the question hint. `mainHostDragOverlay.e2e.mjs` covers how the overlay leaves.
+`mainHostSessionDrag.e2e.mjs` drags with a real mouse and compares rows, list box and scroll position every frame, from the middle and both edges of the list; it also covers the cursor, scrolling at the edges, cancelled drags, drops over the toolbar, clicks and dropping on a row. A second test covers drops on pinned rows, grouped and not, and the rows' hover text. A third covers two drops in turn with the number of list requests, a refused move, a late answer and a drop on the question hint. A fourth covers clicks whose pointer slips, from a focused composer with and without text, within the row and onto the next, double-clicks, leaving the row and Escape; `mainHostTabPointer.e2e.mjs` covers the same for tabs. `mainHostDragOverlay.e2e.mjs` covers how the overlay leaves.

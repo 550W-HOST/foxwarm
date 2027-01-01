@@ -10,7 +10,7 @@ import type { TaskFocusRequest } from './components/TasksView'
 import type { ProposalFocusRequest } from './components/ProposalsView'
 import { OPEN_PROPOSALS_EVENT, useOpenProposalCount, type OpenProposalsDetail } from './proposals'
 import { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from 'react'
-import { DndContext, DragOverlay, PointerSensor, pointerWithin, useSensor, useSensors, type DropAnimation, type DragCancelEvent, type DragEndEvent, type DragStartEvent, type Modifier } from '@dnd-kit/core'
+import { DndContext, DragOverlay, pointerWithin, useSensor, useSensors, type DropAnimation, type DragCancelEvent, type DragEndEvent, type DragStartEvent, type Modifier } from '@dnd-kit/core'
 import { getEventCoordinates } from '@dnd-kit/utilities'
 import { Plus } from 'lucide-react'
 import WorkbenchChat from './components/WorkbenchChat'
@@ -18,6 +18,7 @@ import SessionList, { type HomeTab } from './components/SessionList'
 import Sidebar from './components/Sidebar'
 import SearchView from './components/SearchView'
 import GlobalSearchPalette from './components/GlobalSearchPalette'
+import { PressSensor, slippedClick } from './dragPress'
 import { isSessionRowInView, sessionRowAt, useSessionListAutoScroll } from './sessionListDrag'
 import { beginJump, checkReference, noteRevealPlace, parseSearchReference, readSessionsById, recordRecentSession, requestMessageReveal } from './globalSearch'
 import { beginComposerFocus, type FocusComposer } from './composerFocus'
@@ -501,7 +502,7 @@ function App({ initialSetupPending }: { initialSetupPending: boolean }) {
   const currentRouteTabIdRef = useRef<string | null>(route.tabId)
   const closingRouteTabIdsRef = useRef<Set<string>>(new Set())
   const didInitializeEmptyWorkbenchRef = useRef(false)
-  const dragSensors = useSensors(useSensor(PointerSensor, { activationConstraint: { distance: 6 } }))
+  const dragSensors = useSensors(useSensor(PressSensor, { activationConstraint: { distance: 6 } }))
   const dragAccessibility = useDragAccessibility()
 
   const allTabs = useMemo(() => Object.values(tabsById), [tabsById])
@@ -2350,6 +2351,13 @@ function App({ initialSetupPending }: { initialSetupPending: boolean }) {
     let performed = false
 
     setDraggingItem(null)
+
+    const click = slippedClick(event.active)
+    if (click) {
+      setDropAnimation(null)
+      click()
+      return
+    }
 
     if (overId && activeData) {
       if (activeData.type === 'pane') {

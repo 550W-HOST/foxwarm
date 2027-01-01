@@ -358,7 +358,6 @@ function DraggableSessionRow({
   preview: ReactNode
 }) {
   const title = sessionDisplayTitle(session)
-  const suppressClickRef = useRef(false)
   const { attributes, listeners, setNodeRef, isDragging } = useDraggable({
     id: `session:${session.id}`,
     disabled: !dragEnabled,
@@ -369,23 +368,10 @@ function DraggableSessionRow({
       label: title,
       sessionPinned: !!session.pinned,
       preview,
+      onClick,
+      onDoubleClick,
     },
   })
-
-  // A drag that ends or is cancelled over its own row isn't a click; a press that never became one is.
-  useEffect(() => { if (isDragging) suppressClickRef.current = true }, [isDragging])
-
-  const handlePointerDownCapture = () => { suppressClickRef.current = false }
-
-  const handleClick = (event: React.MouseEvent<HTMLDivElement>) => {
-    if (isDragging || suppressClickRef.current) {
-      event.preventDefault()
-      event.stopPropagation()
-      suppressClickRef.current = false
-      return
-    }
-    onClick()
-  }
 
   const dragListeners = dragEnabled
     ? {
@@ -413,8 +399,7 @@ function DraggableSessionRow({
         const name = event.currentTarget.querySelector('[data-session-title]')
         event.currentTarget.title = name && name.scrollWidth > name.clientWidth ? title : ''
       }}
-      onPointerDownCapture={handlePointerDownCapture}
-      onClick={handleClick}
+      onClick={onClick}
       onDoubleClick={onDoubleClick}
       onContextMenu={onContextMenu}
       onKeyDown={onKeyDown}

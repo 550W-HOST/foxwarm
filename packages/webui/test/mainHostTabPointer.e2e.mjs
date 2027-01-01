@@ -169,6 +169,47 @@ test('switching to a tab and dragging it at once moves that tab', async () => {
   await until(async () => (await box(tab('refund'))).width > 160, 'the current tab at its own width')
 })
 
+test('a click on a tab whose pointer slips still selects it', async () => {
+  const tabs = ['refund', 'weekly', 'sdk', 'ticket']
+  const overlay = () => page.waitForSelector('[data-workbench-tab-overlay]')
+  const gone = () => page.waitForFunction(() => !document.querySelector('[data-workbench-tab-overlay]'))
+  const press = async (name, { fromRight, clickCount = 1 } = {}) => {
+    const at = await box(tab(name)), x = fromRight ? at.right - fromRight : at.left + 30, y = at.top + at.height / 2
+    await page.mouse.move(x, y); await page.mouse.down({ clickCount })
+    return { ...at, move: (dx, dy = 0) => page.mouse.move(x + dx, y + dy, { steps: 3 }) }
+  }
+  const shows = name => until(async () => (await only()).activeTabId === id(name), `the tab ${name}`)
+  await seed(pane('only', tabs), { preview: ['ticket'] })
+  // Within the tab, a little and far, and onto the next one, which would reorder them.
+  for (const [name, fromRight, path] of [['weekly', 0, [[8, 3]]], ['sdk', 0, [[60, 2], [20, 0]]], ['weekly', 4, [[14, 0]]]]) {
+    const at = await press(name, { fromRight })
+    for (const point of path) await at.move(...point)
+    await overlay(); await sleep(150)
+    await page.mouse.up()
+    await shows(name); await gone()
+    assert.deepEqual((await only()).tabIds, tabs.map(id))
+  }
+  // Out of the tab and back, or cancelled: the shown tab stays.
+  let at = await press('sdk')
+  await at.move(0, 200); await overlay(); await at.move(0); await page.mouse.up()
+  await gone(); await sleep(150)
+  assert.equal((await only()).activeTabId, id('weekly'), 'left the tab')
+  at = await press('sdk')
+  await at.move(9); await overlay(); await page.keyboard.press('Escape'); await sleep(300); await page.mouse.up()
+  await gone(); await sleep(150)
+  assert.equal((await only()).activeTabId, id('weekly'), 'cancelled')
+  // A double-click keeps a preview although its second click slips.
+  at = await press('ticket'); await page.mouse.up()
+  at = await press('ticket', { clickCount: 2 }); await at.move(9); await overlay(); await page.mouse.up({ clickCount: 2 })
+  await until(async () => !(await layout()).tabsById[id('ticket')].preview, 'the kept tab')
+  assert.deepEqual((await only()).tabIds, tabs.map(id))
+  // Past the slip a tab still moves.
+  const over = middle(await box(tab('sdk')))
+  at = await press('refund'); await at.move(20); await overlay()
+  await page.mouse.move(over.x, over.y, { steps: 6 }); await sleep(150); await page.mouse.up()
+  await until(async () => (await only()).tabIds.indexOf(id('refund')) === 2, 'the moved tab')
+})
+
 test('two taps with a finger land on the same tab', async () => {
   await seed(pane('only', ['refund', 'weekly', 'sdk']), { touch: true })
   const start = await box(tab('weekly')), point = { x: start.left + 36, y: start.top + start.height / 2 }

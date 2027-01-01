@@ -1,5 +1,6 @@
 import { useMemo } from 'react'
 import type { Active, Announcements, Over, ScreenReaderInstructions } from '@dnd-kit/core'
+import { slippedClick } from '../dragPress'
 import { useI18n } from '../i18n/react'
 import type { MessageKey } from '../i18n/core'
 
@@ -41,9 +42,11 @@ export function useDragAccessibility(): { screenReaderInstructions: ScreenReader
       onDragOver: ({ active, over }) => over
         ? t('workbench.drag.over', { item: itemName(active, t), target: targetName(over, t) })
         : t('workbench.drag.notOver', { item: itemName(active, t) }),
-      onDragEnd: ({ active, over }) => over
-        ? t('workbench.drag.droppedOver', { item: itemName(active, t), target: targetName(over, t) })
-        : t('workbench.drag.dropped', { item: itemName(active, t) }),
+      onDragEnd: ({ active, over }) => slippedClick(active)
+        ? t('workbench.drag.cancelled', { item: itemName(active, t) })
+        : over
+          ? t('workbench.drag.droppedOver', { item: itemName(active, t), target: targetName(over, t) })
+          : t('workbench.drag.dropped', { item: itemName(active, t) }),
       onDragCancel: ({ active }) => t('workbench.drag.cancelled', { item: itemName(active, t) }),
     },
   }), [t, locale])

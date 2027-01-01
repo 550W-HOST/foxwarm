@@ -1,9 +1,9 @@
 // Dragging Session rows with a real mouse, sampled every frame: neither the rows nor the list's
 // scroll position move while a row is dragged out to a pane, whatever part of the list it comes
 // from; at the list's top and bottom edges a drag inside the sidebar still scrolls it. A press
-// keeps the pointer cursor until the drag starts, a press that moves a few pixels is still a
-// click, and a drag that ends or is cancelled over a row never opens it. A drop outside the list
-// never lands on a row that is scrolled out of view.
+// keeps the pointer cursor until the drag starts, a click whose pointer slips is still a click, and
+// a drag that left its row, or is cancelled, never opens it. A drop outside the list never lands on
+// a row that is scrolled out of view.
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { once } from 'node:events'
@@ -195,12 +195,12 @@ test('dragging a Session leaves the list where it is', { timeout: 180_000 }, asy
     await page.mouse.up()
     check('parent kept over the toolbar', await parentOf(children[2]), parent)
 
-    // Back to where it started: no click. A press that moves less than a drag needs is one.
+    // Out of its row and back to where it started: no click. A press that moves less than a drag needs is one.
     const shown = await current()
     at = await place(children[1], 0.4)
     await page.mouse.move(at.x, at.y)
     await page.mouse.down()
-    await page.mouse.move(at.x + 30, at.y, { steps: 4 })
+    await page.mouse.move(at.x, at.y + at.height * 1.5, { steps: 4 })
     await dragging()
     await page.mouse.move(at.x, at.y, { steps: 4 })
     await page.mouse.up()
@@ -531,5 +531,139 @@ test('drops in turn, refused, under the hint and answered late', { timeout: 180_
   } finally {
     await fixture.cleanup()
     await new Promise(done => model.close(done))
+  }
+})
+
+// A hand that slips while it clicks starts a drag, which still counts as the click: within the row,
+// or near the press wherever it ends. The composer has the focus first, as when one leaves a draft.
+test('a click whose pointer slips opens the row it began on', { timeout: 180_000 }, async () => {
+  const fixture = await createHostFixture('session-click-slip')
+  try {
+    await writeFile(fixture.modelPath, 'default: local/wire\nproviders:\n  local:\n    providerType: openai-responses\n    baseUrl: http://127.0.0.1:9\n    models: [wire]\n')
+    await fixture.start()
+    const { create, parentOf } = sessionsOf(fixture)
+    for (let index = 0; index < 20; index++) await create(`filler-${index}`)
+    const names = []
+    for (let index = 0; index < 10; index++) names.push(await create(`row-${index}`))
+    const page = await fixture.openApp()
+    await page.setViewport({ width: 1280, height: 800 })
+    await page.waitForSelector(row(names[0]))
+    const { box, settled } = dragging(page)
+    const moves = []
+    page.on('request', request => { if (/\/move$/.test(request.url())) moves.push(request.url()) })
+    const current = () => page.evaluate(() => document.querySelector('[data-session-current]')?.dataset.sessionId ?? null)
+    const opens = id => page.waitForFunction(id => document.querySelector('[data-session-current]')?.dataset.sessionId === id, { timeout: 5000 }, id)
+      .catch(async () => { throw new Error(`${id} isn't open, but ${await current()}`) })
+    const tabs = () => page.evaluate(key => Object.values(JSON.parse(localStorage.getItem(key)).state.tabsById).map(tab => `${tab.sessionId}${tab.preview ? ' preview' : ''}`), ['foxwarm', 'workbench', 'state', 'v4'].join('_'))
+    const overlay = () => page.waitForSelector('[data-session-drag-overlay]', { timeout: 5000 })
+    // Presses at a share of the row's width and some pixels above its bottom, then follows a path from there.
+    const press = async (id, { above, clickCount = 1 } = {}) => {
+      const at = await box(id), x = at.x + at.width * 0.4, y = at.y + (above ? at.height - above : at.height / 2)
+      await page.mouse.move(x, y)
+      await page.mouse.down({ clickCount })
+      return { ...at, move: (dx, dy, steps = 3) => page.mouse.move(x + dx, y + dy, { steps }) }
+    }
+    // Frames in which the dragged card still shows after the release.
+    const release = async (clickCount = 1) => {
+      await page.evaluate(() => {
+        window.__frames = new Promise(done => window.addEventListener('pointerup', () => {
+          let shown = 0, left = 12
+          const frame = () => { if (document.querySelector('[data-session-drag-overlay]')) shown++; if (--left) requestAnimationFrame(frame); else done(shown) }
+          requestAnimationFrame(frame)
+        }, { once: true, capture: true }))
+      })
+      await page.mouse.up({ clickCount })
+      const shown = await page.evaluate(() => window.__frames)
+      assert.equal(await page.evaluate(() => document.documentElement.hasAttribute('data-fw-dragging')), false)
+      return shown
+    }
+    const write = async text => {
+      await page.click('.cm-content')
+      if (text) await page.keyboard.type(text)
+      assert.equal(await page.evaluate(() => !!document.activeElement.closest('.cm-editor')), true)
+    }
+    const focused = () => page.evaluate(() => document.activeElement.closest('[data-session-id]')?.dataset.sessionId ?? document.activeElement.className)
+    // A plain click, to compare with.
+    await page.click(row(names[0]))
+    await opens(names[0])
+    const plain = { tabs: await tabs(), focused: await focused() }
+    assert.deepEqual(plain, { tabs: [`${names[0]} preview`], focused: names[0] })
+
+    // A little, and far along the row: from an empty composer, from a draft and from selected text.
+    for (const [index, text, path] of [[1, '', [[8, 0]]], [2, 'a draft', [[6, -6]]], [3, 'more words', [[90, 3], [-40, 0]]]]) {
+      await page.waitForSelector(`[data-chat-session-id="${await current()}"] .cm-content`)
+      await write(text)
+      if (index === 3) { await page.keyboard.down('Control'); await page.keyboard.press('a'); await page.keyboard.up('Control') }
+      const at = await press(names[index])
+      for (const [dx, dy] of path) await at.move(dx, dy)
+      await overlay()
+      const shown = await release()
+      await opens(names[index])
+      assert.ok(shown <= 1, `the card stays for ${shown} frames`)
+      assert.deepEqual([await tabs(), await focused()], [[`${names[index]} preview`], names[index]])
+    }
+
+    // Onto the next row, which would take the Session as a child.
+    const next = async id => page.evaluate((list, id) => { const rows = [...document.querySelectorAll(`${list} [data-session-id]`)].map(item => item.dataset.sessionId); return rows[rows.indexOf(id) + 1] }, LIST, id)
+    const below = await next(names[4])
+    let at = await press(names[4], { above: 1 })
+    await at.move(0, 15)
+    await overlay()
+    await page.waitForFunction(selector => document.querySelector(selector).textContent.includes('Assign as child'), { timeout: 5000 }, row(below))
+    assert.ok(await release() <= 1)
+    await opens(names[4])
+    assert.deepEqual([moves, await parentOf(names[4])], [[], null])
+
+    // Further away and back, or cancelled: nothing opens.
+    at = await press(names[5])
+    await at.move(0, at.height * 1.5)
+    await overlay()
+    await at.move(0, 0)
+    await release()
+    await settled()
+    assert.equal(await current(), names[4], 'left its row')
+    for (const late of [0, 300]) {
+      at = await press(names[5])
+      await at.move(9, 0)
+      await overlay()
+      await page.keyboard.press('Escape')
+      await sleep(late)
+      await page.mouse.up()
+      await settled()
+      await sleep(200)
+      assert.equal(await current(), names[4], 'cancelled')
+    }
+    assert.deepEqual(await tabs(), [`${names[4]} preview`])
+
+    // A double-click keeps the tab, whichever of its clicks slips.
+    at = await press(names[6])
+    await page.mouse.up()
+    at = await press(names[6], { clickCount: 2 })
+    await at.move(9, 0)
+    await overlay()
+    await release(2)
+    await until(async () => (await tabs()).includes(names[6]), 'kept, the second click slipped')
+    at = await press(names[7], { above: 1 })
+    await page.mouse.up()
+    at = await press(names[7], { above: 1, clickCount: 2 })
+    await at.move(0, 15)
+    await overlay()
+    await release(2)
+    await until(async () => (await tabs()).includes(names[7]), 'kept, the second click ended on the next row')
+    at = await press(names[8])
+    await at.move(9, 0)
+    await overlay()
+    await at.move(0, 0)
+    await release()
+    at = await press(names[8], { clickCount: 2 })
+    await page.mouse.up({ clickCount: 2 })
+    await until(async () => (await tabs()).includes(names[8]), 'kept, the first click slipped')
+    await opens(names[8])
+    assert.deepEqual(moves, [])
+  } catch (error) {
+    await fixture.retainDiagnostics()
+    throw error
+  } finally {
+    await fixture.cleanup()
   }
 })

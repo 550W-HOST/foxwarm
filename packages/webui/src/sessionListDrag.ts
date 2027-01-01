@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef } from 'react'
+import { elementUnderDrag } from './dragPress'
 
 export const shouldEnableSessionListDrag = (requested: boolean, primaryPointerCoarse: boolean): boolean => {
   return requested && !primaryPointerCoarse
@@ -15,8 +16,7 @@ const SCROLL_TRAVEL_PX = 24
 /** The Session whose row can be seen at a point of the list: not scrolled out, and not under anything but the dragged row. */
 export function sessionRowAt(point: { x: number; y: number } | null): string | null {
   if (!point) return null
-  const dragged = document.querySelector('[data-session-drag-overlay]')?.parentElement
-  const top = document.elementsFromPoint(point.x, point.y).find(element => !dragged?.contains(element))
+  const top = elementUnderDrag(point)
   return top?.closest(LIST) ? top.closest<HTMLElement>('[data-session-id]')?.dataset.sessionId ?? null : null
 }
 
