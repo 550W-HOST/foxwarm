@@ -279,6 +279,18 @@ for (const [engine, phone, skip] of [['Chromium', phoneInChromium, false], ['Web
     }
   }))
 
+let planned
+/** Two Sessions that wait for an answer: one below `plan`, which has a Task and a file, and one elsewhere. */
+const family = () => planned ??= (async () => {
+  for (const [sessionId, parentSessionId] of [['plan'], ['plan-check', 'plan'], ['release']]) {
+    assert.equal((await host.api('POST', '/api/sessions', { agentId: 'main', sessionId, ...(parentSessionId ? { parentSessionId } : {}) })).status, 200)
+    if (sessionId === 'plan') {
+      await say('plan', 'Plan the move.', { call: ['write', { filePath: 'move.md', content: '# The move\n\nThree steps.\n' }] }, { call: ['task', { action: 'create', title: 'Book the van', description: 'For Friday morning.' }] }, long('The plan'))
+      await sleep(50); await idle('plan')
+    } else await say(sessionId, 'Ask me.', { call: ['ask_user', { questions: [{ question: 'Go on?', options: [{ label: 'Yes', description: '' }, { label: 'No', description: '' }] }] }] })
+  }
+})()
+
 /** What one row of the message box holds, left to right, and how high it is. */
 const row = page => page.evaluate(([form, summary]) => {
   const box = document.querySelector(form).getBoundingClientRect()
@@ -340,12 +352,7 @@ for (const [engine, phone, skip] of [['Chromium', phoneInChromium, false], ['Web
   }))
 
   test(`${engine}: the header names the Agent and model, changes the model and counts who waits elsewhere`, { skip }, () => phone(async page => {
-    for (const [sessionId, parentSessionId] of [['plan'], ['plan-check', 'plan'], ['release']]) {
-      if ((await host.api('GET', `/api/sessions/${sessionId}/history?tail=1`)).body?.session) continue
-      assert.equal((await host.api('POST', '/api/sessions', { agentId: 'main', sessionId, ...(parentSessionId ? { parentSessionId } : {}) })).status, 200)
-      if (sessionId === 'plan') { await say('plan', 'Plan the move.', 'Three steps.'); await sleep(50); await idle('plan') }
-      else await say(sessionId, 'Ask me.', { call: ['ask_user', { questions: [{ question: 'Go on?', options: [{ label: 'Yes', description: '' }, { label: 'No', description: '' }] }] }] })
-    }
+    await family()
     await start(page); await open(page, 'plan')
     const trigger = '[data-mobile-chat-header] .foxwarm-model-selector-trigger'
     await until(async () => /^main\s*·\s*(wire|other)/.test(await page.$eval(trigger, element => element.textContent).catch(() => '')), 'the Agent and model')
@@ -367,3 +374,41 @@ for (const [engine, phone, skip] of [['Chromium', phoneInChromium, false], ['Web
     await until(async () => await count(BACK.full) === '2', 'both from a third Session')
   }))
 }
+
+for (const [engine, phone, skip] of [['Chromium', phoneInChromium, false], ['WebKit', phoneInWebKit, !process.env.FOXWARM_WEBKIT && 'FOXWARM_WEBKIT is not set']])
+  test(`${engine}: the Session panel opens child Sessions, Tasks and files, and Back closes one layer at a time`, { skip }, () => phone(async page => {
+    await family()
+    const TOGGLE = '[data-session-panel-toggle]', SHEET = '[data-session-panel-sheet]', CHILD = '[data-session-panel-child="plan-check"]', tap = async selector => { await page.waitForSelector(selector, { visible: true }); await restingBox(page, selector); await page.tap(selector) }
+    const back = () => page.evaluate(() => history.back()), gone = selector => page.waitForSelector(selector, { hidden: true })
+    await start(page); await open(page, 'plan')
+    await scroll(page, -500)
+    const text = await reading(page), place = await below(page, text)
+    await until(async () => await page.$eval(TOGGLE, element => element.querySelector('[data-header-count]')?.textContent) === '1', 'the child that waits')
+    assert.equal(await page.$eval(TOGGLE, element => element.getAttribute('aria-label')), 'Show Session panel, 1 child session waits for you')
+    await tap(TOGGLE); await page.waitForSelector(CHILD, { visible: true }); await restingBox(page, SHEET)
+    const short = await page.$$eval(`${SHEET} button, ${SHEET} li > *`, elements => elements.filter(element => element.getClientRects().length && Math.round(element.getBoundingClientRect().height) < 44).map(element => element.outerHTML.slice(0, 120)))
+    assert.deepEqual(short, [], 'everything in it can be hit')
+
+    // A child Session, and back to the open panel by the header's button.
+    await tap(CHILD); await showing(page, 'plan-check'); await gone(SHEET)
+    await tap(BACK.full); await page.waitForSelector(CHILD, { visible: true })
+
+    await tap('[data-session-panel-task]')
+    await page.waitForFunction(() => document.querySelector('[data-session-panel-task-details]')?.textContent.includes('For Friday morning.'))
+    await tap('[data-session-panel-back]'); await page.waitForSelector(CHILD, { visible: true })
+    assert.equal(await shown(page, '[data-session-panel-task-details]'), 0)
+
+    // A file shows at once, without a menu.
+    await tap('[data-session-panel-file] a')
+    await page.waitForFunction(() => document.querySelector('[data-file-viewer]')?.textContent.includes('Three steps.'))
+    assert.equal(await page.evaluate(() => document.activeElement.isContentEditable), false, 'reading a file raises no keyboard')
+    await back(); await gone('[data-file-viewer]'); await page.waitForSelector(CHILD, { visible: true })
+    await back(); await gone(SHEET)
+    await showing(page, 'plan')
+    assert(Math.abs(await below(page, text) - place) <= 1, 'the paragraph is where it was')
+    await tap(TOGGLE); await tap('[data-session-panel-close]'); await gone(SHEET)
+    await showing(page, 'plan')
+
+    await open(page, 'invoices'); await tap(TOGGLE)
+    await page.waitForSelector('[data-session-panel-empty]', { visible: true })
+  }))

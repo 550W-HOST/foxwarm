@@ -1,5 +1,6 @@
 import { useLayoutEffect, useRef, type HTMLAttributes, type ReactNode, type Ref } from 'react'
 import { createPortal } from 'react-dom'
+import { isPrimaryPointerCoarse } from '../pointerQueries'
 
 const FOCUSABLE = 'button:not(:disabled), [href], input:not(:disabled), select:not(:disabled), textarea:not(:disabled), [tabindex]:not([tabindex="-1"])'
 
@@ -32,7 +33,8 @@ export default function BottomSheet({ onClose, panelRef, backdropRef, heading, f
     }
     return () => {
       const active = document.activeElement
-      if (previous?.isConnected && (!active || active === document.body || root?.contains(active))) previous.focus({ preventScroll: true })
+      // Focus in a text field would raise a phone's keyboard again.
+      if (previous?.isConnected && !(isPrimaryPointerCoarse() && previous.matches('input, textarea, [contenteditable]')) && (!active || active === document.body || root?.contains(active))) previous.focus({ preventScroll: true })
     }
   }, [])
   return createPortal(

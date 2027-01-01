@@ -2832,6 +2832,17 @@ html .foxwarm-composer-attachment-chip[data-composer-block-selected] {
 .foxwarm-header-model-trigger:focus-visible { outline: 2px solid var(--foxwarm-color-focus-ring); outline-offset: 2px; }
 .foxwarm-header-model-subject { flex: 0 100 auto; min-width: 1.5em; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .foxwarm-model-sheet > .foxwarm-model-columns { overflow: visible; }
+/* The phone's Session panel: the desktop's sections with rows and headings a finger can hit. */
+.foxwarm-session-panel-sheet [data-session-panel] { background: transparent; }
+.foxwarm-session-panel-sheet [data-session-panel-section] > :first-child { height: 44px; }
+.foxwarm-session-panel-sheet [data-session-panel-section] > :first-child label { min-height: 44px; }
+.foxwarm-session-panel-sheet [data-session-panel-section] :is(li > a, li > button, li > div, [data-session-panel-more], [data-session-panel-finished]) { min-height: 44px; }
+.foxwarm-session-panel-sheet [data-session-panel-file] > * { display: flex; flex-direction: column; justify-content: center; }
+/* A long folder gives way before the file's name. */
+.foxwarm-session-panel-sheet [data-session-panel-path] { display: flex; }
+.foxwarm-session-panel-sheet [data-session-panel-path] > * { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.foxwarm-session-panel-sheet [data-session-panel-path] > :last-child { flex: none; max-width: 100%; }
+.foxwarm-session-panel-sheet .text-\[13px\], .foxwarm-session-panel-sheet .text-\[13\.5px\] { font-size: 15px; }
 /* A small filled corner on a button that has more choices behind a long press. */
 .foxwarm-corner-mark {
   width: 5px;

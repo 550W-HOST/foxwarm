@@ -50,7 +50,7 @@ import { ActiveContextUsageLabel, LoadedContextUsageRow } from './ContextUsageLa
 import { useConversationTurns } from '../useConversationTurns'
 import { CONTEXT_SCROLLBAR_SETTINGS_EVENT, TURN_RAIL_SETTINGS_EVENT, readContextScrollbarSettings, readShowTurnRail, readTurnRailRange } from '../contextScrollbarSettings'
 import type { CodeCommitTarget } from '../commitMarker'
-import ContentHeader from './ContentHeader'
+import ContentHeader, { HeaderCount } from './ContentHeader'
 import { useBelowTabStrip } from './WorkbenchPaneContext'
 import ArchivedSessionBar from './ArchivedSessionBar'
 import TimelineViewSwitch from './TimelineViewSwitch'
@@ -87,6 +87,8 @@ import { BriefReader, type BriefActions } from './SessionBrief'
 import SessionUiSettingsMenu from './SessionUiSettingsMenu'
 import SessionPanel, { type SessionPanelProps } from './SessionPanel'
 import SessionPanelLayout from './SessionPanelLayout'
+import SessionPanelSheet, { PanelTaskDetails } from './SessionPanelSheet'
+import { usePhoneSessionPanel } from '../phoneSessionPanel'
 import { useSessionSubtree } from '../useSessionSubtree'
 import { sessionPanelMemory } from '../sessionPanelMemory'
 import { updateSessionPanelPreference, useSessionPanelOpen } from '../sessionPanel'
@@ -516,7 +518,15 @@ const Chat = memo(function Chat({ sessionId, searchShortcutActive = true, canoni
   const panelOpen = useSessionPanelOpen()
   // On a phone the header's numbers tell the Sessions below this one from the others.
   const countsSubtree = mobileUi && workbench && !readOnly && !webUiIdentityMode && !isMember()
-  const { subtree: phoneSubtree } = useSessionSubtree(countsSubtree ? viewportSessionId : null, sessionPanelMemory(viewportSessionId))
+  const phoneTree = useSessionSubtree(countsSubtree ? viewportSessionId : null, sessionPanelMemory(viewportSessionId))
+  const phoneSubtree = phoneTree.subtree
+  const phonePanelEnabled = countsSubtree && !!sessionPanel && !!briefActions
+  const phonePanel = usePhoneSessionPanel(viewportSessionId, phonePanelEnabled)
+  const waitingBelow = phoneSubtree?.requests.filter(group => group.sessionId !== viewportSessionId && group.questions.length + group.approvals.length > 0).length ?? 0
+  // A Task or file that closes leaves the panel as it was below it.
+  const phonePanelInside = !!phonePanel.layer && !!(phonePanel.layer.task || phonePanel.layer.file)
+  const phonePanelWasInside = useRef(false)
+  useEffect(() => { phonePanelWasInside.current = phonePanelInside }, [phonePanelInside])
   const panelMode = !panelEnabled || panelDocks === null ? null : panelDocks ? panelOpen ? 'docked' : null : panelFloating ? 'floating' : null
   const panelToggleRef = useRef<HTMLButtonElement>(null)
   const changePanelDocks = useCallback((docks: boolean) => {
@@ -529,7 +539,13 @@ const Chat = memo(function Chat({ sessionId, searchShortcutActive = true, canoni
     else if (panelDocks === false) setPanelFloating(floating => !floating)
   }, [panelDocks])
   const [panelReveal, setPanelReveal] = useState<SessionPanelProps['reveal']>()
+  const openPhonePanel = phonePanel.open
   const showChildren = useCallback(() => {
+    if (phonePanelEnabled) {
+      updateSessionPanelPreference(current => ({ collapsed: { ...current.collapsed, children: false } }))
+      openPhonePanel()
+      return
+    }
     updateSessionPanelPreference(current => ({ ...(panelDocks ? { open: true } : {}), collapsed: { ...current.collapsed, children: false } }))
     if (panelDocks === false) setPanelFloating(true)
     setPanelReveal({ section: 'children' })
@@ -2992,7 +3008,7 @@ const Chat = memo(function Chat({ sessionId, searchShortcutActive = true, canoni
     onContinue={noControls ? undefined : handleContinue}
     onRetryNow={noControls ? undefined : handleRetryNow}
     backgroundLine={backgroundLine}
-    background={backgroundLine && (runningCommands > 0 || runningChildren > 0) ? <BackgroundActivity sessionId={sessionId} commands={runningCommands} children={runningChildren} onShowChildren={panelEnabled ? showChildren : undefined} /> : undefined}
+    background={backgroundLine && (runningCommands > 0 || runningChildren > 0) ? <BackgroundActivity sessionId={sessionId} commands={runningCommands} children={runningChildren} onShowChildren={panelEnabled || phonePanelEnabled ? showChildren : undefined} /> : undefined}
     busyStartedAt={sessionRecord?.busyStartedAt}
     onAskForResults={plainPresentation && !noControls ? askForResults : undefined}
   />
@@ -3136,6 +3152,9 @@ const Chat = memo(function Chat({ sessionId, searchShortcutActive = true, canoni
                 <span className="foxwarm-chat-md-label">{t('chat.header.terminal')}</span>
               </button>
             )}
+            {phonePanelEnabled && <button type="button" data-session-panel-toggle aria-haspopup="dialog" aria-expanded={!!phonePanel.layer} onClick={() => phonePanel.open()}
+              aria-label={waitingBelow ? t('sessionPanel.showWaiting', { count: waitingBelow }) : t('sessionPanel.show')}
+              className="relative inline-flex h-10 w-10 items-center justify-center rounded-full text-fw-text-strong hover:bg-fw-hover"><PanelRight size={20} aria-hidden="true" /><HeaderCount count={waitingBelow} /></button>}
             <SessionUiSettingsMenu
               mobile={mobileUi}
               title={sessionDisplayName || sessionDisplayTitle(sessionRecord ?? { id: sessionId })}
@@ -3190,6 +3209,17 @@ const Chat = memo(function Chat({ sessionId, searchShortcutActive = true, canoni
         onOpenTask={briefActions?.onOpenTask && (id => { setBriefOpen(false); briefActions.onOpenTask!(id) })}
         onOpenCodeFile={briefActions?.onOpenCodeFile && ((...args) => { setBriefOpen(false); briefActions.onOpenCodeFile!(...args) })}
         onOpenCodeCommit={onOpenCodeCommit && (async target => { await onOpenCodeCommit(target); setBriefOpen(false) })} />}
+      {phonePanel.layer && sessionPanel && briefActions && (phonePanel.layer.file
+        ? <NodeFileViewer key={phonePanel.layer.file.path} file={phonePanel.layer.file} onOpenCodeFile={briefActions.onOpenCodeFile} onClose={phonePanel.close}
+          onOpenInCode={briefActions.onOpenCodeFile && (file => () => briefActions.onOpenCodeFile!(file.path, undefined, { nodeId: file.nodeId, resolvedPath: file.path }))(phonePanel.layer.file)} />
+        : <SessionPanelSheet key={phonePanel.layer.task ?? ''} title={phonePanel.layer.task ? t('sessionPanel.task.title') : t('sessionPanel.menuItem')} label={t('sessionPanel.menuItem')} inside={!!phonePanel.layer.task} still={phonePanelWasInside.current || phonePanelInside} onClose={phonePanel.close}>
+          {phonePanel.layer.task
+            ? <PanelTaskDetails taskId={phonePanel.layer.task} ownerName={id => sessionPanel.resolveSession(id)?.displayName || id} onOpenSession={sessionPanel.onOpenSession}
+              onOpenPage={briefActions.onOpenTask && (id => () => briefActions.onOpenTask!(id))(phonePanel.layer.task)} />
+            : <SessionPanel sessionId={viewportSessionId} title={sessionDisplayName || sessionDisplayTitle(sessionRecord ?? { id: sessionId })} currentNode={sessionRecord?.currentNode} agent={sessionRecord?.agent}
+              brief={null} cwd={sessionRecord?.cwd} actions={briefActions} sendKeyMode={sendKeyMode} onOpenSession={sessionPanel.onOpenSession} resolveSession={sessionPanel.resolveSession} onRevealChat={phonePanel.close}
+              phone={{ subtree: phoneTree, onViewFile: file => phonePanel.open({ file }), onOpenTask: task => phonePanel.open({ task }) }} />}
+        </SessionPanelSheet>)}
       <SessionPanelLayout enabled={panelEnabled} mode={panelMode} toggleRef={panelToggleRef} conversationRef={conversationRef}
         onDocksChange={changePanelDocks} onCloseFloating={closeFloatingPanel} beforeResize={holdViewportForResize} afterResize={settlePanelResize}
         panel={panelMode && sessionPanel && briefActions && <SessionPanel key={viewportSessionId} sessionId={viewportSessionId}

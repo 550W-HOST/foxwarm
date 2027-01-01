@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useId, useMemo, useRef, useState, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
 import { Check, Code2, Copy, Download, ExternalLink, File as FileIcon, MessageSquarePlus, MoreHorizontal, Music, RefreshCw, WrapText, X } from 'lucide-react'
+import { isPrimaryPointerCoarse } from '../pointerQueries'
 import { copyTextToClipboard } from '../clipboard'
 import { ViewerCaption } from './FileCaption'
 import ImagePreviewDialog, { isSafeImagePreviewMime } from './ImagePreviewDialog'
@@ -162,6 +163,8 @@ interface Props {
   title: string
   /** A second header line, such as the full path. */
   subtitle?: string
+  /** The path a phone's More actions copies. */
+  copyPath?: string
   /** What the file was sent with, shown under the title. */
   caption?: string
   content: FileViewerContent
@@ -216,7 +219,7 @@ export default function FileViewerDialog(props: Props) {
 
 const toolButton = 'inline-flex h-8 min-w-8 items-center justify-center gap-1 rounded-md border border-fw-border px-2 text-xs text-fw-text hover:bg-fw-hover disabled:cursor-not-allowed disabled:opacity-50'
 
-function TextViewer({ title, subtitle, caption, content, onClose, onRefresh, status, snapshotVersion = 0, onDownload, downloadPending, downloadUnavailable, downloadError, openHref, returnFocus, onReadTooLarge, markdownLinks, overlays, onOpenInCode, revealLine, noteSource, reveal }: Props) {
+function TextViewer({ title, subtitle, copyPath, caption, content, onClose, onRefresh, status, snapshotVersion = 0, onDownload, downloadPending, downloadUnavailable, downloadError, openHref, returnFocus, onReadTooLarge, markdownLinks, overlays, onOpenInCode, revealLine, noteSource, reveal }: Props) {
   const { t } = useI18n()
   const titleId = useId()
   const dialogRef = useRef<HTMLDivElement>(null)
@@ -530,7 +533,7 @@ function TextViewer({ title, subtitle, caption, content, onClose, onRefresh, sta
             <div ref={sourceRef} className="min-h-0 flex-1">
             <SimpleCodeEditor key={`${snapshotVersion}:${kind}`} onReady={setEditor} value={shownText} onChange={ignoreChange} readOnly height="100%" wordWrap={wrap}
               language={kind === 'json' || kind === 'markdown' ? kind : undefined} fileName={title}
-              initialFoldLevel={kind === 'json' && content.kind === 'text' ? 2 : undefined} focusRequest={1} revealRequest={revealRequest} ariaLabel={title} />
+              initialFoldLevel={kind === 'json' && content.kind === 'text' ? 2 : undefined} focusRequest={isPrimaryPointerCoarse() ? undefined : 1} revealRequest={revealRequest} ariaLabel={title} />
             {notes.enabled && editor && <RangeSelectionBar containerRef={sourceRef} resetKey={notes.editing ? 'editing' : ''} className="z-[60]" label={t('notes.write')}
               read={(_, range) => { const at = editor.selection().empty ? null : sourcePlace(); return at && { value: at, first: range, last: range } }}
               actions={at => [{ id: 'note', label: t('notes.write'), icon: <MessageSquarePlus size={14} aria-hidden="true" />, run: () => notes.begin(at.place, at.anchor) }]} />}
@@ -570,6 +573,7 @@ function TextViewer({ title, subtitle, caption, content, onClose, onRefresh, sta
       ...(onRefresh ? [{ key: 'refresh', label: t('common.refresh'), onSelect: onRefresh }] : []),
       ...(onOpenInCode ? [{ key: 'code', label: t('fileViewer.link.openInCode'), onSelect: onOpenInCode }] : []),
       ...(loaded.state === 'text' ? [{ key: 'copy', label: t('common.copy'), onSelect: () => void handleCopy() }] : []),
+      ...(copyPath ? [{ key: 'path', label: t('fileViewer.link.copyPath'), onSelect: () => void copyTextToClipboard(copyPath).catch(() => {}) }] : []),
       ...(openHref ? [{ key: 'tab', label: t('fileViewer.link.newTab'), onSelect: () => { window.open(openHref, '_blank', 'noopener,noreferrer') } }] : []),
       ...(onDownload && !downloadUnavailable ? [{ key: 'download', label: t('fileViewer.link.download'), onSelect: download }] : []),
     ]} /> : null}

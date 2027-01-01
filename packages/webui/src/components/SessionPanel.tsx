@@ -20,7 +20,8 @@ import { CodeFileLink, type OpenCodeFileHandler } from './CodeFileLink'
 import { NodePagePorts } from './NodePagePorts'
 import { useNodePorts } from '../useNodePorts'
 import { usePreviewNode } from '../useNodeDirectory'
-import { useCodeLinkMenu } from './CodeLinkMenu'
+import { linkedFile, useCodeLinkMenu } from './CodeLinkMenu'
+import type { NodeFileRef } from '../nodeFiles'
 import { useLaterPages } from '../sessionPanelPaging'
 import { FILES_MAX, panelPath, useSessionFiles, useSessionTasks, type PanelFile, type PanelFileGroup, type PanelFileGroupName, type PanelTask } from '../sessionPanelData'
 import type { SendKeyMode } from '../chatPreferences'
@@ -141,7 +142,7 @@ function FileGroup({ id, title, icon, group, busy, onMore, render }: {
   )
 }
 
-function FileRows({ sessionId, state, onMore, node, agent, tree, nameOf, onOpenCodeFile }: {
+function FileRows({ sessionId, state, onMore, node, agent, tree, nameOf, onOpenCodeFile, onViewFile }: {
   sessionId: string
   state: ReturnType<typeof useSessionFiles>['state']
   onMore: (id: PanelFileGroupName) => void
@@ -150,9 +151,13 @@ function FileRows({ sessionId, state, onMore, node, agent, tree, nameOf, onOpenC
   tree: boolean
   nameOf: (id: string) => string
   onOpenCodeFile: OpenCodeFileHandler | undefined
+  /** Shows a file at once, without the menu. */
+  onViewFile?: (file: NodeFileRef) => void
 }) {
   const { t } = useI18n()
-  const { activate, element } = useCodeLinkMenu(onOpenCodeFile)
+  const menu = useCodeLinkMenu(onOpenCodeFile)
+  const element = menu.element
+  const activate: typeof menu.activate = onViewFile ? anchor => { const file = linkedFile(anchor); if (file) onViewFile(file) } : menu.activate
   const now = Date.now()
   if (!state) return muted(t('common.loading'))
   const files = state.files
@@ -181,7 +186,7 @@ function FileRows({ sessionId, state, onMore, node, agent, tree, nameOf, onOpenC
   }
   const pathLabel = (path: string, sameNode: boolean, deleted?: boolean) => {
     const { folder, name } = panelPath(path, files.cwd, sameNode)
-    return <span className={`min-w-0 truncate ${deleted ? 'line-through' : ''}`} title={path}><span className="text-fw-text-muted">{folder}</span><span className="text-fw-text-strong">{name}</span></span>
+    return <span data-session-panel-path className={`min-w-0 truncate ${deleted ? 'line-through' : ''}`} title={path}><span className="text-fw-text-muted">{folder}</span><span className="text-fw-text-strong">{name}</span></span>
   }
   const otherNode = (nodeId: string) => normalizeNodeId(nodeId) !== node ? normalizeNodeId(nodeId) : null
   return (
@@ -362,14 +367,17 @@ export interface SessionPanelProps {
   reveal?: { section: SessionPanelSection }
   /** Something of this Chat's own conversation is being shown: a floating panel uncovers it. */
   onRevealChat: () => void
+  /** The phone's sheet: child Sessions, Tasks and files only, a file opening at once. */
+  phone?: { subtree: ReturnType<typeof useSessionSubtree>; onViewFile: (file: NodeFileRef) => void; onOpenTask: (taskId: string) => void }
 }
 
-function SessionPanel({ sessionId, title, currentNode, agent, brief: currentBrief, cwd, actions, sendKeyMode, onOpenSession, resolveSession, reveal, onRevealChat }: SessionPanelProps) {
+function SessionPanel({ sessionId, title, currentNode, agent, brief: currentBrief, cwd, actions, sendKeyMode, onOpenSession, resolveSession, reveal, onRevealChat, phone }: SessionPanelProps) {
   const [preference, updatePreference] = useSessionPanelPreference()
   const { t } = useI18n()
   // Lists, brief and scroll position as this page last showed them, while they are read again.
   const [remembered] = useState(() => sessionPanelMemory(sessionId))
-  const { subtree, reload } = useSessionSubtree(sessionId, remembered)
+  const ownSubtree = useSessionSubtree(phone ? null : sessionId, phone ? undefined : remembered)
+  const { subtree, reload } = phone?.subtree ?? ownSubtree
   const brief = currentBrief === undefined ? remembered.briefStamp : currentBrief
   useEffect(() => { remembered.briefStamp = brief ?? undefined }, [remembered, brief])
   const bodyRef = useRef<HTMLDivElement>(null)
@@ -429,7 +437,7 @@ function SessionPanel({ sessionId, title, currentNode, agent, brief: currentBrie
   const { state: files, more: moreFiles } = useSessionFiles(sessionId, preference.filesTree, filesChange, remembered)
 
   // The Session's Node is unknown until its brief is; a Session without a recorded Node runs on master.
-  const previewNode = usePreviewNode(currentBrief === undefined ? remembered.ports?.node : currentNode === undefined ? 'master' : currentNode)
+  const previewNode = usePreviewNode(phone ? null : currentBrief === undefined ? remembered.ports?.node : currentNode === undefined ? 'master' : currentNode)
 
   const openChild = (session: SubtreeSession) => {
     const next = { ...memory, opened: { ...memory.opened, [session.id]: session.lastMessageTime ?? Date.now() } }
@@ -438,11 +446,16 @@ function SessionPanel({ sessionId, title, currentNode, agent, brief: currentBrie
     onOpenSession(session.id)
   }
 
+  const noFiles = files?.files && [files.files.changed, files.files.memory, files.files.sent].every(group => !group.items.length && !group.more)
+  if (phone && subtree && !subtree.total && tasks && !tasks.failed && !tasks.total && noFiles && !preference.filesTree) {
+    return <p data-session-panel={sessionId} data-session-panel-empty className="px-5 py-8 text-center text-fw-ui text-fw-text-muted">{t('sessionPanel.empty')}</p>
+  }
+
   return (
     <aside data-session-panel={sessionId} aria-label={t('sessionPanel.label', { name: title })} tabIndex={-1} className="h-full min-h-0 w-full bg-fw-surface focus:outline-none">
       <div ref={bodyRef} className="h-full overflow-y-auto overscroll-contain py-1" data-session-panel-body onScroll={event => { remembered.scrollTop = event.currentTarget.scrollTop }}>
         {feedback.notice}
-        {(items.length > 0 || ownCount > 0 || ruleOpen) && (
+        {!phone && (items.length > 0 || ownCount > 0 || ruleOpen) && (
           <Section id="requests" title={t('sessionPanel.requests')} count={items.length + ownCount}>
             <div className="px-2 pb-1">
               {ownCount > 0 && ownFirst && (
@@ -457,20 +470,20 @@ function SessionPanel({ sessionId, title, currentNode, agent, brief: currentBrie
             </div>
           </Section>
         )}
-        {brief && <BriefSection id={sessionId} stamp={brief} memory={remembered} open={actions.openPane} currentNode={currentNode} cwd={cwd} onOpenCodeCommit={onOpenCodeCommit} onOpenCodeFile={onOpenCodeFile} onOpenTask={onOpenTask}
+        {brief && !phone && <BriefSection id={sessionId} stamp={brief} memory={remembered} open={actions.openPane} currentNode={currentNode} cwd={cwd} onOpenCodeCommit={onOpenCodeCommit} onOpenCodeFile={onOpenCodeFile} onOpenTask={onOpenTask}
           onOpenMessage={onOpenMessage && ((id, seq, ref) => { onOpenMessage(id, seq, ref); if (id === sessionId) onRevealChat() })} />}
         <Section id="children" title={t('sessionPanel.children')} count={subtree ? subtree.total : 0}>
           {subtree ? <ChildRows subtree={subtree} memory={remembered} onOpen={openChild} /> : muted(t('common.loading'))}
         </Section>
         <Section id="tasks" title={t('sessionPanel.tasks')} count={tasks && !tasks.failed ? tasks.total : null}>
-          <TaskRows sessionId={sessionId} state={tasks} busy={tasksBusy} waiting={waiting} resolveSession={resolveSession} onOpen={task => onOpenTask?.(task.id)} onMore={() => { void moreTasks(SESSION_PANEL_STEP) }} />
+          <TaskRows sessionId={sessionId} state={tasks} busy={tasksBusy} waiting={waiting} resolveSession={resolveSession} onOpen={task => (phone?.onOpenTask ?? onOpenTask)?.(task.id)} onMore={() => { void moreTasks(SESSION_PANEL_STEP) }} />
         </Section>
         <Section id="files" title={t('sessionPanel.files')} count={null}
           action={<label className="flex shrink-0 cursor-pointer items-center gap-1.5 text-[11.5px] text-fw-text-muted hover:text-fw-text-strong">
             <input type="checkbox" data-session-panel-files-tree checked={preference.filesTree} onChange={event => updatePreference({ filesTree: event.target.checked })} className="h-3.5 w-3.5" />
             {t('sessionPanel.files.includeChildren')}
           </label>}>
-          <FileRows sessionId={sessionId} state={files} onMore={moreFiles} node={normalizeNodeId(currentNode)} agent={agent} tree={preference.filesTree} nameOf={nameOf} onOpenCodeFile={onOpenCodeFile} />
+          <FileRows sessionId={sessionId} state={files} onMore={moreFiles} node={normalizeNodeId(currentNode)} agent={agent} tree={preference.filesTree} nameOf={nameOf} onOpenCodeFile={onOpenCodeFile} onViewFile={phone?.onViewFile} />
         </Section>
         {previewNode && <PreviewSection key={previewNode.id} node={previewNode} revision={turnsEnded} memory={remembered} />}
       </div>

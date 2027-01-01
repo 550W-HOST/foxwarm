@@ -2113,8 +2113,8 @@ function App({ initialSetupPending }: { initialSetupPending: boolean }) {
           onOpenHistoryReference={openHistoryReference}
           briefActions={canWork(sessionRecord?.agent) ? { ...briefActions, openPane: () => openBrief(sessionRecord?.id || tab.sessionId, sourcePaneId) } : undefined}
           runningChildren={boundedSessions.descendantRunning.get(sessionRecord?.id || tab.sessionId)}
-          sessionPanel={isMobile || isMember() ? undefined : {
-            onOpenSession: openChatTab,
+          sessionPanel={isMember() ? undefined : {
+            onOpenSession: isMobile ? id => openReturning(() => openChatTab(id)) : openChatTab,
             resolveSession: id => { const session = sessions.find(entry => entry.id === id || entry.aliases?.includes(id)); return session && { id: session.id, displayName: session.displayName } },
           }}
           resolveSessionName={id => { const parent = sessions.find(session => session.id === id || session.aliases?.includes(id)); return parent ? sessionDisplayTitle(parent) : undefined }}

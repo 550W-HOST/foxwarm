@@ -28,6 +28,12 @@ const fileOf = (link: CodeLinkData): NodeFileRef | null => {
   return link.target && path ? { nodeId: link.target.nodeId, path } : null
 }
 
+/** The file a Code link names. */
+export const linkedFile = (anchor: HTMLElement): NodeFileRef | null => {
+  const link = readCodeLink(anchor)
+  return link && fileOf(link)
+}
+
 /**
  * The file-link menu shared by reply file links and expanded tool paths
  * ([D-webui-file-link-menu]): View, Open in Code, Download, Copy path and Open in a new tab for a
@@ -176,7 +182,7 @@ export function NodeFileViewer({ file, size, line, returnFocus, onOpenCodeFile, 
   const previewUrl = !media ? undefined : file.nodeId === 'master' ? mainServerPreviewUrl(file) : nodeFileUrl(file, { inline: true })
   const tooLarge = overReadLimit(size)
   const downloadBlocked = file.nodeId !== 'master' && (readTooLarge || tooLarge)
-  return <FileViewerDialog title={name} subtitle={nativeFilePath(file.path)} returnFocus={returnFocus}
+  return <FileViewerDialog title={name} subtitle={nativeFilePath(file.path)} copyPath={nativeFilePath(file.path)} returnFocus={returnFocus}
     content={{ kind: 'file', url, size, previewUrl, overReadLimit: tooLarge && !(media && file.nodeId === 'master') }}
     openHref={rawFileViewAvailable() && !tooLarge && !readTooLarge ? nodeFileUrl(file, { inline: true }) : undefined}
     onDownload={onDownload} downloadPending={download.pending} downloadError={download.error}
