@@ -271,7 +271,7 @@ const isHeavySystemLikeMessage = (message: Message): boolean => {
   )
 }
 
-const hasConversationText = (part: Message['parts'][number]): boolean => (
+export const hasConversationText = (part: Message['parts'][number]): boolean => (
   !!part.text?.trim() && !part.toolUseId && !part.functionResponse
 )
 const hasConversationImage = (part: Message['parts'][number]): boolean => (

@@ -4,7 +4,7 @@ import { canWork, isMember } from '../memberAccess'
 import { externalContextUsage, externalRuntimeLabel, isExternalRuntime } from '../agentCreation'
 import { sessionAgent, useAgentFrozen } from '../agentTransfers'
 import { getLastSessionFailure } from '../sessionNotices'
-import { getClientMessageId } from '../chatHistoryState'
+import { getLatestCommittedMessageSeq, getClientMessageId } from '../chatHistoryState'
 import { conversationQuery } from '../preparedChatHistory'
 import { isKnownCommand } from '../commandIngress'
 import { confirmDelivered, recoverPendingSend, useSessionSendState } from '../composerSubmissions'
@@ -14,13 +14,14 @@ import { CONTINUOUS_HISTORY_PAGE_SIZE, CONTINUOUS_HISTORY_WINDOW_SIZE, type Foll
 import { useContentBeforeResize } from '../contentResize'
 import { useConnectionNotice } from '../useConnectionNotice'
 import { holdReadingPlace, readingPlaceChange, type MeasuredRow, type ReadingPlace } from '../chatReadingPlace'
+import { useNewReply, type NewReply } from './useNewReply'
 import { findReadingLine, readingLineInPlace, restoreReadingLine, type ReadingLine } from '../chatReadingLine'
 import { historyModeForTimelineView, useMobileChatViewport, type TimelineView } from '../chatPreferences'
 import { useMessageDeletion } from '../useMessageDeletion'
 import { MessageDeletionBar, MessageSelectionContext, SelectingMessagesContext } from './MessageSelection'
 import { flushSync } from 'react-dom'
 import { Component, memo, type ReactNode, useCallback, useContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react'
-import { SquarePen, ChevronDown, ChevronUp, MessageSquareText, NotebookText, PanelRight, SquareTerminal, X } from 'lucide-react'
+import { ArrowDown, SquarePen, ChevronDown, ChevronUp, MessageSquareText, NotebookText, PanelRight, SquareTerminal, X } from 'lucide-react'
 import { API_BASE_PATH } from '../config'
 import ChatComposer, { type InsertQuote } from './ChatComposer'
 import { NotifyDeliveryContext, notifyKey } from './MessageReferenceChip'
@@ -234,6 +235,9 @@ function findMessageRow(timeline: HTMLElement, seq: number, reached: boolean): H
   }
   return reached ? target : null
 }
+
+/** How much of a new reply's first lines shows above the message box before it counts as seen. */
+const NEW_REPLY_VISIBLE_PX = 48
 
 /** The Scroll to top button's place (`top-4 h-9`) and 8px below it. */
 const SCROLL_TOP_BUTTON_CLEARANCE_PX = 60
@@ -1124,9 +1128,13 @@ const Chat = memo(function Chat({ sessionId, searchShortcutActive = true, canoni
     scrollToBottom()
   }, [archivePage.hasLater, historyFollowing, historyMode, loadArchivePage, markReaderScroll, scrollToBottom])
 
+  const newReplyRef = useRef<ReturnType<typeof useNewReply>>({ reply: null, finish: () => {}, check: () => {} })
   // `/session new` and other commands that attach the conversation to a Session open it.
   const sendFromComposer = useCallback(async (input: Parameters<typeof handleSend>[0]) => {
-    if (conversation && !isKnownCommand(input.text.trim()) && (archivePage.hasLater || !shouldAutoScrollRef.current)) handleBottomNavigation()
+    if (!isKnownCommand(input.text.trim())) {
+      newReplyRef.current.finish()
+      if (conversation && (archivePage.hasLater || !shouldAutoScrollRef.current)) handleBottomNavigation()
+    }
     const result = await handleSend(input)
     if (result.accepted && result.openSessionId) {
       if (onOpenCommandSession) onOpenCommandSession(result.openSessionId, result.openParentSessionId ?? null, result.openAgentId ?? null)
@@ -1480,6 +1488,7 @@ const Chat = memo(function Chat({ sessionId, searchShortcutActive = true, canoni
       if (pointerScrollInteractionRef.current) towardEndRef.current = scrollTop > lastNativeScrollTopRef.current
       captureCurrentViewportState()
       lastNativeScrollTopRef.current = scrollTop
+      newReplyRef.current.check()
       checkSpace()
 
       const { start: windowStart, count: windowCount } = continuousWindowRangeRef.current
@@ -2149,6 +2158,36 @@ const Chat = memo(function Chat({ sessionId, searchShortcutActive = true, canoni
     pendingViewportRestoreRef.current = { state, interactionVersion: userInteractionVersionRef.current }
     setBottomFollow(state.kind === 'bottom')
   }, [dropJump, historyMode, viewportSessionId, setBottomFollow, timelineView, selecting])
+
+  // On phones, a reply that arrived since the reader left the end is offered in place of the arrow.
+  const findNewReply = useCallback((timeline: HTMLElement, reply: NewReply, reached = false): Element | null => reply.seq !== undefined
+    ? findMessageRow(timeline, reply.seq, reached)
+    // In Conversation the work before the text has a row of its own.
+    : timeline.querySelector(`[data-conversation-body][data-search-row^="${CSS.escape(reply.key)}-part-"]`) ?? timeline.querySelector(`[data-search-row="${CSS.escape(reply.key)}"]`), [])
+  const newReply = useNewReply({
+    enabled: mobileUi && !readOnly && !selecting, sessionId: viewportSessionId, requestId: sessionId,
+    latestSeq: conversation ? display.latestSeq : historyMode === 'continuous' && archivePage.hasLater ? sessionRecord?.latestMessageSeq ?? 0 : getLatestCommittedMessageSeq(messages),
+    loadedToEnd: historyMode === 'active' || !archivePage.hasLater,
+    messages, draft: displayingLatest ? streamingAssistantMessage : null,
+    isFollowing: () => shouldAutoScrollRef.current,
+    isBeginningVisible: reply => {
+      const container = messagesContainerRef.current
+      const row = container?.clientHeight && committedTimelineRef.current && !pendingViewportRestoreRef.current && !jumpRef.current
+        ? findNewReply(committedTimelineRef.current, reply) : null
+      if (!container || !row) return false
+      const composer = chatRootRef.current?.querySelector('.foxwarm-chat-composer')?.getBoundingClientRect().top ?? Infinity
+      return row.getBoundingClientRect().top < Math.min(container.getBoundingClientRect().bottom, composer) - NEW_REPLY_VISIBLE_PX
+    },
+  })
+  newReplyRef.current = newReply
+  const showNewReply = () => {
+    const { reply, finish } = newReply
+    if (!reply) return
+    finish()
+    if (reply.seq !== undefined) jump({ seq: reply.seq, exact: true, find: (timeline, reached) => findNewReply(timeline, reply, reached) })
+    // A reply still being written has no row in the loaded history yet; the live end shows it.
+    else jump({ index: Math.max(0, messages.length - 1), rows: 'timeline', direct: true, find: timeline => findNewReply(timeline, reply) })
+  }
 
   useLayoutEffect(() => {
     const held = openingViewportHeldRef.current
@@ -3303,11 +3342,18 @@ const Chat = memo(function Chat({ sessionId, searchShortcutActive = true, canoni
           </button>
         )}
 
-        {(!followingBottom && scrollable || historyMode === 'continuous' && archivePage.hasLater) && (
+        {newReply.reply ? (
+          <div data-chat-new-reply className="pointer-events-none absolute inset-x-0 z-20 flex justify-center px-4" style={{ bottom: 'calc(var(--chat-composer-offset, 224px) + 1rem)' }}>
+            <button type="button" onClick={showNewReply}
+              className="pointer-events-auto inline-flex h-11 items-center gap-1.5 rounded-full border border-fw-accent-border bg-fw-surface-raised pl-3.5 pr-4 text-fw-control font-semibold text-fw-accent shadow-fw-float">
+              <ArrowDown size={18} aria-hidden="true" />{t('chat.newReply')}
+            </button>
+          </div>
+        ) : (!followingBottom && scrollable || historyMode === 'continuous' && archivePage.hasLater) && (
           <button
             onClick={handleBottomNavigation}
             data-chat-scroll-button="bottom"
-            className="absolute bottom-4 right-4 z-20 flex h-9 w-9 items-center justify-center rounded-full border border-fw-border bg-fw-surface-raised text-fw-text shadow-fw-float transition-colors duration-fw hover:bg-fw-hover hover:text-fw-text-strong"
+            className={`absolute right-4 z-20 flex ${mobileUi ? 'h-11 w-11' : 'h-9 w-9'} items-center justify-center rounded-full border border-fw-border bg-fw-surface-raised text-fw-text shadow-fw-float transition-colors duration-fw hover:bg-fw-hover hover:text-fw-text-strong`}
             style={{ bottom: 'calc(var(--chat-composer-offset, 224px) + 1rem)' }}
             aria-label={t('chat.scrollBottom')} data-tooltip
           >

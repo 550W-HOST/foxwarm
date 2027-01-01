@@ -57,6 +57,7 @@ export default {
   'chat.quote.gone': 'The quoted message is no longer shown in this conversation.',
   'chat.scrollTop': 'Scroll to top',
   'chat.scrollBottom': 'Scroll to bottom',
+  'chat.newReply': 'View new reply',
   'chat.header.back': 'Back',
   'chat.header.backToSessions': 'Back to sessions',
   'chat.codeLaunch.node': 'Node',

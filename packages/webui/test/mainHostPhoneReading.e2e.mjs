@@ -1,0 +1,181 @@
+// Reading a conversation on a phone, going elsewhere and coming back, against a real Main.
+// FOXWARM_WEBKIT names a module exporting Playwright's `webkit` and `devices`; with it the same
+// steps also run in WebKit. All data is fictional.
+import test, { before, after } from 'node:test'
+import assert from 'node:assert/strict'
+import { once } from 'node:events'
+import { createServer } from 'node:http'
+import { mkdir, writeFile } from 'node:fs/promises'
+import { join } from 'node:path'
+import { createHostFixture, restingBox, sleep, until } from './mainHostFixture.mjs'
+import { waitForWebUiReady } from './webuiReadiness.mjs'
+
+const host = await createHostFixture('phone-reading')
+const PHONE = { width: 390, height: 844, deviceScaleFactor: 2, isMobile: true, hasTouch: true }
+const SCROLLER = '.foxwarm-chat-messages', NEW_REPLY = '[data-chat-new-reply] button', ARROW = '[data-chat-scroll-button="bottom"]'
+const errors = []
+let chromium
+
+// What the model answers next: a text, `{ text, phase, call }`, or a function that waits first.
+// With `written`, a promise, the text streams at once and the answer ends when that resolves.
+const answers = []
+const model = createServer(async (request, response) => {
+  let raw = ''; for await (const chunk of request) raw += chunk
+  let answer = answers.shift() ?? 'Noted.'
+  if (typeof answer === 'function') answer = await answer()
+  const { text, phase, call, written } = typeof answer === 'string' ? { text: answer } : answer
+  const output = []
+  if (text) output.push({ type: 'message', role: 'assistant', ...(phase ? { phase } : {}), content: [{ type: 'output_text', text }] })
+  if (call) output.push({ type: 'function_call', call_id: 'call-' + Math.random(), name: call[0], arguments: JSON.stringify(call[1]) })
+  response.writeHead(200, { 'content-type': 'text/event-stream' })
+  if (written) {
+    for (const event of [{ type: 'response.output_item.added', output_index: 0, item: { type: 'message', role: 'assistant', phase, content: [] } },
+      { type: 'response.output_text.delta', output_index: 0, content_index: 0, delta: text }]) response.write('data: ' + JSON.stringify(event) + '\n\n')
+    await written
+    response.write('data: ' + JSON.stringify({ type: 'response.output_item.done', output_index: 0, item: output[0] }) + '\n\n')
+  }
+  response.end('data: ' + JSON.stringify({ type: 'response.completed', response: { output, usage: { input_tokens: 4, output_tokens: 2 } } }) + '\n\n')
+})
+model.listen(0, '127.0.0.1'); await once(model, 'listening')
+
+const long = name => `${name} begins here.\n\n` + Array.from({ length: 9 }, (_, index) => `${name}, paragraph ${index + 1}: the refund counts the exact time left in the month, and only the amount is rounded to cents.`).join('\n\n')
+const idle = id => until(async () => (await host.api('GET', `/api/sessions/${id}/history?tail=1`)).body?.session?.busy === false && !answers.length, `${id} to finish`)
+/** A message sent from elsewhere, and everything the model answers to it. */
+async function say(id, text, ...replies) {
+  answers.push(...replies)
+  assert.equal((await host.api('POST', `/api/sessions/${id}/message`, { text })).status, 202)
+}
+
+before(async () => {
+  await writeFile(host.modelPath, JSON.stringify({ default: 'local/wire', providers: { local: { providerType: 'openai-responses', baseUrl: `http://127.0.0.1:${model.address().port}`, models: ['wire', 'other'] } } }))
+  await mkdir(join(host.work, 'memory'), { recursive: true }); await writeFile(join(host.work, 'memory/ONBOOT.md'), ' \n')
+  await host.start()
+  for (const sessionId of ['refunds', 'deploy']) assert.equal((await host.api('POST', '/api/sessions', { agentId: 'main', sessionId })).status, 200)
+  for (let turn = 1; turn <= 8; turn++) { await say('refunds', `Question ${turn}`, long(`Answer ${turn}`)); await sleep(50); await idle('refunds') }
+  await say('deploy', 'Is the build ready?', 'The build is ready.'); await sleep(50); await idle('deploy')
+  chromium = await host.openApp()
+  chromium.on('pageerror', error => errors.push(error.message))
+})
+after(async () => { model.close(); await host.cleanup(); assert.deepEqual(errors, []) })
+
+async function phoneInChromium(run) {
+  const page = await chromium.browserContext().newPage()
+  page.on('pageerror', error => errors.push(error.message))
+  try {
+    await page.bringToFront(); await page.setViewport(PHONE)
+    await run(page)
+  } finally { await page.close() }
+}
+async function phoneInWebKit(run) {
+  const { webkit, devices } = await import(process.env.FOXWARM_WEBKIT)
+  const browser = await webkit.launch()
+  try {
+    const page = await (await browser.newContext(devices['iPhone 15'])).newPage()
+    // WebKit also reports the requests that a navigation ends.
+    page.on('pageerror', error => { if (!error.message.endsWith('due to access control checks.')) errors.push(error.message) })
+    const waitForSelector = page.waitForSelector.bind(page), waitForFunction = page.waitForFunction.bind(page)
+    const evaluate = page.evaluate.bind(page)
+    page.evaluate = (run, ...values) => values.length > 1 ? evaluate(`(${run})(...${JSON.stringify(values)})`) : evaluate(run, ...values)
+    page.waitForSelector = (selector, { hidden, visible, ...options } = {}) => waitForSelector(selector, { ...options, state: hidden ? 'hidden' : visible ? 'visible' : 'attached' })
+    page.waitForFunction = (check, options, argument) => waitForFunction(check, argument, options)
+    await page.goto(host.origin)
+    await page.fill('input[type="password"]', host.token); await page.click('button[type="submit"]')
+    await waitForWebUiReady(page)
+    await run(page)
+  } finally { await browser.close() }
+}
+
+const open = async (page, id) => {
+  await page.evaluate(id => window.foxwarmTest.switchToSession(id), id)
+  await page.waitForSelector(`[data-chat-session-id="${id}"] [data-conversation-body]`, { visible: true })
+  await restingBox(page, `[data-chat-session-id="${id}"] .foxwarm-chat-composer-form`)
+}
+const start = async (page, mode = 'full') => {
+  assert.equal((await host.api('POST', '/api/webui/settings', { mode })).status, 200)
+  await page.goto(host.origin); await waitForWebUiReady(page)
+}
+/** The reader's own scroll: no headless phone browser has momentum, so the gesture and the move are given. */
+const scroll = async (page, distance) => {
+  await page.evaluate(async ([selector, distance]) => {
+    const scroller = [...document.querySelectorAll(selector)].find(element => element.clientHeight)
+    for (let left = Math.abs(distance); left > 0; left -= 200) {
+      scroller.dispatchEvent(new WheelEvent('wheel', { bubbles: true, cancelable: true, deltaY: Math.sign(distance) * 200 }))
+      scroller.scrollTop += Math.sign(distance) * Math.min(200, left)
+      await new Promise(requestAnimationFrame)
+    }
+  }, [SCROLLER, distance])
+  await page.evaluate(() => new Promise(done => setTimeout(done, 250)))
+}
+/** Where a text is, from the bottom of the header. */
+const below = (page, text) => page.evaluate(text => {
+  const walker = document.createTreeWalker([...document.querySelectorAll('.foxwarm-chat-messages')].find(element => element.clientHeight), NodeFilter.SHOW_TEXT)
+  while (walker.nextNode()) if (walker.currentNode.data.includes(text)) {
+    const range = document.createRange(); range.selectNodeContents(walker.currentNode)
+    return Math.round(range.getBoundingClientRect().top - document.querySelector('[data-mobile-chat-header]').getBoundingClientRect().bottom)
+  }
+  return null
+}, text)
+/** A paragraph in the middle of the screen, as its first words. */
+const reading = page => page.evaluate(() => [...document.querySelectorAll('.foxwarm-assistant-message-card p')].find(element => element.getBoundingClientRect().top > 250).textContent.split(':')[0])
+const shown = (page, selector) => page.evaluate(selector => [...document.querySelectorAll(selector)].filter(element => element.getClientRects().length).length, selector)
+
+for (const [engine, phone, skip] of [['Chromium', phoneInChromium, false], ['WebKit', phoneInWebKit, !process.env.FOXWARM_WEBKIT && 'FOXWARM_WEBKIT is not set']]) {
+  test(`${engine}: a reply that arrives while reading back is offered, and opens at its beginning`, { skip }, () => phone(async page => {
+    await start(page); await open(page, 'refunds')
+    assert.deepEqual([await shown(page, NEW_REPLY), await shown(page, ARROW)], [0, 0], 'at the end')
+    await scroll(page, -1600)
+    await page.waitForSelector(ARROW)
+    const arrow = await restingBox(page, ARROW)
+    assert(arrow.width >= 44 && arrow.height >= 44, 'a touch target')
+    const last = (await host.api('GET', '/api/sessions/refunds/history?tail=1')).body.latestSeq
+    const text = await reading(page), place = await below(page, text)
+
+    // A note beside a tool call isn't a reply.
+    let answer
+    await say('refunds', 'And a leap year?', { text: 'Checking February first.', call: ['exec', { command: 'echo 29', summary: 'Count days' }] }, () => new Promise(done => { answer = done }))
+    await until(() => answer, 'the tool result to reach the model')
+    await sleep(1500)
+    assert.equal(await shown(page, NEW_REPLY), 0, 'no offer for a note')
+    answer(long(`${engine} leap`))
+    await page.waitForSelector(NEW_REPLY)
+    assert.equal(await shown(page, ARROW), 0, 'one button at a time')
+    await say('refunds', 'And a refund on the last day?', long(`${engine} last day`))
+    await sleep(50); await idle('refunds')
+    assert.equal(await below(page, text), place, 'the text being read stays')
+
+    // Still offered after a visit elsewhere.
+    await open(page, 'deploy')
+    assert.equal(await shown(page, NEW_REPLY), 0)
+    await open(page, 'refunds')
+    await page.waitForSelector(NEW_REPLY)
+    assert(Math.abs(await below(page, text) - place) <= 1, 'and the place is kept')
+
+    await restingBox(page, NEW_REPLY)
+    await page.tap(NEW_REPLY)
+    await page.waitForSelector(NEW_REPLY, { hidden: true })
+    await until(async () => { const y = await below(page, `${engine} leap begins here`); return y !== null && y >= 0 && y < 60 }, 'the first new reply under the header')
+    await page.waitForSelector(ARROW)
+    assert(last > 0)
+
+    // Scrolling to the beginning of a new reply is the same as opening it.
+    await say('refunds', 'Thanks', long(`${engine} closing`))
+    await page.waitForSelector(NEW_REPLY)
+    for (let step = 0; step < 30 && await shown(page, NEW_REPLY); step++) await scroll(page, 300)
+    assert.equal(await shown(page, NEW_REPLY), 0)
+    const beginning = await below(page, `${engine} closing begins here`)
+    assert(beginning > 0 && beginning < 700, `its beginning is in view: ${beginning}`)
+    await page.waitForSelector(ARROW); await restingBox(page, ARROW); await page.tap(ARROW)
+    await page.waitForSelector(ARROW, { hidden: true })
+
+    // A reply the model marks as one is offered while it is still being written.
+    await scroll(page, -1600)
+    let finish
+    await say('refunds', 'One more', { text: long(`${engine} live`), phase: 'final_answer', written: new Promise(done => { finish = done }) })
+    await page.waitForSelector(NEW_REPLY)
+    await restingBox(page, NEW_REPLY); await page.tap(NEW_REPLY)
+    await until(async () => { const y = await below(page, `${engine} live begins here`); return y !== null && y >= 0 && y < 60 }, 'the reply being written under the header')
+    finish(); await sleep(50); await idle('refunds')
+    await sleep(600)
+    assert.equal(await shown(page, NEW_REPLY), 0, 'a reply opened while it was written is not new again')
+  }))
+}

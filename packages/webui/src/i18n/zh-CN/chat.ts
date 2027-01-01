@@ -55,6 +55,7 @@ const zh: Translation<typeof en> = {
   'chat.quote.gone': '当前对话中已不再显示被引用的消息。',
   'chat.scrollTop': '滚动到顶部',
   'chat.scrollBottom': '滚动到底部',
+  'chat.newReply': '查看新回复',
   'chat.header.back': '返回',
   'chat.header.backToSessions': '返回会话列表',
   'chat.codeLaunch.node': '节点',

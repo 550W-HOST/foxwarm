@@ -1,6 +1,6 @@
 # Unit: WebUI Chat Viewport
 
-Files: packages/webui/src/chatTimelineSpace.ts, packages/webui/test/chatJumps.e2e.mjs, packages/webui/test/chatScroll.e2e.mjs, packages/webui/src/chatReadingPlace.ts, packages/webui/src/components/ContextScrollbar.tsx, packages/webui/src/components/ContextUsageLabel.tsx, packages/webui/src/components/contextScrollbarModel.ts, packages/webui/src/components/ConversationTurnRail.tsx, packages/webui/src/conversationTurns.ts, packages/webui/src/useConversationTurns.ts, packages/webui/src/chatViewportState.ts, packages/webui/src/chatReadingLine.ts
+Files: packages/webui/src/chatTimelineSpace.ts, packages/webui/src/components/useNewReply.ts, packages/webui/test/mainHostPhoneReading.e2e.mjs, packages/webui/test/chatJumps.e2e.mjs, packages/webui/test/chatScroll.e2e.mjs, packages/webui/src/chatReadingPlace.ts, packages/webui/src/components/ContextScrollbar.tsx, packages/webui/src/components/ContextUsageLabel.tsx, packages/webui/src/components/contextScrollbarModel.ts, packages/webui/src/components/ConversationTurnRail.tsx, packages/webui/src/conversationTurns.ts, packages/webui/src/useConversationTurns.ts, packages/webui/src/chatViewportState.ts, packages/webui/src/chatReadingLine.ts
 Secondary files: packages/webui/src/components/Chat.tsx, packages/webui/src/contextScrollbarSettings.ts, packages/webui/src/components/useChatConversationSync.ts
 
 Viewport responsibility within [WebUI Chat](./webui-chat.md).
@@ -50,6 +50,7 @@ All three [ACP views](./webui-chat-loaded-rows.md#windowed-acp-history) reuse th
 | [execId link](./webui-running-commands.md) | the counterpart link | a mounted one is reached at once; some lines above stay in view; flashes. Without a searchable row (always in Conversation) it leaves the loaded range the timeline shows |
 | [Global search](./webui-global-search.md#behavior), [message quote](./webui-message-quote.md#behavior), whole-Session Find | the message's row (`findMessageRow`) | `exact`; flashes; reports through `settle` |
 | [Timeline step](./webui-session-sequence.md) | the message's row, then the tool call in its opened Activity or tool group | first `exact` as for global search; then what folds the call opens (`execReveal`) and the call alone flashes |
+| [New reply](#d-chat-new-reply) | the reply's row, or the live draft's text | `exact`; no highlight |
 | CTX-BLOCK quote | the block's row | loaded rows only; flashes; reports through `settle` |
 | Turn scrollbar | the turn's row | a mounted one is reached at once; rows around a gap may stand for it; no highlight |
 | Context overview | a fraction of a row, at the very top | mounts the whole loaded history |
@@ -74,6 +75,12 @@ A change in the first visible source sequence refreshes the turn rail's measurem
 Lazy full-timeline expansion is part of that same user-intent contract: a regrouped or otherwise missing transient prepend anchor preserves geometry rather than falling back to bottom. Normal stored session/remount restoration retains its compact bottom-or-anchor state.
 
 **Scroll to bottom button.** It shows while follow is detached and there is something to scroll (`scrollable` in Chat), or while a later page isn't loaded. The [first-run welcome](./dotnet-webui-agents-setup.md#first-run-default-session) opens detached at its start, so a welcome that fits has no button. A composer or dock that grows over the rows makes the chat scrollable again, which its spacer's own observer reports. This is presentation only: follow and position don't read it (`mainHostNewcomer.e2e.mjs`).
+
+### D-chat-new-reply
+
+**User decision (2026-12-31): on phones, a reply that arrives while the reader is back in the conversation is offered as "View new reply", and it opens at the beginning of the first one.** The offer takes the place of the Scroll to bottom arrow, so one button shows at a time; desktop keeps the arrow alone. It gives no count, and it is separate from the Session list's new-result mark, which ends as soon as the conversation shows.
+
+`useNewReply` owns it. The boundary is the last message known when follow is detached, plus the reply being written then, whose beginning the reader has had. It lives beside the page's reading positions, so a visit to another Session keeps the offer. A reply counts once its text starts to show: one with a phase while it streams, one without a phase once it is committed, because only the complete request tells a reply from a note beside tool calls. For those, and for messages that aren't loaded, the hook asks the conversation route with `commentary=0`, which already decides that; a phone that follows the end asks nothing. The offer ends when the reader opens it, scrolls its first lines into view, returns to the end or sends a message; what arrives later is offered again. `mainHostPhoneReading.e2e.mjs` covers it in Chromium and WebKit.
 
 ### D-chat-tall-card-follow
 
