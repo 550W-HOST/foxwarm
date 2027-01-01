@@ -56,6 +56,69 @@ export function updateChatBottomFollow(options: ChatBottomFollowState & {
 
 const viewportStateBySession = new Map<string, ChatViewportState>()
 
+/** The last message a reader had when they left the end, and the reply being written then. */
+export interface ReadingBoundary { seq: number; replyId?: string }
+const boundaries = new Map<string, ReadingBoundary>()
+
+// iOS drops a page in the background, and a reload forgets the maps above. A phone therefore keeps
+// the places in this browser: one message and offset for each of the last Sessions left mid-read.
+const READING_PLACES_KEY = 'foxwarm_reading_places_v1'
+export const READING_PLACES_LIMIT = 20
+const SAVE_DELAY_MS = 500
+interface ReadingPlace { session: string; mode: HistoryMode; message: string; offset: number; seen?: ReadingBoundary }
+
+const isPhone = () => typeof window !== 'undefined' && window.innerWidth < 768
+const changedPlaces = new Map<string, HistoryMode>()
+let saveTimer = 0
+
+function readPlaces(): ReadingPlace[] {
+  try {
+    const value: unknown = JSON.parse(localStorage.getItem(READING_PLACES_KEY) || '[]')
+    return Array.isArray(value) ? value.filter((place): place is ReadingPlace => typeof place?.session === 'string' && typeof place.message === 'string'
+      && (place.mode === 'active' || place.mode === 'continuous') && Number.isFinite(place.offset)) : []
+  } catch { return [] }
+}
+
+function savePlaces() {
+  window.clearTimeout(saveTimer)
+  saveTimer = 0
+  if (!changedPlaces.size) return
+  const places = readPlaces().filter(place => !changedPlaces.has(place.session))
+  for (const [session, mode] of changedPlaces) {
+    const state = viewportStateBySession.get(`${session}\0${mode}`)
+    if (state?.kind === 'anchor') places.unshift({ session, mode, message: state.messageKey, offset: Math.round(state.offsetPx), seen: boundaries.get(session) })
+  }
+  changedPlaces.clear()
+  try { localStorage.setItem(READING_PLACES_KEY, JSON.stringify(places.slice(0, READING_PLACES_LIMIT))) } catch { /* storage unavailable */ }
+}
+
+function notePlace(session: string, mode: HistoryMode) {
+  if (!isPhone()) return
+  // The latest change is the first to keep.
+  changedPlaces.delete(session)
+  changedPlaces.set(session, mode)
+  if (!saveTimer) saveTimer = window.setTimeout(savePlaces, SAVE_DELAY_MS)
+}
+
+if (isPhone()) {
+  for (const { session, mode, message, offset, seen } of readPlaces()) {
+    viewportStateBySession.set(`${session}\0${mode}`, { kind: 'anchor', messageKey: message, offsetPx: offset })
+    if (seen && Number.isSafeInteger(seen.seq)) boundaries.set(session, seen)
+  }
+}
+if (typeof document !== 'undefined') {
+  window.addEventListener('pagehide', savePlaces)
+  document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden') savePlaces() })
+}
+
+export const getReadingBoundary = (sessionId: string) => boundaries.get(sessionId)
+export function setReadingBoundary(sessionId: string, boundary: ReadingBoundary | null): void {
+  if (boundary) boundaries.set(sessionId, boundary)
+  else boundaries.delete(sessionId)
+  const mode = changedPlaces.get(sessionId) ?? (['continuous', 'active'] as const).find(mode => viewportStateBySession.get(`${sessionId}\0${mode}`)?.kind === 'anchor')
+  if (mode) notePlace(sessionId, mode)
+}
+
 const hasStableMetaValue = (value: unknown): boolean => (
   (typeof value === 'string' && value.length > 0) ||
   (typeof value === 'number' && Number.isFinite(value))
@@ -170,6 +233,7 @@ export function getStoredChatViewportState(sessionId: string, historyMode: Histo
 
 export function storeChatViewportState(sessionId: string, state: ChatViewportState, historyMode: HistoryMode = 'active'): void {
   viewportStateBySession.set(`${sessionId}\0${historyMode}`, state)
+  notePlace(sessionId, historyMode)
 }
 
 /** The old DOM is still intact in HistoryCommit. Prefer a shared question or reply

@@ -93,6 +93,8 @@ const open = async (page, id) => {
 }
 const start = async (page, mode = 'full') => {
   assert.equal((await host.api('POST', '/api/webui/settings', { mode })).status, 200)
+  // Chromium's tests share one browser, which keeps the places the ones before read.
+  await page.goto(`${host.origin}/api/webui/settings`); await page.evaluate(() => localStorage.removeItem('foxwarm_reading_places_v1'))
   await page.goto(host.origin); await waitForWebUiReady(page)
 }
 /** The reader's own scroll: no headless phone browser has momentum, so the gesture and the move are given. */
@@ -411,4 +413,29 @@ for (const [engine, phone, skip] of [['Chromium', phoneInChromium, false], ['Web
 
     await open(page, 'invoices'); await tap(TOGGLE)
     await page.waitForSelector('[data-session-panel-empty]', { visible: true })
+  }))
+
+for (const [engine, phone, skip] of [['Chromium', phoneInChromium, false], ['WebKit', phoneInWebKit, !process.env.FOXWARM_WEBKIT && 'FOXWARM_WEBKIT is not set']])
+  test(`${engine}: a reload, as after the phone dropped the page, opens at the paragraph and still offers what is new`, { skip }, () => phone(async page => {
+    const places = () => page.evaluate(() => JSON.parse(localStorage.getItem('foxwarm_reading_places_v1') ?? '[]').map(place => place.session))
+    const reopen = async () => { await page.reload(); await waitForWebUiReady(page); await showing(page, 'refunds'); await page.waitForSelector('[data-chat-session-id="refunds"] [data-conversation-body]', { visible: true }); await restingBox(page, FORM) }
+    await start(page); await open(page, 'refunds')
+    await scroll(page, -2200)
+    const text = await reading(page), place = await below(page, text)
+    await reopen()
+    await until(async () => Math.abs((await below(page, text) ?? 9999) - place) <= 1, 'the paragraph after a reload')
+    assert.equal(await shown(page, NEW_REPLY), 0)
+    // Dropped while away, with a reply in between.
+    await page.goto(host.origin + '/api/webui/settings')
+    await say('refunds', 'Anything else?', long(`${engine} away`)); await sleep(50); await idle('refunds')
+    await page.goto(host.origin + '/#chat/refunds'); await waitForWebUiReady(page)
+    await page.evaluate(() => window.foxwarmTest.switchToSession('refunds')); await showing(page, 'refunds')
+    await until(async () => Math.abs((await below(page, text) ?? 9999) - place) <= 1, 'the paragraph after coming back')
+    await page.waitForSelector(NEW_REPLY); await restingBox(page, NEW_REPLY); await page.tap(NEW_REPLY)
+    await until(async () => { const y = await below(page, `${engine} away begins here`); return y !== null && y >= 0 && y < 60 }, 'the new reply')
+    // At the end there is nothing to remember.
+    await page.waitForSelector(ARROW); await restingBox(page, ARROW); await page.tap(ARROW); await page.waitForSelector(ARROW, { hidden: true })
+    await until(async () => !(await places()).includes('refunds'), 'the place to be forgotten')
+    await reopen()
+    assert.equal(await shown(page, ARROW), 0, 'at the latest message')
   }))

@@ -1,17 +1,14 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { conversationUrl } from './useConversationPages'
 import { conversationQuery } from '../preparedChatHistory'
-import { getMessageStableKey, modelReplyId } from '../chatViewportState'
+import { getMessageStableKey, getReadingBoundary, modelReplyId, setReadingBoundary, type ReadingBoundary } from '../chatViewportState'
 import { hasConversationText } from './timelineRows'
 import type { Message } from './chatShared'
 import type { ConversationPage } from './conversationActivity'
 
-/** The last message a reader had when they left the end, and the reply being written then. */
-export interface ReadingBoundary { seq: number; replyId?: string }
 /** The first new reply: its message, or the row key of one still being written. */
 export type NewReply = { seq: number; key?: undefined } | { key: string; seq?: undefined }
 
-const boundaries = new Map<string, ReadingBoundary>()
 const SCAN_PAGE = '20'
 const SCAN_DELAY_MS = 300
 
@@ -66,9 +63,9 @@ export function useNewReply({ enabled, sessionId, requestId, latestSeq, loadedTo
   const currentRef = useRef(current)
   currentRef.current = current
   const finish = useCallback(() => {
-    if (!boundaries.has(sessionId)) return
+    if (!getReadingBoundary(sessionId)) return
     const next = currentRef.current()
-    boundaries.set(sessionId, next)
+    setReadingBoundary(sessionId, next)
     setState({ sessionId, boundary: next })
   }, [sessionId])
   const check = useCallback(() => { if (reply && isBeginningVisible(reply)) finish() }, [finish, isBeginningVisible, reply])
@@ -76,13 +73,13 @@ export function useNewReply({ enabled, sessionId, requestId, latestSeq, loadedTo
   useLayoutEffect(() => {
     if (!enabled || !latestSeq) return
     if (isFollowing()) {
-      boundaries.delete(sessionId)
+      if (getReadingBoundary(sessionId)) setReadingBoundary(sessionId, null)
       if (state) setState(null)
       return
     }
-    const known = boundaries.get(sessionId)
+    const known = getReadingBoundary(sessionId)
     const next = known ?? current()
-    if (!known) boundaries.set(sessionId, next)
+    if (!known) setReadingBoundary(sessionId, next)
     if (state?.sessionId !== sessionId || state.boundary !== next) setState({ sessionId, boundary: next })
     else check()
   })

@@ -244,6 +244,8 @@ const heldRead = (page, name) => page.waitForFunction(name => window.held[name]?
 async function openAtLatest(search, viewport) {
   const page = await browser.newPage()
   await page.setViewport(viewport)
+  // A phone keeps the place an earlier test read at.
+  await page.evaluateOnNewDocument(() => localStorage.removeItem('foxwarm_reading_places_v1'))
   await page.goto(fixtureUrl + '/' + search, { waitUntil: 'load' })
   await page.waitForSelector('[data-message-quote-block="5"] [data-message-quote-open]')
   await page.waitForFunction(selector => { const e = document.querySelector(selector); return e.scrollHeight - e.scrollTop - e.clientHeight <= 1 }, {}, SCROLLER)

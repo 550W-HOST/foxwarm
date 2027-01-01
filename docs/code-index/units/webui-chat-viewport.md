@@ -82,6 +82,12 @@ Lazy full-timeline expansion is part of that same user-intent contract: a regrou
 
 `useNewReply` owns it. The boundary is the last message known when follow is detached, plus the reply being written then, whose beginning the reader has had. It lives beside the page's reading positions, so a visit to another Session keeps the offer. A reply counts once its text starts to show: one with a phase while it streams, one without a phase once it is committed, because only the complete request tells a reply from a note beside tool calls. For those, and for messages that aren't loaded, the hook asks the conversation route with `commentary=0`, which already decides that; a phone that follows the end asks nothing. The offer ends when the reader opens it, scrolls its first lines into view, returns to the end or sends a message; what arrives later is offered again. `mainHostPhoneReading.e2e.mjs` covers it in Chromium and WebKit.
 
+### D-chat-phone-reading-place
+
+**User-approved design (2026-12-31, 2027-01-02): a phone keeps the reading position over a reload.** iOS drops pages in the background, and the in-page positions ended with them. `chatViewportState.ts` therefore also keeps, in `localStorage` (`foxwarm_reading_places_v1`), one message and offset for each of the 20 Sessions last left away from the end, with the [new reply](#d-chat-new-reply) boundary, so a reply that arrived meanwhile is still offered. A Session at its end has no entry and opens at the latest message. Saving waits half a second after a change and happens at once when the page is hidden.
+
+Only a viewport below 768px reads or writes it. Desktop still opens at the latest message after a reload. The restored position goes through the ordinary anchor restore, so a message that is gone falls back to the end.
+
 ### D-chat-tall-card-follow
 
 **Derived design for [reader-owned follow](#d-chat-user-follow-intent).** Natural-height measurement and the local slot preserve the directly chosen disclosure behavior. Their implementation must not introduce synthetic scrolling or a second follow state.
@@ -98,7 +104,7 @@ Capture the reader's row while the painted height is pinned. Measuring the natur
 
 **Selected state-lifetime design for [reader continuity](#d-chat-user-follow-intent).** Ephemeral anchors preserve mounted/remounted reading without making viewport state Session authority or persistent workspace content.
 
-Viewport state is ephemeral browser memory keyed by canonical Session ID and history mode, not workbench/local-storage state.
+Viewport state is ephemeral browser memory keyed by canonical Session ID and history mode, not workbench or local-storage state, apart from [the places a phone keeps](#d-chat-phone-reading-place).
 
 ### D-chat-desktop-context-overview
 
