@@ -25,7 +25,7 @@ Secondary files: packages/webui/src/components/FoxLoaders.css, packages/webui/sr
 
 ### Background line
 
-In the workbench the status slot has two fixed lines: the status and, under it, [what runs in the background](./webui-running-commands.md#the-line-under-the-status) (`ProcessingStatus` `backgroundLine` and `background`). Simple mode's long-running note and the queue padding above the status are separate from it.
+In the workbench the status slot has two fixed lines: the status and, under it, [what runs in the background](./webui-running-commands.md#the-line-under-the-status) (`ProcessingStatus` `backgroundLine` and `background`). Simple mode's long-running note, which also starts where the text of the messages does, and the queue padding above the status are separate from it.
 
 ### Status text changes
 
