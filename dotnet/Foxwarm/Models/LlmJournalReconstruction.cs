@@ -45,6 +45,25 @@ internal sealed record LlmJournalResultRow(
     long CompletedAt
 );
 
+/// <summary>One request of a Session, as a listing names it.</summary>
+internal sealed record LlmJournalRequestRow(
+    string RequestId,
+    int Iteration,
+    long CreatedAt,
+    int MessageCount
+);
+
+/// <summary>One usage-ledger row: a successful attempt.</summary>
+internal sealed record LlmJournalUsageRow(
+    string RequestId,
+    long CompletedAt,
+    string ModelKey,
+    double? Cost
+);
+
+/// <summary>What <see cref="ILlmJournalStore.ReadRangeAsync"/> reads: one Session and purpose over a time range.</summary>
+internal sealed record LlmJournalRange(string SessionId, string Purpose, long From, long To);
+
 /// <summary>
 /// The journal rows reconstruction reads, one query each, so every journal backend validates
 /// and assembles a request with the same code.

@@ -244,6 +244,29 @@ public sealed class EgressFileModeParityTests
     }
 
     [Fact]
+    public void WebPush()
+    {
+        // Like the other sites: the system proxy and the runtime's own connect.
+        using var before = new HttpClient(
+            new SocketsHttpHandler
+            {
+                AllowAutoRedirect = false,
+                UseCookies = false,
+                ConnectTimeout = TimeSpan.FromSeconds(5),
+            }
+        )
+        {
+            Timeout = Timeout.InfiniteTimeSpan,
+        };
+        using var sender = new Foxwarm.Channels.WebUi.WebPushSender(null, File);
+        var after = (HttpClient)
+            typeof(Foxwarm.Channels.WebUi.WebPushSender)
+                .GetField("http", BindingFlags.Instance | BindingFlags.NonPublic)!
+                .GetValue(sender)!;
+        Same(before, after);
+    }
+
+    [Fact]
     public void VectorEmbeddings()
     {
         using var before = new HttpClient { Timeout = TimeSpan.FromSeconds(60) };

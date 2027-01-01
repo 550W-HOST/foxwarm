@@ -180,6 +180,8 @@ internal sealed partial class VectorRuntime : IVectorOwner
             MainJsonContext.Text.JsonObject, token
         );
         var bodyText = await response.Content.ReadAsStringAsync(token);
+        // The error reaches a tool result, whose masking can't recognize a value that was cut.
+        string Excerpt() => SafeClip(redact?.Invoke(bodyText) ?? bodyText, 500);
         JsonObject? body;
         try
         {
@@ -188,7 +190,7 @@ internal sealed partial class VectorRuntime : IVectorOwner
         catch (System.Text.Json.JsonException)
         {
             throw new InvalidDataException(
-                $"Embedding service returned non-JSON response ({(int)response.StatusCode}): {SafeClip(bodyText, 500)}"
+                $"Embedding service returned non-JSON response ({(int)response.StatusCode}): {Excerpt()}"
             );
         }
         if (!response.IsSuccessStatusCode)
@@ -207,7 +209,7 @@ internal sealed partial class VectorRuntime : IVectorOwner
             || values.Any(value => SessionWait.Number(value) is null)
         )
             throw new InvalidDataException(
-                "Embedding service returned invalid embeddings payload: " + SafeClip(bodyText, 500)
+                "Embedding service returned invalid embeddings payload: " + Excerpt()
             );
         return values.Select(value => (float)SessionWait.Number(value)!.Value).ToArray();
     }

@@ -13,8 +13,7 @@ internal static class AcpConversation
     internal static IEnumerable<JsonObject> Effective(SessionSnapshot baseline, IArchiveSession archive)
     {
         var active = new SortedDictionary<long, JsonObject>();
-        var deleted = (baseline.AuthorityEnvelope["acpBinding"]?["deletedSeqs"] as JsonArray)?
-            .Select(value => value!.GetValue<long>()).ToHashSet();
+        var deleted = DeletedHistory.Read(baseline.AuthorityEnvelope);
         var spans = new List<(long Start, long End)>();
         var visited = new HashSet<long>();
         var reader = new ArchiveContextReader(archive);
@@ -69,7 +68,7 @@ internal static class AcpConversation
                         yield return current.Current.Value;
                         more = current.MoveNext();
                     }
-                    else if (deleted?.Contains(first) != true)
+                    else if (!deleted.Contains(first))
                         yield return raw ?? throw new InvalidDataException("Missing original message.");
                     first++;
                 }

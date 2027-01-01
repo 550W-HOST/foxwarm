@@ -88,6 +88,10 @@ public sealed class QQBotMediaTests
             );
             Assert.Contains(source == "local" ? "[QQ image attachment: fixture.png" : "source=\"platform-history\"", text);
         }
+        // Only the current message has its sender's words.
+        var own = string.Join("\n", ChannelOwnText.Passages(history));
+        Assert.Contains("caption", own);
+        Assert.DoesNotContain("earlier", own);
     }
 
     [Theory]

@@ -216,6 +216,10 @@ export class QuestionAnswerError extends Error {
   constructor(message: string, readonly status: number, readonly notOpen: boolean) { super(message) }
 }
 
+/** Why an answer could not be sent, for its form. */
+export const answerFailureText = (error: unknown): string =>
+  error instanceof QuestionAnswerError && error.notOpen ? t('questions.alreadyResolved') : error instanceof Error ? error.message : t('questions.sendFailed')
+
 export async function fetchSessionQuestions(sessionId: string, signal?: AbortSignal): Promise<SessionQuestionsView> {
   const response = await fetch(`${API_BASE_PATH}/sessions/${encodeURIComponent(sessionId)}/questions`, { signal })
   if (!response.ok) throw new Error(t('questions.loadFailed', { status: response.status }))

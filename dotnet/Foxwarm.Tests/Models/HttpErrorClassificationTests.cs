@@ -58,6 +58,67 @@ public sealed class HttpErrorClassificationTests
     public void Input_overflow_is_distinct_from_rate_quota_media_and_output_limits(string message, bool expected) =>
         Assert.Equal(expected, RequestSizeDiagnostics.ContextRejected(message));
 
+    [Theory]
+    [InlineData("{\"error\":\"Incorrect API key provided.\"}", true)]
+    [InlineData("{\"error\":{\"message\":\"Please pass a valid API key\"}}", true)]
+    [InlineData("{\"error\":{\"message\":\"API key not valid. Please pass a valid API key.\"}}", true)]
+    [InlineData("{\"error\":{\"code\":\"invalid_api_key\",\"message\":\"No.\"}}", true)]
+    [InlineData("{\"error\":{\"details\":[{\"reason\":\"API_KEY_INVALID\"}]}}", true)]
+    [InlineData("Your account has a valid API key but no remaining credits.", false)]
+    [InlineData("The API key is valid, but this model needs a paid plan.", false)]
+    [InlineData("{\"error\":\"Unknown parameter\"}", false)]
+    [InlineData("[{\"error\":{\"code\":400,\"message\":\"Please pass a valid API key\",\"status\":\"INVALID_ARGUMENT\"}}]", true)]
+    [InlineData("{\"code\":\"invalid-argument\",\"error\":\"Incorrect API key provided.\"}", true)]
+    [InlineData("{\"error\":{\"code\":\"invalid_argument\",\"message\":\"Invalid schema for response_format\",\"input\":{\"enum\":[\"authentication_error\",\"rate_limit_error\"]}}}", false)]
+    [InlineData("{\"error\":{\"code\":\"bad_request\",\"message\":\"Rejected.\",\"input\":{\"type\":\"authentication_error\",\"text\":\"invalid api key\"}}}", false)]
+    [InlineData("{\"error\":{\"code\":\"insufficient_quota\",\"message\":\"Your API key is not valid for the free tier. Add credits.\"}}", false)]
+    [InlineData("{\"error\":{\"message\":\"Invalid value: 'incorrect api key'.\",\"param\":\"input\"}}", false)]
+    [InlineData("{\"error\":{\"message\":\"Rejected.\",\"input\":\"it says: invalid api key, and then", false)]
+    [InlineData("Incorrect API key provided.", true)]
+    public void A_bad_request_counts_as_a_refused_key_only_when_it_says_so(string body, bool refused)
+    {
+        var failure = ModelAttemptFailure.Http(400, body);
+        Assert.Equal(refused ? "authentication" : null, failure.Cause);
+        // Like a 401, so a failover route moves to its next target.
+        Assert.Equal(refused, failure.Retryable);
+        Assert.Equal(refused, failure.Countable);
+    }
+
+    [Theory]
+    [InlineData(400, "{\"error\":{\"message\":\"Please pass a valid API key\"}}", 2)]
+    [InlineData(401, "{\"error\":{\"message\":\"Unauthorized\"}}", 2)]
+    [InlineData(400, "{\"error\":{\"message\":\"Unknown parameter\"}}", 1)]
+    [InlineData(400, "{\"error\":{\"code\":\"invalid_argument\",\"message\":\"Invalid schema\",\"input\":{\"enum\":[\"authentication_error\"]}}}", 1)]
+    public async Task A_refused_key_moves_a_failover_route_to_its_next_target(int status, string body, int requests)
+    {
+        await using var peer = new ScriptedResponsesSequenceServer(requests, (index, stream, _) => index == 0
+            ? LoopbackResponsesServer.WriteResponseAsync(stream, status, "application/json", Encoding.UTF8.GetBytes(body))
+            : LoopbackResponsesServer.WriteResponseAsync(stream, 200, "text/event-stream", Encoding.UTF8.GetBytes(
+                "data: {\"type\":\"response.completed\",\"response\":{\"output\":[{\"type\":\"message\",\"role\":\"assistant\",\"content\":[{\"type\":\"output_text\",\"text\":\"fallback accepted\"}]}]}}\n\n")));
+        JsonObject Provider() => new()
+        {
+            ["providerType"] = "openai-responses", ["baseUrl"] = peer.BaseUri.ToString(), ["apiKey"] = "synthetic-key", ["models"] = new JsonArray("wire"),
+        };
+        var catalog = HostModels.Parse(new JsonObject { ["providers"] = new JsonObject
+        {
+            ["a"] = Provider(),
+            ["b"] = Provider(),
+            ["route"] = new JsonObject { ["providerType"] = "failover", ["targets"] = new JsonArray("a/wire", "b/wire"), ["failureThreshold"] = 1 },
+        }}, new());
+        using var http = ProviderHttpRequest.CreateClient(Foxwarm.Net.EgressPolicy.Unguarded);
+        var owner = TestModelOwners.Create(http, new ResponsesClientOptions(peer.BaseUri, "wire", "a/wire", "", "", 713),
+            new ModelRouting(), (_, _) => Task.CompletedTask);
+        using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+        var request = owner.RequestAsync(new("s", owner.Capture(catalog, "route", null), "cache", "turn",
+            RequestHistory.FromMutable([]), (_, _) => Task.FromResult("prompt"), ModelRequestScope.LowLevel, "low-level"),
+            new() { Retry = _ => Task.FromResult(false) }, deadline.Token);
+        if (requests == 2)
+            Assert.Contains("fallback accepted", (await request).AssistantMessage!.ToJsonString());
+        else
+            await Assert.ThrowsAsync<ModelRequestException>(() => request);
+        Assert.Equal(requests, peer.RequestCount);
+    }
+
     [Fact]
     public void Connection_failures_identify_the_transport_without_changing_retry_policy()
     {

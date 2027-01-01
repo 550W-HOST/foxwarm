@@ -119,7 +119,7 @@ internal sealed partial class ImageBlobStore(
             : null;
         var extension = Extension(mime);
         var (blobId, sha) = await WriteBlobAsync(bytes, extension, token);
-        return new JsonObject
+        var reference = new JsonObject
         {
             ["imageId"] = imageId,
             ["blobId"] = blobId,
@@ -130,6 +130,10 @@ internal sealed partial class ImageBlobStore(
             ["width"] = probe?.Width,
             ["height"] = probe?.Height,
         };
+        // Width and height are the file's; shown upright, this image has them the other way round.
+        if (probe is not null && RasterCodec.Swaps(probe.Origin))
+            reference["turned"] = true;
+        return reference;
     }
 
     // Content-addressed write shared by images and audio: the selected store owns publication.
@@ -488,7 +492,7 @@ internal sealed partial class ImageBlobStore(
             ["byteLength"] = length,
             ["sha256"] = hash,
         };
-        foreach (var key in new[] { "format", "width", "height" })
+        foreach (var key in new[] { "format", "width", "height", "turned" })
             if (value[key] is not null)
                 reference[key] = value[key]!.DeepClone();
         return reference;

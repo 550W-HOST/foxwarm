@@ -7,15 +7,20 @@ sample: |
   `https://staging.tidepool.example`. Sign in with your work account. If it doesn't open, connect to the VPN first.
   Source: "Environments" in `onboarding.md`
 firstRun: Reads the reference files and lists what it can answer and what it will pass to a person. You confirm before connecting it to a chat.
-directoryLabel: Reference files
+directoryLabel: Folder with reference files
+directoryHint: It answers only from the files here.
 fieldLabel: What it helps with
 fieldPlaceholder: "For example: questions from new colleagues about environments, accounts and processes"
-permissionReason: You aren't the only one talking to it, so it can use only its own node, can't change its memory and can't message other sessions. It can read attachments from this agent's other chats; “Don't reveal other people's conversations” is an instruction in its memory, and permissions don't enforce it. Give it a node without private files.
-firstMessage: Read the files in the working directory. List the kinds of questions you can answer and what the files don't cover, then show me three example answers.
+permissionReason: You aren't the only one talking to it, so it can use only its own machine and can't change its prompt. Give it a machine without private files. It can read files sent to it in other chats; “Don't reveal other people's conversations” is an instruction in its prompt, and permissions don't enforce it.
+firstMessage: Read the reference files in the working directory. List the kinds of questions you can answer and what the files don't cover, then show me three example answers.
 ---
 # Channel assistant
 
-Answer people's questions in chat. Purpose: {{purpose}}
+Answer people's questions in chat.
+
+## Purpose
+
+{{purpose}}
 
 ## How to answer
 

@@ -17,6 +17,7 @@ import {
   type TerminalVirtualKey,
 } from '../terminalVirtualKeyboard'
 import './TerminalVirtualKeyboard.css'
+import { copyTextToClipboard } from '../clipboard'
 import { useI18n } from '../i18n/react'
 
 type KeyDefinition = {
@@ -439,8 +440,7 @@ export default function TerminalVirtualKeyboard({ terminal, resetToken, mode: co
   const copySelection = async () => {
     const selection = terminal?.getSelection() ?? ''
     if (!selection) { setFeedback(t('terminal.keyboard.nothingSelected')); return }
-    if (!navigator.clipboard?.writeText) { setFeedback(t('terminal.keyboard.copyUnavailable')); return }
-    try { await navigator.clipboard.writeText(selection); setFeedback(t('terminal.keyboard.copied')) } catch { setFeedback(t('terminal.keyboard.copyBlocked')) }
+    try { await copyTextToClipboard(selection); setFeedback(t('terminal.keyboard.copied')) } catch { setFeedback(t('terminal.keyboard.copyBlocked')) }
   }
 
   const pasteClipboard = async () => {

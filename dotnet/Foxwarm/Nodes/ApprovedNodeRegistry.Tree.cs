@@ -36,7 +36,7 @@ internal sealed partial class ApprovedNodeRegistry
         return new(this);
     }
 
-    private Mutation? TryBeginMutation() => mutations.Wait(0) ? new(this) : null;
+    internal Mutation? TryBeginMutation() => mutations.Wait(0) ? new(this) : null;
 
     internal void ConfigureLimits(Func<(int MaxDepth, int MaxChildren)> limits) =>
         treeLimits = limits;
@@ -123,6 +123,8 @@ internal sealed partial class ApprovedNodeRegistry
             NodeProviderRegistry.ValidateId(parent);
             if (!parents.ContainsKey(parent))
                 throw new InvalidDataException("Authorization parent Node not found: " + parent);
+            if (ProviderNodes(document)[parent] is JsonObject provider && provider["descriptor"] is null)
+                throw new InvalidDataException("Parent provisioning is unconfirmed. Refresh the Node list first.");
             if (
                 Pending(document)
                     .Any(pair => SessionWait.Text(pair.Value?["approvedNodeId"]) == parent)
@@ -193,10 +195,11 @@ internal sealed partial class ApprovedNodeRegistry
             foreach (var (id, raw) in ProviderNodes(next).ToArray())
             {
                 var provider = SessionWait.Text(raw?["provider"])!;
-                if (!parents.ContainsKey(provider))
+                if (!parents.ContainsKey(provider) && !SessionCatalog.Flag(raw?["dynamicParent"]))
                     raw!["absent"] = true;
                 if (
                     parents.TryGetValue(provider, out var parent)
+                    && !SessionCatalog.Flag(raw?["dynamicParent"])
                     && SessionWait.Text(raw?["parentNode"]) != parent
                 )
                 {
@@ -242,13 +245,9 @@ internal sealed partial class ApprovedNodeRegistry
 
     internal void ObserveProviders(
         IReadOnlyDictionary<string, JsonArray> inventories,
-        Mutation? mutation = null
+        Mutation scope
     )
     {
-        using var owned = mutation is null ? TryBeginMutation() : null;
-        if (mutation is null && owned is null)
-            return; // Concurrent inspection never waits for an external mutation's receipt.
-        var scope = mutation ?? owned!;
         scope.Require(this);
         lock (gate)
         {
@@ -310,27 +309,39 @@ internal sealed partial class ApprovedNodeRegistry
         }
     }
 
-    internal void RecordProviderNode(string provider, JsonObject descriptor, Mutation mutation)
+    internal string? DynamicParent(string id)
+    {
+        lock (gate)
+        {
+            var record = ProviderNodes(data)[id];
+            return SessionCatalog.Flag(record?["dynamicParent"]) ? SessionWait.Text(record?["parentNode"]) : null;
+        }
+    }
+
+    internal void RecordProviderNode(
+        string provider, string id, JsonObject? descriptor, Mutation mutation, string? requestedParent = null
+    )
     {
         mutation.Require(this);
         Change(
             next =>
             {
-                var id = SessionWait.Text(descriptor["id"])!;
                 if (!ProviderNodes(next).ContainsKey(id))
                 {
                     RequireFresh(next, id);
-                    var parent = providerParents.GetValueOrDefault(provider);
+                    var parent = requestedParent ?? providerParents.GetValueOrDefault(provider);
                     RequireAdmission(next, id, parent);
                     ProviderNodes(next)[id] = new JsonObject
                     {
                         ["nodeId"] = id,
                         ["provider"] = provider,
                         ["parentNode"] = parent,
+                        ["dynamicParent"] = requestedParent is not null,
                     };
                 }
                 ProviderNodes(next)[id]!.AsObject().Remove("absent");
-                ProviderNodes(next)[id]!["descriptor"] = descriptor.DeepClone();
+                if (descriptor is not null)
+                    ProviderNodes(next)[id]!["descriptor"] = descriptor.DeepClone();
                 return true;
             },
             mutation

@@ -5,7 +5,7 @@ import ComposerVoiceButton from './ComposerVoiceButton'
 import AcpModelPicker, { type ChangeAcpSelection } from './AcpModelPicker'
 import { BEFORE_UPDATE_RELOAD } from '../updateReload'
 import { useMobileChatViewport } from '../chatPreferences'
-import { memo, useCallback, useEffect, useImperativeHandle, useMemo, useRef, useState, useSyncExternalStore } from 'react'
+import { memo, useCallback, useEffect, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
 import type { ReactNode, Ref } from 'react'
 import type { QuoteReference } from '../messageQuote'
 import { noteText, readNotes, removeNotes, serializeNotes, useNotes } from '../docNotes'
@@ -125,6 +125,8 @@ interface ChatComposerProps {
   aboveInput?: ReactNode
   /** The Session is waiting on a question, so a sent message answers it. */
   answersQuestion?: boolean
+  /** Out of sight with its draft kept, while something else takes its place. It takes no dropped files. */
+  hidden?: boolean
   onSend: (payload: ComposerMessage) => Promise<SendResult>
   /** Receives the function that puts a quote at the draft's caret and moves the focus there. */
   insertQuoteRef?: Ref<InsertQuote>
@@ -149,6 +151,9 @@ interface ChatComposerProps {
     cancel: () => void
   }>
 }
+
+/** CSS px between the header and the bottom of the Chat below which the input can't keep its usual layout under an open request. */
+const LINE_COMPOSER_ROOM = 300
 
 const ChatComposer = memo(function ChatComposer({
   sessionRuntime,
@@ -199,6 +204,7 @@ const ChatComposer = memo(function ChatComposer({
   onHeightChange,
   aboveInput,
   answersQuestion = false,
+  hidden = false,
   onSend,
   insertQuoteRef,
   openNodePickerRef,
@@ -487,6 +493,21 @@ const ChatComposer = memo(function ChatComposer({
     }
   }, [onHeightChange])
 
+  // Between the header and the bottom of a low split pane, or over a keyboard with notices, an open
+  // request and the usual input don't both fit; index.css then lays the input out in one row.
+  useLayoutEffect(() => {
+    const root = rootRef.current, area = root?.parentElement
+    if (!root || !area) return
+    const measure = () => {
+      const header = parseFloat(getComputedStyle(root).getPropertyValue('--chat-mobile-header-height')) || 0
+      if (area.clientHeight) root.toggleAttribute('data-composer-line', area.clientHeight - header < LINE_COMPOSER_ROOM)
+    }
+    // Its first report comes before the first paint, but after the Chat has its size.
+    const observer = new ResizeObserver(measure)
+    observer.observe(area)
+    return () => observer.disconnect()
+  }, [])
+
   const slashCompletion = useMemo(
     () => webUiIdentityMode || isMember() || plainInput === null ? null : getSlashCommandCompletion(plainInput, availableCommands),
     [availableCommands, webUiIdentityMode, plainInput],
@@ -558,18 +579,13 @@ const ChatComposer = memo(function ChatComposer({
   // With a draft the send position holds Send; Stop stays reachable as a small button beside it.
   const showSideStop = !showStop && !!onStop && (sessionRunning || stopPending)
 
-  // Reattaching the same name, type and size leaves the draft unchanged, so the file store's
-  // own change count keeps availability current.
-  const [attachmentFileRevision, setAttachmentFileRevision] = useState(0)
+  // Reattaching the same name, type and size leaves the draft unchanged; the count renders the
+  // attachments again.
+  const [, setAttachmentFileRevision] = useState(0)
   const reattachFile = useCallback((ref: string, file: File) => {
     setMessageAttachmentFile(sessionId, ref, file)
     setAttachmentFileRevision(revision => revision + 1)
   }, [sessionId])
-  const availableAttachments = useMemo(() => attachmentSegments.flatMap(segment => {
-    const file = getMessageAttachmentFile(sessionId, segment.ref)
-    return file ? [{ ref: segment.ref, file }] : []
-  }), [attachmentSegments, sessionId, attachmentFileRevision])
-  const hasMissingAttachments = availableAttachments.length !== attachmentSegments.length
   const showImageInputHint = !isExternalRuntime(sessionRuntime)
     && shouldShowImageInputHint(modelOptions, currentModelKey || defaultModelKey, attachmentSegments)
   const showAudioInputHint = !isExternalRuntime(sessionRuntime)
@@ -616,16 +632,22 @@ const ChatComposer = memo(function ChatComposer({
   const handleSubmit = useCallback(async (e?: React.FormEvent, delivery: SendDelivery = 'now') => {
     if (e) e.preventDefault()
     if (unavailable || loading || recordingLockRef.current || submitInFlightRef.current || getSessionSendState(sessionId).sending) return
+    // The message is what the editor shows now, letters still being composed included. Its text and
+    // its files come from this one draft.
     const submittedDraft = editorRef.current?.flushForSubmit() || draftRef.current
     const submittedInput = serializeComposerDraft(submittedDraft)
-    if (!submittedInput.trim() && attachmentSegments.length === 0 && !notes.length) return
-    if (hasMissingAttachments) {
+    const refs = submittedDraft.segments.flatMap(segment => segment.type === 'attachment' ? [segment.ref] : [])
+    if (!submittedInput.trim() && !refs.length && !notes.length) return
+    const attachments = refs.flatMap(ref => {
+      const file = getMessageAttachmentFile(sessionId, ref)
+      return file ? [{ ref, file }] : []
+    })
+    if (attachments.length !== refs.length) {
       setDraftPersistenceError(t('composer.draft.reattach'))
       return
     }
 
     const targetSessionId = sessionId
-    const attachments = availableAttachments
     const command = isKnownCommand(submittedInput.trim())
     if (command && notifiedSessions(submittedDraft).length) {
       setDraftPersistenceError(t('composer.mention.notifyCommand'))
@@ -640,7 +662,7 @@ const ChatComposer = memo(function ChatComposer({
     if (!submittedInput.trim() && !attachments.length && !noted.length) return
     const content = { draft: noted.length ? makeComposerDraft([{ type: 'text', text: serializeNotes(noted, true) + (submittedInput.trim() || attachments.length ? '\n\n' : '') }, ...submittedDraft.segments]) : submittedDraft, files: attachments }
     const origin = (e?.nativeEvent as SubmitEvent | undefined)?.submitter || document.activeElement
-    const focusRequest = origin && rootRef.current?.contains(origin) ? { origin, accepted: false } : null
+    const focusRequest = origin && rootRef.current?.contains(origin) && editorRef.current?.keepsFocus() ? { origin, accepted: false } : null
     sendFocusRef.current = focusRequest
     const submission = command ? beginSubmission(targetSessionId, content) : null
     if (!command && !queue.append(content, delivery)) return
@@ -667,7 +689,7 @@ const ChatComposer = memo(function ChatComposer({
       finishSubmission(targetSessionId, submission, result)
     }
     if (result.accepted && focusRequest) focusRequest.accepted = true
-  }, [attachmentSegments.length, availableAttachments, commitDraft, hasMissingAttachments, loading, notes, onSend, queue, sessionId, unavailable])
+  }, [commitDraft, loading, notes, onSend, queue, sessionId, unavailable])
 
   const [sendMenuAnchor, setSendMenuAnchor] = useState<HTMLElement | null>(null)
   const sendMenuEntries = useMemo((): ContextMenuEntry[] => {
@@ -761,7 +783,7 @@ const ChatComposer = memo(function ChatComposer({
   // each file once.
   useEffect(() => {
     const chat = rootRef.current?.closest<HTMLElement>('.foxwarm-chat-root')
-    if (!chat || unavailable) return
+    if (!chat || unavailable || hidden) return
     let timer = 0
     // The Session panel shows other Sessions too, so it takes no files for this one. A key file
     // dropped on a question for a secret must not become an attachment; the page ignores it.
@@ -793,7 +815,7 @@ const ChatComposer = memo(function ChatComposer({
       chat.removeEventListener('dragover', over)
       chat.removeEventListener('drop', drop)
     }
-  }, [unavailable])
+  }, [unavailable, hidden])
 
   const pushAsrDebug = useCallback((message: string) => {
     const timestamp = new Date().toLocaleTimeString([], { hour12: false })
@@ -1066,7 +1088,7 @@ const ChatComposer = memo(function ChatComposer({
   return (
     <div
       ref={rootRef}
-      className="foxwarm-chat-composer foxwarm-content-gutter pointer-events-none absolute inset-x-0 bottom-0 z-20 pt-10"
+      className={`foxwarm-chat-composer foxwarm-content-gutter pointer-events-none absolute inset-x-0 bottom-0 z-20 pt-10 ${hidden ? '!hidden' : ''}`}
     >
       {isDragging && (
         <div data-composer-drop-hint className="absolute inset-0 flex items-center justify-center bg-fw-accent-surface/80 dark:bg-fw-accent-surface-strong/40 pointer-events-none">
@@ -1233,7 +1255,7 @@ const ChatComposer = memo(function ChatComposer({
         {!!pending.rows.length && isKnownCommand(input.trim()) && <div className="px-3 pb-1 text-fw-small text-fw-warning" role="alert">{t('composer.pending.command')}</div>}
         {showImageInputHint && <div className="px-3 pb-1 text-xs text-fw-warning" role="status" data-image-input-hint="true">{t('composer.imageUnsupported')}</div>}
         {showAudioInputHint && <div className="px-3 pb-1 text-xs text-fw-warning" role="status" data-audio-input-hint="true">{t('composer.audioUnsupported')}</div>}
-        <div className="flex items-center justify-between gap-2 px-2 pb-1">
+        <div data-composer-toolbar className="flex items-center justify-between gap-2 px-2 pb-1">
           <div className="flex min-w-0 flex-1 items-center gap-1">
             <div className="flex min-w-0 shrink-0 items-center gap-1 pb-0.5">
               <button

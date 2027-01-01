@@ -2,6 +2,7 @@
 // expanded-rules preview of a scripted policy.
 export default {
   'toolAuthorization.description': 'Rules that decide which tools Agents and connected clients can use.',
+  'toolAuthorization.hint': 'You don’t normally need to change this. To be asked before certain commands run, tell an Agent, or start from Insert example.',
   'toolAuthorization.absent': 'No policy yet. Agents can use every tool their own rules allow; connected clients can’t use any.',
   // First setup: a draft that leaves configuration changes to chosen Agents.
   'toolAuthorization.management.open': 'Choose management Agents…',

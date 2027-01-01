@@ -81,6 +81,9 @@ test('a final request failure is explained in the interface language; the origin
   assert.equal(denied.action, 'open-model-settings')
   assert.equal(failure({ cause: 'model-not-found' }).summary, en.text('timeline.notice.cause.modelNotFound', { model: 'custom/gpt-x' }))
   assert.equal(failure({ cause: 'authentication' }).summary, en.text('timeline.notice.cause.authentication'))
+  // A refused key names its model, so Models can open that key; other causes don't.
+  assert.equal(failure({ cause: 'authentication' }).modelKey, 'custom/gpt-x')
+  assert.equal(denied.modelKey, undefined)
   assert.equal(failure({ cause: 'missing-api-key' }).summary, en.text('timeline.notice.cause.missingApiKey'))
   const connection = { cause: 'connection-failed', host: 'models.example:8443' }
   const warning = failure({ ...connection, final: false })

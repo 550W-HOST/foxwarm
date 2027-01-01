@@ -376,8 +376,7 @@ public sealed partial class AcpRuntimeTests
     public async Task Switch_reserves_native_tools_and_space_for_followup_turns()
     {
         await using var f = await AcpRuntimeFixture.CreateAsync();
-        const int threshold = 32000;
-        f.Owner.Entry.WithState(s => s.AuthorityEnvelope["compactThresholdTokens"] = threshold);
+        var threshold = await LimitHistory(f, 12000);
         await AppendAsync(f, Enumerable.Range(1, 200).Select(i => InputRow($"row-{i}:" + new string('x', 900))));
         await f.RunAsync("last question", async peer => await Play(peer, "s", "answer"));
         Assert.Null(f.Failure);

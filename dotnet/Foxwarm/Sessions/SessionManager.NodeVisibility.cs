@@ -410,12 +410,24 @@ internal sealed partial class SessionManager
         ToolVisibilityContext context,
         string providerId,
         JsonArray declared,
-        bool anyNodeDestroy
+        bool anyNodeDestroy,
+        bool dynamicParent = false
     )
     {
         var parent = NodeProviders.ProviderParent(providerId);
-        IReadOnlyList<string>? parentTargets = parent is null ? null : [parent];
         var delegated = agents.CreatedBy(context.Agent) is not null;
+        bool CreationVisible(string action)
+        {
+            var args = new JsonObject { ["action"] = action, ["providerId"] = providerId };
+            var known = new HashSet<string>(StringComparer.Ordinal) { "action", "providerId" };
+            if ((action == "ensure" || !delegated || parent is not null)
+                && NodeActionVisible(context, args, parent is null ? null : [parent], known))
+                return true;
+            // Placement and authority are independent: another Node can be the allowed parent.
+            return dynamicParent && context.Forest.Ids.Any(id =>
+                id.StartsWith(providerId + "/", StringComparison.Ordinal)
+                && NodeActionVisible(context, args, [id], known));
+        }
         var result = new JsonArray();
         foreach (var action in declared.Select(SessionWait.Text).OfType<string>())
         {
@@ -427,19 +439,7 @@ internal sealed partial class SessionManager
                     null,
                     NodeTargetArgs
                 ),
-                "create" => !(delegated && parent is null)
-                    && NodeActionVisible(
-                        context,
-                        new JsonObject { ["action"] = "create", ["providerId"] = providerId },
-                        parentTargets,
-                        new HashSet<string>(StringComparer.Ordinal) { "action", "providerId" }
-                    ),
-                "ensure" => NodeActionVisible(
-                        context,
-                        new JsonObject { ["action"] = "ensure", ["providerId"] = providerId },
-                        parentTargets,
-                        new HashSet<string>(StringComparer.Ordinal) { "action", "providerId" }
-                    ),
+                "create" or "ensure" => CreationVisible(action),
                 "destroy" => anyNodeDestroy,
                 _ => false,
             };

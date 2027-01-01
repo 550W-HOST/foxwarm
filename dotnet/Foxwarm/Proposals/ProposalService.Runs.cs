@@ -2,6 +2,7 @@ using System.Collections.Concurrent;
 using System.Text;
 using System.Text.Json.Nodes;
 using Foxwarm.Sessions;
+using Foxwarm.Tools;
 
 namespace Foxwarm.Proposals;
 
@@ -320,6 +321,7 @@ internal sealed partial class ProposalService
                     relations,
                     memory.ToString().TrimEnd(),
                     skills.ToString().TrimEnd(),
+                    Targets.NestedMemoryFiles(family),
                     PriorProposals(family),
                     factText,
                     FactPromotion.WindowDays,
@@ -411,7 +413,8 @@ internal sealed partial class ProposalService
         string instruction,
         string purpose,
         ProposalValidator validator,
-        CancellationToken token
+        CancellationToken token,
+        SessionToolExecutor.BatchPlacement? placement = null
     )
     {
         ProposalAnswer? last = null;
@@ -420,8 +423,9 @@ internal sealed partial class ProposalService
             new ReviewJobRequest(
                 instruction,
                 purpose,
-                async (text, checkToken) =>
+                async (text, read, checkToken) =>
                 {
+                    validator.Read = read;
                     last = await validator.ValidateAsync(text, checkToken);
                     if (last.Valid)
                         return null;
@@ -442,7 +446,8 @@ internal sealed partial class ProposalService
                         failure[..Math.Min(400, failure.Length)],
                         code
                     );
-                }
+                },
+                Placement: placement
             ),
             token
         );

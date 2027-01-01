@@ -4,13 +4,13 @@
 import assert from 'node:assert/strict'
 import { writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
-import { createHostFixture, sleep, until } from './mainHostFixture.mjs'
+import { codeChromeArgs, createHostFixture, sleep, until } from './mainHostFixture.mjs'
 import { waitForWebUiReady } from './webuiReadiness.mjs'
 import { catalog } from './i18nCatalog.mjs'
 import { screenshotDir } from './screenshots.mjs'
 
 const shots = screenshotDir(import.meta.url)
-const fixture = await createHostFixture('tab-strip', {})
+const fixture = await createHostFixture('tab-strip', { chromeArgs: codeChromeArgs })
 const STATE_KEY = ['foxwarm', 'workbench', 'state', 'v4'].join('_')
 let failed = false
 try {

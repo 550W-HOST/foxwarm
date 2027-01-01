@@ -129,16 +129,17 @@ export async function readNodeTransferFile(filePath: string, agentName: string, 
   return buildNodeTransferFilePayload(filePath, buffer);
 }
 
-export async function writeNodeTransferFile(filePath: string, agentName: string, dataBase64: string, overwrite = false, restrictToAgentDir = true, sessionCwd?: string): Promise<NodeTransferWriteResult> {
+export async function writeNodeTransferFile(filePath: string, agentName: string, dataBase64: string, overwrite = false, restrictToAgentDir = true, sessionCwd?: string, privateCreate = false): Promise<NodeTransferWriteResult> {
+  if (privateCreate && (overwrite || !path.isAbsolute(filePath) || process.platform === 'win32')) throw new Error('Private creation requires a new absolute POSIX path.');
   if (typeof dataBase64 !== 'string') throw new Error('dataBase64 is required');
   const fullPath = resolveNodeTransferPath(filePath, agentName, restrictToAgentDir, sessionCwd);
   const exists = await fs.pathExists(fullPath);
   if (exists && !overwrite) throw new Error(`File already exists: ${filePath}. Use overwrite=true to replace it.`);
   const buffer = Buffer.from(dataBase64, 'base64');
-  await fs.ensureDir(path.dirname(fullPath));
+  if (!privateCreate) await fs.ensureDir(path.dirname(fullPath));
   const tempPath = `${fullPath}.${process.pid}.${crypto.randomBytes(6).toString('hex')}.tmp`;
   try {
-    await fs.writeFile(tempPath, buffer, { flag: 'wx' });
+    await fs.writeFile(tempPath, buffer, { flag: 'wx', ...(privateCreate ? { mode: 0o600 } : {}) });
     if (overwrite) {
       await fs.rename(tempPath, fullPath);
     } else {

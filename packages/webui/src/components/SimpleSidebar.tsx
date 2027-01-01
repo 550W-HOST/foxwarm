@@ -154,7 +154,7 @@ export default function SimpleSidebar(props: SimpleSidebarProps) {
   const drawer = variant === 'drawer'
   return (
     <nav data-simple-sidebar={variant} aria-label={t('simple.sidebar.label')}
-      className={`flex h-full min-h-0 shrink-0 flex-col bg-fw-sidebar-surface ${drawer ? 'w-[min(20rem,86vw)] shadow-2xl' : 'w-[18rem] border-r border-fw-border'}`} data-frame-row="column">
+      className={`flex h-full min-h-0 shrink-0 flex-col bg-fw-sidebar-surface ${drawer ? 'foxwarm-safe-area-shell w-[min(20rem,86vw)] shadow-2xl' : 'w-[18rem] border-r border-fw-border'}`} data-frame-row="column">
       <div className="flex shrink-0 items-center gap-2 px-3 pb-2 pt-3" data-frame-drag>
         <FoxwarmMark className="h-6 w-6 shrink-0" />
         <span className="min-w-0 flex-1 truncate text-[15px] font-semibold text-fw-text-strong">{brandName}</span>

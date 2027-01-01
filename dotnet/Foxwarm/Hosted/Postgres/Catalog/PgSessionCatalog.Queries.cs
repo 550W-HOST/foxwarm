@@ -528,7 +528,7 @@ internal sealed partial class PgSessionCatalog
                     }
                 using (
                     var command = Command(tx,
-                        $"SELECT agent,COUNT(*) FROM session_catalog WHERE (question_open>0 OR {ShownWaitSql}) AND busy=0 GROUP BY agent",
+                        $"SELECT agent,COUNT(*) FROM session_catalog WHERE (question_open>0 OR {ShownWait(1)}) AND busy=0 GROUP BY agent",
                         (double)window.Since,
                         (double)window.Now
                     )
@@ -656,6 +656,43 @@ internal sealed partial class PgSessionCatalog
             });
     }
 
+    public (string[] Ids, int Total) ActiveDescendants(string id, string[] active, string[] local, AttentionWindow window, int limit)
+    {
+        if (!Storable(id))
+            return ([], 0);
+        const string failed = "COALESCE(NOT wait_present AND metadata_json::json->'meta'->>'llmFailed'='true',false)";
+        var sql =
+            DescendantCte
+            + $"""
+                SELECT c.session_id,count(*) OVER() FROM session_catalog c JOIN subtree s ON s.session_id=c.session_id
+                WHERE c.session_id<>$1 AND (c.session_id = ANY($5) OR NOT (c.session_id = ANY($6)) AND (question_open>0 OR queue_length>0 OR {ShownWait(2)} OR {failed}))
+                ORDER BY {failed},recent_rank,c.session_id LIMIT $4
+                """;
+        using (ReadGate())
+            return Read(tx =>
+            {
+                using var command = Command(
+                    tx,
+                    sql,
+                    id,
+                    (double)window.Since,
+                    (double)window.Now,
+                    (long)limit,
+                    TextArray(StorableIds(active)),
+                    TextArray(StorableIds(local))
+                );
+                using var reader = command.ExecuteReader();
+                var ids = new List<string>();
+                var total = 0;
+                while (reader.Read())
+                {
+                    ids.Add(reader.GetString(0));
+                    total = checked((int)reader.GetInt64(1));
+                }
+                return (ids.ToArray(), total);
+            });
+    }
+
     public HashSet<string> FilterDescendants(string id, string[] candidates)
     {
         var result = new HashSet<string>(StringComparer.Ordinal);
@@ -682,24 +719,29 @@ internal sealed partial class PgSessionCatalog
         string[] roots,
         string[] busy,
         string[] waiting,
-        string[] local
+        string[] running,
+        string[] local,
+        AttentionWindow window
     )
     {
         var result = roots.ToDictionary(id => id, _ => default(DescendantActivity), StringComparer.Ordinal);
         var rootKeys = StorableIds(roots);
         if (rootKeys.Length == 0)
             return result;
-        // Local owners report their own state; persisted open requests count for the others.
-        const string sql = """
-            WITH RECURSIVE start(id,parent,is_busy,is_waiting) AS (
-            SELECT session_id,parent_session_id,session_id = ANY($1),session_id = ANY($2) FROM session_catalog WHERE session_id = ANY($1) OR session_id = ANY($2)
-            UNION ALL SELECT session_id,parent_session_id,false,true FROM session_catalog WHERE question_open>0 AND NOT (session_id = ANY($3))),
-            ancestors(start_id,is_busy,is_waiting,session_id,parent_session_id,trail) AS (
-            SELECT id,is_busy,is_waiting,id,parent,ARRAY[id] FROM start
-            UNION ALL SELECT a.start_id,a.is_busy,a.is_waiting,p.session_id,p.parent_session_id,a.trail||p.session_id FROM ancestors a JOIN session_catalog p ON p.session_id=a.parent_session_id
+        // Local owners report their own state; persisted open requests, waits and queues count for
+        // the others.
+        var sql = $$"""
+            WITH RECURSIVE start(id,parent,is_busy,is_waiting,is_running) AS (
+            SELECT session_id,parent_session_id,session_id = ANY($3),session_id = ANY($4),session_id = ANY($5) FROM session_catalog WHERE session_id = ANY($3) OR session_id = ANY($4) OR session_id = ANY($5)
+            UNION ALL SELECT session_id,parent_session_id,false,true,false FROM session_catalog WHERE question_open>0 AND NOT (session_id = ANY($6))
+            UNION ALL SELECT session_id,parent_session_id,false,false,true FROM session_catalog WHERE {{ShownWait(1)}} AND metadata_json::json#>'{meta,wait,waitQuestionIds}' IS NULL AND COALESCE(question_open,0)<=0 AND NOT (session_id = ANY($6))
+            UNION ALL SELECT session_id,parent_session_id,false,false,true FROM session_catalog WHERE queue_length>0 AND {{ShownWait(1)}} IS NOT TRUE AND (wait_present OR metadata_json::json->'meta'->>'llmFailed' IS DISTINCT FROM 'true') AND COALESCE(question_open,0)<=0 AND NOT (session_id = ANY($6))),
+            ancestors(start_id,is_busy,is_waiting,is_running,session_id,parent_session_id,trail) AS (
+            SELECT id,is_busy,is_waiting,is_running,id,parent,ARRAY[id] FROM start
+            UNION ALL SELECT a.start_id,a.is_busy,a.is_waiting,a.is_running,p.session_id,p.parent_session_id,a.trail||p.session_id FROM ancestors a JOIN session_catalog p ON p.session_id=a.parent_session_id
             WHERE p.session_id <> ALL(a.trail))
-            SELECT session_id,count(DISTINCT start_id) FILTER (WHERE is_busy),count(DISTINCT start_id) FILTER (WHERE is_waiting) FROM ancestors
-            WHERE session_id<>start_id AND session_id = ANY($4) GROUP BY session_id
+            SELECT session_id,count(DISTINCT start_id) FILTER (WHERE is_busy),count(DISTINCT start_id) FILTER (WHERE is_waiting),count(DISTINCT start_id) FILTER (WHERE is_running) FROM ancestors
+            WHERE session_id<>start_id AND session_id = ANY($7) GROUP BY session_id
             """;
         using (ReadGate())
             return Read(tx =>
@@ -707,8 +749,11 @@ internal sealed partial class PgSessionCatalog
                 using var command = Command(
                     tx,
                     sql,
+                    (double)window.Since,
+                    (double)window.Now,
                     TextArray(StorableIds(busy)),
                     TextArray(StorableIds(waiting)),
+                    TextArray(StorableIds(running)),
                     TextArray(StorableIds(local)),
                     TextArray(rootKeys)
                 );
@@ -716,7 +761,8 @@ internal sealed partial class PgSessionCatalog
                 while (reader.Read())
                     result[reader.GetString(0)] = new DescendantActivity(
                         checked((int)reader.GetInt64(1)),
-                        checked((int)reader.GetInt64(2))
+                        checked((int)reader.GetInt64(2)),
+                        checked((int)reader.GetInt64(3))
                     );
                 return result;
             });

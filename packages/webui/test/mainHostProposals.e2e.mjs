@@ -40,15 +40,28 @@ const memory = agent => join(fixture.data, 'agents', agent, 'memory', 'MEMORY.md
 const BASE_HARBOR = '# Harbor\n\n- Release notes live in docs/releases.\n- Ask before publishing a release.\n'
 const BASE_DOCS = '# Harbor docs\n\n- Write headings in sentence case.\n- Keep code samples under 30 lines.\n'
 const SESSION = 'harbor-docs/build'
+const STATED = 'From now on, build the site before every preview.'
 
 const proposals = [
   { kind: 'memory', target: { agent: 'harbor', file: 'MEMORY.md' }, rule: 'Build the site with `make site` before previewing a page.', reason: 'Two previews showed stale pages until the site was rebuilt.',
-    edits: [{ oldText: '- Release notes live in docs/releases.\n', newText: '- Release notes live in docs/releases.\n- Build the site with `make site` before previewing a page.\n' }], evidence: ['msg#1-2'], confidence: 'high' },
+    edits: [{ oldText: '- Release notes live in docs/releases.\n', newText: '- Release notes live in docs/releases.\n- Build the site with `make site` before previewing a page.\n' }], basis: 'stated', quote: STATED, lasting: 'From now on', evidence: ['msg#1'] },
   { kind: 'memory', target: { agent: 'harbor-docs', file: 'MEMORY.md' }, rule: 'Split code samples longer than 30 lines.', reason: 'Long samples were cut off in the printed guide.',
-    edits: [{ oldText: '- Keep code samples under 30 lines.\n', newText: '- Keep code samples under 30 lines; split longer ones into steps.\n' }], evidence: ['msg#2'], confidence: 'medium' },
-  { kind: 'note', target: { agent: 'harbor', about: 'the release checklist' }, rule: 'Add a link check to the release checklist.', reason: 'A broken link shipped in the last release.',
-    details: 'Add "Run the link checker" before "Tag the release".', evidence: ['msg#1-2'], confidence: 'medium' },
+    edits: [{ oldText: '- Keep code samples under 30 lines.\n', newText: '- Keep code samples under 30 lines; split longer ones into steps.\n' }], basis: 'repeated', evidence: ['msg#1', 'msg#2'] },
+  { kind: 'note', target: { agent: 'harbor', file: 'docs/release-checklist.md' }, rule: 'Add a link check to the release checklist.', reason: 'A broken link shipped in the last release.',
+    details: 'Add "Run the link checker" before "Tag the release".', basis: 'repeated', evidence: ['msg#1', 'msg#2'] },
 ]
+// One of each remaining target: a skill's wrong sentence, a memory subdirectory and Foxwarm itself.
+const targets = [
+  { kind: 'skill', target: { agent: 'harbor-docs', skill: 'preview-site', path: 'SKILL.md' }, rule: 'Start the preview with `make preview`.', reason: 'The skill names a target that no longer exists.',
+    edits: [{ oldText: 'Run `make serve` to start the preview.', newText: 'Run `make preview` to start the preview.' }], basis: 'wrong', quote: 'Run `make serve` to start the preview.', evidence: ['msg#2'] },
+  { kind: 'memory', target: { agent: 'harbor-docs', file: 'projects/guide.md' }, rule: 'Check the printed guide after changing a page break.', reason: 'Two page breaks split a table.',
+    edits: [{ oldText: '# guide\n', newText: '# guide\n\n- Check the printed guide after changing a page break.\n' }], basis: 'repeated', evidence: ['msg#1', 'msg#2'] },
+  { kind: 'note', target: { agent: 'harbor-docs', component: 'ctl skill copy' }, rule: 'Copied scripts lose their executable bit.', reason: 'Every copied script had to be made executable by hand.',
+    details: 'Keep the source file mode when a skill is copied to a Node.', basis: 'repeated', evidence: ['msg#1', 'msg#2'] },
+]
+// Notes for the Agent `main`, whose main Session has no prefix, and for one without a main Session.
+const owners = ['main', 'archive'].map(agent => ({ kind: 'note', target: { agent, file: 'docs/release-checklist.md' }, rule: `Check the release list of ${agent}.`, reason: 'It was skipped twice.',
+  details: 'Add a check.', basis: 'repeated', evidence: ['msg#1', 'msg#2'] }))
 
 const provider = createServer(async (request, response) => {
   try {
@@ -68,7 +81,9 @@ const provider = createServer(async (request, response) => {
       if (reviewMode === 'hold') { request.on('close', () => response.end()); return }
       if (reviewMode === 'none') await releaseReview.promise
       else await new Promise(done => setTimeout(done, shots ? 1500 : 300))
-      const answer = reviewMode === 'match' ? { proposals: [{ ...proposals[2], evidence: ['msg#3-4'] }] }
+      const answer = reviewMode === 'match' ? { proposals: [{ ...proposals[2], evidence: ['msg#3', 'msg#4'] }] }
+        : reviewMode === 'targets' ? { proposals: targets }
+        : reviewMode === 'owners' ? { proposals: owners }
         : reviewMode === 'none' ? { proposals: [], none: 'No lasting lessons.' } : { proposals }
       complete(final(reviewMode === 'invalid' ? 'Invalid review' : '```json\n' + JSON.stringify(answer) + '\n```'))
       return
@@ -107,11 +122,16 @@ try {
   for (const [agent, text] of [['harbor', BASE_HARBOR], ['harbor-docs', BASE_DOCS]]) {
     await mkdir(join(fixture.data, 'agents', agent, 'memory'), { recursive: true }); await writeFile(memory(agent), text)
   }
-  assert.equal((await fixture.api('POST', '/api/sessions', { agentId: 'harbor-docs', sessionId: 'build' })).status, 200)
+  const site = join(fixture.data, 'site'), skill = join(fixture.data, 'agents', 'harbor-docs', 'skills', 'preview-site')
+  await mkdir(join(site, 'docs'), { recursive: true }); await writeFile(join(site, 'docs', 'release-checklist.md'), '1. Tag the release.\n')
+  await mkdir(skill, { recursive: true })
+  await mkdir(join(fixture.data, 'agents', 'harbor-docs', 'memory', 'projects'), { recursive: true }); await writeFile(join(fixture.data, 'agents', 'harbor-docs', 'memory', 'projects', 'guide.md'), '# guide\n')
+  await writeFile(join(skill, 'SKILL.md'), '---\nname: preview-site\ndescription: Preview the site.\n---\n\nRun `make serve` to start the preview.\n')
+  assert.equal((await fixture.api('POST', '/api/sessions', { agentId: 'harbor-docs', sessionId: 'build', cwd: site })).status, 200)
   const send = async key => {
     // Give the phone a scrollable history before its review bar opens.
     const steps = key === 'two' ? '\n' + Array.from({ length: 24 }, (_, i) => `${i + 1}. Preview example ${i + 1}.`).join('\n') : ''
-    assert.equal((await fixture.api('POST', route(SESSION) + '/message', { text: 'PROP-TASK:' + key + ' Preview the new install page.' + steps })).status, 202)
+    assert.equal((await fixture.api('POST', route(SESSION) + '/message', { text: 'PROP-TASK:' + key + ' Preview the new install page.' + (key === 'one' ? ' ' + STATED : '') + steps })).status, 202)
     await until(async () => {
       const history = (await fixture.api('GET', route(SESSION) + '/history')).body
       return !history.session.busy && history.messages.some(row => row.parts?.some(part => part.text === 'Done: ' + key))
@@ -184,7 +204,19 @@ try {
   await openDetail(build)
   assert.deepEqual((await ruleCode(`[data-proposal-detail="${build}"] [data-proposal-rule]`)).code.map(([text]) => text), ['make site'])
   assert.match(await textIn('[data-proposal-reaches]'), /harbor, harbor-docs/)
-  await page.waitForSelector(`[data-proposal-detail="${build}"] [data-proposal-evidence="msg#1-2"]`)
+  await page.waitForSelector(`[data-proposal-detail="${build}"] [data-proposal-evidence="msg#1"]`)
+  // Titles say what accepting does and to which file; the user's words stand beside them.
+  const title = (id, key, object) => textIn(`[data-proposal-row="${id}"] [data-proposal-title]`).then(text => assert.equal(text, `${t.text(key)} · ${object}`))
+  await title(build, 'proposals.act.memoryAdd', 'MEMORY.md')
+  await title(split, 'proposals.act.memoryEdit', 'MEMORY.md')
+  await title(note, 'proposals.act.projectFile', 'docs/release-checklist.md')
+  assert.equal(await textIn(`[data-proposal-row="${build}"] [data-proposal-quote]`), `${t.text('proposals.basis.stated')} · ${t.text('proposals.quote', { text: STATED })}`)
+  assert.equal(await textIn(`[data-proposal-detail="${build}"] [data-proposal-quote]`), STATED)
+  assert((await textIn(`[data-proposal-detail="${build}"] [data-proposal-basis="stated"]`)).includes(t.text('proposals.basis.stated')))
+  // Notes stand apart from direct changes and name the Session that would do the work.
+  assert.deepEqual(await page.$$eval('[data-proposal-group="harbor"] [data-proposal-notes] [data-proposal-row]', rows => rows.map(row => row.dataset.proposalRow)), [note])
+  assert.deepEqual(await page.$$eval('[data-proposal-group="harbor"] [data-proposal-changes] [data-proposal-row]', rows => rows.map(row => row.dataset.proposalRow)), [build])
+  assert((await textIn('[data-proposal-group="harbor"] [data-proposal-notes]')).includes(t.text('proposals.notes.hint', { session: 'harbor/main' })))
   await shot('04-proposals-detail')
 
   // The file changed elsewhere: accepting asks to confirm the change as it applies now.
@@ -223,6 +255,9 @@ try {
 
   // Reject the note with a reason.
   await openDetail(note)
+  assert.equal(await textIn(`[data-proposal-detail="${note}"] [data-proposal-note-hint]`), t.text('proposals.notes.hint', { session: 'harbor/main' }))
+  assert((await textIn(`[data-proposal-detail="${note}"] [data-proposal-root]`)).endsWith(site))
+  await shot('07-note-detail')
   await click(`[data-proposal-detail="${note}"] [data-proposal-reject]`)
   await page.type(`[data-proposal-detail="${note}"] [data-proposal-reject-reason]`, 'The checklist already runs the link checker in CI.')
   await click(`[data-proposal-detail="${note}"] [data-proposal-reject-confirm]`)
@@ -413,8 +448,93 @@ try {
     await phonePage.close()
     await page.bringToFront()
   }
-  await send('shared')
+  reviewMode = 'targets'
+  assert.equal((await fixture.api('POST', route(SESSION) + '/review', { range: 'msg#1-2' })).status, 200)
+  const filed = await until(async () => { const rows = (await fixture.api('GET', '/api/proposals?status=open')).body.proposals; return rows.length === 3 ? rows : null }, 'skill, subdirectory and Foxwarm proposals')
+  const of = key => filed.find(item => key in item.target && item.target[key]).id
+  const [fix, guide, defect] = [of('skill'), filed.find(item => item.kind === 'memory').id, of('component')]
   await click('[data-proposal-status="open"]')
+  await page.waitForSelector(`[data-proposal-row="${defect}"]`, { visible: true })
+  await title(fix, 'proposals.act.skillEdit', 'preview-site')
+  await title(guide, 'proposals.act.memoryAdd', 'projects/guide.md')
+  await title(defect, 'proposals.act.foxwarm', 'ctl skill copy')
+  await openDetail(fix)
+  assert.equal(await textIn(`[data-proposal-detail="${fix}"] [data-proposal-quote]`), targets[0].quote)
+  await shot('10-skill-fix')
+  await openDetail(defect)
+  assert((await textIn(`[data-proposal-detail="${defect}"] [data-proposal-note-hint]`)).startsWith(t.text('proposals.report.hint')))
+  await shot('10-foxwarm-problem')
+  await page.evaluate(() => { window.copiedReport = ''; Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText: async text => { window.copiedReport = text } } }) })
+  await click(`[data-proposal-detail="${defect}"] [data-proposal-copy-report]`)
+  await page.waitForFunction(() => window.copiedReport)
+  const report = await page.evaluate(() => window.copiedReport)
+  assert(report.startsWith('ctl skill copy: Copied scripts') && !report.includes(SESSION) && !report.includes('msg#'), report)
+  {
+    // On a phone the titles wrap instead of being cut, and nothing scrolls sideways.
+    const phone = await page.browser().newPage()
+    await phone.setViewport({ width: 390, height: 844, deviceScaleFactor: 2, isMobile: true, hasTouch: true })
+    await phone.emulateMediaFeatures([{ name: 'prefers-color-scheme', value: theme }])
+    await phone.goto(fixture.origin, { waitUntil: 'networkidle0' })
+    await phone.waitForSelector('#mobile-tab-manage', { visible: true })
+    await phone.click('#mobile-tab-manage')
+    await chooseManagementSection(phone, 'proposals')
+    await phone.waitForSelector(`[data-proposal-row="${defect}"]`, { visible: true })
+    assert(await phone.$$eval('[data-proposal-title]', nodes => nodes.length === 3 && nodes.every(node => node.scrollWidth <= node.clientWidth + 1 && node.getBoundingClientRect().right <= innerWidth)))
+    await shotOn(phone, '11-list-phone')
+    await phone.click(`[data-proposal-row="${defect}"]`)
+    await phone.waitForSelector(`[data-proposal-detail="${defect}"] [data-proposal-actions]`, { visible: true })
+    assert(await phone.$eval(`[data-proposal-detail="${defect}"]`, node => node.scrollWidth <= node.clientWidth + 1))
+    await shotOn(phone, '11-foxwarm-problem-phone')
+    await phone.click(`[data-proposal-detail="${defect}"] [data-proposal-close]`)
+    await phone.click(`[data-proposal-row="${fix}"]`)
+    await phone.waitForSelector(`[data-proposal-detail="${fix}"] [data-proposal-actions]`, { visible: true })
+    await shotOn(phone, '11-skill-fix-phone')
+    await phone.close()
+    await page.bringToFront()
+  }
+  for (const id of [fix, guide]) assert.equal((await fixture.api('POST', `/api/proposals/${id}/accept`, {})).body.outcome, 'applied')
+  assert.equal(await readFile(join(fixture.data, 'agents', 'harbor-docs', 'memory', 'projects', 'guide.md'), 'utf8'), targets[1].edits[0].newText)
+  assert.equal((await fixture.api('POST', `/api/proposals/${defect}/reject`, {})).status, 200)
+  {
+    // A note starts with its Agent's main Session. An Agent without one has the person choose, and
+    // the empty selector stays quiet.
+    assert.equal((await fixture.api('POST', '/api/agents', { agentId: 'archive' })).status, 201)
+    assert.equal((await fixture.api('DELETE', '/api/sessions/' + encodeURIComponent('archive/main'))).status, 200)
+    if ((await fixture.api('GET', '/api/sessions/main/history')).status !== 200) assert.equal((await fixture.api('POST', '/api/sessions', { agentId: 'main', sessionId: 'main' })).status, 200)
+    reviewMode = 'owners'
+    assert.equal((await fixture.api('POST', route(SESSION) + '/review', { range: 'msg#1-2' })).status, 200)
+    const rows = await until(async () => { const found = (await fixture.api('GET', '/api/proposals?status=open')).body.proposals; return found.length === 2 ? found : null }, 'notes for two owners')
+    const [own, none] = owners.map(({ target }) => rows.find(row => row.targetAgent === target.agent))
+    assert.equal(own.handoffSession, 'main'); assert.equal(none.handoffSession, null)
+    await page.waitForSelector(`[data-proposal-row="${none.id}"]`, { visible: true })
+    const hint = (agent, text) => textIn(`[data-proposal-group="${agent}"] [data-proposal-notes]`).then(found => assert(found.includes(text), found))
+    await hint('main', t.text('proposals.notes.hint', { session: 'main' }))
+    await hint('archive', t.text('proposals.notes.hintChoose'))
+    let lookups = 0
+    const count = request => { if (request.url().endsWith('/session-list/by-id')) lookups += 1 }
+    page.on('request', count)
+    const detail = `[data-proposal-detail="${none.id}"]`
+    await openDetail(none.id)
+    await new Promise(done => setTimeout(done, 800))
+    assert(lookups <= 1, 'Session lookups: ' + lookups)
+    assert.equal(await textIn(`${detail} [data-proposal-note-hint]`), t.text('proposals.notes.hintChoose'))
+    assert.equal(await page.$eval(`${detail} [data-proposal-accept]`, node => node.disabled), true)
+    await shot('12-choose-session')
+    await page.type(`${detail} [data-session-selector-input]`, 'harbor/main')
+    await click(`${detail} [data-session-option="harbor/main"]`)
+    await page.waitForFunction(selector => !document.querySelector(selector).disabled, {}, `${detail} [data-proposal-accept]`)
+    assert.equal(await textIn(`${detail} [data-proposal-note-hint]`), t.text('proposals.notes.hint', { session: 'harbor/main' }))
+    await click(`${detail} [data-proposal-accept]`)
+    await notice(none.id)
+    assert.equal((await stored(none.id)).handoff.sessionId, 'harbor/main')
+    await openDetail(own.id)
+    await page.waitForFunction(selector => !document.querySelector(selector).disabled, {}, `[data-proposal-detail="${own.id}"] [data-proposal-accept]`)
+    await click(`[data-proposal-detail="${own.id}"] [data-proposal-accept]`)
+    await notice(own.id)
+    assert.equal((await stored(own.id)).handoff.sessionId, 'main')
+    page.off('request', count)
+  }
+  await send('shared')
   const group = '[data-proposal-group="@skills"]'
   await page.waitForSelector(`${group} [data-proposal-row]`, { visible: true })
   assert.equal(await page.$(`${group} .proposals-group-actions`), null)

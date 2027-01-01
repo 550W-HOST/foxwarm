@@ -453,7 +453,7 @@ internal sealed class TaskService : IDisposable
             var taskId = Text(task["id"])!;
             var title = Text(task["title"]) ?? taskId;
             var message = failed
-                ? $"Task owner failed: {taskId} — {title}\nOwner: {owner}\nError: {Bounded(error)}\nThe Task is still active and assigned to the owner. Send the owner a message to continue, reassign the Task, or cancel it."
+                ? $"Task owner failed: {taskId} — {title}\nOwner: {owner}\nError: {Bounded(manager.RedactActivity(error ?? "", owner))}\nThe Task is still active and assigned to the owner. Send the owner a message to continue, reassign the Task, or cancel it."
                 : $"Task owner stopped: {taskId} — {title}\nOwner: {owner}\nThe owner's turn was stopped before the Task was completed. The Task is still active and assigned to the owner. Send the owner a message to continue, reassign the Task, or cancel it.";
             try
             {

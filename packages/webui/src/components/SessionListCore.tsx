@@ -1,10 +1,10 @@
 import { isMember, canWork } from '../memberAccess'
-import { agentDisplayNames, type AgentSummary, type SessionRuntimeKind } from '../agentCreation'
+import { agentDisplayNames, distinctAgentNames, type AgentSummary, type SessionRuntimeKind } from '../agentCreation'
 import { useState, useRef, useEffect, useMemo, type ReactNode } from 'react'
 import { usePrimaryPointerCoarse } from '../pointerQueries'
 import { useDndContext, useDraggable, useDroppable } from '@dnd-kit/core'
 import { API_BASE_PATH } from '../config'
-import { SlidersHorizontal, MoreHorizontal, MoreVertical, Plus, Settings, Archive, ArchiveRestore, GitFork, Pencil, Trash2, ArrowUpFromDot, Search, X, CornerDownRight, Pin, PinOff, Bell, BellRing, ChevronDown, Copy, SquarePlus, Lightbulb, Snowflake } from 'lucide-react'
+import { SlidersHorizontal, MoreHorizontal, MoreVertical, Plus, Settings, Archive, ArchiveRestore, GitFork, Pencil, Trash2, ArrowUpFromDot, Search, X, Pin, PinOff, Bell, BellRing, ChevronDown, Copy, SquarePlus, Lightbulb, Snowflake } from 'lucide-react'
 import { notifyAgentsChanged, useUnfreezeAgent } from '../agentTransfers'
 import { requestSessionReview } from '../proposals'
 import SessionRowContent from './SessionRowContent'
@@ -12,7 +12,7 @@ import MobilePageHeader from './MobilePageHeader'
 import ContextMenu, { type ContextMenuEntry } from './ContextMenu'
 import SessionListQuestionHint from './SessionListQuestionHint'
 import SessionListSectionHeader, { SESSION_ROW_PADDING_PX } from './SessionListSectionHeader'
-import { copyTextToClipboard } from './chatShared'
+import { copyTextToClipboard } from '../clipboard'
 import { type SessionRuntimeState } from '../sessionRuntimeState'
 import { type SessionIdleNotificationMode } from '../sessionIdleNotifications'
 import { collapseSessionListExpandedBranch, getSessionListAutoExpandedPath, getSessionListChildDisclosure, getSessionListAgentTag, getSessionListDisplayId, assignSessionListGroupRoots, shouldElevateSessionToRoot, orderQuestionSessions, SESSION_LIST_GROUPING_KEY, loadStoredSessionListGrouping, type SessionListGrouping, type SessionListOrderMode } from '../sessionListPresentation'
@@ -301,40 +301,7 @@ function SidebarDropZone({
   )
 }
 
-function SidebarRootDropZone({ visible, disabled }: { visible: boolean; disabled?: boolean }) {
-  const { t } = useI18n()
-  const { setNodeRef, isOver } = useDroppable({
-    id: 'sidebar-root-drop',
-    disabled: disabled || !visible,
-    data: {
-      type: 'sidebar-root-drop',
-      parentSessionId: null,
-    },
-  })
-
-  if (!visible) return null
-
-  return (
-    <div
-      ref={setNodeRef}
-      className={`mb-2 rounded-lg border border-dashed px-3 py-2 text-xs transition-colors ${
-        isOver && !disabled
-          ? 'border-fw-accent-border bg-fw-accent-surface text-fw-accent dark:border-fw-accent-border/70 dark:bg-fw-accent-surface-strong/40 dark:text-fw-accent'
-          : disabled
-            ? 'border-fw-border bg-fw-surface-sunken text-fw-text-muted dark:border-fw-border dark:bg-fw-canvas/50 dark:text-fw-text-muted'
-            : 'border-fw-border bg-fw-surface-sunken text-fw-text-muted dark:border-fw-border dark:bg-fw-canvas/50 dark:text-fw-text-muted'
-      }`}
-    >
-      <div className="flex items-center gap-2 font-medium">
-        <CornerDownRight className="h-3.5 w-3.5 rotate-180" />
-        <span>{t('sessionList.drop.root')}</span>
-      </div>
-      <div className="mt-0.5 text-[11px] opacity-80">{t('sessionList.drop.rootHint')}</div>
-    </div>
-  )
-}
-
-function SessionRowDropLayer({ session, disabled }: { session: Session; disabled?: boolean }) {
+function SessionRowDropLayer({ session, disabled, prepareOpen }: { session: Session; disabled?: boolean; prepareOpen: (sessionId: string) => () => void }) {
   const { t } = useI18n()
   return (
     <div className={`pointer-events-none absolute inset-0 z-10 rounded ${disabled ? 'hidden' : ''}`}>
@@ -345,6 +312,7 @@ function SessionRowDropLayer({ session, disabled }: { session: Session; disabled
           type: 'sidebar-session-child',
           sessionId: session.id,
           parentSessionId: session.id,
+          prepareOpen: () => prepareOpen(session.id),
           label: sessionDisplayTitle(session),
         }}
         className="pointer-events-none absolute inset-x-0 top-[28%] bottom-[28%]"
@@ -389,10 +357,7 @@ function DraggableSessionRow({
   /** What the drag overlay shows for this row. */
   preview: ReactNode
 }) {
-  const { t } = useI18n()
   const title = sessionDisplayTitle(session)
-  const suppressClickRef = useRef(false)
-  const pointerStartRef = useRef<{ x: number; y: number } | null>(null)
   const { attributes, listeners, setNodeRef, isDragging } = useDraggable({
     id: `session:${session.id}`,
     disabled: !dragEnabled,
@@ -403,31 +368,10 @@ function DraggableSessionRow({
       label: title,
       sessionPinned: !!session.pinned,
       preview,
+      onClick,
+      onDoubleClick,
     },
   })
-
-  const handlePointerDownCapture = (event: React.PointerEvent<HTMLDivElement>) => {
-    suppressClickRef.current = false
-    pointerStartRef.current = dragEnabled ? { x: event.clientX, y: event.clientY } : null
-  }
-
-  const handlePointerMoveCapture = (event: React.PointerEvent<HTMLDivElement>) => {
-    const start = pointerStartRef.current
-    if (!start) return
-    if (Math.abs(event.clientX - start.x) > 4 || Math.abs(event.clientY - start.y) > 4) {
-      suppressClickRef.current = true
-    }
-  }
-
-  const handleClick = (event: React.MouseEvent<HTMLDivElement>) => {
-    if (isDragging || suppressClickRef.current) {
-      event.preventDefault()
-      event.stopPropagation()
-      suppressClickRef.current = false
-      return
-    }
-    onClick()
-  }
 
   const dragListeners = dragEnabled
     ? {
@@ -450,10 +394,12 @@ function DraggableSessionRow({
       data-session-current={current || undefined}
       data-session-menu-target={menuTarget || undefined}
       className={`${className} ${isDragging ? 'opacity-50' : ''}`}
-      title={dragEnabled ? (session.pinned ? t('sessionList.row.dragPinned') : t('sessionList.row.drag')) : t('sessionList.row.open', { name: title })}
-      onPointerDownCapture={handlePointerDownCapture}
-      onPointerMoveCapture={handlePointerMoveCapture}
-      onClick={handleClick}
+      // The whole name, only while the row cuts it off. Status icons and tags in the row keep their own.
+      onPointerOver={event => {
+        const name = event.currentTarget.querySelector('[data-session-title]')
+        event.currentTarget.title = name && name.scrollWidth > name.clientWidth ? title : ''
+      }}
+      onClick={onClick}
       onDoubleClick={onDoubleClick}
       onContextMenu={onContextMenu}
       onKeyDown={onKeyDown}
@@ -469,6 +415,9 @@ function DraggableSessionRow({
 export default function SessionListCore({ sessions, currentSession, onSelectSession, onKeepSession, mobileHeaderActions, toolbarActions, onOpenSearch, toolbarContainerClassName = 'p-2 pb-1', listContainerClassName = 'p-2 pt-1', dragEnabled = true, idleNotificationModes = {}, newResultIds = new Set(), onToggleIdleNotificationMode, onRequestSession, onOpenAgentSettings, onStartSession, agents, bounded }: SessionListCoreProps) {
   const agentNames = useMemo(() => agentDisplayNames(agents), [agents])
   const agentName = (agent: string) => agentNames.get(agent) || agent
+  // Two collapsed groups with one name couldn't be told apart.
+  const groupNames = useMemo(() => distinctAgentNames(agents), [agents])
+  const groupName = (agent: string) => groupNames.get(agent) || agent
   const frozenAgents = useMemo(() => new Set((agents || []).filter(agent => agent.frozenForTransfer).map(agent => agent.id)), [agents])
   const unfreeze = useUnfreezeAgent()
   const { t, rich } = useI18n()
@@ -854,7 +803,10 @@ export default function SessionListCore({ sessions, currentSession, onSelectSess
     return () => window.cancelAnimationFrame(frame)
   }, [renameSessionId])
 
+  // How often each branch was opened or closed here, to tell whether the user has done so since a drop.
+  const branchChoicesRef = useRef(new Map<string, number>())
   const toggleExpand = (sessionId: string, displayedExpanded: boolean) => {
+    branchChoicesRef.current.set(sessionId, (branchChoicesRef.current.get(sessionId) ?? 0) + 1)
     const wasExpanded = displayedExpanded
     const newExpanded = wasExpanded
       ? collapseSessionListExpandedBranch(expandedSessions, childrenMap, sessionId)
@@ -871,6 +823,14 @@ export default function SessionListCore({ sessions, currentSession, onSelectSess
       bounded.onExpandBranch(sessionId)
     }
     setExpandedSessions(newExpanded)
+  }
+
+  const openBranchRef = useRef<(sessionId: string) => void>(() => {})
+  openBranchRef.current = sessionId => { if (!isFiltering && viewMode !== 'flat-time') toggleExpand(sessionId, false) }
+  /** For a drop on this row: opens its branch once the move has succeeded, unless the user opened or closed it meanwhile. */
+  const prepareOpen = (sessionId: string) => {
+    const choices = branchChoicesRef.current.get(sessionId)
+    return () => { if (branchChoicesRef.current.get(sessionId) === choices) openBranchRef.current(sessionId) }
   }
 
   // Handle right click
@@ -1258,7 +1218,7 @@ export default function SessionListCore({ sessions, currentSession, onSelectSess
           const collapsed = disclosure === 'collapsed' || (disclosure !== 'expanded' && members.length === 0)
           const remaining = page ? Math.max(0, Math.min(GROUP_PAGE_STEP, page.total - page.ids.length)) : 0
           const agentGroup = view.grouping === 'agent'
-          const label = !agentGroup ? group.label : canWork(group.key) ? agentName(group.key) : `${agentName(group.key)} · ${t('members.chatOnly')}`
+          const label = !agentGroup ? group.label : canWork(group.key) ? groupName(group.key) : `${groupName(group.key)} · ${t('members.chatOnly')}`
           return (
             <section key={group.key} aria-label={label} data-session-group={group.key} data-session-group-kind={view.grouping} className="mb-1">
               <SessionListSectionHeader
@@ -1341,7 +1301,8 @@ export default function SessionListCore({ sessions, currentSession, onSelectSess
     const title = sessionDisplayTitle(session, displayId)
     // Top-level rows and children of another Agent's Session name their Agent, except inside an Agent group.
     const agentTagId = showAgentTags && !inAgentGroup ? getSessionListAgentTag(session, title, parentSession) : null
-    const agentTag = agentTagId ? { id: agentTagId, label: agentName(agentTagId) } : null
+    // A main Session titled with its Agent's name doesn't repeat it as a tag.
+    const agentTag = agentTagId && agentName(agentTagId) !== title ? { id: agentTagId, label: agentName(agentTagId) } : null
     const isCurrentSession = resolvedCurrentSessionId === session.id
     // While the row menu is open its row is outlined, so it's clear what the menu acts on.
     const isMenuTarget = contextMenu?.sessionId === session.id
@@ -1350,11 +1311,11 @@ export default function SessionListCore({ sessions, currentSession, onSelectSess
       || isFiltering
       || !allowParentDrop
       || draggingPinnedSession
-      || !!session.pinned
       || draggingSessionId === session.id
       || isDescendantOf(session.id, draggingSessionId)
-      // A drop across groups would change a Session's Agent or Node.
-      || !!draggingSessionId && rowGroupKeys.get(session.id) !== rowGroupKeys.get(draggingSessionId)
+      // A drop into another group would look like a change of Agent or Node. Rows above the groups
+      // (pinned, waiting for an answer) belong to none.
+      || rowGroupKeys.has(session.id) && rowGroupKeys.get(session.id) !== rowGroupKeys.get(draggingSessionId)
 
     const disclosureButton = hasChildren && (
       <button
@@ -1432,7 +1393,8 @@ export default function SessionListCore({ sessions, currentSession, onSelectSess
         {parentSession && !lastInBranch && trunk(level - 1, parentSession.id)}
         <DraggableSessionRow
           session={session}
-          className={`group session-row relative flex items-center rounded cursor-pointer active:cursor-grabbing mt-0.5 ${compact ? 'session-row-compact' : ''} ${
+          // `before` covers the gap above the row, so a pointer at rest stays on a row when the rows move.
+          className={`group session-row relative flex items-center rounded cursor-pointer mt-0.5 before:absolute before:inset-x-0 before:-top-0.5 before:h-0.5 before:content-[''] ${compact ? 'session-row-compact' : ''} ${
             isCurrentSession
               ? 'bg-fw-accent-surface dark:bg-fw-accent-surface-strong/30'
               : isMenuTarget ? 'bg-fw-hover' : 'hover:bg-fw-hover dark:hover:bg-fw-hover'
@@ -1455,7 +1417,6 @@ export default function SessionListCore({ sessions, currentSession, onSelectSess
                 agentTag={agentTag}
                 agentName={session.agent ? agentName(session.agent) : undefined}
                 paddingLeft="12px"
-                displayId={displayId}
                 detailedFields={detailedFields}
                 disclosureColumn={treeColumn}
                 now={detailedNow}
@@ -1468,7 +1429,7 @@ export default function SessionListCore({ sessions, currentSession, onSelectSess
         >
           <>
             {rowConnector}
-              {allowParentDrop && <SessionRowDropLayer session={session} disabled={disableSidebarDrop} />}
+              {allowParentDrop && <SessionRowDropLayer session={session} disabled={disableSidebarDrop} prepareOpen={prepareOpen} />}
               <SessionRowContent
                 session={session}
                 title={title}
@@ -1476,7 +1437,6 @@ export default function SessionListCore({ sessions, currentSession, onSelectSess
                 agentTag={agentTag}
                 agentName={session.agent ? agentName(session.agent) : undefined}
                 paddingLeft={contentPaddingLeft}
-                displayId={displayId}
                 leading={compact ? (hasChildren ? disclosure : treeColumn ? <span className="session-compact-disclosure w-4 shrink-0" aria-hidden="true" /> : null) : undefined}
                 childTotal={hasChildren ? childTotal : null}
                 isExpanded={isExpanded}
@@ -1783,8 +1743,6 @@ export default function SessionListCore({ sessions, currentSession, onSelectSess
               <SlidersHorizontal className="h-3.5 w-3.5" />
             </button>
           </div>
-          {/* Only a child Session can move to the top level; a root Session is already there. */}
-          <SidebarRootDropZone visible={sessionDragEnabled && !!draggingSessionId && allowParentDrop && !!sessionMap.get(draggingSessionId)?.parentSessionId} disabled={!sessionDragEnabled || isFiltering || draggingPinnedSession} />
         </div>
 
         )}

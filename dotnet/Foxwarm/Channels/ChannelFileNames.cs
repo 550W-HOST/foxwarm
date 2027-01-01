@@ -3,8 +3,23 @@ using Foxwarm.Sessions;
 
 namespace Foxwarm.Channels;
 
-internal static class ChannelFileNames
+internal static partial class ChannelFileNames
 {
+    // How a model reads a file kept in the Agent's folder on the server; part of the stored
+    // descriptor, written once. Its quotes are literal, so the call reads as code.
+    internal const string FolderHint =
+        " hint=\"On the Foxwarm server, not on a Node. Read it with run_script: return call_tool('node:@agent/read', {'filePath': '...'}) with this path. Other Sessions of this Agent can do the same.\"";
+
+    private static string Hint(string node) => node == AgentStorePaths.Endpoint ? FolderHint : "";
+
+    /// <summary>
+    /// Text without the hint that file descriptors carry for the model, for places that show,
+    /// search or summarize what a person sent. Only this exact sentence goes: a person's own text
+    /// can hold a similar tag.
+    /// </summary>
+    internal static string WithoutHints(string text) =>
+        text.Replace(FolderHint, "", StringComparison.Ordinal);
+
     // Source's POSIX basename/extname and ASCII-only unique storage segments.
     internal static string Extension(string filename)
     {
@@ -78,11 +93,12 @@ internal static class ChannelFileNames
         string path,
         string mime,
         string node = "master",
-        bool? isImage = null
+        bool? isImage = null,
+        bool hint = true
     ) =>
         (isImage ?? mime.StartsWith("image/", StringComparison.Ordinal))
-            ? $"<foxwarm-image name=\"{Escape(filename)}\" node=\"{Escape(node)}\" path=\"{Escape(path)}\" />"
-            : $"<foxwarm-file name=\"{Escape(filename)}\" node=\"{Escape(node)}\" path=\"{Escape(path)}\" mime=\"{Escape(mime)}\" />";
+            ? $"<foxwarm-image name=\"{Escape(filename)}\" node=\"{Escape(node)}\" path=\"{Escape(path)}\"{(hint ? Hint(node) : "")} />"
+            : $"<foxwarm-file name=\"{Escape(filename)}\" node=\"{Escape(node)}\" path=\"{Escape(path)}\" mime=\"{Escape(mime)}\"{(hint ? Hint(node) : "")} />";
 
     // A saved clip the model can hear; its audio part follows the descriptor.
     internal static string AudioDescriptor(
@@ -92,5 +108,5 @@ internal static class ChannelFileNames
         string node,
         long durationMs
     ) =>
-        $"<foxwarm-audio name=\"{Escape(filename)}\" node=\"{Escape(node)}\" path=\"{Escape(path)}\" mime=\"{Escape(mime)}\" duration=\"{Foxwarm.Audio.AudioClip.FormatDuration(durationMs)}\" />";
+        $"<foxwarm-audio name=\"{Escape(filename)}\" node=\"{Escape(node)}\" path=\"{Escape(path)}\" mime=\"{Escape(mime)}\" duration=\"{Foxwarm.Audio.AudioClip.FormatDuration(durationMs)}\"{Hint(node)} />";
 }

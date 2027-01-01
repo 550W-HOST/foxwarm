@@ -1,5 +1,5 @@
 import { createPortal } from 'react-dom'
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { Lightbulb, RefreshCw, Settings2, X } from 'lucide-react'
 import { ManagementSectionActions } from '../management/ManagementRuntime'
 import Select from './Select'
@@ -7,7 +7,9 @@ import SegmentedControl from './SegmentedControl'
 import EmptyState from './EmptyState'
 import ProposalDetailPanel from './ProposalDetailPanel'
 import AgentReviewPanel from './AgentReviewPanel'
-import { ProposalChip, ProposalText, PROPOSAL_STATUSES, proposalKindLabel, proposalStatusLabel } from './proposalLabels'
+import ReviewRunView from './ReviewRunView'
+import { MANAGEMENT_DETAIL_BACK_EVENT, MANAGEMENT_HEADER_BACK_ATTRIBUTE } from '../management/sectionActions'
+import { ProposalChip, ProposalText, ProposalTitle, PROPOSAL_STATUSES, noteHint, proposalBasisLabel, proposalStatusLabel } from './proposalLabels'
 import { formatDateTime } from '../i18n'
 import { useI18n } from '../i18n/react'
 import { proposalsApi, useProposalRead, type OpenProposalsDetail, type Proposal, type ProposalAgent, type ProposalList } from '../proposals'
@@ -17,7 +19,7 @@ import './ProposalsView.css'
 type StatusFilter = typeof PROPOSAL_STATUSES[number]
 type Panel = { kind: 'proposal'; id: string } | { kind: 'agent'; agent: string } | null
 
-/** A request to show proposals: one proposal, the proposals of a run, or an Agent's settings. */
+/** A request to show proposals: one proposal, the proposals or process of a run, or an Agent's settings. */
 export interface ProposalFocusRequest extends OpenProposalsDetail {
   onHandled: () => void
 }
@@ -37,6 +39,8 @@ export default function ProposalsView({ phone, onOpenSession: navigateToSession,
   const [agentFilter, setAgentFilter] = useState('')
   const [onlyIds, setOnlyIds] = useState<string[] | null>(null)
   const [panel, setPanel] = useState<Panel>(null)
+  // A run's process takes the list's place; Back returns to the panel it was opened from.
+  const [run, setRun] = useState<{ id: string; from: Panel } | null>(null)
   const [isNarrow, setIsNarrow] = useState(() => typeof window !== 'undefined' && window.innerWidth < 1024)
   const [enabling, setEnabling] = useState('')
   const [enableError, setEnableError] = useState('')
@@ -56,6 +60,12 @@ export default function ProposalsView({ phone, onOpenSession: navigateToSession,
 
   useEffect(() => {
     if (!focus) return
+    if (focus.runId) {
+      setRun({ id: focus.runId, from: null }); setPanel(null)
+      focus.onHandled()
+      return
+    }
+    setRun(null)
     if (focus.ids) { setOnlyIds(focus.ids); setAgentFilter('') }
     if (focus.agent && !focus.ids) setAgentFilter(focus.agent)
     if (focus.proposalId) setPanel({ kind: 'proposal', id: focus.proposalId })
@@ -63,6 +73,20 @@ export default function ProposalsView({ phone, onOpenSession: navigateToSession,
     else if (focus.ids?.length === 1) setPanel({ kind: 'proposal', id: focus.ids[0] })
     focus.onHandled()
   }, [focus])
+
+  const closeRun = () => { setPanel(run?.from ?? null); setRun(null) }
+  // On a phone the page header's Back leaves the process first (`ManagementCenter`).
+  const closeRunRef = useRef(closeRun)
+  closeRunRef.current = closeRun
+  const [headerBack, setHeaderBack] = useState(false)
+  useLayoutEffect(() => {
+    const root = rootRef.current
+    if (!root) return
+    setHeaderBack(!!root.closest(`[${MANAGEMENT_HEADER_BACK_ATTRIBUTE}]`))
+    const back = () => closeRunRef.current()
+    root.addEventListener(MANAGEMENT_DETAIL_BACK_EVENT, back)
+    return () => root.removeEventListener(MANAGEMENT_DETAIL_BACK_EVENT, back)
+  }, [phone, run])
 
   const agents = list?.agents ?? []
   const agentsByName = useMemo(() => new Map(agents.map(agent => [agent.name, agent])), [agents])
@@ -123,16 +147,17 @@ export default function ProposalsView({ phone, onOpenSession: navigateToSession,
   const row = (proposal: Proposal) => <button key={proposal.id} type="button" data-proposal-row={proposal.id} data-selected={panel?.kind === 'proposal' && panel.id === proposal.id || undefined}
     className="proposals-row" onClick={() => setPanel({ kind: 'proposal', id: proposal.id })}>
     <div className="proposals-row-main">
+      <div className="proposals-row-title" data-proposal-title><ProposalTitle proposal={proposal} /></div>
       <div className="proposals-row-rule" title={proposal.rule}><ProposalText text={proposal.rule} /></div>
+      {proposal.quote && <div className="proposals-row-quote" title={proposal.quote} data-proposal-quote>{proposalBasisLabel(proposal.basis)} · {t('proposals.quote', { text: proposal.quote })}</div>}
       <div className="proposals-row-meta">
-        <span>{proposal.kind === 'note' ? proposal.target.about : proposal.targetLabel}</span>
+        {!proposal.quote && proposalBasisLabel(proposal.basis) && <span data-proposal-basis={proposal.basis}>{proposalBasisLabel(proposal.basis)}</span>}
         <span>{proposal.source === 'direct' ? t('proposals.source.direct') : proposal.source === 'facts' ? t('proposals.source.facts') : proposal.sourceSessionId ? t('proposals.fromSession', { session: proposal.sourceSessionId }) : t('proposals.source.review')}</span>
         {proposal.occurrences && proposal.occurrences.length > 0 && <span>{t('proposals.proposedAgain', { count: proposal.occurrences.length })}</span>}
       </div>
     </div>
     <div className="proposals-row-side">
       <div className="flex gap-1.5">
-        <ProposalChip>{proposalKindLabel(proposal.kind)}</ProposalChip>
         {proposal.edited && <ProposalChip>{t('proposals.edited')}</ProposalChip>}
         {listStatus === 'all' && <ProposalChip tone={proposal.status}>{proposalStatusLabel(proposal.status)}</ProposalChip>}
       </div>
@@ -144,7 +169,8 @@ export default function ProposalsView({ phone, onOpenSession: navigateToSession,
     ? <ProposalDetailPanel key={panel.id} id={panel.id} onClose={() => setPanel(null)} onOpenSession={onOpenSession} onOpenAgent={agent => setPanel({ kind: 'agent', agent })} />
     : panel?.kind === 'agent'
       ? <AgentReviewPanel agent={panel.agent} agents={agents.map(agent => agent.name)} onAgentChange={agent => setPanel({ kind: 'agent', agent })} onClose={() => setPanel(null)}
-        onOpenProposals={ids => { setOnlyIds(ids); setAgentFilter(''); setPanel(ids.length === 1 ? { kind: 'proposal', id: ids[0] } : null) }} onOpenSession={onOpenSession} />
+        onOpenRun={id => { setRun({ id, from: panel }); setPanel(null) }}
+        onOpenProposals={ids => { setRun(null); setOnlyIds(ids); setAgentFilter(''); setPanel(ids.length === 1 ? { kind: 'proposal', id: ids[0] } : null) }} onOpenSession={onOpenSession} />
       : null
   const sheet = panelElement && isNarrow
     ? createPortal(<div className="fixed inset-0 z-40 flex justify-end bg-fw-overlay/40" role="presentation" onMouseDown={event => { if (event.target === event.currentTarget) setPanel(null) }}>
@@ -153,14 +179,14 @@ export default function ProposalsView({ phone, onOpenSession: navigateToSession,
     : panelElement
 
   const actions = <>
-    <button type="button" className="task-button task-icon-button" data-tooltip aria-label={t('proposals.refresh')} disabled={loading} onClick={reload}><RefreshCw size={15} className={loading ? 'animate-spin' : ''} /></button>
+    {!run && <button type="button" className="task-button task-icon-button" data-tooltip aria-label={t('proposals.refresh')} disabled={loading} onClick={reload}><RefreshCw size={15} className={loading ? 'animate-spin' : ''} /></button>}
     <button type="button" className="task-button" data-proposal-settings-open aria-label={t('proposals.agent.title')} data-tooltip onClick={() => openSettings()}><Settings2 size={15} />{!phone && <span className="management-action-label">{t('proposals.agent.title')}</span>}</button>
   </>
 
-  return <section ref={rootRef} data-proposals-view aria-busy={loading} className="tasks-workbench flex h-full min-h-0 min-w-0 flex-col bg-fw-canvas text-fw-text"
+  return <section ref={rootRef} data-proposals-view data-system-split-layout={run ? 'detail' : undefined} aria-busy={loading} className="tasks-workbench flex h-full min-h-0 min-w-0 flex-col bg-fw-canvas text-fw-text"
     onKeyDown={event => { if (event.key === 'Escape' && panel) setPanel(null) }}>
-    <header className="tasks-header">
-      <ManagementSectionActions>{actions}</ManagementSectionActions>
+    <ManagementSectionActions>{actions}</ManagementSectionActions>
+    {!run && <header className="tasks-header">
       <div className="tasks-toolbar-region foxwarm-content-gutter">
         <div className="tasks-toolbar foxwarm-content-column">
           <div className="tasks-scope-tabs" data-proposal-statuses>
@@ -173,10 +199,12 @@ export default function ProposalsView({ phone, onOpenSession: navigateToSession,
           </div>
         </div>
       </div>
-    </header>
+    </header>}
     <div className="tasks-body">
       <div className="tasks-main foxwarm-content-gutter">
-        <div className="tasks-content foxwarm-content-column">
+        {run ? <div className="tasks-content foxwarm-content-column">
+          <ReviewRunView key={run.id} id={run.id} phone={phone} headerBack={!!phone && headerBack} onBack={closeRun} onOpenProposal={id => setPanel({ kind: 'proposal', id })} onOpenSession={onOpenSession} />
+        </div> : <div className="tasks-content foxwarm-content-column">
           {onlyIds && <p className="proposals-banner flex items-center justify-between gap-2" data-proposal-run-filter>{t('proposals.runFilter', { count: onlyIds.length })}
             <button type="button" className="task-button task-icon-button" aria-label={t('proposals.runFilter.clear')} data-tooltip onClick={() => setOnlyIds(null)}><X size={14} /></button></p>}
           {enableError && <p role="alert" className="tasks-error mb-3">{enableError}</p>}
@@ -192,9 +220,14 @@ export default function ProposalsView({ phone, onOpenSession: navigateToSession,
                   <button type="button" className="task-button task-icon-button" data-tooltip aria-label={t('proposals.agent.settingsFor', { agent })} onClick={() => openSettings(agent)}><Settings2 size={14} /></button>
                 </div>}
               </div>
-              <div className="proposals-list">{proposals.map(row)}</div>
+              {proposals.some(proposal => proposal.kind !== 'note') && <div className="proposals-list" data-proposal-changes>{proposals.filter(proposal => proposal.kind !== 'note').map(row)}</div>}
+              {proposals.some(proposal => proposal.kind === 'note') && <div className="proposals-notes" data-proposal-notes>
+                <h4>{t('proposals.notes.title')}</h4>
+                {proposals.some(proposal => proposal.kind === 'note' && (proposal.status === 'open' || proposal.status === 'stale')) && <p>{noteHint(proposals.find(proposal => proposal.kind === 'note')?.handoffSession)}</p>}
+                <div className="proposals-list">{proposals.filter(proposal => proposal.kind === 'note').map(row)}</div>
+              </div>}
             </section>)}
-        </div>
+        </div>}
       </div>
       {sheet}
     </div>

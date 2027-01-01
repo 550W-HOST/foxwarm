@@ -11,7 +11,7 @@ internal static class NodeToolDefinitions
                 [
                   {
                     "type": "function", "name": "node",
-                    "description": "List available Nodes, select this Session's execution Node, or manage a Node through its configured Provider. Inspect a Provider to see its supported operations and parameters. For select, you may put exec or file calls after it in the same response. Those calls use the selected Node; if selection fails, the remaining calls in that batch are skipped. Provider operations may create or remove resources; inspect the Provider's behavior before assuming what will be retained or deleted. New Nodes use their Provider's configured authorization parent. Nodes with descendants cannot be destroyed through this operation.",
+                    "description": "List available Nodes, select this Session's execution Node, or manage a Node through its configured Provider. Inspect a Provider to see its supported operations and parameters. For select, you may put exec or file calls after it in the same response. Those calls use the selected Node; if selection fails, the remaining calls in that batch are skipped. Provider operations may create or remove resources; inspect the Provider's behavior before assuming what will be retained or deleted.",
                     "parameters": { "type": "object", "properties": {
                       "action": { "type": "string", "enum": ["list", "status", "select", "create", "ensure", "inspect", "destroy"], "description": "list shows Nodes and Providers; status shows this Session's current Node and working directory; select changes this Session's Node; create or ensure uses a Provider; inspect shows Node or Provider details; destroy requests a Node's removal." },
                       "nodeId": { "type": "string", "description": "Node to select, inspect, or destroy; requested ID for create or ensure. Required for ensure when your Agent was created by another Agent. Without it, ensure cannot check Node-subtree permissions before the Provider runs." },
@@ -20,17 +20,20 @@ internal static class NodeToolDefinitions
                       "none": { "type": "boolean", "description": "With select: clear this Session's Node selection instead of naming a Node." },
                       "providerId": { "type": "string", "description": "Configured Provider to inspect or use for create or ensure. Inspect accepts either providerId or nodeId, not both. Existing Nodes identify their own Provider for destroy." },
                       "parameters": { "type": "object", "description": "Provider-specific options for the lifecycle operation.", "additionalProperties": true },
+                      "parentNode": { "type": "string", "description": "Existing Node to place the new Node under. Access granted to that Node also covers the new one. Required for delegated callers when no parent is configured. Not every Provider supports it. An existing Node keeps its parent." },
                       "parametersJson": { "type": "string", "description": "Provider options as a JSON object string when parameters cannot be supplied." },
+                      "cascade": { "type": "boolean", "description": "Also destroy the Nodes below this one, deepest first. Requires permission for each of them; if any is refused, nothing is destroyed. Without it, a Node that has Nodes below it cannot be destroyed." },
                       "confirmation": { "type": "string", "description": "For destroy, exactly: destroy node <nodeId>." }
                     }, "required": ["action"] }
                   },
                   {
                     "type": "function", "name": "node_create_auth_token",
-                    "description": "Reserve a new approved Node ID and write its per-node auth token to a private file on master. Returns the Node ID and file path, never the token. Existing Node IDs and files are not replaced. Use run_script with file transfer or exec tools to configure the Node without putting the token in tool arguments or output.",
+                    "description": "Reserve a Node ID and write its auth token to a private file on master or another Node. Returns the Node ID and file path, never the token. Existing Node IDs and files are not replaced. Use run_script with file transfer or exec tools to configure the Node without putting the token in tool arguments or output.",
                     "parameters": { "type": "object", "properties": {
+                      "destinationNode": { "type": "string", "description": "Node to write the token file to, instead of master. You need write access there. filePath is then an absolute path on that Node." },
                       "nodeId": { "type": "string", "description": "New Node ID to reserve. Existing IDs are rejected; this does not rotate an existing credential." },
                       "parentNode": { "type": "string", "description": "Existing Node whose authorization subtree will contain the new Node. Required for callers in an Agent created by another Agent; omission otherwise creates a root." },
-                      "filePath": { "type": "string", "description": "Absolute path on master for the new token file. Its parent directory must already exist. The file is created with owner-only permissions and contains the token followed by a newline." }
+                      "filePath": { "type": "string", "description": "Absolute path for the new token file, on master or on destinationNode when given. Its parent directory must already exist. The file is created with owner-only permissions and contains the token followed by a newline." }
                     }, "required": ["nodeId", "filePath"] }
                   },
                   {

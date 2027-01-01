@@ -9,8 +9,8 @@ import { AutomationLinkContext, type AutomationTrigger } from './automationLink'
 import type { TaskFocusRequest } from './components/TasksView'
 import type { ProposalFocusRequest } from './components/ProposalsView'
 import { OPEN_PROPOSALS_EVENT, useOpenProposalCount, type OpenProposalsDetail } from './proposals'
-import { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from 'react'
-import { DndContext, DragOverlay, PointerSensor, pointerWithin, useSensor, useSensors, type DropAnimation, type DragEndEvent, type DragStartEvent, type Modifier } from '@dnd-kit/core'
+import { Suspense, lazy, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from 'react'
+import { DndContext, DragOverlay, pointerWithin, useSensor, useSensors, type DropAnimation, type DragCancelEvent, type DragEndEvent, type DragStartEvent, type Modifier } from '@dnd-kit/core'
 import { getEventCoordinates } from '@dnd-kit/utilities'
 import { Plus } from 'lucide-react'
 import WorkbenchChat from './components/WorkbenchChat'
@@ -18,7 +18,10 @@ import SessionList, { type HomeTab } from './components/SessionList'
 import Sidebar from './components/Sidebar'
 import SearchView from './components/SearchView'
 import GlobalSearchPalette from './components/GlobalSearchPalette'
+import { PressSensor, slippedClick } from './dragPress'
+import { isSessionRowInView, sessionRowAt, useSessionListAutoScroll } from './sessionListDrag'
 import { beginJump, checkReference, noteRevealPlace, parseSearchReference, readSessionsById, recordRecentSession, requestMessageReveal } from './globalSearch'
+import { beginComposerFocus, type FocusComposer } from './composerFocus'
 import WorkbenchContentHost, { WorkbenchContentLayer, WorkbenchContentProvider, WorkbenchContentSlot } from './components/WorkbenchContentHost'
 import CollapsedSidebarContainer from './components/CollapsedSidebarContainer'
 import WorkbenchLayout from './components/WorkbenchLayout'
@@ -31,7 +34,7 @@ import type { NodeFileRef } from './nodeFiles'
 import VscodeWebFrameHost, { createCodeFrame, useCodeFrames } from './components/VscodeWebFrameHost'
 import type { SessionMoveRequest } from './components/SessionListCore'
 import { API_BASE_PATH } from './config'
-import { AGENTS_CHANGED_EVENT, notifyAgentsChanged, publishFrozenAgents } from './agentTransfers'
+import { AGENTS_CHANGED_EVENT, notifyAgentsChanged, publishFrozenAgents, useAgentsOfSessions } from './agentTransfers'
 import { applyCustomTabIcon, normalizeWebUiBranding, webUiTitle, type WebUiBranding } from './webUiBranding'
 import { isSessionRuntimeActive, isSessionTurnActive } from './sessionRuntimeState'
 import { selectVisibleSessionIds } from './sessionIdleAttention'
@@ -44,6 +47,7 @@ import type { WorkbenchLayoutNode, WorkbenchTab } from './workbench/types'
 import ManagementCenter, { type ManagementBadges } from './components/ManagementCenter'
 import { useConfirm } from './components/ConfirmDialog'
 import { ManagementRuntimeProvider } from './management/ManagementRuntime'
+import { NavigationRequests, type ManagementNavigationRequest } from './management/NavigationRequests'
 import { WorkbenchPageCatalog } from './management/pageSearch'
 import { confirmDiscardModels } from './management/modelsDraft'
 import { sectionLabel, LEGACY_TAB_SECTIONS, MANAGEMENT_TAB_ID, availableCenterSection, detachedTabId, detachedTabSection, type ManagementSection } from './management/sections'
@@ -53,7 +57,7 @@ import { createWorkbenchId, findAdjacentPanes, findPaneBelow, findPaneContaining
 import { AGENT_FILES_WORKSPACE, codeWorkspaceKey, type CodeFolderTarget } from '../../shared/src/codeFileTarget'
 import { codeTitle, makeVscodeWebUrl, normalizeCodePath, readCodeOpenInNewWindowPreference, readCodeWorkspaceNodePreference, readCodeWorkspacePathPreference, resolveSessionCodeTarget, resolveToolCodeFileTarget, codeTabId, writeCodeOpenInNewWindowPreference, writeCodeWorkspaceNodePreference, writeCodeWorkspacePathPreference, type CodeCommitTarget, type CodeFileRequest, type CodeOpenRequest } from './vscodeWeb'
 import type { AgentTab } from './components/SystemAgents'
-import { createAgent } from './createAgent'
+import { createAgentAndRefresh } from './createAgent'
 import { buildSessionCreationBody, type AgentCreationRequest, type AgentSummary, type SessionRuntimeSelection } from './agentCreation'
 import { defaultNodeTarget, getNodeTargetAvailability, missingNodeTarget, nodeMayOffer, normalizeNodeId } from './nodeTargets'
 import { refreshNodeDirectory, useNodeDirectoryState, useNodeDirectoryUpdates } from './useNodeDirectory'
@@ -73,7 +77,7 @@ import { useDragAccessibility } from './components/dragAccessibility'
 import { BriefReader } from './components/SessionBrief'
 import type { OpenCodeFileHandler } from './components/CodeFileLink'
 import { modalUiActive, shortcutPlatform, terminalFocused, workbenchShortcut } from './workbenchShortcuts'
-import { sessionDisplayTitle } from './sessionTitle'
+import { publishAgentNames, sessionDisplayTitle } from './sessionTitle'
 import { isAppNavigation, setAppHash } from './appNavigation'
 import type { TimelineScope } from './components/SessionTimeline'
 import type { SystemViewProps } from './components/SystemView'
@@ -396,6 +400,7 @@ function App({ initialSetupPending }: { initialSetupPending: boolean }) {
   // A restored or linked section must wait until the first-run flow has finished.
   const [setupOobe, setSetupOobe] = useState(initialSetupPending)
   const [focusModelsRequest, setFocusModelsRequest] = useState(0)
+  const [refusedKeyRequest, setRefusedKeyRequest] = useState<ManagementNavigationRequest | null>(null)
   const [mcpFailures, setMcpFailures] = useState(0)
   const [availability, setAvailability] = useState<ManagementAvailability>()
   const [homeTab, setHomeTab] = useState<HomeTab>('sessions')
@@ -489,14 +494,15 @@ function App({ initialSetupPending }: { initialSetupPending: boolean }) {
   const canReopenClosedTabs = useWorkbenchStore((state) => state.closedTabBatches.length > 0)
 
   const [draggingItem, setDraggingItem] = useState<{ type: 'tab' | 'session' | 'pane'; id: string; title: string; tabId?: string; active?: boolean; more?: number; preview?: ReactNode } | null>(null)
-  const [dropSucceeded, setDropSucceeded] = useState(false)
+  // How the overlay leaves: undefined returns it to its source, null removes it at once.
+  const [dropAnimation, setDropAnimation] = useState<DropAnimation | null | undefined>(undefined)
   const [tabRevealRequest, setTabRevealRequest] = useState<{ tabId: string } | null>(null)
 
   const pendingRouteTabIdRef = useRef<string | null>(null)
   const currentRouteTabIdRef = useRef<string | null>(route.tabId)
   const closingRouteTabIdsRef = useRef<Set<string>>(new Set())
   const didInitializeEmptyWorkbenchRef = useRef(false)
-  const dragSensors = useSensors(useSensor(PointerSensor, { activationConstraint: { distance: 6 } }))
+  const dragSensors = useSensors(useSensor(PressSensor, { activationConstraint: { distance: 6 } }))
   const dragAccessibility = useDragAccessibility()
 
   const allTabs = useMemo(() => Object.values(tabsById), [tabsById])
@@ -706,7 +712,9 @@ function App({ initialSetupPending }: { initialSetupPending: boolean }) {
 
   const fetchAgents = async () => {
     if (isMember()) {
-      setAgents(memberAgents(t('members.personalAssistant')))
+      const agents = memberAgents(t('members.personalAssistant'))
+      publishAgentNames(agents)
+      setAgents(agents)
       return
     }
     try {
@@ -714,6 +722,7 @@ function App({ initialSetupPending }: { initialSetupPending: boolean }) {
       if (res.ok) {
         const data = await res.json()
         const agents = Array.isArray(data.agents) ? data.agents : []
+        publishAgentNames(agents)
         setAgents(agents)
         publishFrozenAgents(agents)
       }
@@ -843,6 +852,7 @@ function App({ initialSetupPending }: { initialSetupPending: boolean }) {
     window.addEventListener(AGENTS_CHANGED_EVENT, onChanged)
     return () => window.removeEventListener(AGENTS_CHANGED_EVENT, onChanged)
   }, [])
+  useAgentsOfSessions(sessions, agents)
 
   useEffect(() => {
     void fetchAgents()
@@ -906,7 +916,7 @@ function App({ initialSetupPending }: { initialSetupPending: boolean }) {
         updateTab(tab.id, (current) => current.type === 'search' ? { ...current, title: nextTitle } : current)
       }
     })
-  }, [allTabs, sessions, locale])
+  }, [allTabs, sessions, agents, locale])
 
   // Tabs are views of terminals: the registry refreshes their titles, but neither adds a tab
   // for every running terminal nor removes a tab whose terminal ended (the view shows that).
@@ -1315,7 +1325,7 @@ function App({ initialSetupPending }: { initialSetupPending: boolean }) {
   // A lookup that finishes after another jump, or after the user went elsewhere, does nothing.
   // From the Search tab that fallback would be the place the user just left, so a message only
   // Conversation can show (compacted out of the current context) switches to that view first.
-  const openSessionAtMessage = (sessionId: string, seq: number | null, reference?: string, fromSearch = false) => {
+  const openSessionAtMessage = (sessionId: string, seq: number | null, reference?: string, fromSearch = false, focusComposer?: FocusComposer) => {
     const latest = beginJump()
     const origin = placeRef.current()
     const stayed = () => latest() && placeRef.current() === origin
@@ -1325,7 +1335,7 @@ function App({ initialSetupPending }: { initialSetupPending: boolean }) {
       if (!block) return
       void checkReference(block, sessionId, new AbortController().signal).then(check => {
         if (!stayed()) return
-        if (check.status === 'found' && check.target.kind === 'block') openSessionAtMessage(check.target.session.id, check.target.seq, reference, fromSearch)
+        if (check.status === 'found' && check.target.kind === 'block') openSessionAtMessage(check.target.session.id, check.target.seq, reference, fromSearch, focusComposer)
         else inHistory()
       })
       return
@@ -1335,11 +1345,19 @@ function App({ initialSetupPending }: { initialSetupPending: boolean }) {
       const here = () => latest() && (placeRef.current() === origin || focusedChatRef.current === id)
       requestMessageReveal(id, seq, { current: here, onUnavailable: inHistory, switchView: fromSearch })
       void showChatTab(id)
+      focusComposer?.(id, here)
     }
     void readSessionsById([sessionId], new AbortController().signal).then(
       ([session]) => { if (!stayed()) return; if (session) open(session.id); else inHistory() },
       () => { if (stayed()) open(sessionId) },
     )
+  }
+  // A Session opened from global search or the Search tab is ready to type in.
+  const openSearchedSession = (sessionId: string) => {
+    const focusComposer = beginComposerFocus()
+    const origin = placeRef.current()
+    void openChatTab(sessionId)
+    focusComposer(sessionId, () => placeRef.current() === origin || focusedChatRef.current === sessionId)
   }
   const openSessionAtMessageRef = useRef(openSessionAtMessage)
   openSessionAtMessageRef.current = openSessionAtMessage
@@ -1875,14 +1893,7 @@ function App({ initialSetupPending }: { initialSetupPending: boolean }) {
   }
 
   const handleCreateAgent = async (request: AgentCreationRequest) => {
-    const refresh = () => Promise.all([fetchSessions(), fetchAgents()])
-    let sessionId: string
-    try { sessionId = await createAgent(request) } catch (error) {
-      // An Agent whose creation stopped halfway is in the lists all the same.
-      await refresh()
-      throw error
-    }
-    await refresh()
+    const sessionId = await createAgentAndRefresh(request, () => [fetchSessions(), fetchAgents()])
     if (!request.editRules) openChatTab(sessionId)
   }
 
@@ -1907,7 +1918,7 @@ function App({ initialSetupPending }: { initialSetupPending: boolean }) {
     })
   }
 
-  const handleMoveSession = async (sessionId: string, move: SessionMoveRequest) => {
+  const handleMoveSession = async (sessionId: string, move: SessionMoveRequest, onMoved?: () => void) => {
     if (isMember()) return
     try {
       const token = getStoredAuthToken()
@@ -1922,6 +1933,7 @@ function App({ initialSetupPending }: { initialSetupPending: boolean }) {
       if (!res.ok) {
         throw new Error(formatSessionMoveError(await readApiErrorDetails(res)))
       }
+      onMoved?.()
       await fetchSessions()
     } catch (error) {
       console.error('Failed to move session:', error)
@@ -1971,7 +1983,11 @@ function App({ initialSetupPending }: { initialSetupPending: boolean }) {
   const docNotesHost = useMemo<DocNotesHost>(() => ({ target: null, openSession: id => { void openChatTabRef.current(id) } }), [])
 
   const openAppearance = () => openManagementSection('appearance')
-  const openModelSettings = () => {
+  const openModelSettings = (modelKey?: string) => {
+    if (modelKey) {
+      setRefusedKeyRequest(current => ({ section: 'models', focus: { modelKey }, nonce: (current?.nonce ?? 0) + 1 }))
+      return
+    }
     setFocusModelsRequest(current => current + 1)
     openManagementSection('models')
   }
@@ -2080,6 +2096,7 @@ function App({ initialSetupPending }: { initialSetupPending: boolean }) {
           onOpenSession={openChatTab}
           onOpenHistoryReference={openHistoryReference}
           briefActions={canWork(sessionRecord?.agent) ? { ...briefActions, openPane: () => openBrief(sessionRecord?.id || tab.sessionId, sourcePaneId) } : undefined}
+          runningChildren={boundedSessions.descendantRunning.get(sessionRecord?.id || tab.sessionId)}
           sessionPanel={isMobile || isMember() ? undefined : {
             onOpenSession: openChatTab,
             resolveSession: id => { const session = sessions.find(entry => entry.id === id || entry.aliases?.includes(id)); return session && { id: session.id, displayName: session.displayName } },
@@ -2116,7 +2133,7 @@ function App({ initialSetupPending }: { initialSetupPending: boolean }) {
     if (tab.type === 'search') return <SearchView
       visible={visible} mobileHome={tab.id.startsWith('mobile:')} tabId={tab.id} isMobile={isMobile} timelineView={timelineView}
       showUsageBadge={showUsageBadge} showUserMessageMetadata={showUserMessageMetadata}
-      agents={agents} onBack={onBack} onOpenSession={openChatTab} onOpenMessage={(id, seq, reference) => openSessionAtMessage(id, seq, reference, true)} onOpenTask={openTask}
+      agents={agents} onBack={onBack} onOpenSession={openSearchedSession} onOpenMessage={(id, seq, reference) => openSessionAtMessage(id, seq, reference, true, beginComposerFocus())} onOpenTask={openTask}
       initialDraft={{ query: tab.searchQuery || '', agentName: tab.searchAgentName || '', sessionId: tab.searchSessionId || '' }}
       submitNonce={historySubmit?.tabId === tab.id ? historySubmit.nonce : undefined}
       onDraftChange={(draft) => updateTab(tab.id, current => current.type === 'search' ? {
@@ -2273,10 +2290,11 @@ function App({ initialSetupPending }: { initialSetupPending: boolean }) {
     return props ? <WorkbenchPane {...props} /> : null
   }
 
-  // One owner for the drag cursor and text selection: the attribute follows draggingItem, which
-  // drag end, cancel (Escape) and drops outside all clear. See [data-fw-dragging] in index.css.
+  // One owner for the drag cursor, text selection and frames that ignore the pointer: the attribute
+  // follows draggingItem, which drag end, cancel (Escape) and drops outside all clear. See
+  // [data-fw-dragging] in index.css.
   const dragging = draggingItem !== null
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (!dragging) return
     document.documentElement.setAttribute('data-fw-dragging', '')
     return () => document.documentElement.removeAttribute('data-fw-dragging')
@@ -2285,8 +2303,16 @@ function App({ initialSetupPending }: { initialSetupPending: boolean }) {
   const draggingTab = draggingItem?.type === 'tab' && draggingItem.id ? (tabsById[draggingItem.id] || null) : null
   const paneOverlayTab = draggingItem?.type === 'pane' && draggingItem.tabId ? (tabsById[draggingItem.tabId] || null) : null
 
+  const sessionListAutoScroll = useSessionListAutoScroll(dragging)
+
+  // dnd-kit scrolls the source back into view before either animation, which would move the list.
+  const endDrag = (active: DragEndEvent['active'], performed: boolean) => {
+    const data = active.data.current as { type?: string; sessionId?: string } | undefined
+    const hidden = data?.type === 'session' && !isSessionRowInView(data.sessionId ?? '')
+    setDropAnimation(hidden ? null : performed ? fulfilledDropAnimation : undefined)
+  }
+
   const handleDragStart = (event: DragStartEvent) => {
-    setDropSucceeded(false)
     const activeId = String(event.active.id)
     const activeData = event.active.data.current as { type?: string; title?: string; sessionId?: string; paneId?: string; preview?: ReactNode } | undefined
     if (activeData?.type === 'pane' && activeData.paneId) {
@@ -2320,11 +2346,19 @@ function App({ initialSetupPending }: { initialSetupPending: boolean }) {
       edge?: 'left' | 'right' | 'top' | 'bottom'
       sessionId?: string
       parentSessionId?: string | null
+      prepareOpen?: () => () => void
     } | undefined
 
     let performed = false
 
     setDraggingItem(null)
+
+    const click = slippedClick()
+    if (click) {
+      setDropAnimation(null)
+      click()
+      return
+    }
 
     if (overId && activeData) {
       if (activeData.type === 'pane') {
@@ -2337,14 +2371,9 @@ function App({ initialSetupPending }: { initialSetupPending: boolean }) {
         }
       } else if (activeData.type === 'session') {
         const draggedSessionId = activeData.sessionId || activeId
-        if (overData?.type === 'sidebar-root-drop') {
-          if (!activeData.sessionPinned) {
-            void handleMoveSession(draggedSessionId, { parentSessionId: null })
-            performed = true
-          }
-        } else if (overData?.type === 'sidebar-session-child' && overData.sessionId) {
+        if (overData?.type === 'sidebar-session-child' && overData.sessionId) {
           if (!activeData.sessionPinned && overData.sessionId !== draggedSessionId) {
-            void handleMoveSession(draggedSessionId, { parentSessionId: overData.sessionId })
+            void handleMoveSession(draggedSessionId, { parentSessionId: overData.sessionId }, overData.prepareOpen?.())
             performed = true
           }
         } else if (overData?.type === 'tab' && overData.paneId) {
@@ -2403,12 +2432,12 @@ function App({ initialSetupPending }: { initialSetupPending: boolean }) {
       }
     }
 
-    setDropSucceeded(performed)
+    endDrag(event.active, performed)
   }
 
-  const handleDragCancel = () => {
+  const handleDragCancel = (event: DragCancelEvent) => {
     setDraggingItem(null)
-    setDropSucceeded(false)
+    endDrag(event.active, false)
   }
 
   const getPaneCollapseDirection = (node: WorkbenchLayoutNode, paneId: string, parentDirection: 'row' | 'column' = 'column'): 'row' | 'column' => {
@@ -2446,11 +2475,15 @@ function App({ initialSetupPending }: { initialSetupPending: boolean }) {
     <DndContext
       sensors={dragSensors}
       accessibility={dragAccessibility}
+      autoScroll={sessionListAutoScroll}
       collisionDetection={(args) => {
         const hits = pointerWithin(args)
-        // A tab scrolled out of its strip still has its box there, over the next pane's strip.
+        // A tab scrolled out of its strip still has its box there, over the next pane's strip, and
+        // so has a Session row scrolled out of the list or lying under something that floats over it.
+        const pointedRow = sessionRowAt(args.pointerCoordinates)
         const collisions = hits.filter(hit => {
           const data = args.droppableContainers.find(container => container.id === hit.id)?.data.current
+          if (data?.type === 'sidebar-session-child') return data.sessionId === pointedRow
           return data?.type !== 'tab' || hits.some(other => other.id === `tab-row:${data.paneId}`)
         })
         if (args.active.data.current?.type === 'pane') {
@@ -2461,7 +2494,6 @@ function App({ initialSetupPending }: { initialSetupPending: boolean }) {
         }
         const priorityByType: Record<string, number> = {
           'sidebar-session-child': 1,
-          'sidebar-root-drop': 1,
           tab: 0,
           'tab-row': 1,
           'pane-edge': 2,
@@ -2505,6 +2537,7 @@ function App({ initialSetupPending }: { initialSetupPending: boolean }) {
                 webUiSettings: webUiSettingsLoaded ? webUiSettings : undefined,
                 onBrandingSaved: setWebUiSettings,
               }}>
+              <NavigationRequests request={refusedKeyRequest} navigate={openManagementSection} />
               <WorkbenchPageCatalog availability={availability} search={!isMobile} navigate={openManagementSection}
                 code={searchCodeTarget ? `${searchCodeTarget.nodeId} · ${searchCodeTarget.path}` : null}
                 onOpenSearch={() => openSearchTab()} onOpenCode={() => { if (searchCodeTarget) openCode(searchCodeTarget) }}>
@@ -2515,8 +2548,8 @@ function App({ initialSetupPending }: { initialSetupPending: boolean }) {
                   currentSession={focusedChatSessionId ? { id: focusedChatSessionId, name: sessionTitle(focusedChatSessionId) } : null}
                   agents={agents}
                   onClose={() => closeGlobalSearch(true)}
-                  onOpenSession={id => { closeGlobalSearch(false); void openChatTab(id) }}
-                  onOpenMessage={(id, seq, reference) => { closeGlobalSearch(false); openSessionAtMessage(id, seq, reference) }}
+                  onOpenSession={id => { closeGlobalSearch(false); openSearchedSession(id) }}
+                  onOpenMessage={(id, seq, reference) => { closeGlobalSearch(false); openSessionAtMessage(id, seq, reference, false, beginComposerFocus()) }}
                   onOpenTask={id => { closeGlobalSearch(false); openTask(id) }}
                   onOpenSearchTab={(query, sessionId) => { closeGlobalSearch(false); openSearchTab(query, { submit: true, sessionId }) }}
                   onOpenedPage={() => closeGlobalSearch(false)}
@@ -2546,7 +2579,7 @@ function App({ initialSetupPending }: { initialSetupPending: boolean }) {
           </div>
         )}
         <DragOverlay
-          dropAnimation={dropSucceeded ? fulfilledDropAnimation : undefined}
+          dropAnimation={dropAnimation}
           style={draggingItem?.type === 'session' ? undefined : { width: 'max-content', height: 'auto' }}
           modifiers={draggingItem?.type === 'pane' ? [snapCenterToPointer] : undefined}
         >

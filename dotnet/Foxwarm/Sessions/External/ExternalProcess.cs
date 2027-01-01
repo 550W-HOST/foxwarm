@@ -21,7 +21,7 @@ internal sealed class ExternalProcess : IAsyncDisposable
         // Drain without logging user/account data. Errors are reported by protocol records or exit status.
         rootExit = DrainExitedProcessAsync(process);
         stderr = DrainAsync(process.StandardError);
-        Output = new NdjsonReader(process.StandardOutput, displayName);
+        Output = new NdjsonReader(process.StandardOutput.BaseStream, displayName);
     }
 
     internal NdjsonReader Output { get; }
@@ -44,7 +44,6 @@ internal sealed class ExternalProcess : IAsyncDisposable
             RedirectStandardOutput = true,
             RedirectStandardError = true,
             StandardInputEncoding = new UTF8Encoding(false),
-            StandardOutputEncoding = new UTF8Encoding(false, true),
         };
         start.ArgumentList.Add("--wait");
         start.ArgumentList.Add("--");
@@ -144,10 +143,18 @@ internal sealed class ExternalProcess : IAsyncDisposable
         process.Dispose();
     }
 
-    internal sealed class NdjsonReader(StreamReader reader, string displayName)
+    // StreamReader.ReadAsync can read ahead after a full byte buffer, even if that buffer
+    // ended in LF. An agent waiting for our reply may never write the next byte. Scan each
+    // pipe read before asking for more, keeping UTF-8 decoder state across reads.
+    internal sealed class NdjsonReader(Stream stream, string displayName)
     {
         internal const int MaxRecordChars = 8 * 1024 * 1024;
-        private readonly char[] buffer = new char[8192];
+        private const int BufferSize = 8192;
+        private static readonly UTF8Encoding Utf8 = new(false, true);
+        private readonly Decoder decoder = Utf8.GetDecoder();
+        private readonly byte[] bytes = new byte[BufferSize];
+        private readonly char[] buffer = new char[Utf8.GetMaxCharCount(BufferSize)];
+        private bool first = true;
         private int offset;
         private int length;
 
@@ -158,9 +165,10 @@ internal sealed class ExternalProcess : IAsyncDisposable
             {
                 if (offset == length)
                 {
-                    length = await reader.ReadAsync(buffer.AsMemory(), token);
+                    var read = await stream.ReadAsync(bytes.AsMemory(), token);
+                    length = decoder.GetChars(bytes, 0, read, buffer, 0, flush: read == 0);
                     offset = 0;
-                    if (length == 0)
+                    if (read == 0)
                     {
                         if (line.Length > 0)
                             throw new ExternalRuntimeException(
@@ -168,6 +176,11 @@ internal sealed class ExternalProcess : IAsyncDisposable
                             );
                         return null;
                     }
+                    if (length == 0)
+                        continue; // Only the start of a multibyte character.
+                    if (first && buffer[0] == '\uFEFF')
+                        offset++;
+                    first = false;
                 }
                 var end = Array.IndexOf(buffer, '\n', offset, length - offset);
                 var count = (end < 0 ? length : end) - offset;

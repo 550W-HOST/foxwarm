@@ -12,20 +12,60 @@ internal sealed class ModelCredentialRedactor
 {
     private readonly string[] secrets;
 
+    // Shorter values are placeholders such as "x"; masking them would garble the text.
+    private const int MinimumLength = 4;
+
     internal ModelCredentialRedactor(ResponsesClientOptions options)
+        : this(options.Token, options.ExtraHeaders, [], _ => false) { }
+
+    /// <summary>
+    /// The credentials one model sends: its key, the values of its headers and every secret either
+    /// refers to, also where a header wraps the value (<c>Bearer …</c>). A header can have any name,
+    /// so only those known to be harmless are left readable.
+    /// </summary>
+    internal ModelCredentialRedactor(ConcreteHostModel model)
+        : this(
+            model.Token,
+            model.Configuration["extraHeaders"] as JsonObject,
+            model.SecretValues,
+            HarmlessHeaders.Contains
+        ) { }
+
+    // The WebUI's address check has the same list (`providerKeys.ts`).
+    private static readonly HashSet<string> HarmlessHeaders = new(StringComparer.OrdinalIgnoreCase)
     {
-        secrets = new[] { options.Token }
+        "accept", "accept-encoding", "accept-language", "anthropic-beta", "anthropic-version", "cache-control",
+        "content-type", "http-referer", "openai-beta", "referer", "user-agent", "x-title",
+    };
+
+    private ModelCredentialRedactor(
+        string token,
+        JsonObject? headers,
+        IReadOnlyList<string> secretValues,
+        Func<string, bool> harmless
+    )
+    {
+        secrets = secretValues
+            .Append(token)
             .Concat(
-                (options.ExtraHeaders ?? new JsonObject()).Select(pair =>
-                    SessionWait.Text(pair.Value) ?? ""
-                )
+                (headers ?? new JsonObject())
+                    .Where(pair => !harmless(pair.Key))
+                    .SelectMany(pair => HeaderValues(SessionWait.Text(pair.Value) ?? ""))
             )
-            .Where(value => value.Length > 0)
+            .Where(value => value.Length >= MinimumLength)
             .Distinct(StringComparer.Ordinal)
             .SelectMany(value => new[] { value, JsonData.Serialize(value)[1..^1] })
             .Distinct(StringComparer.Ordinal)
             .OrderByDescending(value => value.Length)
             .ToArray();
+    }
+
+    private static IEnumerable<string> HeaderValues(string value)
+    {
+        yield return value;
+        var scheme = value.Trim().IndexOf(' ');
+        if (scheme > 0)
+            yield return value.Trim()[(scheme + 1)..].Trim();
     }
 
     internal string TrimCredentialSuffix(string text)

@@ -96,7 +96,6 @@ const zh: Translation<typeof en> = {
   'workbench.drag.item': '项目',
   'workbench.drag.pane': '窗格',
   'workbench.drag.target.child': '到「{name}」下',
-  'workbench.drag.target.root': '到顶层',
   'workbench.drag.target.tabs': '到标签栏',
   'workbench.drag.target.pane': '到这个窗格',
   'workbench.drag.target.left': '到左侧新窗格',

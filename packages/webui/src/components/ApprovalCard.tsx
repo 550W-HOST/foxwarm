@@ -1,5 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState, type MouseEvent, type MutableRefObject } from 'react'
 import DockActions from './DockActions'
+import { useApprovalNote, type RequestSubmission } from '../requestSubmissions'
 import ApprovalRuleForm from './ApprovalRuleForm'
 import { ChevronRight, Trash2 } from 'lucide-react'
 import { approvalFileEffects } from '../approvalFileEffects'
@@ -22,6 +23,7 @@ import {
   type ApprovalDecisionBody,
   type ToolApprovalRecord,
 } from '../sessionApprovals'
+import { toolActionLabel } from '../toolActionLabel'
 import { useI18n } from '../i18n/react'
 
 function useNow(active: boolean, intervalMs = 15_000): number {
@@ -182,10 +184,12 @@ function useApprovalGuard(lastView: MutableRefObject<string | null>, view: strin
  * a plain line and the request's own summary (or the kind of action) and keeps every technical
  * detail behind one collapsed disclosure; the decision and its rules are the same.
  */
-export function ApprovalDecisionForm({ record, sessionId, onDecide, adding, setAdding, lastView, focusToken = 0, simple = false, lead, remaining }: {
+export function ApprovalDecisionForm({ record, sessionId, onDecide, submission, adding, setAdding, lastView, focusToken = 0, simple = false, lead, remaining }: {
   record: ToolApprovalRecord
   sessionId: string
   onDecide: (body: ApprovalDecisionBody) => Promise<void>
+  /** The decision last sent, also before this form was mounted. */
+  submission?: RequestSubmission
   adding: boolean
   setAdding: (open: boolean) => void
   lastView: MutableRefObject<string | null>
@@ -200,12 +204,12 @@ export function ApprovalDecisionForm({ record, sessionId, onDecide, adding, setA
   const { t } = useI18n()
   const view = `${sessionId}\n${record.id}\n${adding}`
   const { blocked: approvalBlocked, onClickCapture } = useApprovalGuard(lastView, view)
-  const [note, setNote] = useState('')
-  const [pending, setPending] = useState(false)
-  const [error, setError] = useState<string | null>(null)
+  const [note, setNote] = useApprovalNote(sessionId, record.id)
+  const pending = submission?.state === 'sending'
+  const failure = submission?.state === 'failed' ? submission.error : null
+  const error = !failure ? null : failure instanceof ApprovalDecisionError ? failure.notPending ? t('approvals.alreadySettled') : failure.message : t('approvals.decisionFailed')
   const rootRef = useRef<HTMLDivElement>(null)
   const now = useNow(!!record.expiresAt)
-  useEffect(() => { setNote(''); setError(null) }, [record.id])
   useEffect(() => {
     if (!focusToken) return
     rootRef.current?.scrollIntoView({ block: 'nearest' })
@@ -213,17 +217,14 @@ export function ApprovalDecisionForm({ record, sessionId, onDecide, adding, setA
   }, [focusToken])
   const send = async (decision: ApprovalDecisionBody['decision'], rule?: ApprovalDecisionBody['rule']) => {
     if (pending) return
-    setPending(true)
-    setError(null)
     try { await onDecide({ ...buildApprovalDecisionBody(decision, note), rule }) }
-    catch (cause) {
-      setError(cause instanceof ApprovalDecisionError ? cause.notPending ? t('approvals.alreadySettled') : cause.message : t('approvals.decisionFailed'))
-      setPending(false)
-    }
+    catch { /* `submission` has the failure. */ }
   }
   const targets = approvalTargets(record)
   const checks = approvalCheckLines(record)
   const origin = approvalOriginLabel(record.origin)
+  const action = toolActionLabel(record.tool)
+  const toolLabel = approvalToolLabel(record.tool)
   const timeLeft = approvalTimeLeft(record.expiresAt, now)
   const workingDirectory = approvalWorkingDirectoryLabel(record)
   const [detailsOpen, setDetailsOpen] = useState(false)
@@ -237,8 +238,9 @@ export function ApprovalDecisionForm({ record, sessionId, onDecide, adding, setA
   const details = (
     <>
       <div className="flex min-w-0 flex-wrap items-baseline gap-x-2 gap-y-0.5">
-        <span className="font-mono text-sm font-medium text-fw-text-strong">{approvalToolLabel(record.tool)}</span>
+        <span data-approval-action className={`${action ? '' : 'font-mono '}text-sm font-medium text-fw-text-strong`}>{action ?? toolLabel}</span>
         {record.tool.executionNode && <span className="text-xs text-fw-text-muted">{t('approvals.onNode', { node: record.tool.executionNode })}</span>}
+        {action && <code data-approval-tool className="font-mono text-xs text-fw-text-muted">{toolLabel}</code>}
         {origin && <span className="text-xs text-fw-text-muted">· {origin}</span>}
         {timeLeft && !simple && <span data-approval-deadline className="ml-auto text-xs text-fw-text-muted">{timeLeft}</span>}
       </div>

@@ -27,6 +27,9 @@ internal sealed class ModelAttemptFailure(
     internal bool ContextRejected { get; init; }
     internal ModelStop? Stop { get; init; }
 
+    /// <summary>The message is a provider's body cut at the diagnostic limit.</summary>
+    internal bool Truncated { get; init; }
+
     /// <summary>The attempt ended before its request was prepared, so nothing was sent.</summary>
     internal bool BeforeSend { get; init; }
 
@@ -62,7 +65,7 @@ internal sealed class ModelAttemptFailure(
     internal static ModelAttemptFailure Http(int status, string body)
     {
         var (retryable, countable) = ClassifyHttp(status, body);
-        var diagnostic = DiagnosticBody(body).Body;
+        var (diagnostic, truncated) = DiagnosticBody(body);
         return new ModelAttemptFailure(
             body.Length == 0
                 ? "HTTP " + status
@@ -72,7 +75,7 @@ internal sealed class ModelAttemptFailure(
             countable,
             status.ToString(CultureInfo.InvariantCulture),
             cause: ConfigurationCause(status, body)
-        ) { ContextRejected = RequestSizeDiagnostics.ContextRejected(body) };
+        ) { ContextRejected = RequestSizeDiagnostics.ContextRejected(body), Truncated = truncated };
     }
 
     /// <summary>
@@ -81,9 +84,74 @@ internal sealed class ModelAttemptFailure(
     /// </summary>
     internal static string? ConfigurationCause(int status, string body) =>
         ModelNotFound(body) ? "model-not-found"
-        : status == 401 ? "authentication"
+        : KeyRejected(status, body) ? "authentication"
         : status == 403 ? "permission"
         : null;
+
+    /// <summary>
+    /// The provider refused the key itself. Some answer 400 instead of 401 (xAI "Incorrect API key
+    /// provided", Google "Please pass a valid API key"), which only the error's own code or a clear
+    /// refusal in its message tells apart from other bad requests. An error about a parameter or the
+    /// account's quota isn't one, whatever it mentions.
+    /// </summary>
+    internal static bool KeyRejected(int status, string body)
+    {
+        if (status != 400)
+            return status == 401;
+        const RegexOptions flags = RegexOptions.IgnoreCase | RegexOptions.CultureInvariant;
+        var (codes, message, parameter) = ErrorFields(body);
+        if (
+            parameter
+            || codes.Any(code => Regex.IsMatch(code, "quota|billing|credit|payment|balance|param", flags))
+            || Regex.IsMatch(message, "\\b(quota|billing|credits?|balance|free tier|parameter|schema)\\b", flags)
+        )
+            return false;
+        return codes.Any(code =>
+                Regex.IsMatch(
+                    code,
+                    "^(invalid_api_key|incorrect_api_key|api_key_invalid|invalid_authentication(_error)?|authentication_error)$",
+                    flags
+                )
+            )
+            || Regex.IsMatch(
+                message,
+                "\\b(incorrect|invalid) api[ _-]?key\\b"
+                    + "|\\bapi[ _-]?key( is| was)? (not valid|invalid|incorrect)\\b"
+                    + "|\\bplease (pass|provide|use) a valid api[ _-]?key\\b",
+                flags
+            );
+    }
+
+    // The error's own codes and message. A provider can repeat the request elsewhere in the body, so
+    // nothing outside these fields counts. Plain text is all message; JSON that was cut off tells nothing.
+    private static (List<string> Codes, string Message, bool Parameter) ErrorFields(string body)
+    {
+        JsonNode? root;
+        try
+        {
+            root = JsonNode.Parse(body);
+        }
+        catch (System.Text.Json.JsonException)
+        {
+            return ([], body.TrimStart() is ['{' or '[', ..] ? "" : body, false);
+        }
+        if (root is JsonArray { Count: > 0 } list)
+            root = list[0];
+        if (root is not JsonObject outer)
+            return ([], SessionWait.Text(root) ?? "", false);
+        var error = outer["error"] as JsonObject;
+        var details = (error?["details"] as JsonArray ?? []).OfType<JsonObject>();
+        var codes = new[] { outer["code"], outer["type"], error?["code"], error?["type"], error?["status"] }
+            .Concat(details.Select(detail => detail["reason"]))
+            .Select(SessionWait.Text)
+            .OfType<string>()
+            .ToList();
+        var message = new[] { outer["error"], outer["message"], outer["detail"], error?["message"] }
+            .Select(SessionWait.Text)
+            .OfType<string>();
+        var parameter = SessionWait.Text(error?["param"] ?? outer["param"]);
+        return (codes, string.Join('\n', message), parameter is { Length: > 0 } && !parameter.Contains("key", StringComparison.OrdinalIgnoreCase));
+    }
 
     // Presentation only. These causes must not exhaust a target, change the retry budget,
     // or suppress a planner's recovery with a smaller input.
@@ -100,7 +168,7 @@ internal sealed class ModelAttemptFailure(
             : null;
     }
 
-    private static bool IsConnectionFailure(Exception? error)
+    internal static bool IsConnectionFailure(Exception? error)
     {
         for (; error is not null; error = error.InnerException)
         {
@@ -151,7 +219,7 @@ internal sealed class ModelAttemptFailure(
 
     internal static (bool Retryable, bool Countable) ClassifyHttp(int status, string body)
     {
-        if (ModelNotFound(body))
+        if (ModelNotFound(body) || KeyRejected(status, body))
             return (true, true);
         if (status is 400 or 413 or 422)
             return (false, false);
@@ -285,6 +353,9 @@ internal sealed record ModelRetryEvent(
     string? Host = null
 )
 {
+    /// <summary>The kind of failure in fixed words (<see cref="ModelFault"/>).</summary>
+    internal string? Fault { get; init; }
+
     internal JsonObject ToJson()
     {
         var value = new JsonObject

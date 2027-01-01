@@ -5,13 +5,13 @@
 import assert from 'node:assert/strict'
 import { mkdir, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
-import { createHostFixture, until } from './mainHostFixture.mjs'
+import { codeChromeArgs, createHostFixture, until } from './mainHostFixture.mjs'
 import { waitForWebUiReady } from './webuiReadiness.mjs'
 import { catalog } from './i18nCatalog.mjs'
 import { screenshotDir } from './screenshots.mjs'
 
 const shots = screenshotDir(import.meta.url)
-const fixture = await createHostFixture('pane-actions', {})
+const fixture = await createHostFixture('pane-actions', { chromeArgs: codeChromeArgs })
 const STATE_KEY = 'foxwarm_workbench_state_v4'
 let failed = false
 try {

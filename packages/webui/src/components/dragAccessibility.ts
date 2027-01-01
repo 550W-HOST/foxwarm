@@ -1,5 +1,6 @@
 import { useMemo } from 'react'
 import type { Active, Announcements, Over, ScreenReaderInstructions } from '@dnd-kit/core'
+import { slippedClick } from '../dragPress'
 import { useI18n } from '../i18n/react'
 import type { MessageKey } from '../i18n/core'
 
@@ -24,7 +25,6 @@ function targetName(over: Over, t: Translate): string {
   const data = over.data.current
   switch (data?.type) {
     case 'sidebar-session-child': return t('workbench.drag.target.child', { name: String(data.label ?? '') })
-    case 'sidebar-root-drop': return t('workbench.drag.target.root')
     case 'tab-row': return t('workbench.drag.target.tabs')
     case 'pane-center': return t('workbench.drag.target.pane')
     case 'pane-edge': return t(EDGE_KEYS[data.edge as keyof typeof EDGE_KEYS] ?? 'workbench.drag.target.pane')
@@ -42,9 +42,11 @@ export function useDragAccessibility(): { screenReaderInstructions: ScreenReader
       onDragOver: ({ active, over }) => over
         ? t('workbench.drag.over', { item: itemName(active, t), target: targetName(over, t) })
         : t('workbench.drag.notOver', { item: itemName(active, t) }),
-      onDragEnd: ({ active, over }) => over
-        ? t('workbench.drag.droppedOver', { item: itemName(active, t), target: targetName(over, t) })
-        : t('workbench.drag.dropped', { item: itemName(active, t) }),
+      onDragEnd: ({ active, over }) => slippedClick()
+        ? t('workbench.drag.cancelled', { item: itemName(active, t) })
+        : over
+          ? t('workbench.drag.droppedOver', { item: itemName(active, t), target: targetName(over, t) })
+          : t('workbench.drag.dropped', { item: itemName(active, t) }),
       onDragCancel: ({ active }) => t('workbench.drag.cancelled', { item: itemName(active, t) }),
     },
   }), [t, locale])

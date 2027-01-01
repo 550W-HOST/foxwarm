@@ -93,6 +93,8 @@ internal sealed class HttpServer
         // Node authentication uses Source-compatible query credentials. Do not log request URLs.
         builder.Logging.AddFilter("Microsoft.AspNetCore.Hosting.Diagnostics", LogLevel.Warning);
         builder.WebHost.UseUrls($"http://{HttpServerSettings.UrlHost(bindAddress)}:{port}");
+        var networkEndpoints = new Foxwarm.Nodes.NetworkEndpoints();
+        ((IConfigurationBuilder)builder.Configuration).Add(networkEndpoints);
         if (desktop)
             builder.WebHost.UseSockets(options =>
                 options.CreateBoundListenSocket = endpoint =>
@@ -579,17 +581,27 @@ internal sealed class HttpServer
             }
         );
         new WebhookHttp(accessConfiguration, new SessionRuntime(sessions)).Register(app, address);
-        // A hosted runtime's listener sits behind its ingress; only an installation's own listener is described.
+        // A hosted runtime's listener sits behind its ingress, and its operator restarts it; only
+        // an installation's own listener and restart are described.
+        Foxwarm.Nodes.NetworkAccess? networkAccess = null;
+        if (!publicOriginOnly && sessions.Models.ConfigurationOwner is { } installation)
+        {
+            var container = !desktop && Foxwarm.Nodes.NodeListener.DetectContainer();
+            sessions.Restart = () => InstallationRestart.Detect(installation.Paths.ApplicationRoot, desktop, container);
+            networkAccess = new(
+                installation,
+                new(bindAddress, Configurable: !desktop, Container: container),
+                networkEndpoints,
+                port,
+                () => app.Urls
+            );
+        }
         Foxwarm.Nodes.NodeRoutes.Register(
             app,
             sessions,
             address,
             usePublicTemplateUrl: publicOriginOnly,
-            listener: publicOriginOnly ? null : new Foxwarm.Nodes.NodeListener(
-                    bindAddress,
-                    Configurable: !desktop,
-                    Container: !desktop && Foxwarm.Nodes.NodeListener.DetectContainer()
-                )
+            networkAccess
         );
         previewHttp?.RegisterApi(app);
         McpOAuthRoutes.Register(app, sessions.OutboundMcp);

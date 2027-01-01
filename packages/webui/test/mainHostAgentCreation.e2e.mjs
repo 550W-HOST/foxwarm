@@ -508,7 +508,7 @@ test('the embedded sidebar opens the page of a Custom Agent and of one created h
   await agents.waitForSelector('[data-management-nav="agents"]')
   const create = async id => {
     await (await sidebar.waitForSelector('button[aria-haspopup="dialog"][aria-label="New session"]', { visible: true })).click()
-    await (await sidebar.waitForSelector('button[aria-label="New agent"]', { visible: true })).click()
+    await (await sidebar.waitForSelector('[data-creation-new-agent]', { visible: true })).click()
     await (await sidebar.waitForSelector('[data-agent-template-blank]', { visible: true })).click()
     await sidebar.waitForSelector('[data-agent-id]')
     await sidebar.type('[data-agent-id]', id)
@@ -519,14 +519,17 @@ test('the embedded sidebar opens the page of a Custom Agent and of one created h
   await agents.waitForSelector('[data-architecture-agent-inspector-id="embedded-custom"] [data-agent-tab-panel="rules"]', { visible: true })
 
   await page.setRequestInterception(true)
-  const intercept = request => request.method() === 'POST' && request.url().endsWith('/api/agents')
-    ? void request.respond({ status: 409, contentType: 'application/json', body: JSON.stringify({ error: 'disk full', sessionId: null, agentCreated: true }) })
-    : void request.continue()
+  const intercept = async request => {
+    if (request.method() !== 'POST' || !request.url().endsWith('/api/agents')) return void request.continue()
+    // The Agent exists by the time a later step fails.
+    assert.equal((await host.api('POST', '/api/agents', { agentId: 'embedded-half' })).status, 201)
+    await request.respond({ status: 409, contentType: 'application/json', body: JSON.stringify({ error: 'disk full', sessionId: null, agentCreated: true }) })
+  }
   page.on('request', intercept)
-  await create('planner')
+  await create('embedded-half')
   await sidebar.click(`${dialog} button[type="submit"]`)
   await (await sidebar.waitForSelector('[data-agent-view-created]', { visible: true })).click()
-  await agents.waitForSelector('[data-architecture-agent-inspector-id="planner"] [data-agent-tab-panel="overview"]', { visible: true })
+  await agents.waitForSelector('[data-architecture-agent-inspector-id="embedded-half"] [data-agent-tab-panel="overview"]', { visible: true })
   page.off('request', intercept)
   await page.setRequestInterception(false)
   assert.deepEqual(errors, [])

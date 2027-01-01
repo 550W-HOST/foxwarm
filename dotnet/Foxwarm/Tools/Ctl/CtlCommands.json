@@ -125,7 +125,7 @@
   "commands": [
     {
       "path": "session status",
-      "summary": "Show a Session's status: Node, working directory, model, context usage and recent children.",
+      "summary": "Show a Session's status: what it is doing now, Node, working directory, model, context usage and recent children.",
       "ingress": [
         "model",
         "user"
@@ -424,7 +424,7 @@
     {
       "path": "session view",
       "summary": "Read a Session's current conversation and execution state.",
-      "help": "Defaults to the latest 10 visible records, with tools summarized by name and count. Use --parts to select content and the returned older-page command to continue reading. Use `ctl history recall` for archived originals.",
+      "help": "Defaults to the latest 10 visible records, with tools summarized by name and count. While the Session is generating, the newest page ends with the unfinished message, marked as in progress. Use --parts to select content and the returned older-page command to continue reading. Use `ctl history recall` for archived originals.",
       "ingress": [
         "model",
         "external"
@@ -516,7 +516,7 @@
       "copy": {
         "external": {
           "summary": "Read a Session's current conversation and execution state.",
-          "help": "Defaults to the latest 10 visible records, with tools summarized by name and count. Use --parts to select content and the returned older-page arguments to continue reading.",
+          "help": "Defaults to the latest 10 visible records, with tools summarized by name and count. While the Session is generating, the newest page ends with the unfinished message, marked as in progress. Use --parts to select content and the returned older-page arguments to continue reading.",
           "params": {}
         }
       }
@@ -1199,7 +1199,7 @@
     {
       "path": "session refresh-snapshot",
       "summary": "Rebuild a Session's prompt snapshot now.",
-      "help": "Use after changes to memory, inheritance or available skills, without waiting for an automatic refresh.",
+      "help": "Applies changes to memory, inheritance or available skills without waiting for an automatic refresh. It replaces the start of the Session's context, so the next request can't use the prompt cache and processes the whole context again, which is slow and expensive in a long Session.",
       "ingress": [
         "model",
         "user"
@@ -1982,7 +1982,7 @@
           "name": "refreshSnapshots",
           "type": "boolean",
           "kind": "flag",
-          "help": "Refresh snapshots now for this Agent and its inheriting Agents, skipping Sessions inactive for more than one hour because they refresh automatically when their next turn starts. Defaults to false.",
+          "help": "Refresh snapshots now for this Agent and its inheriting Agents, skipping Sessions inactive for more than one hour because they refresh automatically when their next turn starts. Each refreshed Session loses its prompt cache and processes its whole context again on its next request. Defaults to false.",
           "ingress": [
             "model"
           ]
@@ -2309,6 +2309,13 @@
           "help": "Configured Provider that creates the Node. The IDs of its Nodes start with `<provider-id>/`."
         },
         {
+          "name": "parentNode",
+          "type": "string",
+          "kind": "flag",
+          "ingress": ["model"],
+          "help": "Existing Node to place the new Node under. Access granted to that Node also covers the new one. Required for delegated callers when no parent is configured. Not every Provider supports it."
+        },
+        {
           "name": "parameters",
           "type": "object",
           "kind": "flag",
@@ -2344,6 +2351,13 @@
           "help": "Configured Provider that creates or reconnects the Node. The IDs of its Nodes start with `<provider-id>/`."
         },
         {
+          "name": "parentNode",
+          "type": "string",
+          "kind": "flag",
+          "ingress": ["model"],
+          "help": "Existing Node to place the new Node under. Access granted to that Node also covers the new one. Required for delegated callers when no parent is configured. Not every Provider supports it. An existing Node keeps its parent."
+        },
+        {
           "name": "parameters",
           "type": "object",
           "kind": "flag",
@@ -2377,6 +2391,13 @@
           "type": "string",
           "kind": "flag",
           "help": "Exactly `destroy node <node-id>`."
+        },
+        {
+          "name": "cascade",
+          "type": "boolean",
+          "kind": "flag",
+          "ingress": ["model"],
+          "help": "Also destroy the Nodes below this one, deepest first. Requires permission for each of them; if any is refused, nothing is destroyed. Without it, a Node that has Nodes below it cannot be destroyed."
         }
       ]
     },
@@ -2409,7 +2430,7 @@
     },
     {
       "path": "node copy",
-      "summary": "Copy a file between Nodes, including master.",
+      "summary": "Copy a file between Nodes, or to and from this Agent's folder (`@agent`).",
       "help": "Both paths are checked against the applicable permissions. If the copy outlasts --timeout, it continues in the background and returns a transfer ID; a later event reports completion. Stop or Run queued ends the wait without cancelling the copy; use `ctl node cancel-transfer` to stop it.",
       "ingress": [
         "model"
@@ -2424,7 +2445,8 @@
           "type": "string",
           "kind": "positional",
           "required": true,
-          "help": "Node containing the source file. `@@agent` names this Agent's own folder, with paths relative to it."
+          "agentFolder": true,
+          "help": "Node containing the source file. `@agent` names this Agent's own folder, with paths relative to it."
         },
         {
           "name": "sourcePath",
@@ -2438,7 +2460,8 @@
           "type": "string",
           "kind": "positional",
           "required": true,
-          "help": "Node that will receive the file. `@@agent` names this Agent's own folder, with paths relative to it."
+          "agentFolder": true,
+          "help": "Node that will receive the file. `@agent` names this Agent's own folder, with paths relative to it."
         },
         {
           "name": "targetPath",
@@ -2484,7 +2507,14 @@
     },
     {
       "path": "node token",
-      "summary": "Reserve a Node ID and write its auth token to a private file on master.",
+      "withoutMaster": {
+        "summary": "Reserve a Node ID and write its auth token to a private file on a connected Node.",
+        "params": {
+          "destinationNode": "Connected Node to write the token file to. Always give it: this server has no `master` Node. You need write access there, and a Node of a Provider can't receive the file.",
+          "filePath": "Absolute path on destinationNode for the new token file. Its parent directory must already exist. The file is created with owner-only permissions and contains the token followed by a newline."
+        }
+      },
+      "summary": "Reserve a Node ID and write its auth token to a private file on master or another Node.",
       "help": "Returns the Node ID and file path, never the token. Existing Node IDs and files are not replaced. Use run_script with file transfer or exec tools to configure the Node without putting the token in tool arguments or output.",
       "ingress": [
         "model",
@@ -2503,6 +2533,13 @@
           "help": "New Node ID to reserve. Existing IDs are rejected; this does not rotate an existing credential."
         },
         {
+          "name": "destinationNode",
+          "type": "string",
+          "kind": "flag",
+          "ingress": ["model"],
+          "help": "Node to write the token file to, instead of master. You need write access there. filePath is then an absolute path on that Node."
+        },
+        {
           "name": "parentNode",
           "type": "string",
           "kind": "flag",
@@ -2518,7 +2555,7 @@
           "required": [
             "model"
           ],
-          "help": "Absolute path on master for the new token file. Its parent directory must already exist. The file is created with owner-only permissions and contains the token followed by a newline.",
+          "help": "Absolute path for the new token file, on master or on destinationNode when given. Its parent directory must already exist. The file is created with owner-only permissions and contains the token followed by a newline.",
           "ingress": [
             "model"
           ]
@@ -2607,6 +2644,13 @@
     },
     {
       "path": "node bootstrap-info",
+      "withoutMaster": {
+        "summary": "Not available on this server: it writes the pairing token to a file on `master`.",
+        "help": "To add a Node, use `ctl node token <new-node-id> --destination-node <node-id> --file-path <absolute-path>`, or ask the user to add it with Nodes > New nodes in the WebUI.",
+        "params": {
+          "filePath": "Absolute path of the pairing token file on `master`, which this server doesn't have."
+        }
+      },
       "summary": "Get Node setup instructions and bootstrap endpoints.",
       "help": "The pairing token is written to --file-path, a new owner-only file on master; the returned commands show PAIRING_TOKEN in its place, so supply the file's contents when running them on the new Node. Commands use config.url when set; otherwise replace the example address with one reachable from the new Node.",
       "ingress": [
@@ -3198,7 +3242,7 @@
     {
       "path": "file send",
       "summary": "Deliver a file or image from a Node to users.",
-      "help": "Give either one --channel-target-id or a --session-id whose attached channels should receive it. With neither, delivery uses the current Session.",
+      "help": "Give either one --channel-target-id or a --session-id whose attached channels should receive it. With neither, delivery uses the current Session. WebUI users already see images you read or that tools return in this Session, so don't send those again.",
       "ingress": [
         "model"
       ],
@@ -4639,6 +4683,7 @@
           "name": "nodeId",
           "type": "string",
           "kind": "flag",
+          "agentFolder": true,
           "help": "Node to search. Omit or use current to search this Session's execution Node."
         },
         {
@@ -4713,6 +4758,7 @@
           "name": "nodeId",
           "type": "string",
           "kind": "flag",
+          "agentFolder": true,
           "help": "Node for `--source node`. Omit or use current for this Session's current Node."
         },
         {

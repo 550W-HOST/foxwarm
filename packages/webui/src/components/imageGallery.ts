@@ -10,8 +10,17 @@ export type ImageGalleryEntry = {
   src: string
   mimeType: string
   title: string
+  /** What the image was sent with, shown under the title. */
+  caption?: string
+  /** Shown in the image's place while `src` loads; needs the size of the original, in either orientation. */
+  thumbnail?: string
+  width?: number
+  height?: number
   download?: (signal: AbortSignal) => Promise<void>
 }
+
+/** The image a viewer was opened on: its entry key, and what to show even when the entry is gone. */
+export type ImageGalleryOpened = { key: string; image: Omit<ImageGalleryEntry, 'key' | 'download'> }
 
 /**
  * The images a viewer opened inside this scope switches between, in display order.
@@ -22,6 +31,12 @@ export type ImageGallery = {
   entries(): readonly ImageGalleryEntry[]
   keyOf(item: unknown): string | undefined
   subscribe(listener: () => void): () => void
+  /**
+   * The open viewer, for a gallery that shows it itself (`ImageGalleryViewer`): it stays while the
+   * thumbnail that opened it is replaced, folded away or shown in another card.
+   */
+  opened(): ImageGalleryOpened | null
+  open(opened: ImageGalleryOpened | null): void
 }
 
 export const ImageGalleryContext = createContext<ImageGallery | null>(null)
@@ -34,13 +49,18 @@ const EMPTY: readonly ImageGalleryEntry[] = []
  * identities (message parts) to entry keys; string items are their own keys.
  */
 export function useImageGalleryStore(entries: readonly ImageGalleryEntry[], keys?: WeakMap<object, string>): ImageGallery {
-  const state = useRef({ entries: EMPTY, keys: undefined as WeakMap<object, string> | undefined, listeners: new Set<() => void>() })
+  const state = useRef({ entries: EMPTY, keys: undefined as WeakMap<object, string> | undefined, opened: null as ImageGalleryOpened | null, listeners: new Set<() => void>() })
   const store = useMemo<ImageGallery>(() => ({
     entries: () => state.current.entries,
     keyOf: item => typeof item === 'string' ? item : item && typeof item === 'object' ? state.current.keys?.get(item) : undefined,
     subscribe: listener => {
       state.current.listeners.add(listener)
       return () => { state.current.listeners.delete(listener) }
+    },
+    opened: () => state.current.opened,
+    open: opened => {
+      state.current.opened = opened
+      for (const listener of state.current.listeners) listener()
     },
   }), [])
   // Assigned during render so that a viewer mounted in the same commit sees the list.

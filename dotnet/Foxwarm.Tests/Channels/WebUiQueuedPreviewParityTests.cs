@@ -13,7 +13,7 @@ namespace Foxwarm.Tests;
 public sealed class WebUiQueuedPreviewParityTests
 {
     private const string Png =
-        "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhWpMIQAAAABJRU5ErkJggg==";
+        "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=";
 
     [Fact]
     public async Task Queued_rows_match_the_history_rows_they_become_for_every_viewer()

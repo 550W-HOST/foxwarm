@@ -58,7 +58,7 @@ public sealed partial class InContextCompactTests
         internal string Data => Path.Combine(temp.Path, "data");
         internal string Work => Path.Combine(temp.Path, "work");
 
-        private Fixture(int requests, Func<Fixture, int, JsonObject, Task<JsonArray>> reply)
+        private Fixture(int requests, Func<Fixture, int, JsonObject, Task<JsonArray>> reply, bool background)
         {
             Directory.CreateDirectory(Work);
             Peer = new ScriptedResponsesSequenceServer(
@@ -103,7 +103,7 @@ public sealed partial class InContextCompactTests
                             ["baseUrl"] = Peer.BaseUri.ToString(),
                             ["models"] = new JsonArray("wire"),
                             ["contextLimit"] = 20000,
-                            ["asyncCompact"] = false,
+                            ["asyncCompact"] = background,
                         },
                     },
                 },
@@ -121,10 +121,11 @@ public sealed partial class InContextCompactTests
         internal static async Task<Fixture> CreateAsync(
             int requests,
             Func<Fixture, int, JsonObject, Task<JsonArray>> reply,
-            AcpBinding? project = null
+            AcpBinding? project = null,
+            bool background = false
         )
         {
-            var fixture = new Fixture(requests, reply);
+            var fixture = new Fixture(requests, reply, background);
             await fixture.Manager.LoadMainHostAsync();
             fixture.Owner = await fixture.Manager.CreateNamedAsync("main", "inline", null, null,
                 initialNode: project?.NodeId, acpBinding: project);

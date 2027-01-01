@@ -6,6 +6,18 @@ namespace Foxwarm.Tests;
 
 public sealed partial class InContextCompactTests
 {
+    [Fact]
+    public async Task A_summary_of_the_users_own_message_is_not_a_reply_to_it()
+    {
+        await using var fixture = await Fixture.CreateAsync(2, (_, index, _) => Task.FromResult(
+            index == 0 ? new JsonArray(Call("plan", "submit_compact_plan", Plan(4))) : new JsonArray()));
+        await fixture.RunAsync();
+        Assert.Contains(fixture.Owner.History(), row => row["__meta"]?["contextBlock"] is not null);
+        Assert.DoesNotContain(fixture.Owner.History(), row => row.ToJsonString().Contains("Deliberate compact task."));
+        Assert.DoesNotContain(fixture.Owner.History(), row => row["__meta"]?["quietEnd"] is not null);
+        Assert.True(SessionContinuation.IsIncomplete(fixture.Owner.History()));
+    }
+
     [Theory]
     [InlineData(false)]
     [InlineData(true)]

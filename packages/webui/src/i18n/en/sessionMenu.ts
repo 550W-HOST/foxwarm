@@ -29,4 +29,5 @@ export default {
   'sessionMenu.prewarm.warning': 'Prewarming during a turn is unavailable because background compaction is off for this model.',
   'sessionMenu.showMetadata': 'Show user message metadata',
   'sessionMenu.debugInfo': 'Debug info',
+  'sessionMenu.deleteMessages': 'Delete messages…',
 } as const

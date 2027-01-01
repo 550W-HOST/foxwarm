@@ -28,7 +28,8 @@ public sealed partial class HostedStartupTests
                     ["target"] = new JsonObject { ["agent"] = "main", ["file"] = "BUILD.md" },
                     ["rule"] = "Run the build first",
                     ["reason"] = "Tests need its output",
-                    ["evidence"] = new JsonArray("msg#1"),
+                    ["basis"] = "repeated",
+                    ["evidence"] = new JsonArray("msg#1", "msg#2"),
                     ["edits"] = new JsonArray(
                         new JsonObject { ["oldText"] = "before", ["newText"] = "after" }
                     ),

@@ -317,6 +317,19 @@ internal sealed partial class InstanceSecrets : IDisposable
         return result;
     }
 
+    /// <summary>
+    /// Masks text that is still being written. An ending that could be the start of a known value
+    /// is left out: a value is only recognized once it is complete.
+    /// </summary>
+    internal string RedactUnfinished(string text, string source, string? sessionId = null)
+    {
+        var hits = new List<string>();
+        var result = Redactor.RedactUnfinished(text, hits);
+        if (hits.Count > 0)
+            Exposures.Record(hits, source, sessionId);
+        return result;
+    }
+
     internal JsonNode? Redact(JsonNode? node, string source, string? sessionId = null)
     {
         var hits = new List<string>();

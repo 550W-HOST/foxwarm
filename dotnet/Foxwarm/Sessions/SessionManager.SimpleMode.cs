@@ -55,8 +55,10 @@ internal sealed partial class SessionManager
     /// up to <paramref name="limit"/> descendants, most recent first, each with the Task it works
     /// on, and the open questions and pending approvals of the root and its descendants, each
     /// group labelled with its Session. Answers still go to each owning Session's own routes.
+    /// The first page also has the descendants beyond it that are at work, wait for the user or
+    /// failed (`active`), and the number of all such (`activeTotal`).
     /// A later page (<paramref name="offset"/> above 0) lists the descendants after that many in
-    /// the same order and leaves the requests to the first page.
+    /// the same order and leaves these and the requests to the first page.
     /// Every catalog read comes from one WAL snapshot (file backend), so it never waits for a
     /// catalog writer. A cancelled <paramref name="token"/> stops the work not yet started.
     /// </summary>
@@ -68,6 +70,8 @@ internal sealed partial class SessionManager
         var runtime = new SessionRuntime(this);
         JsonObject result;
         JsonObject[] rows;
+        JsonObject[] active = [];
+        var activeTotal = 0;
         JsonObject? rootRow;
         string root;
         string[] candidates = [];
@@ -76,7 +80,8 @@ internal sealed partial class SessionManager
         using (var snapshot = await OpenListSnapshotAsync())
         {
             var catalog = snapshot?.Catalog ?? Catalog;
-            result = await new SessionListQueries(runtime, snapshot: snapshot).DescendantsAsync(requested, limit, offset, token);
+            var list = new SessionListQueries(runtime, snapshot: snapshot);
+            result = await list.DescendantsAsync(requested, limit, offset, token);
             root = SessionCatalog.Text(result["sessionId"])!;
             rows = (result["sessions"] as JsonArray ?? []).OfType<JsonObject>().ToArray();
             token.ThrowIfCancellationRequested();
@@ -85,9 +90,11 @@ internal sealed partial class SessionManager
             if (offset == 0)
             {
                 token.ThrowIfCancellationRequested();
+                (active, activeTotal) = await list.ActiveDescendantsAsync(root, rows.Select(row => SessionCatalog.Text(row["id"])!));
+                token.ThrowIfCancellationRequested();
                 candidates = (await catalog.QueryAsync(() => catalog.SubtreeQuestionSessions(root, SubtreeRequestLimit)))
                     .Concat(
-                        (rootRow is null ? rows : rows.Prepend(rootRow))
+                        (rootRow is null ? rows : rows.Prepend(rootRow)).Concat(active)
                             .Where(row =>
                                 (SessionCatalog.Number(row["questions"]?["open"]) ?? 0) > 0
                             )
@@ -105,15 +112,15 @@ internal sealed partial class SessionManager
         }
         token.ThrowIfCancellationRequested();
         var tasks = await Tasks.SessionTasksAsync(
-            rows.Select(row => SessionCatalog.Text(row["id"])!).ToArray()
+            rows.Concat(active).Select(row => SessionCatalog.Text(row["id"])!).ToArray()
         );
-        foreach (var row in rows)
+        foreach (var row in rows.Concat(active))
             if (tasks.TryGetValue(SessionCatalog.Text(row["id"])!, out var task))
                 row["task"] = task;
         var requests = await SubtreeRequestsAsync(
             candidates, id => Task.FromResult(presented.GetValueOrDefault(id)), token
         );
-        return new JsonObject
+        var view = new JsonObject
         {
             ["version"] = 1,
             ["sessionId"] = root,
@@ -123,6 +130,12 @@ internal sealed partial class SessionManager
             ["sessions"] = new JsonArray(rows.Select(row => (JsonNode?)row.DeepClone()).ToArray()),
             ["requests"] = requests,
         };
+        if (offset == 0)
+        {
+            view["active"] = new JsonArray(active.Select(row => (JsonNode?)row).ToArray());
+            view["activeTotal"] = activeTotal;
+        }
+        return view;
     }
 
     /// <summary>

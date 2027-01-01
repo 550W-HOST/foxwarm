@@ -22,6 +22,7 @@ import {
   timerOutcomeTone, timerOwnerAgent, timerState, timerSummary, timerTarget, toLocalInput,
   type TimerAction, type TimerEditDraft, type TimerOwner, type TimerRow, type TimerRun, type TimerStateFilter,
 } from '../systemTimers'
+import { repeatText, timerRepeat } from '../timerRepeat'
 import { t } from '../i18n'
 import { useI18n } from '../i18n/react'
 
@@ -67,7 +68,12 @@ const ActionIcon = ({ timer }: { timer: TimerRow }) => timerAction(timer) === 't
   ? <Code2 aria-label="ToolScript" className="h-4 w-4 shrink-0 text-fw-special" />
   : <MessageSquare aria-label={t('systemTimers.action.message')} className="h-4 w-4 shrink-0 text-fw-accent" />
 
+/** The common repeats read in words; any other schedule shows its cron expression. */
 export function scheduleText(timer: TimerRow, now: number) {
+  const repeat = timer.mode === 'cron' ? repeatText(timerRepeat(timer)) : null
+  if (repeat) return timer.paused ? t('systemTimers.scheduleText.plainPaused', { repeat })
+    : timer.nextRunAt ? t('systemTimers.scheduleText.plainNext', { repeat, time: formatTimerTime(timer.nextRunAt, now, timer.timeZone) })
+      : t('systemTimers.scheduleText.plainUnscheduled', { repeat })
   if (timer.paused) return timer.mode === 'cron' ? t('systemTimers.scheduleText.repeatsPaused', { cron: timer.cron || '' }) : t('systemTimers.scheduleText.oncePaused', { time: timer.at ? formatTimerTime(timer.at, now, timer.timeZone) : '—' })
   if (timer.mode === 'cron') return timer.nextRunAt ? t('systemTimers.scheduleText.repeatsNext', { cron: timer.cron || '', time: formatTimerTime(timer.nextRunAt, now, timer.timeZone) }) : t('systemTimers.scheduleText.repeatsUnscheduled', { cron: timer.cron || '' })
   return timer.at ? t('systemTimers.scheduleText.onceAt', { time: formatTimerTime(timer.at, now, timer.timeZone) }) : t('systemTimers.scheduleText.once')
@@ -169,6 +175,7 @@ function TimerInspector({ timer, owner, now, onInspectSession, onOpenSession, on
   const [editing, setEditing] = useState(false)
   const { confirm, dialog: confirmDialog } = useConfirm()
   const [busy, setBusy] = useState(false)
+  const repeat = timer?.mode === 'cron' ? repeatText(timerRepeat(timer)) : null
   const [error, setError] = useState('')
   const [run, setRun] = useState<{ runId: string; text: string; loading: boolean } | null>(null)
   useEffect(() => { setEditing(false); setError('') }, [timer?.id])
@@ -233,7 +240,10 @@ function TimerInspector({ timer, owner, now, onInspectSession, onOpenSession, on
       <section className={SYSTEM_INSPECTOR_SECTION_CLASS}>
         <h3 className={SYSTEM_INSPECTOR_HEADING_CLASS}>{t('systemTimers.edit.schedule')}</h3>
         <dl className="mt-1">
-          {timer.mode === 'cron' ? <SystemInspectorField label={t('systemTimers.field.repeats')} mono>{timer.cron}</SystemInspectorField> : <SystemInspectorField label={t('systemTimers.field.onceAt')}>{timer.at ? formatTimerTime(timer.at, now, timer.timeZone) : '—'}</SystemInspectorField>}
+          {timer.mode === 'cron' ? <>
+            {repeat && <SystemInspectorField label={t('systemTimers.field.repeats')}>{repeat}</SystemInspectorField>}
+            <SystemInspectorField label={repeat ? t('systemTimers.edit.cron') : t('systemTimers.field.repeats')} mono>{timer.cron}</SystemInspectorField>
+          </> : <SystemInspectorField label={t('systemTimers.field.onceAt')}>{timer.at ? formatTimerTime(timer.at, now, timer.timeZone) : '—'}</SystemInspectorField>}
           <SystemInspectorField label={t('systemTimers.field.nextRun')}>{timer.paused ? t('systemTimers.state.paused') : timer.nextRunAt ? formatTimerTime(timer.nextRunAt, now, timer.timeZone) : t('systemTimers.state.notScheduled')}</SystemInspectorField>
           {timer.lastTriggeredAt ? <SystemInspectorField label={t('systemTimers.field.lastFired')}>{formatTimerTime(timer.lastTriggeredAt, now, timer.timeZone)}</SystemInspectorField> : null}
         </dl>

@@ -96,7 +96,8 @@ internal sealed class ArchiveContextReader(IArchiveSession archive, TimeZoneInfo
         );
     }
 
-    internal JsonObject? Expand(string sessionId, long blockId, int previewLength)
+    /// <param name="deleted">Messages deleted from the conversation, which the Chat leaves out of a block's span.</param>
+    internal JsonObject? Expand(string sessionId, long blockId, int previewLength, DeletedHistory? deleted = null)
     {
         var target = Block(blockId);
         if (target is null)
@@ -126,6 +127,8 @@ internal sealed class ArchiveContextReader(IArchiveSession archive, TimeZoneInfo
         else
             foreach (var record in Messages(target.SourceStart, target.SourceEnd))
             {
+                if (deleted?.Contains(record.Seq) == true)
+                    continue;
                 var message = (JsonObject)record.Message.DeepClone();
                 var meta = message["__meta"] as JsonObject ?? new JsonObject();
                 message["__meta"] = meta;

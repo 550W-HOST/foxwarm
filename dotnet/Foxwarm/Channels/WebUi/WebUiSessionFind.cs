@@ -82,9 +82,9 @@ internal static partial class WebUiSessionFind
         foreach (var part in (message["parts"] as JsonArray ?? []).OfType<JsonObject>())
         {
             if (SessionWait.Text(part["system"]) is { } system)
-                yield return Framing().Replace(role == "user" ? UserTextReferences.Names(system) : system, "");
+                yield return Framing().Replace(role == "user" ? UserTextReferences.Names(ChannelFileNames.WithoutHints(system)) : system, "");
             if (SessionWait.Text(part["text"]) is { } text)
-                yield return role == "user" ? Framing().Replace(UserTextReferences.Names(text), "") : text;
+                yield return role == "user" ? Framing().Replace(UserTextReferences.Names(ChannelFileNames.WithoutHints(text)), "") : text;
             if (part["functionCall"] is JsonObject call)
                 foreach (var value in Call(call, conversation))
                     yield return value;

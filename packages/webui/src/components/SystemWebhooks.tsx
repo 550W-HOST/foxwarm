@@ -12,7 +12,7 @@ import {
   webhookOutcomeTone, webhookVerifyLabel, type WebhookDelivery, type WebhookRow,
 } from '../systemWebhooks'
 import FileViewerDialog from './FileViewerDialog'
-import { copyTextToClipboard } from './chatShared'
+import { copyTextToClipboard } from '../clipboard'
 import { t } from '../i18n'
 import { useI18n } from '../i18n/react'
 

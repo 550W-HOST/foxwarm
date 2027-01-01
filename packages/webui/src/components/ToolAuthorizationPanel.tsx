@@ -328,6 +328,7 @@ export default function ToolAuthorizationPanel({ active, refreshRequest, nodeId 
     <div className="foxwarm-setup-editor-section">
       <div className="shrink-0">
         <p className="text-fw-ui text-fw-text">{t('toolAuthorization.description')}</p>
+        <p data-authorization-hint className="mt-1 text-fw-control text-fw-text-muted">{t('toolAuthorization.hint')}</p>
         {nodeId && policy && (policy.exists || text !== loadedTextRef.current) && (
           <p className="mt-2 break-words text-fw-control text-fw-text-muted">
             {rich('toolAuthorization.nodeSelector', { selector: <code className="select-all font-mono">{selector}</code> })}

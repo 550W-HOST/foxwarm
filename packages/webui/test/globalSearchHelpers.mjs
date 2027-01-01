@@ -93,6 +93,19 @@ export async function typeQuery(page, text, selector = INPUT) { await page.$eval
 export const delay = (page, delays) => page.evaluate(delays => { window.__delays = delays }, delays)
 export const historySearchCount = page => page.evaluate(() => window.__historySearches.length)
 
+/** Types without pressing anything first: the text lands in this Session's composer, and is removed again. */
+export async function typesInComposer(page, id, text = 'typed right away') {
+  const composer = `.foxwarm-chat-root[data-chat-session-id="${id}"] .foxwarm-chat-composer .cm-content`
+  await page.waitForFunction(selector => document.activeElement === document.querySelector(selector), { timeout: 10_000 }, composer).catch(async error => {
+    throw new Error(`composer of ${id} not focused: ${await page.evaluate(() => document.activeElement?.outerHTML.slice(0, 200))}`, { cause: error })
+  })
+  await page.keyboard.type(text)
+  await page.waitForFunction((selector, text) => document.querySelector(selector)?.textContent === text, { timeout: 5000 }, composer, text)
+  await chord(page, 'Control', 'KeyA')
+  await page.keyboard.press('Backspace')
+  await page.waitForFunction(selector => document.querySelector(selector)?.dataset.empty === 'true', { timeout: 5000 }, composer)
+}
+
 /** The visible Search tab: its box holds `reference` and a result shows `marker`. */
 export async function searchShows(page, reference, marker) {
   await page.waitForFunction((reference, marker) => [...document.querySelectorAll('[data-history-search-view]')].some(view => view.checkVisibility({ visibilityProperty: true })

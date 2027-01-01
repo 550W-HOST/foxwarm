@@ -1,6 +1,6 @@
 # Unit: webui-chat-shared
 
-Files: packages/webui/src/components/chatShared.tsx, packages/webui/src/components/markdownRenderer.ts, packages/webui/src/inlineCodePaths.ts, packages/webui/src/components/markdownCodeBlocks.ts, packages/webui/src/codeEditor/highlight.ts, packages/webui/src/components/webSearchCitations.ts, packages/webui/src/components/MarkdownHtmlSegment.tsx, packages/webui/src/components/mermaidPolicy.ts, packages/webui/test/chatSharedMetadata.test.mjs, packages/webui/test/markdownRenderer.test.mjs, packages/webui/test/mermaidPolicy.test.mjs, packages/webui/test/toolResponseStatus.test.mjs, packages/webui/test/chatMarkdownBlocks.e2e.mjs
+Files: packages/webui/src/components/chatShared.tsx, packages/webui/src/clipboard.ts, packages/webui/src/components/markdownRenderer.ts, packages/webui/src/inlineCodePaths.ts, packages/webui/src/components/markdownCodeBlocks.ts, packages/webui/src/codeEditor/highlight.ts, packages/webui/src/components/webSearchCitations.ts, packages/webui/src/components/MarkdownHtmlSegment.tsx, packages/webui/src/components/mermaidPolicy.ts, packages/webui/test/chatSharedMetadata.test.mjs, packages/webui/test/markdownRenderer.test.mjs, packages/webui/test/mermaidPolicy.test.mjs, packages/webui/test/toolResponseStatus.test.mjs, packages/webui/test/chatMarkdownBlocks.e2e.mjs
 Secondary files: packages/webui/src/components/SpecialBlock.tsx
 
 ## Purpose
@@ -10,6 +10,7 @@ Shared utilities, types, and rendering helpers for the chat UI components. Provi
 ## Key Exports
 
 - `formatToolLabel` — generates human-readable labels for current tool calls based on name and args, including unified `call_tool` source descriptors
+- [2026-12-31] `marked-cjk-friendly` (exact version) lets `*`/`**` emphasis start or end with punctuation next to CJK text, such as a bold phrase that ends with a full-width parenthesis right before a Chinese character, which CommonMark's flanking rules reject. It adjusts Marked's own delimiter checks only where a delimiter touches CJK text, so code, links and other text render as before, and it covers `~~` too. Marked's emphasis mask hides code and explicit links but not our `\(…\)`/`\[…\]` or bare URLs, so `protecting` wraps both pairing tokenizers and masks the delimiters in them (`maskMathAndUrls`): a formula is atomic, a formula still being streamed too, and a bare URL keeps a single `*` before more of the address and the glob `/**/`, while other `**` in it still ends bold. Marked's own pairing is kept where only an unfinished formula, or prose between `\(` and `\)` that contains `**`, stands in the way. `_` keeps CommonMark's intraword rule. Every user of `markdownRenderer.ts` shares it: replies, reasoning, briefs, questions and Markdown file previews. The website renders with Astro's own pipeline and is not covered.
 - GFM bare URLs stop at full-width punctuation such as `（）「」，。` so adjacent prose stays outside the link. Explicit Markdown destinations and angle-bracket links retain their delimiters. Only [brief readers](./session-brief.md) request the additional pre-sanitization renderer decorators for work references.
 - `renderMarkdown` — converts markdown text to sanitized HTML, with KaTeX math support for `\(...\)` and `\[...\]` only
 - `renderMarkdownSegments` / `renderMarkdownSegmentsWithSanitizer` — render the same complete lexer result as stable top-level ordinary HTML segments
@@ -21,7 +22,6 @@ Shared utilities, types, and rendering helpers for the chat UI components. Provi
 - `MarkdownHtmlSegment` — memoized sanitized-HTML leaf whose stable token key lets unchanged streamed blocks retain DOM identity. Before replacing an existing leaf, read its parent's height to settle earlier mutations in the same commit. Otherwise WebKit can lay out a size container while the old paragraph is absent and clamp a reader inside a long reply to the temporary end. New leaves need no measurement. The work-clock case in `chatScroll.e2e.mjs` exercises this with an earlier text change and a growing paragraph.
 - `handleMarkdownLinkClick` — click handler that intercepts links with a confirmation dialog; in app windows it names a new window or the browser ([app windows](./webui-app.md#app-windows-and-new-window-copy))
 - `IconToggleButton`, `MiniToggleButton` — small toggle button components
-- `copyTextToClipboard` — clipboard utility with fallback
 - `getSlashCommandCompletions` — produces autocomplete suggestions for slash commands
 - `formatToolResponseSummary` — summarizes tool responses for display
 - `getToolResponseStatus` — success/error status of one tool result, shared by tool cards, counted group tags, timeline group summaries and the context scrollbar. A result is an error exactly when it carries a non-null top-level `error` (the string or the legacy `{type, message}` object of [D-tool-error-shape](./tools-registry.md#d-tool-error-shape)); receipt text such as `edit`'s single-replacement or patch summary is never compared, because every host reports `edit` failures through `error`.
@@ -54,7 +54,7 @@ Shared utilities, types, and rendering helpers for the chat UI components. Provi
 | `IconToggleButton(props)` | ~193 | Small icon toggle button component |
 | `MiniToggleButton(props)` | ~200 | Tiny text toggle button component |
 | `SessionHashLink({ sessionId })` / `renderSystemTextWithSessionLinks(text)` | ~210 | SPA hash links for recognized session-id text patterns |
-| `copyTextToClipboard(text)` | ~207 | Copies text to clipboard with execCommand fallback |
+| `copyTextToClipboard(text)` | clipboard.ts | Every copy button's writer: the Clipboard API, then the browser's copy command answered through its `copy` event, then a temporary selected field. Browsers offer the API only on HTTPS and loopback, so a page another device opens over HTTP uses the fallbacks. Focus and scrolling stay as they were, and it rejects when nothing worked, which the caller reports |
 | `formatStructuredSystemText(system)` | ~225 | Formats legacy system text with bracket prefix while passing through foxwarm metadata tag lines |
 | `isSystemLikeText(text)` | ~229 | Checks if text looks like legacy system text or a foxwarm metadata tag line |
 | `parseFoxwarmMetadataLine(text)` / `isLightweightFoxwarmMetadataLine(text)` | ~230 | Parses foxwarm tag attrs and decides whether metadata is lightweight vs collapsible-heavy |

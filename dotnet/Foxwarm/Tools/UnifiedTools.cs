@@ -107,12 +107,14 @@ internal static partial class UnifiedTools
             if (commands.Length > 0 || !nodeTool && CtlRegistry.ForTarget("builtin", name).Any())
             {
                 foreach (var (command, commandScore) in commands)
+                {
+                    var copy = registry.MasterNode ? null : command.WithoutMaster;
                     collected.Add(
                         new(
                             entry.Source,
                             name,
-                            description,
-                            definition["parameters"],
+                            copy is null ? description : (command.Summary + " " + command.Help).TrimEnd(),
+                            copy is null ? definition["parameters"] : WithCopy(definition["parameters"], copy),
                             null,
                             !entry.DefaultInject,
                             commandScore,
@@ -120,6 +122,7 @@ internal static partial class UnifiedTools
                             Command: command
                         )
                     );
+                }
                 continue;
             }
             var score = Score(query, [name], [description]);
@@ -143,7 +146,9 @@ internal static partial class UnifiedTools
         {
             try
             {
-                var nodeId = ToolRegistry.TargetNode(ToolRegistry.Text(args, "nodeId"), currentNode);
+                var nodeId = ToolRegistry.TargetNode(namedNode, currentNode);
+                if (!registry.MasterNode && namedNode?.Trim() == "master")
+                    throw RuntimeCapabilities.MasterUnavailable(agentFolder: true);
                 await registry.RefreshNodeAsync(nodeId, token);
                 foreach (var definition in registry.NodeDefinitions(nodeId, owner).OfType<JsonObject>())
                 {
@@ -407,7 +412,7 @@ internal static partial class UnifiedTools
             flags +=
                 source == "mcp"
                     ? " --server " + Part("server", scope)
-                    : " --node-id " + Part("nodeId", scope);
+                    : " --node-id " + (scope == AgentStorePaths.Endpoint ? scope : Part("nodeId", scope));
         return values.Count == 0 ? flags : flags + " with values {" + string.Join(", ", values) + "}";
     }
 

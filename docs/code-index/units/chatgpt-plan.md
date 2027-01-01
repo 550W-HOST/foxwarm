@@ -31,7 +31,15 @@ The one-shot CLI rejects ChatGPT models: two processes renewing one sign-in coul
 
 - `service: chatgpt` selects the plan. It shares OpenAI's address, so address matching never yields it. The provider rejects `apiKey`, `baseUrl` and `extraHeaders`, which could send the token elsewhere; only one such provider can exist, and its models can't be targets of a virtual model, because failover would change who pays.
 - The account's list supplies name, context window, efforts and image input (provenance `account`); explicit YAML values win. A newer list invalidates the captured catalog through `CatalogVersion`. The list refreshes when Setup shows it and at most daily on use. New models are announced once in Management and never added automatically.
-- Built-in prices don't apply, so requests record tokens without a cost.
+- Cost is estimated at API prices: see [D-chatgpt-api-price-estimate](#d-chatgpt-api-price-estimate).
+
+## D-chatgpt-api-price-estimate
+
+**User decision (2026-12-31).** Requests are priced like the same model on the OpenAI API and saved with that estimated cost, replacing the earlier rule that they record tokens only.
+
+- `PlanSettings` keeps the built-in `pricing`, long-context rates included, and [`ModelUsageCost`](../threads/model-request-and-streaming.md#d-model-usage-cost) treats the leaf like any other. A model without its own row in the built-in table stays unpriced. The provider's `listPrices` and a model's `pricing` work as for other providers.
+- Requests recorded before the change stay unpriced.
+- Usage, the status bar and Models show these costs and prices like any other provider's, without a note about the plan. The user's reasons: another provider can also be backed by a subscription the user relays, so singling out ChatGPT means little; and a ChatGPT sign-in may spend credits rather than the plan's included usage, so saying a request used the plan can be wrong.
 
 ## Requests and errors
 

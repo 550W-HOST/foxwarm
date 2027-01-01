@@ -1,5 +1,4 @@
 import { createRef, useEffect, useRef } from 'react'
-import { useDndContext } from '@dnd-kit/core'
 import { useTheme } from '../theme'
 import { CODE_BRIDGE_CHANNEL, CODE_BRIDGE_VERSION, type CodeOpenRequest } from '../vscodeWeb'
 import { listenForCloseWindow } from '../workbenchShortcuts'
@@ -135,7 +134,6 @@ export function useCodeFrames(open: (request: CodeOpenRequest) => void) {
 }
 
 export default function VscodeWebFrameHost({ frame, nodeId, title }: { frame: CodeFrame; nodeId?: string; title: string }) {
-  const { active } = useDndContext()
   const { effectiveMode } = useTheme()
   return (
     <iframe
@@ -144,7 +142,7 @@ export default function VscodeWebFrameHost({ frame, nodeId, title }: { frame: Co
       title={title}
       allow="clipboard-read; clipboard-write"
       className="relative h-full w-full border-0 bg-fw-canvas"
-      style={{ zIndex: 35, colorScheme: effectiveMode, pointerEvents: active ? 'none' : undefined }}
+      style={{ zIndex: 35, colorScheme: effectiveMode }}
       onLoad={frame.onLoad}
       onError={frame.onError}
       data-foxwarm-vscode-web-frame="true"

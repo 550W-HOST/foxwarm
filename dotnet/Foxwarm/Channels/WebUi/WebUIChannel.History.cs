@@ -411,20 +411,68 @@ internal sealed partial class WebUIChannel
                 );
             }
         );
+        app.MapPost(
+            "/api/sessions/{id}/history/delete",
+            async (string id, HttpRequest request) =>
+            {
+                using var use = await UseRouteOwnerAsync(request, id);
+                if (use is null)
+                    return Results.NotFound(new JsonObject { ["error"] = "Session not found" });
+                try
+                {
+                    var body = await JsonNode.ParseAsync(request.Body) as JsonObject
+                        ?? throw new InvalidDataException("The selection must be an object.");
+                    HashSet<long> Ids(string key) => (body[key] as JsonArray ?? [])
+                        .Select(value => CompactCandidateBuilder.Number(value) is long number and > 0
+                            ? number : throw new InvalidDataException($"{key} must list positive integers."))
+                        .ToHashSet();
+                    var messages = Ids("messages");
+                    var blocks = Ids("blocks");
+                    if (messages.Count + blocks.Count == 0)
+                        throw new InvalidDataException("Choose at least one message.");
+                    if (CompactCandidateBuilder.Number(body["historyVersion"]) is not long version)
+                        throw new InvalidDataException("historyVersion is required.");
+                    var result = await sessions.DeleteSelectedAsync(use.Owner, messages, blocks, version);
+                    return result.Refused is { } refused
+                        ? Results.Conflict(new JsonObject
+                        {
+                            ["error"] = refused switch
+                            {
+                                "running" => "The Session is running. Delete once it stops.",
+                                "partial" => "A tool call and its results can only be deleted together.",
+                                _ => "The conversation changed. Choose the messages again.",
+                            },
+                            ["code"] = refused switch
+                            {
+                                "running" => "SESSION_RUNNING",
+                                "partial" => "SELECTION_INCOMPLETE",
+                                _ => "HISTORY_CHANGED",
+                            },
+                        })
+                        : Results.Ok(new JsonObject { ["deleted"] = result.Deleted, ["remaining"] = result.Remaining });
+                }
+                catch (Exception error)
+                    when (error is InvalidDataException or InvalidOperationException or System.Text.Json.JsonException)
+                {
+                    return Results.BadRequest(new JsonObject { ["error"] = error.Message });
+                }
+            }
+        );
         app.MapGet(
             "/api/sessions/{id}/history/turns",
             async (string id, HttpRequest request) =>
             {
                 // ACP bounds turn previews to the surviving conversation. Native Sessions
-                // retain their Archive-wide turn index, even when the owner is cold.
+                // retain their Archive-wide turn index, even when the owner is cold; only
+                // turns deleted from the conversation leave it.
                 if (RouteIdentity(request) is not { } routeId)
                     return Results.NotFound(new JsonObject { ["error"] = "Session not found" });
                 var scoped = WebUiAccess.Request(request);
-                var (canonicalId, external) = await runtime.Catalog.QueryAsync(() =>
+                var (canonicalId, agent, external) = await runtime.Catalog.QueryAsync(() =>
                 {
                     var key = scoped?.Bind(routeId) ?? SessionCatalog.Text(runtime.Catalog.Resolve(routeId)["sessionId"]);
                     var row = key is null ? null : runtime.Catalog.Get(key);
-                    return (key, row is not null && ExternalRuntimeState.IsExternal(ExternalRuntimeState.Current(row)));
+                    return (key, SessionCatalog.Text(row?["agent"]) ?? "main", row is not null && ExternalRuntimeState.IsExternal(ExternalRuntimeState.Current(row)));
                 });
                 if (canonicalId is null)
                     return Results.NotFound(new JsonObject { ["error"] = "Session not found" });
@@ -470,12 +518,15 @@ internal sealed partial class WebUIChannel
                         return Results.NotFound(new JsonObject { ["error"] = "Session not found" });
                 }
                 using var timing = HttpRequestTrace.Measure("turns");
+                var envelope = resident?.AuthorityEnvelope
+                    ?? await sessions.Storage.Authority.ReadEnvelopeAsync(canonicalId, agent!);
                 var index = WebUiTurnIndex.Read(
                     sessions.ArchiveReader(canonicalId),
                     after ?? 0,
                     before,
                     (int)(limit ?? WebUiTurnIndex.DefaultLimit),
-                    resident
+                    resident,
+                    DeletedHistory.Read(envelope)
                 );
                 if (scoped is not null)
                     await runtime.Catalog.QueryAsync(() => { scoped.Require(canonicalId); return true; });
@@ -573,7 +624,8 @@ internal sealed partial class WebUIChannel
                     hosted.Id,
                     index,
                     preview,
-                    sessions.Clock.Zone
+                    sessions.Clock.Zone,
+                    DeletedHistory.Read(hosted.Entry.Snapshot().AuthorityEnvelope)
                 );
                 if (result is not null)
                 {

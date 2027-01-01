@@ -128,10 +128,31 @@ public static class SessionContinuation
         && ManualForkOpening.IsMatch(text)
         && text.EndsWith("</foxwarm-system>", StringComparison.Ordinal);
 
+    // The turn ended normally with nothing to say and nobody waiting (SessionTurnResult.QuietEnd).
+    private static bool QuietEnd(JsonElement message) =>
+        Text(Property(message, "role")) == "model"
+        && Flag(Property(Property(message, "__meta"), SessionTurnResult.QuietEnd), true);
+
+    /// <summary>
+    /// Whether a model row gave the input before it a reply in text. In the turn that is ending,
+    /// text beside a call is only progress. In an earlier one it is the reply when that call ended
+    /// the turn, as in "Started, I'll report back" beside a wait.
+    /// </summary>
+    internal static bool Answers(HistoryMessage message, bool earlierTurn) =>
+        message.Role == "model" && message.IsModelVisible
+        && (!IsIncomplete([message])
+            || earlierTurn
+                && Parts(message.Data).Any(part => Meaningful(Property(part, "text")))
+                && Parts(message.Data).Select(part => Property(part, "functionCall"))
+                    .Any(call => Text(Property(call, "name")) == "wait" || TerminalCall(call)));
+
+    internal static bool EndedQuietly(HistoryMessage message) => QuietEnd(message.Data);
+
     private static bool Transparent(JsonElement message) =>
         Flag(Property(Property(message, "__meta"), "temporary"), true)
         || Flag(Property(Property(message, "__meta"), "optimistic"), true)
         || !Retry(message)
+            && !QuietEnd(message)
             && (
                 Flag(Property(message, "modelVisible"), false)
                 || Compact(message)
@@ -342,6 +363,8 @@ public static class SessionContinuation
             return !TerminalTools(messages, index);
         if (role != "model")
             return true;
+        if (QuietEnd(message))
+            return false;
         var parts = Parts(message);
         var calls = parts.Any(part => Truthy(Property(part, "functionCall")));
         var complete = Property(Property(Property(message, "__meta"), "llmSegment"), "complete");

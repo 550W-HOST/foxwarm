@@ -120,12 +120,16 @@ internal sealed partial class ProposalService
                     ? $"Part of this range is summarized in your active history. Read the raw messages you need with `ctl history recall msg#<first>-<last>`, about 40 messages around the friction at most."
                     : null;
             var chain = manager.AgentMetadata.InheritanceChain(owner.Agent);
+            // Files are checked, compared and recorded from here, also when the Session moves.
+            var node = SessionManager.ResolveExecutionNode(snapshot.AuthorityEnvelope);
+            var cwd = SessionWait.Text(snapshot.AuthorityEnvelope["cwd"]);
             var instruction = ReviewPrompts.Review(
                 range.Locator,
                 chain,
                 archivedNote,
                 blocks.ToString().TrimEnd(),
                 skills,
+                Targets.NestedMemoryFiles(chain),
                 PriorProposals(Family(owner.Agent))
             );
             var last = snapshot.NextMessageSeq - 1;
@@ -142,8 +146,22 @@ internal sealed partial class ProposalService
                 TargetAgents = targets,
                 DefaultAgent = owner.Agent,
                 CheckEvidence = locator => CheckLocator(locator, last, nextBlock),
+                Session = new(
+                    owner.Archive,
+                    history.Select(message => message.ToJson()),
+                    range,
+                    SessionManager.PresentedNode(node, manager.Capabilities.MasterNode),
+                    cwd
+                ),
             };
-            var outcome = await RunValidatedAsync(owner, instruction, "review", validator, token);
+            var outcome = await RunValidatedAsync(
+                owner,
+                instruction,
+                "review",
+                validator,
+                token,
+                new(node, cwd)
+            );
             var filed = FileAll(outcome.Answer, "review", owner.Agent, owner.Id, run.Id);
             if (outcome.Failure is null)
                 Store.SetReviewedThrough(owner.Id, range.Last);
@@ -176,6 +194,19 @@ internal sealed partial class ProposalService
             throw;
         }
     }
+
+    internal static (long First, long Last)? MessageSpan(string locator) =>
+        MessageLocator().Match(locator) is { Success: true } match
+            ? (
+                long.Parse(match.Groups[1].Value),
+                long.Parse(match.Groups[match.Groups[2].Success ? 2 : 1].Value)
+            )
+            : null;
+
+    internal static long? BlockId(string locator) =>
+        BlockLocator().Match(locator) is { Success: true } match
+            ? long.Parse(match.Groups[1].Value)
+            : null;
 
     private static string? CheckLocator(string locator, long lastSeq, long nextBlock)
     {

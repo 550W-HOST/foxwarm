@@ -17,7 +17,7 @@ import ReplyFileGrid, { replyFileGalleryEntry } from './ReplyFileGrid'
 import { buildReplyFileGroups, type ReplyFileGroup } from './replyFiles'
 import { ConnectionCardContext, findConnectionNeed } from '../connectionNeed'
 import { ImageGalleryContext, useImageGalleryStore, type ImageGalleryEntry } from './imageGallery'
-import { isSafeImagePreviewMime } from './ImagePreviewDialog'
+import { ImageGalleryViewer, isSafeImagePreviewMime } from './ImagePreviewDialog'
 import { useI18n } from '../i18n/react'
 import { tooltip } from '../tooltip'
 import { useChildView, usePlainPresentation } from '../plainPresentation'
@@ -34,7 +34,6 @@ import { File as FileIcon, Image as ImageIcon, Eye, Code, FileJson, Copy, Check,
 import { TimelineUsagePopover, UsageReferenceCopyButton, useCopiedFeedback } from './TimelineUsagePopover'
 import {
   IconToggleButton,
-  copyTextToClipboard,
   clampContentStyle,
   formatStructuredSystemText,
   getLlmErrorMessageDetails,
@@ -52,7 +51,9 @@ import {
   type OpenAIResponsesAnnotation,
   type ViewMode,
 } from './chatShared'
-import ImageParts, { ImageItem, imagePartMimeType, imagePartSource, isImagePart, WebUiImageSessionContext } from './ImageParts'
+import { copyTextToClipboard } from '../clipboard'
+import ImageParts, { ImageItem, imagePartMimeType, imagePartSource, imagePreviewProps, isImagePart, WebUiImageSessionContext } from './ImageParts'
+import ImageStrip, { hasStripImage } from './ImageStrip'
 import { AudioCard } from './AudioParts'
 import ReasoningCard from './ReasoningCard'
 import { getReasoningRuns, type ReasoningRunPart, type ReasoningBadgeInfo, type ReasoningPresentation } from './reasoningParts'
@@ -62,6 +63,8 @@ import { AutomationLinkContext } from '../automationLink'
 import WebSearchCard from './WebSearchCard'
 import { uniqueWebSearchCitations } from './webSearchCitations'
 import { getPartWebSearchAction, type WebSearchAction } from '../webSearchAction'
+import { InertRow, SelectableRow, SelectingMessagesContext } from './MessageSelection'
+import { selectionKey } from '../messageSelection'
 import ContextBlockCard, { getContextBlockMetaFromMessage } from './ContextBlockCard'
 import FileViewerDialog from './FileViewerDialog'
 import { useThreadCardOverflowFade } from './useThreadCardOverflowFade'
@@ -88,7 +91,7 @@ import { MessageQuoteBlock, QuoteMessageButton, quoteSource } from './MessageQuo
 import { formatTimelineTimeMarker, type TimelineTimeMarker } from './timelineTime'
 import { formatUsdCost } from '../usageCost'
 import { projectSessionSearchFields, type SessionSearchMatch } from './chatSessionSearch'
-import { splitGeneratedAttachmentName } from '../attachmentRefs'
+import { splitGeneratedAttachmentName, withoutDescriptorHints } from '../attachmentRefs'
 import {
   formatCompactDuration,
   formatDetailedDuration,
@@ -442,7 +445,7 @@ type AttachmentCorrelation = {
 }
 
 export function getPartDisplayText(part: Message['parts'][number]): string {
-  return part.text || (part.system ? formatStructuredSystemText(part.system) : '')
+  return withoutDescriptorHints(part.text || (part.system ? formatStructuredSystemText(part.system) : ''))
 }
 
 function isWrappedDirectChannelText(system: string): boolean {
@@ -464,7 +467,7 @@ export function getConversationUserPartText(part: Message['parts'][number], lite
     const openingEnd = source.indexOf('\n')
     const closingStart = source.lastIndexOf('\n')
     return {
-      text: source.slice(openingEnd + 1, closingStart),
+      text: withoutDescriptorHints(source.slice(openingEnd + 1, closingStart)),
       literalText: true,
       wrapper: { opening: source.slice(0, openingEnd), closing: source.slice(closingStart + 1) },
     }
@@ -579,7 +582,7 @@ function AttachmentHistoryGrid({ correlations, imageParts, audioParts, pending }
   {tiles.length > 0 && <div data-search-exclude role="list" aria-label={t('timeline.attachments.label')} className="foxwarm-history-attachment-grid" style={{gridTemplateColumns: `repeat(${Math.min(tiles.length, 3)}, minmax(0, 96px))`}}>
     {tiles.map(({key, ref, kind, name, mimeType, imagePart, number}) => <div key={key} role="listitem" data-attachment-ref={ref} className="foxwarm-history-attachment" title={`${name}${mimeType ? ` · ${mimeType}` : ''}`}>
       {kind === 'image' && imagePart
-        ? <ImageItem part={imagePart} label={name} imageClassName="h-full w-full object-contain" />
+        ? <ImageItem part={imagePart} label={name} fill />
         : <span className="flex flex-col items-center gap-1 text-fw-text-muted">{kind === 'image' ? <ImageIcon size={24} aria-hidden="true" /> : <FileIcon size={24} aria-hidden="true" />}{kind === 'image' && pending !== 'sending' && <span className="text-[10px]">{pending ? t('timeline.attachments.queued') : t('common.unavailable')}</span>}</span>}
       <span className="composer-attachment-number" aria-hidden="true">{number}</span>
       <span className="composer-attachment-filename">{name}</span>
@@ -1170,7 +1173,7 @@ const MessageRow = memo(function MessageRow({
         {part.system
           && !hasInlineAttachmentFlow
           && !isWrappedDirectChannelText(part.system)
-          ? <InlineMetaPart systemText={formatStructuredSystemText(part.system)} isUser={true} showUserMessageMetadata={showUserMessageMetadata} />
+          ? <InlineMetaPart systemText={getPartDisplayText({ system: part.system })} isUser={true} showUserMessageMetadata={showUserMessageMetadata} />
           : <UserMessageText part={part} notified={msg.__meta?.notifiedSessions as string[] | undefined} seq={msg.__meta?.temporary || msg.__meta?.queuedPreview ? undefined : msg.__meta?.seq} conversationText={row.literalUserText === undefined ? undefined : getConversationUserPartText(part, row.literalUserText)} showUserMessageMetadata={showUserMessageMetadata} correlations={attachmentCorrelations} inlineFlow={hasInlineAttachmentFlow} searchPartIndex={msg.parts.indexOf(part)} searchSurface={rowSearchTarget?.surface} searchPastedIndex={rowSearchTarget?.pastedIndex} searchReveal={(rowSearchTarget?.surface === 'user' || rowSearchTarget?.surface === 'pasted') && rowSearchTarget.partIndex === msg.parts.indexOf(part)} />}
         {showUserMessageMetadata && inlineUserWrapperBoundaries?.open === partIdx && <UserWrapperBoundaryBreak afterMetadata />}
       </div>
@@ -1311,6 +1314,9 @@ const TimelineGroup = memo(function TimelineGroup({ group, rows, rowProps, onTog
   const expand = useCallback(() => { prepare(); onToggle(group.key, true) }, [group.key, onToggle, prepare])
   const collapse = useCallback(() => { prepare(); onToggle(group.key, false) }, [group.key, onToggle, prepare])
   const first = rows[0]
+  // Model messages keep their own images outside the card.
+  const images = useMemo(() => expanded ? [] : rows.flatMap(row => [row.msg, row.pairedToolResponse]
+    .flatMap(message => message && message.role !== 'model' ? messageImages(message) : [])), [expanded, rows])
   return (
     <div className="foxwarm-tool-group-slot min-w-0 max-w-full">
       <div
@@ -1328,6 +1334,7 @@ const TimelineGroup = memo(function TimelineGroup({ group, rows, rowProps, onTog
             {rows.map((row, index) => <MessageRow key={`${row.key}-ordinary`} row={row} {...rowProps} groupFirst={index === 0} surface="ordinary" />)}
             <div className="foxwarm-tool-group-card-frame relative min-w-0 max-w-full">
               <ToolGroupSummaryCard items={group.summaryItems} onExpand={expanded ? collapse : expand} expanded={expanded}
+                images={hasStripImage(images.map(image => image.part)) ? <ImageStrip images={images} /> : undefined}
                 headerEnd={!expanded && first.usageBadge && !rowProps.isMobile ? <ModelUsageBadge inline usage={first.usageBadge.usage} isMobile={false} callCount={first.usageBadge.callCount} attribution={first.usageBadge.attribution} sessionId={rowProps.sessionId} /> : undefined}>
                 {rows.map((row, index) => (
                   <MessageRow key={row.key} row={row} {...rowProps} groupFirst={index === 0} surface="grouped" />
@@ -1474,6 +1481,9 @@ const TimelineActivity = memo(function TimelineActivity({ row, identityKey, expa
   const preview = activity.preview
   const clock = position?.inlineTime !== undefined ? <time className="mr-2 tabular-nums" dateTime={new Date(position.inlineTime).toISOString()}>{formatDateTime(new Date(position.inlineTime), { hour: '2-digit', minute: '2-digit', hourCycle: 'h23' })}</time> : null
   const showPreview = preview && !expanded
+  // The images behind the summary; the open details show them in their cards, plain steps don't.
+  const images = useMemo(() => (position?.attachments ?? []).flatMap(messageImages), [position?.attachments])
+  const showImages = (!expanded || plain) && hasStripImage(images.map(image => image.part))
   const previewKey = preview ? getMessageStableKey(preview.message, 0) : undefined
   const previewSearch = previewKey && rowProps.searchTarget?.rowKey === row.key
     ? { ...rowProps.searchTarget, rowKey: previewKey } : null
@@ -1521,6 +1531,7 @@ const TimelineActivity = memo(function TimelineActivity({ row, identityKey, expa
         onClick={() => { prepare(); onToggle(identityKey, false); requestAnimationFrame(() => toggleRef.current?.focus({ preventScroll: true })) }}>
         <ChevronRight size={13} className="-rotate-90" aria-hidden="true"/>{t('timeline.activity.collapse')}
       </button>}
+      {showImages && <div data-activity-images className="px-2 pb-3 pt-1"><ImageStrip images={images} /></div>}
       {activity.files && <TurnFilesLine files={activity.files} isMobile={!!rowProps.isMobile} onOpenCodeFile={rowProps.onOpenCodeFile} onResize={prepareDetails} />}
       {showPreview && <div data-conversation-preview data-search-row={row.key} data-quote-source={quoteSource(preview.message)} className="min-w-0">
         <AssistantTextCard sessionId={rowProps.sessionId} conversation text={preview.message.parts[preview.partIndex].text || ''} message={preview.message} searchPartIndex={preview.partIndex} searchReveal={rowProps.searchTarget?.rowKey === row.key} onOpenCodeCommit={rowProps.onOpenCodeCommit} onOpenCodeFile={rowProps.onOpenCodeFile} />
@@ -1597,7 +1608,7 @@ function buildTimelineImageGallery(messages: readonly Message[], groupedRows: re
     if (!src || !isSafeImagePreviewMime(mimeType)) return
     const key = `part:${getMessageStableKey(message, indices.get(message) ?? -1)}:${index}`
     keys.set(part, key)
-    entries.push({ key, src, mimeType, title })
+    entries.push({ key, title, ...imagePreviewProps(part, src) })
   }
   const addMessage = (message: Message, only?: number) => {
     for (const image of messageImages(message)) {
@@ -1882,11 +1893,15 @@ const SessionTimeline = memo(function SessionTimeline({ sessionId, messages, onE
   const activityLive = !!runtimeState && !isRuntimeStateInactiveName(runtimeState.state)
   const rowProps = { hideMetrics, showUsageBadge, showWebUiAuthor, conversationDetails: activityDetails, neutralToolSuccess: timelineView === 'grouped', expandedTools, onToolToggle: handleToolToggle, isMobile, showUserMessageMetadata, sessionId, nestedDepth, onOpenCodeFile, onOpenCodeCommit, renderNestedMessages, searchTarget, activityLive }
 
+  const selecting = useContext(SelectingMessagesContext) && nestedDepth === 0 && !activityDetails
+  const renderFollowing = (slot: number) => {
+    const following = [...renderReplyFiles(slot), ...renderArtifacts(slot)]
+    return selecting && following.length ? [<InertRow key={`following:${slot}`}>{following}</InertRow>] : following
+  }
   const queueStart = beforeQueue ? groupedRows.findIndex(item => item.rows[0].msg.__meta?.queuedPreview) : -1
   const timeline = (
     <div className="foxwarm-chat-timeline min-w-0 max-w-full">
-      {windowStart === 0 && renderReplyFiles(-1)}
-      {windowStart === 0 && renderArtifacts(-1)}
+      {windowStart === 0 && renderFollowing(-1)}
       {groupedRows.flatMap((item, index) => index < windowStart || index > windowEnd ? [] : [
         ...(index === queueStart ? [beforeQueue] : []),
         ...(item.rows[0].timeMarker ? [<TimelineTimeSeparator key={`${item.key}-time`} marker={item.rows[0].timeMarker} />] : []),
@@ -1894,9 +1909,10 @@ const SessionTimeline = memo(function SessionTimeline({ sessionId, messages, onE
           ? <TimelineActivity key={item.key} identityKey={item.key} row={item.rows[0]} rowProps={rowProps} expanded={childMode ? activitiesOpen !== flippedActivities.has(item.key) : expandedToolGroups.has(item.key)} onToggle={childMode ? toggleActivity : handleGroupToggle} />
           : item.group
           ? <TimelineGroup key={item.key} group={item.group} rows={item.rows} rowProps={rowProps} onToggle={handleGroupToggle} />
+          : selecting
+          ? <SelectableRow key={item.key} entry={selectionKey(item.rows[0].msg)}><MessageRow row={item.rows[0]} {...rowProps} /></SelectableRow>
           : <MessageRow key={item.key} row={item.rows[0]} {...rowProps} />,
-        ...renderReplyFiles(index),
-        ...renderArtifacts(index),
+        ...renderFollowing(index),
         ...(connectionNeed && connectionSlot === index ? [<Suspense key={connectionNeed.key} fallback={null}><ConnectionCard provider={connectionNeed.provider} repositoryId={connectionNeed.repositoryId} answered={connectionNeed.answered || connectionHost!.queued} /></Suspense>] : []),
       ])}
       {queueStart < 0 && beforeQueue}
@@ -1904,7 +1920,7 @@ const SessionTimeline = memo(function SessionTimeline({ sessionId, messages, onE
     </div>
   )
   const rowsWithOutputs = <OpenOutputsContext.Provider value={openOutputs}>{timeline}</OpenOutputsContext.Provider>
-  const content = ownsImageGallery ? <ImageGalleryContext.Provider value={imageGalleryStore}>{rowsWithOutputs}</ImageGalleryContext.Provider> : rowsWithOutputs
+  const content = ownsImageGallery ? <ImageGalleryContext.Provider value={imageGalleryStore}>{rowsWithOutputs}<ImageGalleryViewer gallery={imageGalleryStore} /></ImageGalleryContext.Provider> : rowsWithOutputs
   // Nested timelines read the bases of the enclosing complete timeline.
   return hasLinkBases ? content : <CodeLinkBaseProvider messages={linkBaseMessages}>{content}</CodeLinkBaseProvider>
 })

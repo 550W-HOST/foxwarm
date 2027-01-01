@@ -10,7 +10,7 @@ Product atlas journeys that show this behavior: [J17 automation](../units/produc
 
 `run_script` executes supplied code or a file-backed program in the constrained ToolScript VM. Its `args`/`argsJson` supplies the program's input. Filesystem, process, and other host effects go through authorized tool calls; loading a skill or running a script does not enable otherwise denied tools.
 
-A file source's Node selects where source is read, not where the VM or every nested operation executes. Nested tools independently resolve their actual Node, cwd, paths, and authorization. Source must come from a proven complete authorized read or complete-transfer fallback, not a shortened display excerpt. A complete programmatic read can be used directly without another transfer. Exact completeness and transport rules remain at [authorized file source](../units/toolscript.md#d-toolscript-authorized-file-source), with placement at [Nodes and workspaces](./nodes-workspaces-and-permissions.md#selection-routes-operations-not-the-whole-session).
+A file source's Node selects where source is read, not where the VM or every nested operation executes. Nested tools independently resolve their actual Node, cwd, paths, and authorization. Source must come from a proven complete authorized read or complete-transfer fallback, not a shortened display excerpt. A complete programmatic read can be used directly without another transfer. Exact completeness and transport rules remain at [authorized file source](../units/toolscript-source-and-errors.md#d-toolscript-authorized-file-source), with placement at [Nodes and workspaces](./nodes-workspaces-and-permissions.md#selection-routes-operations-not-the-whole-session).
 
 ### Run a skill's entry
 

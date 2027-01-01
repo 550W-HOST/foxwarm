@@ -103,6 +103,7 @@ internal static class ImageTransport
                         "sha256",
                         "width",
                         "height",
+                        "turned",
                     }
                 )
                     if (reference[field] is JsonValue scalar)

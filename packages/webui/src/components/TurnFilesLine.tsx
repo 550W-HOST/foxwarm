@@ -99,7 +99,7 @@ export default function TurnFilesLine({ files, isMobile, onOpenCodeFile, onResiz
   const listId = useId()
   const names = turnFileNames(files.items).join(t('timeline.changed.separator'))
   return <div data-turn-files className="min-w-0">
-    <button type="button" data-turn-files-toggle aria-expanded={open} aria-controls={listId} onClick={() => { onResize(); setOpen(!open) }} className={`${TOGGLE} max-w-full py-1 ${isMobile ? 'min-h-11' : ''}`}>
+    <button type="button" data-turn-files-toggle aria-expanded={open} aria-controls={listId} onClick={() => { onResize(); setOpen(!open) }} className={`${TOGGLE} w-full py-1`}>
       <ChevronRight size={13} aria-hidden="true" className={`shrink-0 transition-transform ${open ? 'rotate-90' : ''}`} />
       <span className="min-w-0 truncate">{t(files.count > 2 ? 'timeline.changed.more' : 'timeline.changed.files', { count: files.count, names })}</span>
     </button>

@@ -22,11 +22,11 @@ internal sealed partial class SessionManager
         return selected.Model.IsVirtual ? null : new(catalog, selected.Model, selected.RawModel);
     }
 
-    internal static string ImageFailureMessage(Exception error, ConcreteHostModel model)
+    private string ImageFailureMessage(Exception error, ConcreteHostModel model)
     {
         var reason = error is ModelRequestException request
             ? request.Final.Reason
-            : ModelAttemptFailure.Summary(ConfiguredModelRequests.SafeError(error, model));
+            : ModelAttemptFailure.Summary(RedactActivity(ConfiguredModelRequests.SafeError(error, model), null));
         return "Image generation failed: " + reason;
     }
 

@@ -5,6 +5,7 @@ import { formatCompactDuration } from '../usageTiming'
 import { ExecCommandText } from './ToolExecText'
 import { MENU_VIEWPORT_GUTTER, clampAnchoredMenuHorizontally, listenForFocusIntoFrame, readHorizontalViewportBounds } from './menuPositioning'
 import { useI18n } from '../i18n/react'
+import { activityButtonClass } from './BackgroundActivity'
 
 export interface RunningCommand {
   execId: string
@@ -131,8 +132,8 @@ export const RunningCommandList = memo(function RunningCommandList({ sessionId, 
   </ul>
 })
 
-/** Compact trigger for Chat's status row; the list opens above it. */
-const RunningCommands = memo(function RunningCommands({ sessionId, count }: { sessionId: string; count: number }) {
+/** Compact trigger under Chat's status text; the list opens above it. */
+const RunningCommands = memo(function RunningCommands({ sessionId, count, label }: { sessionId: string; count: number; label: string }) {
   const { t } = useI18n()
   const [open, setOpen] = useState(false)
   const [placement, setPlacement] = useState<{ offset: number; maxWidth: number; anchorTop: number } | null>(null)
@@ -178,8 +179,8 @@ const RunningCommands = memo(function RunningCommands({ sessionId, count }: { se
   if (count <= 0) return null
   return <div ref={root} data-running-commands-control className="relative inline-flex min-w-0">
     <button type="button" aria-expanded={open} aria-haspopup="dialog" onClick={() => setOpen(value => !value)}
-      className="inline-flex h-8 shrink-0 items-center rounded-md px-2 text-sm text-fw-text-muted transition-colors hover:bg-fw-hover hover:text-fw-text-strong focus-visible:underline">
-      {t('status.commands.count', { count })}
+      className={activityButtonClass}>
+      <span className="block truncate">{label}</span>
     </button>
     {open && <div ref={popup} role="dialog" aria-label={t('status.commands.title')} data-running-commands-popover
       style={{

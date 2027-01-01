@@ -15,6 +15,7 @@ internal sealed class AcpHistory
 
     private readonly List<Range> ranges = [];
     internal int Count => ranges.Sum(range => range.Count);
+    internal IEnumerable<(long First, long Last)> Ranges => ranges.Select(range => (range.First, range.Last));
     internal long? First => ranges.FirstOrDefault()?.First;
 
     internal static AcpHistory Read(JsonObject envelope, double? nextSeq = null)

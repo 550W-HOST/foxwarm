@@ -11,11 +11,14 @@ import {
   type EffectiveModelLeaf,
   type EffectivePricing,
   type EffectiveProvider,
+  type CreateSecretResult,
   type KnownModelRow,
+  type KnownServiceRow,
   type ModelConnectionFields,
   type ModelConnectionPatch,
   type RawProviderInfo,
 } from '../setupModels'
+import type { KeyConnection } from '../providerKeys'
 import { ModelMarkTile } from './BrandMarks'
 import ModelConnectionRow from './ModelConnectionRow'
 import { CHATGPT_SERVICE } from '../chatGptAccount'
@@ -29,13 +32,22 @@ interface ModelSheetProps {
   /** Connection fields the model object declares in YAML. */
   connection?: ModelConnectionFields
   asOf: string
+  services: readonly KnownServiceRow[]
   knownModels: readonly KnownModelRow[]
   editability?: EditabilityInfo
   fieldEditability?: Record<string, EditabilityInfo>
   effectiveCurrent?: boolean
   onSetField: (field: string, value: unknown) => void
   onRemoveField: (field: string) => void
-  onApplyConnection: (patch: ModelConnectionPatch, secretFallbackNotice?: string) => void
+  keysStay: (connection: KeyConnection) => boolean
+  createSecret: (baseName: string, value: string) => Promise<CreateSecretResult>
+  onApplyConnection: (patch: ModelConnectionPatch, secretFallbackNotice: string | undefined, keyConfirmed: boolean) => void
+  onReplaceKey: () => void
+  replaceBlocked: boolean
+  keyMoved: boolean
+  onKeepKey: () => void
+  /** The key dialog is open on top and takes Escape. */
+  covered?: boolean
   onOpenYaml: () => void
   onClose: () => void
 }
@@ -61,13 +73,21 @@ export default function ModelSheet({
   rawProvider,
   connection,
   asOf,
+  services,
   knownModels,
   editability,
   fieldEditability,
   effectiveCurrent = true,
   onSetField,
   onRemoveField,
+  keysStay,
+  createSecret,
   onApplyConnection,
+  onReplaceKey,
+  replaceBlocked,
+  keyMoved,
+  onKeepKey,
+  covered = false,
   onOpenYaml,
   onClose,
 }: ModelSheetProps) {
@@ -520,7 +540,7 @@ export default function ModelSheet({
   const actionCellClass = 'flex justify-end max-md:col-start-2 [&_button]:min-h-[30px]'
 
   return (
-    <ModelDialog aria-labelledby="model-sheet-title" data-model-sheet={leaf.key} onClose={onClose}>
+    <ModelDialog aria-labelledby="model-sheet-title" data-model-sheet={leaf.key} onClose={covered ? undefined : onClose}>
       <div ref={sheetRootRef} className="flex max-h-[88vh] w-full max-w-[820px] flex-col overflow-hidden rounded-xl border border-fw-border bg-fw-surface shadow-2xl">
         {/* Header */}
         <div className="flex items-center gap-3 border-b border-fw-border px-5 py-4">
@@ -873,6 +893,7 @@ export default function ModelSheet({
             leaf={leaf}
             provider={provider}
             rawProvider={rawProvider}
+            services={services}
             connection={connection}
             canMutate={canMutate && !connectionLocked}
             locked={editable && connectionLocked}
@@ -880,7 +901,13 @@ export default function ModelSheet({
             rowClass={rowClass}
             fromCellClass={fromCellClass}
             actionCellClass={actionCellClass}
+            keysStay={keysStay}
+            createSecret={createSecret}
             onApply={onApplyConnection}
+            onReplaceKey={onReplaceKey}
+            replaceBlocked={replaceBlocked}
+            keyMoved={keyMoved}
+            onKeepKey={onKeepKey}
             onOpenYaml={() => {
               onClose()
               onOpenYaml()

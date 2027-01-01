@@ -131,6 +131,6 @@ test('tabs name the file or the command, and an approval that added a rule says 
   assert.equal(approvalTabLabel(file('/work/src/refunds.js')), 'refunds.js')
   assert.equal(approvalTabLabel(file('a/x.ts', 'b/y.ts', 'c/z.ts')), 'x.ts +2 more')
   assert.equal(approvalTabLabel({ tool: { source: 'node', name: 'exec' }, summary: 'Run the tests', facts: { paths: [{ raw: '/work' }] } }), 'Run the tests')
-  assert.equal(describeApprovalOutcome({ status: 'approved', ruleId: 'r' }), 'Approved, and a rule was added')
+  assert.equal(describeApprovalOutcome({ status: 'approved', ruleId: 'r' }), 'Approved, and won’t ask again')
   assert.equal(describeApprovalOutcome({ status: 'approved' }), 'Approved')
 })

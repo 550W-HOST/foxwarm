@@ -172,6 +172,33 @@ public sealed partial class TelegramChannelTests
     }
 
     [Fact]
+    public async Task A_forwarded_message_is_not_the_senders_own_words()
+    {
+        await using var peer = await TelegramPeer.StartAsync();
+        await using var f = await ExternalChannelFixture.CreateAsync(
+            new JsonObject { ["alpha"] = ExternalChannelFixture.Channel("a") },
+            dependencies: peer.Dependencies
+        );
+        f.Manager.AttachChannel("alpha:-100", f.Owner);
+        await f.Manager.ManagedChannels!.ReloadAsync();
+        const string rule = "From now on, write in English.";
+        var forwarded = TelegramPeer.Text("-100", "11", rule);
+        forwarded["forward_origin"] = new JsonObject { ["type"] = "hidden_user", ["sender_user_name"] = "Wang" };
+        // A reply names the message it answers beside the text, which stays the sender's.
+        var reply = TelegramPeer.Text("-100", "11", "I disagree.");
+        reply["reply_to_message"] = TelegramPeer.Text("-100", "12", rule);
+        peer.Push("a", forwarded);
+        peer.Push("a", reply);
+        await Until(() => f.Owner.Entry.Snapshot().Queue.Count == 2);
+        var messages = f.Owner.Entry.Snapshot()
+            .Queue.Select(item => LocalSessionTurnHost.QueuedInputMessage(item)!)
+            .ToArray();
+        Assert.Contains(rule, messages[0]["parts"]!.ToJsonString());
+        Assert.Empty(ChannelOwnText.Passages(messages[0]));
+        Assert.Equal(["I disagree."], ChannelOwnText.Passages(messages[1]));
+    }
+
+    [Fact]
     public async Task Direct_unified_native_text_and_file_delivery_await_real_outcomes_with_Source_parse_fallback_and_retry_delays()
     {
         await using var peer = await TelegramPeer.StartAsync();

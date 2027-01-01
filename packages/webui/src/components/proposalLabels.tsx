@@ -1,7 +1,7 @@
 import type { ReactNode } from 'react'
 import { formatCount, t } from '../i18n'
 import { useI18n } from '../i18n/react'
-import type { ProposalKind, ProposalStatus, ReviewRun } from '../proposals'
+import type { ProposalStatus, ReviewRun } from '../proposals'
 
 export const PROPOSAL_STATUSES = ['open', 'accepted', 'rejected', 'stale'] as const
 
@@ -33,8 +33,46 @@ export const proposalStatusLabel = (status: ProposalStatus | string) =>
       : status === 'rejected' ? t('proposals.status.rejected')
         : t('proposals.status.stale')
 
-export const proposalKindLabel = (kind: ProposalKind | string) =>
-  kind === 'memory' ? t('proposals.kind.memory') : kind === 'skill' ? t('proposals.kind.skill') : t('proposals.kind.note')
+/** Where accepting a note leads: to this Session, or to one still to be chosen. */
+export const noteHint = (session?: string | null) =>
+  session ? t('proposals.notes.hint', { session }) : t('proposals.notes.hintChoose')
+
+/** What a title needs of a proposal; a model's unchecked answer has the same fields. */
+export type ProposalSubject = {
+  kind: string
+  target: { file?: string; skill?: string; path?: string; about?: string; component?: string }
+  edits?: { oldText?: string; newText?: string }[]
+  creates?: boolean
+}
+
+function proposalAction({ kind, target, edits = [], creates }: ProposalSubject) {
+  if (kind === 'memory') {
+    const adds = edits.length > 0 && edits.every(edit => !!edit.oldText && !!edit.newText?.includes(edit.oldText))
+    return adds ? t('proposals.act.memoryAdd') : t('proposals.act.memoryEdit')
+  }
+  if (kind === 'skill') {
+    if (!creates) return t('proposals.act.skillEdit')
+    return (target.path || 'SKILL.md') === 'SKILL.md' ? t('proposals.act.skillNew') : t('proposals.act.skillAddFile')
+  }
+  return target.file ? t('proposals.act.projectFile') : target.component ? t('proposals.act.foxwarm') : t('proposals.act.other')
+}
+
+function proposalObject({ kind, target }: ProposalSubject) {
+  if (kind === 'skill') return target.path && target.path !== 'SKILL.md' ? `${target.skill}/${target.path}` : target.skill
+  return target.file || target.component || target.about
+}
+
+/** What accepting does and to what: `Add to memory · user.md`. */
+export function ProposalTitle({ proposal }: { proposal: ProposalSubject }) {
+  useI18n()
+  return <><span>{proposalAction(proposal)}</span> · <span className="proposals-object">{proposalObject(proposal)}</span></>
+}
+
+export const proposalBasisLabel = (basis?: string | null) =>
+  basis === 'repeated' ? t('proposals.basis.repeated')
+    : basis === 'stated' ? t('proposals.basis.stated')
+      : basis === 'wrong' ? t('proposals.basis.wrong')
+        : null
 
 export const runStatusLabel = (status: ReviewRun['status']) =>
   status === 'running' ? t('proposals.run.running')

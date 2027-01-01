@@ -11,7 +11,7 @@ description: 关于 Foxwarm 是什么、安装与登录、模型、对话、节�
 
 ### 收费吗？
 
-Foxwarm 免费开源，采用 MIT 协议。使用 API 密钥时，你为模型服务商的 token 用量付费；登录 ChatGPT 使用套餐时，消耗套餐里的用量或点数，定时器和后台任务也一样；用本地模型则完全不用付费。给模型配置 [pricing](/zh/docs/model-options/#单模型设置) 后，可以看到每条回复的估算费用。
+Foxwarm 免费开源，采用 MIT 协议。使用 API 密钥时，你为模型服务商的 token 用量付费；登录 ChatGPT 使用套餐时，消耗套餐里的用量或点数，定时器和后台任务也一样；用本地模型则完全不用付费。每条回复都会显示估算费用，常见模型按内置的 API 价格计算，登录 ChatGPT 使用的模型也一样。没有内置价格的模型，或者想用自己的价格时，再给它配置 [pricing](/zh/docs/model-options/#单模型设置)。
 
 ### 能用哪些模型？
 
@@ -107,7 +107,7 @@ QQ 机器人在群里默认需要 @ 才会回复，设置 `requireMention: false
 
 ### 保存了配置文件，需要重启吗？
 
-在**管理 › 配置文件**里保存后，渠道、访问身份和 `sessionAutoTitle` 的修改会立即生效。HTTP 端口、节点 Provider、语义检索等启动设置需要重启。在**管理 › 模型**里修改模型永远不需要重启。
+在**管理 › 配置文件**里保存后，渠道、访问身份和 `sessionAutoTitle` 的修改会立即生效。HTTP 端口、节点 Provider、语义检索等启动设置需要重启，这时页面会显示你这种安装方式的[重启方法](/zh/docs/installing/#restart)。在**管理 › 模型**里修改模型永远不需要重启。
 
 使用 Docker 时，修改端口还需要同步修改端口映射（使用 Compose 时还有健康检查），见 [Docker](/zh/docs/installing/#docker)。
 

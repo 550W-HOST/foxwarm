@@ -3,6 +3,7 @@ using System.Text.Json.Nodes;
 using Foxwarm.ChatGpt;
 using Foxwarm.Models;
 using Foxwarm.Net;
+using Foxwarm.Sessions;
 
 namespace Foxwarm.Tests;
 
@@ -114,7 +115,8 @@ public sealed class ChatGptRequestTests
             if (commit)
                 history.Add(result.AssistantMessage!);
             result.FinalizeHistory(commit ? [result.AssistantMessage!] : null);
-            Assert.Null(result.Usage?["cost"]);
+            // 900 cached, 100 input and 20 output tokens at the model's API price.
+            Assert.Equal(0.00216, result.Usage!["cost"]!.GetValue<double>(), 12);
             return result.AssistantMessage!["parts"]![0]!["text"]!.GetValue<string>();
         }
 
@@ -162,7 +164,18 @@ public sealed class ChatGptRequestTests
         Assert.Equal(["low", "medium", "high", "xhigh"], astra.AllowedEfforts);
         Assert.Equal("medium", astra.DefaultEffort);
         Assert.Equal("account", astra.Resolution!.Fields["contextLimit"].Source);
-        Assert.Null(astra.Configuration["pricing"]);
+        var api = catalog.Resolve("openai/gpt-6.3-astra");
+        Assert.NotNull(api.Configuration["pricing"]!["longContext"]);
+        foreach (var (cached, input) in new[] { (900, 100), (300000, 5000) })
+        {
+            var used = new ChatResult(
+                null,
+                new() { ["cachedTokens"] = cached, ["inputTokens"] = input, ["outputTokens"] = 20 }
+            );
+            var expected = ModelUsageCost.Complete(api, used)!["cost"]!.GetValue<double>();
+            Assert.Equal(expected, ModelUsageCost.Complete(astra, used)!["cost"]!.GetValue<double>());
+            Assert.Null(ModelUsageCost.Complete(catalog.Resolve("chatgpt/gone"), used)!["cost"]);
+        }
         Assert.False(astra.AudioInput);
         Assert.False(MessageEffort.Configured(astra));
         Assert.Empty(astra.Resolution.Suggestions);

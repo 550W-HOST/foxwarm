@@ -4,6 +4,7 @@ import { ManagementSectionActions } from '../management/sectionActions'
 import EmptyState from './EmptyState'
 import FormDialog from './FormDialog'
 import SecretInput from './SecretInput'
+import { secretUsageText } from './secretUsageText'
 import { API_BASE_PATH } from '../config'
 import { formatEventTime, t, type PlainMessageKey } from '../i18n'
 import { useI18n } from '../i18n/react'
@@ -52,7 +53,6 @@ const dangerButtonClass = `${buttonBase} border border-fw-border px-3 py-1.5 tex
 const primaryButtonClass = `${buttonBase} bg-fw-accent px-4 py-2 text-fw-accent-text hover:bg-fw-accent disabled:opacity-60`
 const formSecondaryButtonClass = `${buttonBase} border border-fw-border px-3 py-2 text-fw-text hover:bg-fw-hover disabled:opacity-50`
 const alertClass = 'mt-4 rounded-lg border border-fw-danger-border bg-fw-danger-surface px-3 py-2 text-sm text-fw-danger'
-const usageKinds = { provider: 'secrets.usage.provider', channel: 'secrets.usage.channel', mcp: 'secrets.usage.mcp', setting: 'secrets.usage.setting' } as const
 const sources: Record<string, PlainMessageKey> = {
   'tool-output': 'secrets.source.toolOutput',
   'tool-call': 'secrets.source.toolCall',
@@ -76,9 +76,6 @@ async function request(path: string, init?: RequestInit) {
 
 const json = (method: string, body: unknown): RequestInit => ({ method, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) })
 const when = (value?: number | null) => value ? formatEventTime(value) : ''
-const usageText = (usages: Usage[]) => usages
-  .map(usage => usage.kind in usageKinds ? t(usageKinds[usage.kind], { id: usage.id }) : `${usage.kind} ${usage.id}`)
-  .join(t('secrets.usageSeparator'))
 
 function SecretRow({ secret, minimum, locked, refresh }: { secret: Secret; minimum: number; locked: boolean; refresh: () => Promise<void> }) {
   const { t } = useI18n()
@@ -126,7 +123,7 @@ function SecretRow({ secret, minimum, locked, refresh }: { secret: Secret; minim
       {secret.description && <p className="mt-0.5 break-words text-sm text-fw-text">{secret.description}</p>}
       <p className={metaClass}>
         {secret.isSet ? t('secrets.updated', { time: when(secret.setAt ?? secret.updatedAt) }) : <span className="text-fw-warning">{t('secrets.noValue')}</span>}
-        {' · '}{secret.usages.length > 0 ? t('secrets.usedBy', { usages: usageText(secret.usages) }) : t('secrets.notUsed')}
+        {' · '}{secret.usages.length > 0 ? t('secrets.usedBy', { usages: secretUsageText(secret.usages) }) : t('secrets.notUsed')}
       </p>
       {secret.isSet && !secret.redactable && <p className="mt-1 text-xs text-fw-warning">{t('secrets.tooShort', { minimum })}</p>}
       {secret.retiredVersions > 0 && <p className={metaClass}>{t('secrets.retired', { time: when(secret.retainedUntil) })}</p>}
@@ -232,7 +229,7 @@ export default function SecretsPanel({ refreshRequest = 0, headerActions }: {
         {data.missing.map(item => <li key={item.name} className={rowClass} aria-label={t('secrets.rowLabel', { name: item.name })} data-missing-secret={item.name}>
           <div className="min-w-0 flex-1 basis-64">
             <div className={nameClass}>{item.name}</div>
-            <p className={metaClass}><span className="text-fw-warning">{t('secrets.missing')}</span> · {t('secrets.usedBy', { usages: usageText(item.usages) })}</p>
+            <p className={metaClass}><span className="text-fw-warning">{t('secrets.missing')}</span> · {t('secrets.usedBy', { usages: secretUsageText(item.usages) })}</p>
           </div>
           <button type="button" data-missing-secret-set className={secondaryButtonClass} disabled={data.locked} onClick={() => openAdd(item.name)}>{t('secrets.setValue')}</button>
         </li>)}

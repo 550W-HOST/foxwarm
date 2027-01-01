@@ -9,18 +9,20 @@ import GlobalUiSettingsMenu from './components/GlobalUiSettingsMenu'
 import CreateTabButton from './components/CreateTabButton'
 import { API_BASE_PATH } from './config'
 import { useI18n } from './i18n/react'
-import { createAgent as postAgent } from './createAgent'
+import { createAgentAndRefresh } from './createAgent'
+import { publishAgentNames, sessionDisplayTitle } from './sessionTitle'
 import { buildSessionCreationBody, type AgentCreationRequest, type AgentSummary, type SessionRuntimeSelection } from './agentCreation'
 import { postFoxwarmEmbedHostMessage, readEmbeddedSessionLink, readFoxwarmActiveTargetMessage, readFoxwarmFocusModelsMessage, readFoxwarmShowAgentMessage, readFoxwarmVisibleSessionIdsMessage, type FoxwarmAgentPage, type FoxwarmActiveTarget, type FoxwarmEmbeddedTarget } from './embeddedWebUi'
 import { useNewResults } from './sessionSeen'
 import { useSessionIdleNotifications } from './sessionIdleNotifications'
 import { useBoundedSessionList } from './boundedSessionList'
 import { useTheme } from './theme/useTheme'
+import { useRunningChildren } from './useRunningChildren'
 import { useChatPreferences } from './chatPreferences'
 import { getNodeTargetAvailability, parseWebUiNodeTargets, type WebUiNodeTarget } from './nodeTargets'
 import { requireNodeTarget, useMasterNodeRoot } from './masterNode'
 import { useDragAccessibility } from './components/dragAccessibility'
-import { AGENTS_CHANGED_EVENT, publishFrozenAgents, useFrozenAgentsSource } from './agentTransfers'
+import { AGENTS_CHANGED_EVENT, publishFrozenAgents, useAgentsOfSessions, useFrozenAgentsSource } from './agentTransfers'
 
 const StandaloneManagement = lazy(() => import('./management/StandaloneManagement'))
 
@@ -56,6 +58,7 @@ export function EmbeddedSidebarApp({ target }: { target: Extract<FoxwarmEmbedded
     if (!response.ok) return
     const data = await response.json()
     const agents = Array.isArray(data.agents) ? data.agents : []
+    publishAgentNames(agents)
     setAgents(agents)
     publishFrozenAgents(agents)
   }, [])
@@ -73,6 +76,7 @@ export function EmbeddedSidebarApp({ target }: { target: Extract<FoxwarmEmbedded
     window.addEventListener(AGENTS_CHANGED_EVENT, reload)
     return () => window.removeEventListener(AGENTS_CHANGED_EVENT, reload)
   }, [fetchAgents])
+  useAgentsOfSessions(sessions, agents)
 
   useEffect(() => {
     void fetchAgents()
@@ -95,7 +99,7 @@ export function EmbeddedSidebarApp({ target }: { target: Extract<FoxwarmEmbedded
   const openSession = (sessionId: string) => {
     setActiveTarget({ kind: 'session', sessionId })
     const session = sessions.find(item => item.id === sessionId || item.aliases?.includes(sessionId))
-    postFoxwarmEmbedHostMessage(target.nonce, { type: 'open-session', sessionId, title: session?.displayName || session?.id || sessionId })
+    postFoxwarmEmbedHostMessage(target.nonce, { type: 'open-session', sessionId, title: sessionDisplayTitle(session ?? { id: sessionId }) })
   }
   notificationOpenSessionRef.current = openSession
 
@@ -110,10 +114,7 @@ export function EmbeddedSidebarApp({ target }: { target: Extract<FoxwarmEmbedded
   }
 
   const createAgent = async (request: AgentCreationRequest) => {
-    const refresh = () => Promise.all([fetchSessions(), fetchAgents()])
-    let sessionId: string
-    try { sessionId = await postAgent(request) } catch (error) { await refresh(); throw error }
-    await refresh()
+    const sessionId = await createAgentAndRefresh(request, () => [fetchSessions(), fetchAgents()])
     if (!request.editRules) openSession(sessionId)
   }
 
@@ -241,6 +242,7 @@ export function EmbeddedSetupApp({ target }: { target: Extract<FoxwarmEmbeddedTa
 
 export function EmbeddedChatApp({ target }: { target: Extract<FoxwarmEmbeddedTarget, { kind: 'chat' }> }) {
   useTheme()
+  const runningChildren = useRunningChildren(target.sessionId)
   const preferences = useChatPreferences()
   useMasterNodeRoot()
   useFrozenAgentsSource(true)
@@ -262,6 +264,7 @@ export function EmbeddedChatApp({ target }: { target: Extract<FoxwarmEmbeddedTar
         sessionId={target.sessionId}
         canonicalSessionId={target.sessionId}
         sessionDisplayName={target.title}
+        runningChildren={runningChildren}
         sendKeyMode={preferences.sendKeyMode}
         timelineView={preferences.timelineView}
         showUsageBadge={preferences.showUsageBadge}

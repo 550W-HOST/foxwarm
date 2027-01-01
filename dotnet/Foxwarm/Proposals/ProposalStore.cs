@@ -419,11 +419,15 @@ internal sealed partial class ProposalStore(ProposalDatabase database) : IDispos
     private static string? Text(DbDataReader reader, int ordinal) =>
         reader.IsDBNull(ordinal) ? null : reader.GetString(ordinal);
 
+    internal ReviewRun? Run(string id) => Runs(null, null, null, 1, id: id).FirstOrDefault();
+
     internal IReadOnlyList<ReviewRun> Runs(
         string? agent,
         string? sessionId,
         string? kind,
-        int limit
+        int limit,
+        long? before = null,
+        string? id = null
     ) =>
         database.Run(
             false,
@@ -437,6 +441,10 @@ internal sealed partial class ProposalStore(ProposalDatabase database) : IDispos
                     conditions.Add("session_id=" + Bind(values, sessionId));
                 if (kind != null)
                     conditions.Add("kind=" + Bind(values, kind));
+                if (before != null)
+                    conditions.Add("started_at<" + Bind(values, before));
+                if (id != null)
+                    conditions.Add("id=" + Bind(values, id));
                 return rows.Query(
                     "SELECT id,kind,agent,session_id,started_at,finished_at,status,detail,proposals FROM review_runs"
                         + Where(conditions)

@@ -48,14 +48,15 @@ await writeFile(join(fixture.work, 'note.txt'), 'plain text note\n')
 
 // The card of each call, located by its tag and call summary.
 const cards = page => page.evaluate(() => [...document.querySelectorAll('[data-chat-timeline="committed"] .foxwarm-tool-card')].map(card => {
-  const indicator = card.querySelector('[data-tool-image-indicator]')
+  const strip = card.querySelector('[data-image-strip]')
   return {
     tag: card.querySelector('.foxwarm-tool-tag')?.textContent?.trim(),
     summary: card.querySelector('.foxwarm-tool-call-summary, .foxwarm-tool-call-args')?.textContent || '',
     expanded: !!card.querySelector('.foxwarm-tool-expanded-content'),
     // Tags besides the card's own: the ToolScript sub-call tags.
     subCallTags: card.querySelectorAll('[data-tool-tag-tone]').length - 1,
-    indicator: indicator && { count: indicator.getAttribute('data-tool-image-indicator'), label: indicator.getAttribute('aria-label'), title: indicator.getAttribute('title'), text: indicator.textContent.trim(), height: indicator.getBoundingClientRect().height },
+    indicator: !!card.querySelector('[data-tool-image-indicator]'),
+    strip: strip && { count: strip.getAttribute('data-image-strip'), label: strip.getAttribute('aria-label'), height: strip.getBoundingClientRect().height },
     headerHeight: card.querySelector('.foxwarm-tool-header-toggle')?.getBoundingClientRect().height,
     images: [...card.querySelectorAll('.foxwarm-image-item img')].map(image => ({ width: image.naturalWidth, height: image.naturalHeight })),
   }
@@ -88,7 +89,7 @@ const imagesLoaded = page => page.waitForFunction(() => [...document.querySelect
 // Cards animate their height when toggled; let it settle before measuring or clicking a neighbour.
 const settle = () => sleep(450)
 
-// Collapsed: images are marked with their count and nothing else; the header keeps its height.
+// Collapsed: a row of thumbnails below the header, which keeps its height and has no count.
 function assertCollapsed(list, conversation) {
   const scriptCard = find(list, 'run_script', SCRIPT)
   const imageRead = find(list, 'read', 'pic.png')
@@ -96,14 +97,12 @@ function assertCollapsed(list, conversation) {
   for (const card of [scriptCard, imageRead, textRead]) assert.equal(card.expanded, false)
   // Conversation's collapsed cards show only the call header.
   assert(conversation ? scriptCard.subCallTags === 0 : scriptCard.subCallTags >= 1, 'collapsed ToolScript card keeps its sub-call tags')
-  assert.equal(scriptCard.indicator?.count, '2'); assert.equal(scriptCard.indicator.text, '2')
-  assert.equal(imageRead.indicator?.count, '1'); assert.equal(imageRead.indicator.text, '', 'a single image shows the icon alone')
-  for (const indicator of [scriptCard.indicator, imageRead.indicator]) {
-    assert(indicator.label && indicator.label === indicator.title && /\d/.test(indicator.label), 'count is in the tooltip and label')
-  }
-  assert.equal(textRead.indicator, null)
+  assert.equal(scriptCard.strip?.count, '2'); assert.equal(imageRead.strip?.count, '1')
+  for (const card of [scriptCard, imageRead, textRead]) assert.equal(card.indicator, false)
+  for (const { strip } of [scriptCard, imageRead]) { assert.match(strip.label, /\d/); assert.equal(strip.height, 64) }
+  assert.equal(textRead.strip, null)
+  assert.equal(scriptCard.images.length, 2); assert.equal(imageRead.images.length, 1)
   for (const card of [scriptCard, imageRead]) {
-    assert.equal(card.images.length, 0, 'no thumbnails while collapsed')
     assert(Math.abs(card.headerHeight - textRead.headerHeight) < 0.5, `header height ${card.headerHeight} vs ${textRead.headerHeight}`)
   }
 }
@@ -127,11 +126,11 @@ async function checkCards(page, mode) {
   await screenshot(page, `collapsed-${mode}`, all)
   // Expanded ToolScript card: its sub-calls, its result text and both returned images.
   await clickHeader(page, 'run_script', SCRIPT)
-  await until(async () => find(await cards(page), 'run_script', SCRIPT).images.length === 2, mode + ' ToolScript images')
+  await until(async () => find(await cards(page), 'run_script', SCRIPT).expanded, mode + ' ToolScript images')
   await imagesLoaded(page); await settle()
   let scriptCard = find(await cards(page), 'run_script', SCRIPT)
   assert.deepEqual(scriptCard.images, [{ width: 96, height: 64 }, { width: 64, height: 96 }])
-  assert.equal(scriptCard.indicator, null)
+  assert.equal(scriptCard.strip, null, 'an open card shows each image once')
   assert(await (await cardHandle(page, 'run_script', SCRIPT)).$('.foxwarm-tool-expanded-content [data-tool-tag-tone]'), 'expanded ToolScript card lists its sub-calls')
   await screenshot(page, `run_script-expanded-${mode}`, [['run_script', SCRIPT]])
   if (mode.startsWith('conversation')) {
@@ -139,6 +138,11 @@ async function checkCards(page, mode) {
     await page.$eval('[data-activity-details] .foxwarm-image-item img', image => image.click())
     await page.waitForSelector('[data-image-preview-position]')
     assert.equal(await page.$eval('[data-image-preview-position]', el => el.textContent), '1 / 3')
+    // Holding the picture offers iOS's Save to Photos only while it fits; enlarged, a finger pans.
+    const held = saves => page.waitForFunction(saves => document.querySelector('[data-preview-original]')?.hasAttribute('data-hold-to-save') === saves, {}, saves)
+    await held(true)
+    await page.click('[data-preview-control="size"]'); await held(false)
+    await page.click('[data-preview-control="size"]'); await held(true)
     await page.keyboard.press('ArrowRight')
     await page.keyboard.press('ArrowRight')
     await page.waitForFunction(() => document.querySelector('[data-image-preview-position]')?.textContent === '3 / 3')
@@ -149,7 +153,7 @@ async function checkCards(page, mode) {
   await until(async () => !find(await cards(page), 'run_script', SCRIPT).expanded, mode + ' ToolScript collapse'); await settle()
   // Expanded read card: its image.
   await clickHeader(page, 'read', 'pic.png')
-  await until(async () => find(await cards(page), 'read', 'pic.png').images.length === 1, mode + ' read image')
+  await until(async () => find(await cards(page), 'read', 'pic.png').expanded, mode + ' read image')
   await imagesLoaded(page); await settle()
   assert.deepEqual(find(await cards(page), 'read', 'pic.png').images, [{ width: 80, height: 48 }])
   await screenshot(page, `read-expanded-${mode}`, [['read', 'pic.png']])
@@ -192,7 +196,7 @@ try {
   assert.equal(await page.evaluate(() => document.documentElement.classList.contains('dark')), true)
   await checkCards(page, 'reload-dark')
 
-  // Conversation: the calls fold into the turn's activity; opened, the cards keep the indicator.
+  // Conversation: the calls fold into the turn's activity; opened, the cards show their thumbnails.
   await page.evaluate(() => localStorage.setItem('foxwarm_timeline_view_v1', 'conversation'))
   await page.reload({ waitUntil: 'domcontentloaded' }); await waitForWebUiReady(page)
   await page.evaluate(id => window.foxwarmTest.switchToSession(id), sessionId)
@@ -203,7 +207,7 @@ try {
   await checkCards(page, 'conversation-dark')
 
   assert.deepEqual(failures, [])
-  console.log(JSON.stringify({ result: 'ToolScript and read image results show when expanded and are marked when collapsed, live and reloaded, Detailed and Conversation.' }))
+  console.log(JSON.stringify({ result: 'ToolScript and read image results show once, as thumbnails when collapsed, live and reloaded, Detailed and Conversation.' }))
 } catch (error) {
   failed = true
   console.error('Main output:\n' + (fixture.output ?? ''))

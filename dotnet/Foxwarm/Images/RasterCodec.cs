@@ -29,6 +29,21 @@ internal static class RasterCodec
             _ => "application/octet-stream",
         };
 
+    internal const string DamagedMessage = "Image pixel decoding failed.";
+
+    // The complete first frame, or an error that tells a damaged image from a failed attempt.
+    internal static void ReadPixels(SKCodec codec, SKBitmap bitmap)
+    {
+        var result =
+            bitmap.GetPixels() == IntPtr.Zero
+                ? SKCodecResult.InternalError
+                : codec.GetPixels(bitmap.Info, bitmap.GetPixels(), new SKCodecOptions(0));
+        if (result is SKCodecResult.IncompleteInput or SKCodecResult.ErrorInInput or SKCodecResult.InvalidInput)
+            throw new ImageInputException(DamagedMessage) { Damaged = true };
+        if (result != SKCodecResult.Success)
+            throw new ImageInputException("Image pixel allocation failed.");
+    }
+
     internal static string? Identify(SKCodec? codec)
     {
         if (codec is null)
@@ -107,12 +122,7 @@ internal static class RasterCodec
         else
         {
             var probe = sourceProbe = Inspect(bytes, mime);
-            var swapped =
-                probe.Origin
-                is SKEncodedOrigin.LeftTop
-                    or SKEncodedOrigin.RightTop
-                    or SKEncodedOrigin.RightBottom
-                    or SKEncodedOrigin.LeftBottom;
+            var swapped = Swaps(probe.Origin);
             var width = swapped ? probe.Height : probe.Width;
             var height = swapped ? probe.Width : probe.Height;
             var pixels = (long)width * height;
@@ -121,19 +131,19 @@ internal static class RasterCodec
                 Math.Min(2560d / Math.Max(width, height), Math.Sqrt(4d * 1024 * 1024 / pixels))
             );
             var threshold = Math.Min(256 * 1024, 32 * 1024 + 0.1 * pixels);
-            if (!gif && scale >= 1 && !compatibility && bytes.Length <= threshold)
+            var unchanged = !gif && scale >= 1 && !compatibility && bytes.Length <= threshold;
+            // Providers show the readable part of a JPEG that was cut short, but refuse the whole
+            // request for a damaged PNG or WebP, so those are decoded even when sent unchanged.
+            if (unchanged && mime == "image/jpeg")
                 return new(bytes, mime, probe.Width, probe.Height);
             using var data = SKData.CreateCopy(bytes);
             using var codec = SKCodec.Create(data)!;
             using var raw = new SKBitmap(
                 new SKImageInfo(probe.Width, probe.Height, SKColorType.Rgba8888, SKAlphaType.Premul)
             );
-            if (
-                raw.GetPixels() == IntPtr.Zero
-                || codec.GetPixels(raw.Info, raw.GetPixels(), new SKCodecOptions(0))
-                    != SKCodecResult.Success
-            )
-                throw new ImageInputException("Image pixel decoding failed.");
+            ReadPixels(codec, raw);
+            if (unchanged)
+                return new(bytes, mime, probe.Width, probe.Height);
             bitmap = Orient(raw, probe.Origin);
         }
         using (bitmap)
@@ -187,24 +197,16 @@ internal static class RasterCodec
         }
     }
 
-    private static SKBitmap Orient(SKBitmap raw, SKEncodedOrigin origin)
-    {
-        var swap =
-            origin
+    internal static bool Swaps(SKEncodedOrigin origin) =>
+        origin
             is SKEncodedOrigin.LeftTop
                 or SKEncodedOrigin.RightTop
                 or SKEncodedOrigin.RightBottom
                 or SKEncodedOrigin.LeftBottom;
-        var result = new SKBitmap(
-            swap ? raw.Height : raw.Width,
-            swap ? raw.Width : raw.Height,
-            SKColorType.Rgba8888,
-            SKAlphaType.Premul
-        );
-        using var canvas = new SKCanvas(result);
-        var w = raw.Width;
-        var h = raw.Height;
-        var matrix = origin switch
+
+    // Maps the stored pixels of a width x height bitmap to where they belong in the upright image.
+    internal static SKMatrix UprightMatrix(SKEncodedOrigin origin, int w, int h) =>
+        origin switch
         {
             SKEncodedOrigin.TopRight => new SKMatrix(-1, 0, w, 0, 1, 0, 0, 0, 1),
             SKEncodedOrigin.BottomRight => new SKMatrix(-1, 0, w, 0, -1, h, 0, 0, 1),
@@ -215,7 +217,18 @@ internal static class RasterCodec
             SKEncodedOrigin.LeftBottom => new SKMatrix(0, 1, 0, -1, 0, w, 0, 0, 1),
             _ => SKMatrix.Identity,
         };
-        canvas.SetMatrix(matrix);
+
+    private static SKBitmap Orient(SKBitmap raw, SKEncodedOrigin origin)
+    {
+        var swap = Swaps(origin);
+        var result = new SKBitmap(
+            swap ? raw.Height : raw.Width,
+            swap ? raw.Width : raw.Height,
+            SKColorType.Rgba8888,
+            SKAlphaType.Premul
+        );
+        using var canvas = new SKCanvas(result);
+        canvas.SetMatrix(UprightMatrix(origin, raw.Width, raw.Height));
         canvas.DrawBitmap(raw, 0, 0, new SKSamplingOptions(SKFilterMode.Nearest));
         canvas.Flush();
         return result;

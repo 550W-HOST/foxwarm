@@ -227,6 +227,19 @@ internal sealed partial class NodeConnectionHub
 
     internal static string RemoteFileName(string path) => path.Replace('\\', '/').Split('/').Last();
 
+    internal void RequirePrivateCreate(string node)
+    {
+        lock (gate)
+            if (SessionWait.Number(Require(node).Capabilities["features"]?["privateCreate"]) != 1)
+                throw new NotSupportedException("Node does not support private file creation: " + node);
+    }
+
+    internal async Task WriteCredentialAsync(string node, string path, byte[] bytes, SessionOwner owner, CancellationToken token)
+    {
+        var response = await TransferAsync(node, path, owner, false, bytes, false, token, privateCreate: true);
+        ValidateIntegrity(response["result"]!.AsObject(), bytes);
+    }
+
     private async Task<JsonObject> TransferAsync(
         string node,
         string path,
@@ -236,7 +249,8 @@ internal sealed partial class NodeConnectionHub
         bool overwrite,
         CancellationToken token,
         bool detachAfterDispatch = false,
-        string? sessionCwd = null
+        string? sessionCwd = null,
+        bool privateCreate = false
     )
     {
         if (
@@ -260,6 +274,8 @@ internal sealed partial class NodeConnectionHub
             lock (gate)
             {
                 connection = Require(node);
+                if (privateCreate)
+                    RequirePrivateCreate(node);
                 if (
                     !connection.Capabilities["tools"]!
                         .AsArray()
@@ -296,6 +312,8 @@ internal sealed partial class NodeConnectionHub
             {
                 request["dataBase64"] = Convert.ToBase64String(bytes);
                 request["overwrite"] = overwrite;
+                if (privateCreate)
+                    request["privateCreate"] = true;
             }
             deadline.Token.ThrowIfCancellationRequested();
             lock (gate)

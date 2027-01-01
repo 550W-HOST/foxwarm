@@ -37,8 +37,8 @@ export default function ChildConversationPanel({ session, name, state, stateLabe
   }, [onClose])
   const view = useMemo(() => ({ parentSessionId: parentSessionId ?? null, activitiesExpanded: state !== 'done' }), [parentSessionId, state])
   return createPortal(
-    <div data-child-view={sessionId} className={`fixed z-40 flex ${isMobile ? 'inset-0' : 'inset-y-0 right-0 w-[min(40rem,48vw)] pl-0'}`}>
-      <aside role="dialog" aria-label={t('simple.child.label', { name })} className={`flex min-w-0 flex-1 flex-col overflow-hidden bg-fw-canvas ${isMobile ? '' : 'border-l border-fw-border shadow-2xl'}`}>
+    <div data-child-view={sessionId} className={`fixed z-40 flex ${isMobile ? 'foxwarm-fixed-viewport-shell inset-x-0' : 'inset-y-0 right-0 w-[min(40rem,48vw)] pl-0'}`}>
+      <aside role="dialog" aria-label={t('simple.child.label', { name })} className={`flex min-w-0 flex-1 flex-col overflow-hidden bg-fw-canvas ${isMobile ? 'foxwarm-safe-area-shell' : 'border-l border-fw-border pr-[var(--foxwarm-safe-area-right)] pt-[var(--foxwarm-safe-area-top)] shadow-2xl'}`}>
         <header className="flex shrink-0 items-center gap-2 border-b border-fw-border px-3 py-2" data-frame-row="inline" data-frame-drag>
           <div className="min-w-0 flex-1">
             <div className="truncate text-sm font-semibold text-fw-text-strong">{name}</div>

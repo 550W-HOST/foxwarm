@@ -1,6 +1,8 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { readFile } from 'node:fs/promises'
+import { fileURLToPath } from 'node:url'
+import { build } from 'esbuild'
 import ts from 'typescript'
 
 const source = await readFile(new URL('../src/boundedSessionReplay.ts', import.meta.url), 'utf8')
@@ -65,4 +67,32 @@ test('uncached raw alias tombstone blocks older canonical root/search rows carry
   replay.mergeHttpRows(state, [{ id: 'canonical', aliases: ['uncached-alias'] }], rootStart); replay.endHttpRowsRequest(state, rootStart)
   replay.mergeHttpRows(state, [{ id: 'canonical', aliases: ['uncached-alias'] }], searchStart); assert.equal(state.rows.has('canonical'), false)
   replay.endHttpRowsRequest(state, searchStart); assert.equal(state.tombstones.size, 0)
+})
+
+test('the known Sessions stay one array until the rows change', async () => {
+  globalThis.window ??= { location: { pathname: '/', origin: 'http://localhost' }, addEventListener() {}, removeEventListener() {} }
+  const { outputFiles } = await build({
+    stdin: {
+      // A state change while rendering renders again with the same hooks, so no DOM is needed.
+      contents: `import { createElement, useState } from 'react'
+        import { renderToString } from 'react-dom/server.browser'
+        import { useBoundedSessionList } from ${JSON.stringify(fileURLToPath(new URL('../src/boundedSessionList.ts', import.meta.url)))}
+        export function renders() {
+          const seen = []
+          function Probe() {
+            const [count, setCount] = useState(0)
+            seen.push(useBoundedSessionList({ focusIds: [], connectStream: false }).knownSessions)
+            if (count < 2) setCount(count + 1)
+            return null
+          }
+          renderToString(createElement(Probe))
+          return seen
+        }`,
+      resolveDir: fileURLToPath(new URL('..', import.meta.url)),
+    },
+    bundle: true, platform: 'browser', format: 'esm', write: false, logLevel: 'silent', define: { 'process.env.NODE_ENV': '"production"' },
+  })
+  const seen = (await import(`data:text/javascript;base64,${Buffer.from(outputFiles[0].text).toString('base64')}`)).renders()
+  assert.equal(seen.length, 3)
+  assert.ok(seen.every(sessions => sessions === seen[0]))
 })

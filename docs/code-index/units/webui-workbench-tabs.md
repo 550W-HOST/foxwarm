@@ -52,5 +52,5 @@ Manual wheel/range scrolling remains in place through Session metadata updates, 
 
 ## Verification
 
-- `mainHostTabPointer.e2e.mjs` covers double-clicks, closing several tabs at one place, switch-then-drag, taps, keeping the current tab in view, very narrow panes, and the keyboard paths of the tabs and both menus, with a layout between presses.
+- `mainHostTabPointer.e2e.mjs` covers double-clicks, closing several tabs at one place, switch-then-drag, clicks whose pointer slips, taps, keeping the current tab in view, very narrow panes, and the keyboard paths of the tabs and both menus, with a layout between presses.
 - `mainHostTabStrip.e2e.mjs` checks that text and Close keep their place between one and several tabs, title shortening and rename, split from the menu, the keyboard tab menu, sole-tab and pane drags, narrow panes and reveal, the Session panel, the empty pane, every tab type, the window frame and the phone header.

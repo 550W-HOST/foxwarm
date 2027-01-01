@@ -10,6 +10,39 @@ namespace Foxwarm.Tests;
 [Trait("Backend", "neutral")]
 public sealed class ToolScriptHostTests
 {
+    [Fact]
+    public async Task Builtin_file_tools_run_by_their_short_names()
+    {
+        await using var f = await ScriptFixture.Create();
+        await File.WriteAllTextAsync(Path.Combine(f.Work, "report.txt"), "done");
+        f.Manager.AttachWebUi(f.Owner.Id, f.Owner);
+        string? delivered = null;
+        f.Manager.RegisterWebUiFileDelivery((_, file, _) => delivered = file);
+        f.Registry.Register(
+            new JsonObject { ["name"] = "image_crop", ["parameters"] = new JsonObject() },
+            "builtin",
+            false,
+            (_, _, _) => Task.FromResult(new JsonObject { ["cropped"] = true })
+        );
+        var sent = await f.Call(
+            "run_script",
+            new JsonObject
+            {
+                ["code"] =
+                    "crop = call_tool('image_crop', {})\n"
+                    + "try:\n    call_tool('image_write_to_file', {'imageId': 'missing', 'filePath': 'a.png'})\n"
+                    + "except RuntimeError as error:\n    print(str(error))\n"
+                    + "call_tool('send_file', {'filePath': 'report.txt'})\nreturn crop['cropped']\n",
+            }
+        );
+        Assert.Equal("completed", sent["status"]!.GetValue<string>());
+        Assert.True(sent["result"]!.GetValue<bool>());
+        Assert.Equal(Path.Combine(f.Work, "report.txt"), delivered);
+        // It ran and found no such image, instead of being looked up on the Node.
+        var output = sent["stdout"]!.GetValue<string>();
+        Assert.NotEmpty(output);
+        Assert.DoesNotContain("builtin capability", output);
+    }
 
     [Fact]
     public async Task Normal_host_failures_are_RuntimeError_but_real_policy_unavailability_is_fatal_and_business_data_cannot_forge_it()

@@ -217,6 +217,7 @@ internal sealed partial class AgentExport
             ["session-runtime.sqlite"] =
                 "Legacy worker execution and ownership records; workers are not transferred.",
             ["provider-image-cache"] = "Derived provider-specific image cache.",
+            ["image-thumbnail-cache"] = "Derived WebUI image thumbnails.",
             ["sessions.json"] = "Superseded pre-SQLite Session index.",
             ["sessions.json.pre-catalog-sqlite-v1.bak"] = "Backup of the source's legacy catalog.",
             ["migration-backup"] = "Source installation migration backups.",

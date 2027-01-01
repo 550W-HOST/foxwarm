@@ -243,6 +243,11 @@ export default function SystemActivity({ request, onOpenSession }: SystemActivit
   }
 
   const items = list?.items ?? []
+  // Changes and all calls are the two unfiltered lists; the period is no filter to clear either.
+  const filtered = kind !== 'changes' && kind !== 'all' || !!outcome || !!origin || !!search || Object.values(scope).some(Boolean)
+  const emptyText = filtered ? kind === 'changes' ? t('systemActivity.noChanges') : t('systemActivity.noActivity')
+    : period === 'all' ? kind === 'changes' ? t('systemActivity.none.changes') : t('systemActivity.none.activity')
+      : kind === 'changes' ? t('systemActivity.none.periodChanges') : t('systemActivity.none.periodActivity')
   const narrow = (patch: Scope) => setScope(value => ({ ...value, ...patch }))
   const chips = SCOPE_LABELS.filter(entry => typeof scope[entry.key] === 'string' && scope[entry.key])
   const cellLink = 'min-w-0 truncate text-left hover:text-fw-accent hover:underline'
@@ -312,7 +317,7 @@ export default function SystemActivity({ request, onOpenSession }: SystemActivit
                 </li>
               )
             })}
-            {list && !items.length ? <li className="px-4 py-8 text-center text-sm text-fw-text-muted">{kind === 'changes' ? t('systemActivity.noChanges') : t('systemActivity.noActivity')}</li> : null}
+            {list && !items.length ? <li className="px-4 py-8 text-center text-sm text-fw-text-muted">{emptyText}</li> : null}
             {!list && !error ? <li className="px-4 py-8 text-center text-sm text-fw-text-muted">{loading ? t('systemActivity.loading') : ''}</li> : null}
           </ul>
         ) : (
@@ -366,7 +371,7 @@ export default function SystemActivity({ request, onOpenSession }: SystemActivit
                 open ? <tr key={`${item.key}:detail`} className="bg-fw-surface-sunken/40"><td colSpan={6}><Detail item={item} stacked={false} /></td></tr> : null,
               ]
             })}
-            {list && !items.length ? <tr><td colSpan={6} className="px-4 py-8 text-center text-sm text-fw-text-muted">{kind === 'changes' ? t('systemActivity.noChanges') : t('systemActivity.noActivity')}</td></tr> : null}
+            {list && !items.length ? <tr><td colSpan={6} className="px-4 py-8 text-center text-sm text-fw-text-muted">{emptyText}</td></tr> : null}
             {!list && !error ? <tr><td colSpan={6} className="px-4 py-8 text-center text-sm text-fw-text-muted">{loading ? t('systemActivity.loading') : ''}</td></tr> : null}
           </tbody>
         </table>

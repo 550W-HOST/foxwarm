@@ -445,7 +445,7 @@ internal static class SessionQuestions
                 builder.Append('\n');
             builder.Append(text);
         }
-        return builder.ToString().Trim();
+        return Foxwarm.Channels.ChannelFileNames.WithoutHints(builder.ToString().Trim());
     }
 
     // ---- Answer input -----------------------------------------------------------------

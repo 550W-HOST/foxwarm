@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useId, useMemo, useRef, useState, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
 import { Check, Code2, Copy, Download, ExternalLink, File as FileIcon, MessageSquarePlus, MoreHorizontal, Music, RefreshCw, WrapText, X } from 'lucide-react'
-import { copyTextToClipboard } from './chatShared'
+import { copyTextToClipboard } from '../clipboard'
+import { ViewerCaption } from './FileCaption'
 import ImagePreviewDialog, { isSafeImagePreviewMime } from './ImagePreviewDialog'
 import { MarkdownContent, MessageMarkdownSurface } from './AssistantMarkdown'
 import type { CodeLinkActivate } from './CodeFileLink'
@@ -161,6 +162,8 @@ interface Props {
   title: string
   /** A second header line, such as the full path. */
   subtitle?: string
+  /** What the file was sent with, shown under the title. */
+  caption?: string
   content: FileViewerContent
   onClose: () => void
   onRefresh?: () => void
@@ -205,7 +208,7 @@ export default function FileViewerDialog(props: Props) {
   const { content, title } = props
   const image = content.kind === 'file' ? fileImageMime(title, content.mimeType) : null
   if (content.kind === 'file' && image && !content.overReadLimit) {
-    return <ImagePreviewDialog src={content.previewUrl ?? content.url} mimeType={image} title={title} onClose={props.onClose}
+    return <ImagePreviewDialog src={content.previewUrl ?? content.url} mimeType={image} title={title} caption={props.caption} onClose={props.onClose}
       onDownload={props.onDownload} downloadPending={props.downloadPending} downloadError={props.downloadError} noteSource={props.noteSource} reveal={props.reveal} />
   }
   return <TextViewer {...props} />
@@ -213,7 +216,7 @@ export default function FileViewerDialog(props: Props) {
 
 const toolButton = 'inline-flex h-8 min-w-8 items-center justify-center gap-1 rounded-md border border-fw-border px-2 text-xs text-fw-text hover:bg-fw-hover disabled:cursor-not-allowed disabled:opacity-50'
 
-function TextViewer({ title, subtitle, content, onClose, onRefresh, status, snapshotVersion = 0, onDownload, downloadPending, downloadUnavailable, downloadError, openHref, returnFocus, onReadTooLarge, markdownLinks, overlays, onOpenInCode, revealLine, noteSource, reveal }: Props) {
+function TextViewer({ title, subtitle, caption, content, onClose, onRefresh, status, snapshotVersion = 0, onDownload, downloadPending, downloadUnavailable, downloadError, openHref, returnFocus, onReadTooLarge, markdownLinks, overlays, onOpenInCode, revealLine, noteSource, reveal }: Props) {
   const { t } = useI18n()
   const titleId = useId()
   const dialogRef = useRef<HTMLDivElement>(null)
@@ -468,7 +471,7 @@ function TextViewer({ title, subtitle, content, onClose, onRefresh, status, snap
         className={`flex ${viewKind === 'audio' ? 'max-h-[85vh]' : 'h-[85vh]'} min-h-0 w-full max-w-5xl flex-col overflow-hidden rounded-xl border border-fw-border bg-fw-surface shadow-2xl dark:bg-fw-canvas`}
         onClick={(event) => event.stopPropagation()}
       >
-        <div className="flex shrink-0 items-center justify-between gap-2 border-b border-fw-border px-3 py-2.5 sm:px-4">
+        <div className={`flex shrink-0 items-center justify-between gap-2 px-3 sm:px-4 ${caption ? 'pb-1.5 pt-2.5' : 'border-b border-fw-border py-2.5'}`}>
           <div className="min-w-0 flex-1">
             <div id={titleId} className="truncate text-sm font-semibold text-fw-text-strong" title={title}>{title}</div>
             {subtitle ? <div className="truncate font-mono text-[11px] text-fw-text-muted" title={subtitle} data-file-viewer-subtitle>{subtitle}</div> : null}
@@ -505,6 +508,7 @@ function TextViewer({ title, subtitle, content, onClose, onRefresh, status, snap
             <button ref={closeRef} type="button" onClick={onClose} aria-label={t('common.close')} data-tooltip className="rounded p-1 text-fw-text-muted hover:bg-fw-hover hover:text-fw-text-strong"><X size={18} /></button>
           </div>
         </div>
+        {caption ? <ViewerCaption text={caption} /> : null}
         {status}
         {newer ? <div role="status" data-file-viewer-newer className="flex shrink-0 items-center gap-2 bg-fw-accent-surface px-4 py-1.5 text-fw-small text-fw-text"><span>{t('notes.newVersion')}</span>
           <button type="button" onClick={() => { setLoaded(newer); setNewer(null) }} className="font-medium text-fw-accent hover:underline">{t('notes.showNew')}</button></div> : null}

@@ -10,7 +10,7 @@ import {
   desktopRequestNode,
   isQuestionAnswered,
   normalizeQuestionContext,
-  QuestionAnswerError,
+  answerFailureText,
   questionOutcomeLabel,
   storedSecretLabel,
   toggleQuestionOption,
@@ -21,6 +21,7 @@ import {
 } from '../sessionQuestions'
 import { useSessionQuestionsContext, type SessionQuestionsState } from '../sessionQuestionsState'
 import { useQuestionAnswerDraft } from '../questionAnswerDrafts'
+import { requestKey as dockKey, useRequestSubmissions, type RequestSubmission } from '../requestSubmissions'
 import { clearPushTarget, useDisplayedRequest, usePushTarget } from '../pushNavigation'
 import QuestionContent from './QuestionContent'
 import SecretInput from './SecretInput'
@@ -30,6 +31,7 @@ import { MarkdownContent, MessageMarkdownSurface } from './AssistantMarkdown'
 import type { FunctionCall, FunctionResponse } from './chatShared'
 import { ApprovalDecisionForm } from './ApprovalCard'
 import { useApprovalDock } from './ApprovalRuleForm'
+import { toolActionLabel } from '../toolActionLabel'
 import { approvalFileLabel, approvalPlainSummary, approvalTabLabel, approvalToolLabel, type ApprovalDecisionBody, type ToolApprovalRecord } from '../sessionApprovals'
 import type { SendKeyMode } from '../chatPreferences'
 import { isImeComposing, isSendKey, sendShortcutLabel } from '../sendKey'
@@ -44,11 +46,14 @@ const isTextEntry = (target: EventTarget | null) => target instanceof HTMLElemen
  * The unsent answer is the Session's shared draft for this question, so it survives remounts.
  * In text fields the Chat send key advances or submits and other Enter presses insert a newline;
  * elsewhere in the form plain Enter advances too. Ctrl/Cmd+Enter advances from anywhere.
+ * Once sent, the form stays as it was sent until the question leaves the dock or the send fails.
  */
-export function QuestionAnswerForm({ sessionId, record, onSubmit, focusToken = 0, compact = false, sendKeyMode = 'modEnter', context }: {
+export function QuestionAnswerForm({ sessionId, record, onSubmit, submission, focusToken = 0, compact = false, sendKeyMode = 'modEnter', context }: {
   sessionId: string
   record: QuestionRecord
   onSubmit: (body: QuestionAnswerBody) => Promise<void>
+  /** The answer last sent, also before this form was mounted. */
+  submission?: RequestSubmission
   /** Changing a nonzero value moves keyboard focus into the form. */
   focusToken?: number
   compact?: boolean
@@ -57,10 +62,11 @@ export function QuestionAnswerForm({ sessionId, record, onSubmit, focusToken = 0
   context?: ReactNode
 }) {
   const { t } = useI18n()
+  // While an answer is under way this is what was sent, in every form of the question.
   const [{ entries: draft, step, note, noteOpen }, updateDraft] = useQuestionAnswerDraft(sessionId, record)
+  const pending = submission?.state === 'sending'
+  const error = submission?.state === 'failed' ? answerFailureText(submission.error) : null
   const setStep = (change: (value: number) => number) => updateDraft(current => ({ ...current, step: change(current.step) }))
-  const [pending, setPending] = useState(false)
-  const [error, setError] = useState<string | null>(null)
   // Typed secret values stay in this form's memory only, unlike the shared draft.
   const [secretValues, setSecretValues] = useState<Record<number, string>>({})
   const rootRef = useRef<HTMLDivElement>(null)
@@ -70,7 +76,7 @@ export function QuestionAnswerForm({ sessionId, record, onSubmit, focusToken = 0
   const question = record.questions[step]
   const entry = draft[step]
   const last = step === total - 1
-  useEffect(() => { setError(null); setSecretValues({}) }, [sessionId, record.id])
+  useEffect(() => { setSecretValues({}) }, [sessionId, record.id])
   useEffect(() => {
     if (!focusToken) return
     questionRef.current?.scrollIntoView({ block: 'nearest' })
@@ -79,14 +85,10 @@ export function QuestionAnswerForm({ sessionId, record, onSubmit, focusToken = 0
 
   const update = (next: QuestionDraftEntry) => updateDraft(current => ({ ...current, entries: current.entries.map((item, index) => index === current.step ? next : item) }))
   const send = async (body: QuestionAnswerBody) => {
-    setPending(true)
-    setError(null)
     try {
       await onSubmit(body)
       setSecretValues({})
-    } catch (cause) {
-      setError(cause instanceof QuestionAnswerError && cause.notOpen ? t('questions.alreadyResolved') : cause instanceof Error ? cause.message : t('questions.sendFailed'))
-    } finally { setPending(false) }
+    } catch { /* `submission` has the failure. */ }
   }
   const canSubmit = canSubmitQuestionDraft(draft, record.questions, secretValues)
   const submit = () => { if (canSubmit && !pending) void send(buildQuestionAnswerBody(draft, note, record.questions, secretValues)) }
@@ -152,7 +154,7 @@ export function QuestionAnswerForm({ sessionId, record, onSubmit, focusToken = 0
             className="mt-1 block w-full resize-y rounded-md border border-fw-border bg-fw-surface px-2 py-1.5 text-sm text-fw-text-strong outline-none placeholder:text-fw-text-muted focus:border-fw-accent-border focus:ring-1 focus:ring-fw-focus-ring" />
         </label>
       ) : (
-        <button type="button" onClick={() => updateDraft(current => ({ ...current, noteOpen: true }))} className="foxwarm-touch-link mt-2 text-xs text-fw-text-muted hover:text-fw-text hover:underline">{t('questions.addNote')}</button>
+        <button type="button" disabled={pending} onClick={() => updateDraft(current => ({ ...current, noteOpen: true }))} className="foxwarm-touch-link mt-2 text-xs text-fw-text-muted hover:text-fw-text hover:underline disabled:opacity-50">{t('questions.addNote')}</button>
       )}
       <DockActions className="mt-3">
         {error && <div role="alert" className="w-full text-xs text-fw-danger">{error}</div>}
@@ -413,7 +415,10 @@ export function AskUserToolCard({ call, response, headerEnd }: { call: FunctionC
     if (!args?.close && call.id) return [...questions.byId.values()].find(item => item.toolCallId === call.id)
     return undefined
   }, [questions, questionId, call.id, args?.close])
-  const cardRef = useDisplayedRequest(record?.status === 'open' && !questions?.readOnly ? questions?.sessionId : undefined, record?.id, true)
+  // Answered here already; the outcome comes with the next list, which can be late.
+  const accepted = !!record && !!questions?.acceptedIds.has(record.id)
+  const open = record?.status === 'open' && !accepted
+  const cardRef = useDisplayedRequest(open && !questions?.readOnly ? questions?.sessionId : undefined, record?.id, true)
   const error = response?.response && typeof response.response === 'object' && (response.response as Record<string, unknown>).error
   if (typeof args?.close === 'string') {
     return (
@@ -433,7 +438,7 @@ export function AskUserToolCard({ call, response, headerEnd }: { call: FunctionC
   // The record's context when it is still kept; otherwise the call's own argument.
   const context = record ? record.context : normalizeQuestionContext(args?.context)
   const waiting = !!record && questions?.waitingIds.has(record.id)
-  const tone = !record || record.status !== 'open' ? 'resolved' : waiting ? 'waiting' : 'open'
+  const tone = !open ? 'resolved' : waiting ? 'waiting' : 'open'
   const answerable = tone !== 'resolved' && !questions?.readOnly
   // While it can be answered below, the card is one line: the dock above the composer holds the
   // questions and the form. The ask's context stays here, in the flow of the timeline.
@@ -455,15 +460,15 @@ export function AskUserToolCard({ call, response, headerEnd }: { call: FunctionC
     )
   }
   return (
-    <div data-ask-user-card={record?.id || call.id} data-question-status={record?.status || (error ? 'error' : 'pending')} className={`${cardClass(tone)} ${answerable ? 'cursor-pointer' : ''}`}
+    <div data-ask-user-card={record?.id || call.id} data-question-status={accepted ? 'accepted' : record?.status || (error ? 'error' : 'pending')} className={`${cardClass(tone)} ${answerable ? 'cursor-pointer' : ''}`}
       onClick={answerable && record && questions ? event => { if (!(event.target instanceof HTMLElement && event.target.closest('button'))) questions.requestDock(record.id) } : undefined}>
       <header className="mb-2 flex min-w-0 items-center gap-1.5 text-xs text-fw-text-muted">
         <MessageCircleQuestion size={14} aria-hidden="true" className={`shrink-0 ${tone === 'waiting' ? 'text-fw-warning' : tone === 'open' ? 'text-fw-accent' : ''}`} />
         <span className="min-w-0 truncate">{t('questions.forYou', { count: asked.length })}</span>
         {tone === 'waiting' && <span className="ml-auto shrink-0 font-medium text-fw-warning">{t('questions.waitingForAnswer')}</span>}
         {tone === 'open' && <span className="ml-auto shrink-0">{t('questions.pending')}</span>}
-        {tone === 'resolved' && record && <span data-question-outcome-label="" className={`ml-auto shrink-0 ${record.status === 'answered' ? 'text-fw-text' : ''}`}>{questionOutcomeLabel(record)}</span>}
-        {headerEnd && <span className={`flex shrink-0 items-center ${tone === 'resolved' && !record ? 'ml-auto' : ''}`}>{headerEnd}</span>}
+        {tone === 'resolved' && record && !accepted && <span data-question-outcome-label="" className={`ml-auto shrink-0 ${record.status === 'answered' ? 'text-fw-text' : ''}`}>{questionOutcomeLabel(record)}</span>}
+        {headerEnd && <span className={`flex shrink-0 items-center ${tone === 'resolved' && (!record || accepted) ? 'ml-auto' : ''}`}>{headerEnd}</span>}
       </header>
       <QuestionContextView text={context} />
       {error ? (
@@ -471,7 +476,7 @@ export function AskUserToolCard({ call, response, headerEnd }: { call: FunctionC
       ) : record?.status === 'open' && questions ? (
         <>
           <QuestionPreview questions={record.questions} />
-          {!questions.readOnly && <button type="button" data-question-answer-open={record.id} onClick={() => questions.requestDock(record.id)}
+          {answerable && <button type="button" data-question-answer-open={record.id} onClick={() => questions.requestDock(record.id)}
             className="mt-2 inline-flex items-center gap-1 rounded-md border border-fw-border bg-fw-surface px-2.5 py-1 text-sm text-fw-text-strong hover:bg-fw-hover">
             {t('questions.answerBelow')}
           </button>}
@@ -490,11 +495,12 @@ function DesktopRequestCard({ node, reason, record, mode, failed, callId, header
   const { t } = useI18n()
   const questions = useSessionQuestionsContext()
   const name = useNodeName(node)
-  const open = record?.status === 'open'
+  const accepted = !!record && !!questions?.acceptedIds.has(record.id)
+  const open = record?.status === 'open' && !accepted
   const waiting = open && !!questions?.waitingIds.has(record.id)
   const answerable = open && !!questions && !questions.readOnly && record.canDecide !== false
   const cardRef = useDisplayedRequest(answerable ? questions.sessionId : undefined, record?.id, true)
-  const outcome = open ? '' : failed ? '' : record ? questionOutcomeLabel(record) : mode === 'all' ? t('desktopSharing.outcome.all') : mode === 'off' ? t('desktopSharing.outcome.off') : ''
+  const outcome = open || accepted ? '' : failed ? '' : record ? questionOutcomeLabel(record) : mode === 'all' ? t('desktopSharing.outcome.all') : mode === 'off' ? t('desktopSharing.outcome.off') : ''
   const tint = waiting ? 'text-fw-warning' : open ? 'text-fw-accent' : 'text-fw-text-muted'
   return (
     <div ref={cardRef} data-ask-user-card={record?.id || callId} data-desktop-request-card="" data-question-status={record?.status || (failed ? 'error' : 'resolved')} className={`${cardClass(waiting ? 'waiting' : open ? 'open' : 'resolved')} ${answerable ? 'cursor-pointer !py-2' : ''}`}
@@ -531,11 +537,11 @@ export type DockItem = ({ kind: 'approval'; record: ToolApprovalRecord } | { kin
   decide?: (body: ApprovalDecisionBody) => Promise<boolean>
 }
 
-const dockItemKey = (item: Pick<DockItem, 'sessionId' | 'id'>) => `${item.sessionId}\n${item.id}`
+const dockItemKey = (item: Pick<DockItem, 'sessionId' | 'id'>) => dockKey(item.sessionId, item.id)
 
 // Simple mode names an approval by what it does, never by the tool.
 const dockItemTitle = (item: DockItem, simple = false): string => item.kind === 'approval'
-  ? simple ? approvalPlainSummary(item.record) : [approvalToolLabel(item.record.tool), item.record.summary].filter(Boolean).join(' · ')
+  ? simple ? approvalPlainSummary(item.record) : [toolActionLabel(item.record.tool) ?? approvalToolLabel(item.record.tool), item.record.summary].filter(Boolean).join(' · ')
   : item.record.questions[0]?.question || ''
 
 function dockHeading(approvals: number, questions: number): string {
@@ -616,7 +622,10 @@ export function QuestionDockView({ items, approvalDock, onRuleOpenChange, resetK
   }, [request, requestKey])
   const current = items.find(item => dockItemKey(item) === selectedKey) || items[0]
   const currentKey = current ? dockItemKey(current) : null
-  const settled = editingKey !== null && editingKey !== currentKey
+  const submissions = useRequestSubmissions()
+  const submission = currentKey ? submissions.get(currentKey) : undefined
+  // Settled elsewhere, not by the decision just made here.
+  const settled = editingKey !== null && editingKey !== currentKey && submissions.get(editingKey)?.state !== 'accepted'
   const isExpanded = expanded ?? waitingAny
   const pushed = usePushTarget()
   const matching = pushed && items.find(item => item.sessionId === pushed.session && item.id === pushed.request)
@@ -655,6 +664,19 @@ export function QuestionDockView({ items, approvalDock, onRuleOpenChange, resetK
     if (shownKeyRef.current === answered && isExpanded && current?.kind === 'question' && hasTimelineCard(current, ownSessionId, cards)) cards?.reveal(current.record)
   }, [items, current, isExpanded, cards, ownSessionId])
   useLayoutEffect(() => { shownKeyRef.current = isExpanded ? currentKey : null })
+  // A phone's keyboard shrinks the body after the field was focused, so the field is brought back into view.
+  const bodyRef = useRef<HTMLDivElement>(null)
+  const scrolls = !uncapped && isExpanded && !settled && !!current
+  useEffect(() => {
+    const body = bodyRef.current
+    if (!scrolls || !body) return
+    const observer = new ResizeObserver(() => {
+      const field = document.activeElement
+      if (isTextEntry(field) && body.contains(field)) field!.scrollIntoView({ block: 'nearest' })
+    })
+    observer.observe(body)
+    return () => observer.disconnect()
+  }, [scrolls])
   if (settled) return (
     <div role="status" data-approval-settled className="mb-2 flex items-center justify-between gap-2 rounded-lg border border-fw-border bg-fw-surface px-3 py-2 text-fw-control text-fw-text">
       {t('approvals.alreadySettled')}
@@ -682,9 +704,9 @@ export function QuestionDockView({ items, approvalDock, onRuleOpenChange, resetK
         <ChevronDown size={14} aria-hidden="true" className={`ml-auto shrink-0 text-fw-text-muted ${isExpanded ? 'rotate-180' : ''}`} />
       </button>
       {isExpanded && (
-        <div data-question-dock-body
+        <div ref={bodyRef} data-question-dock-body
           // The space below is content, not padding: the sticky buttons (DockActions) stop at padding, and text would show under them.
-          className={`${uncapped ? '' : 'max-h-[min(55vh,28rem)] scroll-pb-16 overflow-y-auto '}border-t border-fw-border px-3 pt-2 after:block after:h-3 after:content-['']`}>
+          className={`${uncapped ? '' : 'max-h-[min(55vh,28rem)] scroll-pb-[calc(var(--dock-actions-height,57px)+0.5rem)] overflow-y-auto '}border-t border-fw-border px-3 pt-2 after:block after:h-3 after:content-['']`}>
           {items.length > 1 && (
             <div role="tablist" aria-label={t('questions.dock.tabs')} className="mb-2 flex flex-wrap gap-1">
               {items.map((item, index) => ({ item, index })).filter(({ item, index }) => allTabs || tabLimit === undefined || index < tabLimit || dockItemKey(item) === currentKey).map(({ item, index }) => (
@@ -708,7 +730,7 @@ export function QuestionDockView({ items, approvalDock, onRuleOpenChange, resetK
             </div>
           )}
           {current.kind === 'approval' ? (
-            <ApprovalDecisionForm key={currentKey} record={current.record} sessionId={current.sessionId} focusToken={itemFocus}
+            <ApprovalDecisionForm key={currentKey} record={current.record} sessionId={current.sessionId} submission={submission} focusToken={itemFocus}
               adding={editingKey === currentKey} lastView={approvalDock.lastView}
               setAdding={open => { setSelectedKey(currentKey); setEditingKey(open ? currentKey : null) }}
               onDecide={async body => {
@@ -720,8 +742,8 @@ export function QuestionDockView({ items, approvalDock, onRuleOpenChange, resetK
             <>
               {!current.waiting && <div className="mb-1 text-xs text-fw-text-muted">{simple ? t('simple.dock.keepsWorking') : t('questions.agentKeepsWorking')}</div>}
               {desktopRequestNode(current.record) !== undefined
-                ? <DesktopAccessRequest key={currentKey} record={current.record} focusToken={itemFocus} onSubmit={answer} />
-                : <QuestionAnswerForm key={currentKey} sessionId={current.sessionId} record={current.record} compact={isMobile} sendKeyMode={sendKeyMode} focusToken={itemFocus} onSubmit={answer}
+                ? <DesktopAccessRequest key={currentKey} record={current.record} submission={submission} focusToken={itemFocus} onSubmit={answer} />
+                : <QuestionAnswerForm key={currentKey} sessionId={current.sessionId} record={current.record} submission={submission} compact={isMobile} sendKeyMode={sendKeyMode} focusToken={itemFocus} onSubmit={answer}
                   context={hasTimelineCard(current, ownSessionId, cards) ? undefined : <QuestionContextView text={current.record.context} />} />}
             </>
           )}

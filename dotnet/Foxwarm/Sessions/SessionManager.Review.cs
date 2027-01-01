@@ -12,13 +12,19 @@ namespace Foxwarm.Sessions;
 internal sealed record ReviewJobRequest(
     string Instruction,
     string JournalPurpose,
-    // Keep the model's repair instructions separate from the user-facing reason.
-    Func<string, CancellationToken, Task<ReviewCorrection?>> Check,
+    // Keep the model's repair instructions separate from the user-facing reason. The check can
+    // read files as the reviewing Session would.
+    Func<string, ReviewRead, CancellationToken, Task<ReviewCorrection?>> Check,
     int ReadRounds = 9,
     int MaxRepairs = 2,
     // A round whose input exceeds this multiple of the first round's input gets no more tools.
-    double InputBudget = 3
+    double InputBudget = 3,
+    // Where file tools run, also when the Session moves during the review; null follows it.
+    SessionToolExecutor.BatchPlacement? Placement = null
 );
+
+// The Session's own `read` of the first line of a path, where the review runs.
+internal delegate Task<TurnToolExecution> ReviewRead(string path, CancellationToken token);
 
 internal sealed record ReviewCorrection(string Prompt, string Failure, string Reason);
 
@@ -102,6 +108,9 @@ internal sealed partial class SessionManager
         {
             DispatchGate = ReviewGate.Gate,
         };
+        using var placement = job.Placement is { } place
+            ? dispatcher.UseBatchPlacement(place)
+            : null;
         var request = new ModelRequestOwner(
             http,
             clientOptions,
@@ -147,6 +156,21 @@ internal sealed partial class SessionManager
                 ? persistent
                 : clientOptions.Instructions + "\n\n" + persistent;
         }
+        Task<TurnToolExecution> Read(string path, CancellationToken readToken) =>
+            dispatcher.ExecuteAttributedAsync(
+                new JsonObject
+                {
+                    ["id"] = "review-check",
+                    ["name"] = "read",
+                    ["args"] = new JsonObject
+                    {
+                        ["filePath"] = path,
+                        ["startLine"] = 1,
+                        ["endLine"] = 1,
+                    },
+                },
+                readToken
+            );
         var context = new List<JsonObject>();
         void Instruct(string text) =>
             context.Add(
@@ -275,7 +299,7 @@ internal sealed partial class SessionManager
                 continue;
             }
             lastText = assistant is null ? "" : AssistantText(assistant).Trim();
-            var repair = await job.Check(lastText, token);
+            var repair = await job.Check(lastText, Read, token);
             if (repair is null)
                 return new(lastText, true, round + 1, usage, null, "completed");
             if (repairs >= job.MaxRepairs)

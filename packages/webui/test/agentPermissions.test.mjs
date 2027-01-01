@@ -16,7 +16,7 @@ const bundle = await build({
   },
   bundle: true, platform: 'node', format: 'esm', write: false, logLevel: 'silent',
 })
-const { PERMISSION_TEMPLATES, hasOwnLayer, describeAgentRules, chosenRules, uncopiedAncestors, rulesNamingAgent, buildAgentCreationBody, createAgent, AgentPartlyCreatedError, cleanableAgents, cleanUpAgents } = await import(`data:text/javascript;base64,${Buffer.from(bundle.outputFiles[0].text).toString('base64')}`)
+const { PERMISSION_TEMPLATES, hasOwnLayer, describeAgentRules, chosenRules, uncopiedAncestors, rulesNamingAgent, refusesWholeNode, buildAgentCreationBody, createAgent, createAgentAndRefresh, AgentPartlyCreatedError, AgentCreationUnknownError, cleanableAgents, cleanUpAgents } = await import(`data:text/javascript;base64,${Buffer.from(bundle.outputFiles[0].text).toString('base64')}`)
 
 const template = async name => JSON.parse(await readFile(new URL(`../../../skills/agent-management/references/memory-templates/${name}.rules.json`, import.meta.url), 'utf8'))
 const deny = { id: 'rest', action: 'deny', reason: 'Nothing else.' }
@@ -25,6 +25,37 @@ const agent = (id, rules = [], creatorChain = [id]) => ({ id, rules, creatorChai
 test('presets are the packaged agent-management templates', async () => {
   assert.deepEqual(PERMISSION_TEMPLATES.restrictedWorker, await template('restricted-worker'))
   assert.deepEqual(PERMISSION_TEMPLATES.channelAssistant, await template('channel-assistant'))
+})
+
+test('a layer that denies a whole Node is recognised without being equal to a preset', () => {
+  const { readOnly, restrictedWorker, channelAssistant } = PERMISSION_TEMPLATES
+  const refuses = (rules, node = 'master') => refusesWholeNode(rules, node)
+  assert.deepEqual([readOnly, restrictedWorker, channelAssistant].map(rules => refuses(rules)), [false, true, true])
+  assert.deepEqual([restrictedWorker, channelAssistant].map(rules => refuses(rules, 'studio')), [false, false])
+  // Another reason, another rule before it, and the other ways to write it.
+  assert.equal(refuses([{ ...restrictedWorker[0], reason: 'Not here.' }, ...restrictedWorker.slice(1)]), true)
+  assert.equal(refuses([{ tool: 'mcp:files/*', action: 'deny' }, ...restrictedWorker]), true)
+  assert.equal(refuses([{ node: 'master', action: 'deny' }]), true)
+  assert.equal(refuses([{ match: { targetNode: { oneOf: ['attic', 'master'] } }, action: 'deny' }]), true)
+  assert.equal(refuses([{ match: { targetNode: 'master' }, action: 'deny' }]), true)
+  assert.equal(refuses([{ tool: { source: 'node' }, action: 'deny' }]), true)
+  assert.equal(refuses([{ node: '*', action: 'deny' }]), true)
+  assert.equal(refuses([{ node: 'stu*', action: 'deny' }], 'studio'), true)
+  assert.equal(refuses([{ tool: { source: 'node' }, node: { exact: 'master' }, action: 'deny' }]), true)
+  // Not a refusal of the whole Node: switched off, narrower, or admitted before.
+  assert.equal(refuses([{ ...restrictedWorker[0], enabled: false }]), false)
+  assert.equal(refuses([{ ...restrictedWorker[0], path: { allWithin: '/etc' } }]), false)
+  assert.equal(refuses([{ ...restrictedWorker[0], tool: { source: 'node', name: 'exec' } }]), false)
+  assert.equal(refuses([{ tool: { source: 'node' }, node: { current: true }, action: 'allow' }, restrictedWorker[0]]), false)
+  assert.equal(refuses([{ tool: { source: 'node', name: ['read', 'edit', 'write', 'exec'] }, node: { exact: 'master' }, action: 'allow' }, { node: { exact: 'master' }, action: 'deny' }]), false)
+  assert.equal(refuses([{ tool: 'exec', action: 'ask' }, { node: '*', action: 'deny' }]), false)
+  // What was admitted before has to be plain, and about this Node and its files or commands.
+  assert.equal(refuses([{ tool: { source: 'node', name: 'exec' }, node: { exact: 'studio' }, action: 'allow' }, { node: '*', action: 'deny' }]), true)
+  assert.equal(refuses([{ tool: { source: 'node', name: 'browser_open' }, action: 'allow' }, { node: '*', action: 'deny' }]), true)
+  // Anything it can't tell counts as no refusal, as does an allowlist that never mentions a Node.
+  assert.equal(refuses([{ match: { targetNode: '*' }, action: 'deny' }]), false)
+  assert.equal(refuses([{ tool: 'exec', node: 'master', action: 'deny' }]), false)
+  assert.equal(refuses([{ tool: 'task', action: 'allow' }, { action: 'deny' }]), false)
 })
 
 test('a layer is recognised as a preset whatever its key order, else by what it admits', () => {
@@ -103,6 +134,15 @@ test('a creation that stopped halfway is told apart from one that failed', async
   await assert.rejects(createAgent({ agentId: 'a', settings }), error => !(error instanceof AgentPartlyCreatedError) && error.message === 'Frozen.')
   answer(201, { success: true, agentId: 'a', sessionId: 'a/main' })
   assert.equal(await createAgent({ agentId: 'a', settings }), 'a/main')
+  // No answer from Main leaves open whether it was created.
+  for (const fails of [async () => { throw new TypeError('Failed to fetch') }, async () => new Response('<html>Bad gateway</html>', { status: 502 }), async () => new Response('{"error":"Bad gateway"}', { status: 502 })]) {
+    t.mock.method(globalThis, 'fetch', fails)
+    await assert.rejects(createAgent({ agentId: 'a', settings }), AgentCreationUnknownError)
+    // Lists that can't be read either don't hide that.
+    await assert.rejects(createAgentAndRefresh({ agentId: 'a', settings }, () => [Promise.reject(new Error('Offline'))]), AgentCreationUnknownError)
+  }
+  answer(201, { success: true, agentId: 'a', sessionId: 'a/main' })
+  assert.equal(await createAgentAndRefresh({ agentId: 'a', settings }, () => [Promise.reject(new Error('Offline'))]), 'a/main')
 })
 
 const temp = (id, more = {}) => ({ id, temporary: true, archived: true, createdBy: 'main', inherit: null, ...more })

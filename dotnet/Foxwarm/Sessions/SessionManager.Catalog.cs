@@ -602,6 +602,7 @@ internal sealed partial class SessionManager
         var store = view?.Catalog ?? Catalog;
         var rows = await store.QueryAsync(() => store.List()).ConfigureAwait(false);
         var catalog = view?.Models ?? await models.CaptureAsync().ConfigureAwait(false);
+        var window = AttentionWindow.Current;
         var agentNames = new Dictionary<string, string?>(StringComparer.Ordinal);
         string? AgentName(string agent) =>
             agentNames.TryGetValue(agent, out var name) ? name : agentNames[agent] = agents.DisplayName(agent);
@@ -636,7 +637,8 @@ internal sealed partial class SessionManager
                     meta.Archived,
                     meta.LastMessageTime,
                     AgentName(agent), meta.Pinned, SessionRuntimeState.Running(row), meta.QueueLength > 0,
-                    (SessionCatalog.Number(meta.Questions?["open"]) ?? 0) > 0, meta.MessageCount == 0
+                    (SessionCatalog.Number(meta.Questions?["open"]) ?? 0) > 0, meta.MessageCount == 0,
+                    SessionRuntimeState.Progress(row, window)
                 );
             })
             .ToArray();

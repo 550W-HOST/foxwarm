@@ -6,7 +6,7 @@ import { readStreamingArguments } from './partialJson'
  * former unified `call_tool` descriptor, so existing timeline, activity and card projections
  * apply unchanged. Main resolves and authorizes commands; this grants nothing.
  */
-interface Parameter { name: string; arg?: string; aliases?: string[]; type: string; items?: string; kind?: string; variadic?: boolean; const?: unknown }
+interface Parameter { name: string; arg?: string; aliases?: string[]; type: string; items?: string; kind?: string; variadic?: boolean; const?: unknown; agentFolder?: boolean }
 interface Command { path: string; aliases?: string[]; ingress?: string[]; target: { source?: string; name?: string; fixed?: Record<string, unknown>; local?: string }; params?: Parameter[] }
 
 const commands = (registry as { commands: Command[] }).commands
@@ -77,7 +77,9 @@ function words(text: string): string[] | null {
 // One command-line word; a backslash also escapes a line feed.
 const tokenPattern = /^(?:'[^']*'|"(?:\\[\s\S]|[^"\\])*"|\\[\s\S]|\S)+/
 
-const valueOf = (token: string, values: Record<string, unknown>): unknown => {
+// An `@agent` that no value binds is the Agent folder in a parameter that takes it.
+const valueOf = (token: string, values: Record<string, unknown>, parameter?: Parameter): unknown => {
+  if (parameter?.agentFolder && token === '@agent' && !('agent' in values)) return token
   if (token.startsWith('@@')) return token.slice(1)
   if (/^@[A-Za-z_][A-Za-z0-9_-]*$/.test(token)) return values[token.slice(1)]
   return token
@@ -156,7 +158,7 @@ function parse(stored: Record<string, unknown> | string | undefined): { entry: C
       const body = token.slice(2), equals = body.indexOf('=')
       const flag = equals < 0 ? body : body.slice(0, equals)
       let parameter = params.find(item => kebab(item.name) === flag || item.name === flag || item.aliases?.includes(flag))
-      let value: unknown = equals < 0 ? undefined : valueOf(body.slice(equals + 1), values)
+      let value: unknown = equals < 0 ? undefined : valueOf(body.slice(equals + 1), values, parameter)
       if (!parameter && flag.startsWith('no-')) {
         parameter = params.find(item => item.type === 'boolean' && (kebab(item.name) === flag.slice(3) || item.name === flag.slice(3)))
         if (parameter) value = false
@@ -171,7 +173,7 @@ function parse(stored: Record<string, unknown> | string | undefined): { entry: C
           remaining = remaining.slice(following[0].length)
           const word = words(following[0])?.[0]
           if (word === undefined) return undefined
-          value = valueOf(word, values)
+          value = valueOf(word, values, parameter)
         }
       }
       fill(parameter, value)
@@ -179,7 +181,7 @@ function parse(stored: Record<string, unknown> | string | undefined): { entry: C
     }
     const slot = positionals[next]
     if (!slot) return undefined
-    const value = valueOf(token, values)
+    const value = valueOf(token, values, slot)
     if (slot.variadic) assigned[slot.name] = typeof assigned[slot.name] === 'string' ? `${assigned[slot.name]} ${value}` : value
     else { fill(slot, value); next++ }
   }

@@ -16,12 +16,13 @@ namespace Foxwarm.Tests.Hosted;
 // the scratch guard.
 public sealed partial class HostedStartupTests
 {
-    // What a replica may keep in FOXWARM_SCRATCH_DIR: its logs, the Provider image cache, upload
-    // staging and `.temp`. Anything else would be durable state on the container's filesystem.
+    // What a replica may keep in FOXWARM_SCRATCH_DIR: its logs, the Provider image and thumbnail
+    // caches, upload staging and `.temp`. Anything else would be durable state on the container's filesystem.
     private static readonly string[] ScratchAllowed =
     [
         "state/logs",
         "state/provider-image-cache",
+        "state/image-thumbnail-cache",
         "foxwarm-uploads",
         ".temp",
     ];
@@ -50,7 +51,7 @@ public sealed partial class HostedStartupTests
     public void TheScratchGuardNamesEverythingOutsideTheAllowlist()
     {
         using var temp = new TempDirectory();
-        foreach (var file in new[] { "state/logs/foxwarm.log", "state/provider-image-cache/a", ".temp/x/y", "foxwarm-uploads/u" })
+        foreach (var file in new[] { "state/logs/foxwarm.log", "state/provider-image-cache/a", "state/image-thumbnail-cache/v1/a", ".temp/x/y", "foxwarm-uploads/u" })
         {
             Directory.CreateDirectory(Path.GetDirectoryName(Path.Combine(temp.Path, file))!);
             File.WriteAllText(Path.Combine(temp.Path, file), "");

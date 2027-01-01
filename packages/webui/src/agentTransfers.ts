@@ -1,11 +1,12 @@
 // Agent transfers: the client side of the administrator transfer API (`./api/agent-transfers`) for
 // exports, its capability, and the frozen-Agent state and Unfreeze shared by the surfaces that list
 // Agents. Contract: docs/code-index/units/agent-transfer.md#administrator-http-contract.
-import { useCallback, useEffect, useState, useSyncExternalStore } from 'react'
+import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react'
 import { API_BASE_PATH } from './config'
 import { t } from './i18n/core'
 import { formatCount } from './i18n/format'
 import type { PlainMessageKey } from './i18n/core'
+import { publishAgentNames } from './sessionTitle'
 
 export type TransferCapability = { export: boolean; import: boolean; admissions: boolean }
 
@@ -73,9 +74,23 @@ export function parseTransferCapability(capabilities: unknown): TransferCapabili
   return { export: entry.export === true, import: entry.import === true, admissions: entry.admissions === true }
 }
 
-/** Fired after an action or job change that can freeze or unfreeze an Agent or add one. */
+/** Asks the page's Agent lists to read again: after an action or job change that can freeze or unfreeze an Agent or add one, and before one is chosen. */
 export const AGENTS_CHANGED_EVENT = 'foxwarm:agents-changed'
 export const notifyAgentsChanged = () => window.dispatchEvent(new Event(AGENTS_CHANGED_EVENT))
+
+/** Has the Agents read again, once, when a Session of one that isn't listed shows up: another Agent or window created it. */
+export function useAgentsOfSessions(sessions: ReadonlyArray<{ agent?: string }>, agents: ReadonlyArray<{ id: string }>) {
+  const asked = useRef(new Set<string>())
+  useEffect(() => {
+    if (!agents.length) return
+    const listed = new Set(agents.map(agent => agent.id))
+    for (const id of listed) asked.current.delete(id)
+    const added = sessions.flatMap(session => session.agent && !listed.has(session.agent) && !asked.current.has(session.agent) ? [session.agent] : [])
+    if (!added.length) return
+    for (const id of added) asked.current.add(id)
+    notifyAgentsChanged()
+  }, [sessions, agents])
+}
 
 // The Agents frozen for transfer, as last read by the page's Agent list (App, Simple mode, the
 // embedded WebUI), for surfaces that only know a Session ID, such as the chat composer.
@@ -108,7 +123,7 @@ export function useFrozenRecheck(active: boolean) {
 }
 
 /**
- * The frozen state for an administrator page without the main Agent list (a popup window, the
+ * The frozen state, and the Agents' names for Session titles, for an administrator page without the main Agent list (a popup window, the
  * embedded chat): reads `GET ./api/agents` now, whenever Agent lists are asked to read again (an
  * Unfreeze, a refused send, the 30-second recheck) and when the window regains focus, since
  * another document (the embedded sidebar) can unfreeze. Scoped identities never mount it.
@@ -122,7 +137,7 @@ export function useFrozenAgentsSource(active: boolean) {
       const current = controller = new AbortController()
       void fetch(`${API_BASE_PATH}/agents`, { signal: current.signal })
         .then(response => response.ok ? response.json() : null)
-        .then(data => { if (Array.isArray(data?.agents)) publishFrozenAgents(data.agents) }, () => {})
+        .then(data => { if (Array.isArray(data?.agents)) { publishFrozenAgents(data.agents); publishAgentNames(data.agents) } }, () => {})
     }
     read()
     window.addEventListener(AGENTS_CHANGED_EVENT, read)

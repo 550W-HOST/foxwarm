@@ -6,12 +6,12 @@ import { request as httpRequest } from 'node:http'
 import { mkdir, readFile, writeFile } from 'node:fs/promises'
 import { join, resolve } from 'node:path'
 import { WebSocket } from 'ws'
-import { createHostFixture, until } from './mainHostFixture.mjs'
+import { codeChromeArgs, createHostFixture, until } from './mainHostFixture.mjs'
 import { catalog } from './i18nCatalog.mjs'
 import { screenshotDir } from './screenshots.mjs'
 import { waitForWebUiReady } from './webuiReadiness.mjs'
 
-const host = await createHostFixture('member-code'), shots = screenshotDir(import.meta.url)
+const host = await createHostFixture('member-code', { chromeArgs: codeChromeArgs }), shots = screenshotDir(import.meta.url)
 const directory = join(host.root, 'project'), nodeId = 'studio', agentId = 'design'
 const worker = JSON.parse(await readFile('skills/agent-management/references/memory-templates/restricted-worker.rules.json', 'utf8'))
 const exec = { source: 'node', name: 'exec' }

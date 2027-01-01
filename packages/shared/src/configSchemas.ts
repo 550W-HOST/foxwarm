@@ -40,9 +40,13 @@ export const KNOWN_SERVICE_IDS = [
   'openrouter',
   'xai',
   'kimi',
+  'kimi-cn',
   'zhipu',
+  'zai',
   'qwen',
+  'qwen-cn',
   'minimax',
+  'minimax-cn',
   'mistral',
   'groq',
   'ollama',
@@ -51,8 +55,8 @@ export const KNOWN_SERVICE_IDS = [
 
 const SERVICES_BY_DEFAULT_PROVIDER_TYPE: Record<string, readonly string[]> = {
   'openai-responses': ['openai', 'xai'],
-  anthropic: ['anthropic', 'minimax'],
-  'openai-completions': ['google', 'deepseek', 'openrouter', 'kimi', 'zhipu', 'qwen', 'mistral', 'groq', 'ollama', 'lmstudio'],
+  anthropic: ['anthropic', 'minimax', 'minimax-cn'],
+  'openai-completions': ['google', 'deepseek', 'openrouter', 'kimi', 'kimi-cn', 'zhipu', 'zai', 'qwen', 'qwen-cn', 'mistral', 'groq', 'ollama', 'lmstudio'],
 }
 
 const noExplicitProviderType = {
@@ -363,10 +367,10 @@ function restrictProviderFields(providerType: string, fields: string[]) {
 
 const SERVICE_PROTOCOL_GROUPS: ReadonlyArray<{ services: readonly string[]; protocols: readonly string[] }> = [
   { services: ['openai'], protocols: ['openai', 'openai-responses', 'openai-ws', 'openai-completions'] },
-  { services: ['anthropic', 'minimax'], protocols: ['anthropic'] },
+  { services: ['anthropic', 'minimax', 'minimax-cn'], protocols: ['anthropic'] },
   { services: ['deepseek'], protocols: ['openai-completions', 'anthropic'] },
   { services: ['xai'], protocols: ['openai', 'openai-responses', 'openai-completions'] },
-  { services: ['google', 'openrouter', 'kimi', 'zhipu', 'qwen', 'mistral', 'groq', 'ollama', 'lmstudio'], protocols: ['openai-completions'] },
+  { services: ['google', 'openrouter', 'kimi', 'kimi-cn', 'zhipu', 'zai', 'qwen', 'qwen-cn', 'mistral', 'groq', 'ollama', 'lmstudio'], protocols: ['openai-completions'] },
 ]
 
 const serviceProtocolRules = SERVICE_PROTOCOL_GROUPS.map(({ services, protocols }) => {

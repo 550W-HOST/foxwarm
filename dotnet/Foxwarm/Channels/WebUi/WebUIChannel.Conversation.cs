@@ -39,7 +39,8 @@ internal sealed partial class WebUIChannel
             if (item.Role is not ("user" or "model")) continue;
             var message = item.ToJson();
             if (message["__meta"]?["temporary"]?.GetValue<bool>() == true) continue;
-            var text = string.Join('\n', ConversationMessage.Parts(message).Select(part => SessionWait.Text(part["text"])?.Trim())
+            var text = string.Join('\n', ConversationMessage.Parts(message)
+                .Select(part => SessionWait.Text(part["text"]) is { } value ? ChannelFileNames.WithoutHints(value).Trim() : null)
                 .Where(line => !string.IsNullOrEmpty(line)));
             if (text.Length == 0) continue;
             if (text.Length > remaining) text = text[^remaining..];

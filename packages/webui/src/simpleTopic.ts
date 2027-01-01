@@ -1,6 +1,6 @@
 import { workAgents, personalKey } from './memberAccess'
 import { API_BASE_PATH } from './config'
-import { getSessionRuntimeStateName, type SessionRuntimeState } from './sessionRuntimeState'
+import { countsAsWaiting, getSessionRuntimeStateName, type SessionRuntimeState } from './sessionRuntimeState'
 import type { SessionQuestionsProjection, QuestionRecord } from './sessionQuestions'
 import type { ToolApprovalRecord } from './sessionApprovals'
 
@@ -45,8 +45,13 @@ export interface SubtreeRequests {
 export interface TopicSubtree {
   sessionId: string
   root: SubtreeSession | null
+  /** The newest descendants, then the older ones that are at work, wait for the user or failed. */
   sessions: SubtreeSession[]
+  /** How many of `sessions` are the server's first page, where the next page begins. */
+  listed: number
   total: number
+  /** All descendants that are at work, wait for the user or failed. */
+  activeTotal: number
   truncated: boolean
   requests: SubtreeRequests[]
 }
@@ -78,14 +83,18 @@ export const reusableTopic = (topics: readonly TopicSummary[]): string | null =>
 /**
  * A background Session's card state. Failures come first, then anything that waits on the user,
  * then any activity. An idle Session is done when it has no Task or its Task completed; an idle
- * Session whose Task was cancelled or never completed has stopped.
+ * Session whose Task was cancelled or never completed has stopped. A wait too old to count
+ * (`countsAsWaiting`) leaves the Session idle. The server counts the running
+ * ones by the same rule (`SessionRuntimeState.InProgress`); mainHostDescendantActivity.e2e.mjs
+ * compares the two.
  */
 export function progressState(session: SubtreeSession): ProgressState {
   const runtime = session.runtimeState
   const state = getSessionRuntimeStateName(session)
   if (state === 'llm-failed' || runtime?.retry?.final) return 'failed'
-  if ((session.questions?.open ?? 0) > 0 || runtime?.awaitingApproval || (state === 'waiting' && runtime?.waiting?.waitingFor === 'question')) return 'waiting'
-  if (state !== 'idle' || session.busy || (runtime?.queueLength ?? session.queueLength ?? 0) > 0 || runtime?.processing || runtime?.compaction) return 'running'
+  const waits = state === 'waiting' && countsAsWaiting(session)
+  if ((session.questions?.open ?? 0) > 0 || runtime?.awaitingApproval || (waits && runtime?.waiting?.waitingFor === 'question')) return 'waiting'
+  if (waits || (state !== 'idle' && state !== 'waiting') || session.busy || (runtime?.queueLength ?? session.queueLength ?? 0) > 0 || runtime?.processing || runtime?.compaction) return 'running'
   if (!session.task) return 'done'
   return session.task.status === 'completed' ? 'done' : 'stopped'
 }
@@ -155,7 +164,8 @@ export function partitionProgressCards(sessions: readonly SubtreeSession[], memo
 
 export function parseTopicSubtree(value: unknown): TopicSubtree {
   const raw = value && typeof value === 'object' ? value as Record<string, unknown> : {}
-  const sessions = Array.isArray(raw.sessions) ? raw.sessions.filter((row): row is SubtreeSession => !!row && typeof row === 'object' && typeof (row as SubtreeSession).id === 'string') : []
+  const rows = (value: unknown) => Array.isArray(value) ? value.filter((row): row is SubtreeSession => !!row && typeof row === 'object' && typeof (row as SubtreeSession).id === 'string') : []
+  const sessions = rows(raw.sessions), listed = new Set(sessions.map(session => session.id))
   const requests = Array.isArray(raw.requests) ? raw.requests.filter((group): group is SubtreeRequests => !!group && typeof group === 'object' && typeof (group as SubtreeRequests).sessionId === 'string').map(group => ({
     ...group,
     questions: Array.isArray(group.questions) ? group.questions : [],
@@ -164,8 +174,10 @@ export function parseTopicSubtree(value: unknown): TopicSubtree {
   return {
     sessionId: typeof raw.sessionId === 'string' ? raw.sessionId : '',
     root: raw.root && typeof raw.root === 'object' ? raw.root as SubtreeSession : null,
-    sessions,
+    sessions: [...sessions, ...rows(raw.active).filter(session => !listed.has(session.id))],
+    listed: sessions.length,
     total: typeof raw.total === 'number' ? raw.total : sessions.length,
+    activeTotal: typeof raw.activeTotal === 'number' ? raw.activeTotal : 0,
     truncated: raw.truncated === true,
     requests,
   }
@@ -180,7 +192,7 @@ export function subtreeWatchKey(sessionId: string | null, subtree: Pick<TopicSub
   return [sessionId, ...(subtree?.sessionId === sessionId ? subtree.sessions.map(session => session.id).sort() : [])].join('\n')
 }
 
-/** A Session's subtree: its newest descendants, or with `offset` the window after that many. */
+/** A Session's subtree: its newest descendants and every active one, or with `offset` the page after that many. */
 export async function fetchTopicSubtree(sessionId: string, signal?: AbortSignal, offset = 0): Promise<TopicSubtree> {
   const response = await fetch(`${API_BASE_PATH}/sessions/${encodeURIComponent(sessionId)}/subtree${offset > 0 ? `?offset=${offset}` : ''}`, { signal })
   if (!response.ok) throw new Error(`HTTP ${response.status}`)

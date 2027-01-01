@@ -4,7 +4,7 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode }
 import { Bot, ChevronRight, ExternalLink, Lock, Plus, Snowflake, Trash2 } from 'lucide-react'
 import { useUnfreezeAgent } from '../agentTransfers'
 import AgentSettingsFields, { EMPTY_AGENT_SETTINGS, agentSettingsChanges, agentSettingsDirty, agentSettingsDraft, nodeDisplayName, type AgentSettingsDraft } from './AgentSettingsFields'
-import { agentDisplayName, type AgentSettingsChanges } from '../agentCreation'
+import { agentDisplayName, repeatedAgentNames, type AgentSettingsChanges } from '../agentCreation'
 import { isAllowlistLayer, joinNames, type AgentRuleLayer } from '../agentPermissions'
 import type { WebUiNodeTarget } from '../nodeTargets'
 import type { Session } from './SessionListCore'
@@ -112,7 +112,7 @@ function TemporaryPills({ agent }: { agent: AgentRegistryEntry }) {
   return <>{agent.temporary ? <span data-agent-temporary className="contents">{pill(t('systemAgents.pill.temporary'), 'info')}</span> : null}{agent.archived ? <span data-agent-archived className="contents">{pill(t('systemAgents.pill.archived'), 'muted')}</span> : null}</>
 }
 
-function AgentRow({ agent, depth, selected, onSelect, onCreateSession }: { agent: AgentRegistryEntry; depth: number; selected: boolean; onSelect: (id: string) => void; onCreateSession?: (id: string) => void }) {
+function AgentRow({ agent, depth, showId, selected, onSelect, onCreateSession }: { agent: AgentRegistryEntry; depth: number; /** Another Agent has the same name. */ showId: boolean; selected: boolean; onSelect: (id: string) => void; onCreateSession?: (id: string) => void }) {
   const { t } = useI18n()
   const active = agent.activeSessionCount
   return (
@@ -127,6 +127,7 @@ function AgentRow({ agent, depth, selected, onSelect, onCreateSession }: { agent
         <div className="min-w-0 flex-1">
           <div className="flex min-w-0 items-center gap-1.5">
             <span data-agent-name className="truncate text-fw-control font-semibold text-fw-text-strong" title={agent.description ? `${agent.id}\n${agent.description}` : agent.id}>{agentDisplayName(agent.id, agent)}</span>
+            {showId ? <span data-agent-row-id className="min-w-0 truncate font-mono text-fw-small text-fw-text-muted">{agent.id}</span> : null}
             <TemporaryPills agent={agent} />
             <AgentRulesPill agent={agent} />
             {agent.frozenForTransfer ? <span data-agent-frozen className="contents">{pill(<><Snowflake className="h-2.5 w-2.5" aria-hidden />{t('systemAgents.pill.frozen')}</>, 'info', t('systemAgents.row.frozenForTransfer'))}</span> : null}
@@ -149,7 +150,8 @@ function AgentRow({ agent, depth, selected, onSelect, onCreateSession }: { agent
 function AgentList({ agents, selectedId, onSelect, onCreateSession, onDeleted }: { agents: AgentRegistryEntry[]; selectedId: string | null; onSelect: (id: string) => void; onCreateSession?: (id: string) => void; onDeleted: () => Promise<AgentRegistryEntry[]> }) {
   const finished = useMemo(() => cleanableAgents(agents), [agents])
   const rows = useMemo(() => { const folded = new Set(finished); return creatorTreeOrder(agents.filter(agent => !folded.has(agent))) }, [agents, finished])
-  const row = (agent: AgentRegistryEntry, depth: number) => <AgentRow key={agent.id} agent={agent} depth={depth} selected={agent.id === selectedId} onSelect={onSelect} onCreateSession={onCreateSession} />
+  const repeated = useMemo(() => repeatedAgentNames(agents), [agents])
+  const row = (agent: AgentRegistryEntry, depth: number) => <AgentRow key={agent.id} agent={agent} depth={depth} showId={repeated.has(agentDisplayName(agent.id, agent))} selected={agent.id === selectedId} onSelect={onSelect} onCreateSession={onCreateSession} />
   return (
     <>
       <ul className="space-y-0.5" data-system-agent-list>{rows.map(({ agent, depth }) => row(agent, depth))}</ul>

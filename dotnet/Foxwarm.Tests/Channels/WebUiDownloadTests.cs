@@ -24,7 +24,7 @@ public sealed class WebUiDownloadTests
         internal HttpClient Native = null!;
         internal string Work => Path.Combine(Temp.Path, "work");
 
-        internal static async Task<Fixture> Create()
+        internal static async Task<Fixture> Create(Action<Fixture>? configure = null)
         {
             var f = new Fixture();
             var data = Path.Combine(f.Temp.Path, "data");
@@ -55,6 +55,7 @@ public sealed class WebUiDownloadTests
                 f.terminals,
                 f.Server.Downloads
             ).Register(f.Server.App);
+            configure?.Invoke(f);
             await f.Server.App.StartAsync();
             var root = new Uri(f.Server.App.Urls.Single() + "/nested/app/");
             f.Admin = new(new HttpClientHandler { UseCookies = false, AllowAutoRedirect = false })

@@ -49,7 +49,8 @@ internal sealed partial class SessionManager
                     visibility,
                     id,
                     provider["lifecycle"]!.AsArray(),
-                    visibleDestroy.Contains(id)
+                    visibleDestroy.Contains(id),
+                    provider["dynamicParent"]?.GetValue<bool>() == true
                 );
                 if (actions.Count == 0)
                     continue;
@@ -124,7 +125,8 @@ internal sealed partial class SessionManager
         ToolRegistry.Keys(
             args,
             action == "destroy"
-                ? ["action", "nodeId", "parameters", "parametersJson", "confirmation"]
+                ? ["action", "nodeId", "parameters", "parametersJson", "confirmation", "cascade"]
+                : action is "create" or "ensure" ? ["action", "providerId", "nodeId", "parameters", "parametersJson", "parentNode"]
                 : ["action", "providerId", "nodeId", "parameters", "parametersJson"]
         );
         var parameters =
@@ -171,8 +173,9 @@ internal sealed partial class SessionManager
                 throw new ToolAuthorizationDeniedException(
                     "Callers in a delegated Agent must supply ensure.nodeId before provider effects."
                 );
+            var parent = args.ContainsKey("parentNode") ? RequiredNodeArgument(args, "parentNode", 193, exact: true) : null;
             if (action == "create")
-                RequireNodeCreationParent(owner, NodeProviders.ProviderParent(providerId));
+                RequireNodeCreationParent(owner, parent ?? NodeProviders.ProviderParent(providerId));
             resultValue = await NodeProviders.LifecycleAsync(
                 action,
                 providerId,
@@ -185,14 +188,23 @@ internal sealed partial class SessionManager
                 {
                     if (!existing)
                         RequireNodeCreationParent(owner, target);
+                    var check = args;
+                    if (action == "destroy" && target != nodeId)
+                    {
+                        check = args.DeepClone().AsObject();
+                        check["nodeId"] = target;
+                        check["confirmation"] = "destroy node " + target;
+                    }
                     await AuthorizeToolAsync(
                         owner,
-                        new("node", "builtin", "node", args),
+                        new("node", "builtin", "node", check),
                         null,
                         token,
                         nodeEffects: target is null ? [] : [target]
                     );
-                }
+                },
+                parent,
+                args["cascade"]?.GetValue<bool>() == true
             );
             ExecutableNodeProvider.BoundedJson(resultValue, 128 * 1024, 12, int.MaxValue, true);
         }

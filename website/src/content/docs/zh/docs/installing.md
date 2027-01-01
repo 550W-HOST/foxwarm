@@ -76,7 +76,7 @@ Foxwarm Node 把 Windows 电脑作为节点连接到已有的 Foxwarm 服务器�
 
 安装程序为当前 Windows 账户安装 Foxwarm Node，不需要管理员权限，安装位置是 `%LOCALAPPDATA%\Programs\Foxwarm Node`，并在开始菜单和**设置 → 应用**中添加它。**登录 Windows 时启动 Foxwarm Node** 默认已勾选。安装后，应用启动时不再出现这些询问。
 
-要连接这台电脑，在 WebUI（完整模式）中点侧栏顶部的**节点 → 添加节点**，选择 **Windows** 和 **Foxwarm Node 应用**，确认名称后选择**连接**。Edge 询问是否打开 Foxwarm Node 时，选择**打开**；Edge 默认选中的是**取消**。Foxwarm Node 会显示服务器和节点名称并请你确认，选择**连接**。此后，该服务器上的 Agent 无需询问即可在这台电脑上运行命令、读取和修改文件。要连接另一台电脑，在 WebUI 中选择**复制配对码**，再在那台电脑上的 Foxwarm Node 菜单中选择**粘贴配对码**。一台电脑最多可以连接 5 个 Foxwarm 服务器，在每个服务器上各是一个节点：在另一个服务器的**添加节点**中按同样的步骤连接即可。来自已连接服务器的配对码会替换该服务器的连接。
+要连接这台电脑，在 WebUI（完整模式）中点侧栏顶部的**节点 → 添加节点**，选择 **Windows**、**Foxwarm Node 应用**和**正在用的这台**，确认名称后选择**连接**。Edge 询问是否打开 Foxwarm Node 时，选择**打开**；Edge 默认选中的是**取消**。Foxwarm Node 会显示服务器和节点名称并请你确认，选择**连接**。此后，该服务器上的 Agent 无需询问即可在这台电脑上运行命令、读取和修改文件。要连接另一台电脑，在 WebUI 中选择**另一台电脑**，点**创建配对码**并复制，再在那台电脑上的 Foxwarm Node 菜单中选择**粘贴配对码**。一台电脑最多可以连接 5 个 Foxwarm 服务器，在每个服务器上各是一个节点：在另一个服务器的**添加节点**中按同样的步骤连接即可。来自已连接服务器的配对码会替换该服务器的连接。
 
 Foxwarm Node 把 Agent 文件保存在 `%USERPROFILE%\Foxwarm\agents`（之后添加的服务器保存在 `%USERPROFILE%\Foxwarm\<服务器>\agents`），把连接、设置和日志保存在 `%LOCALAPPDATA%\Foxwarm\Node`。它的菜单显示每个连接的状态和正在运行的命令，可以暂停某个连接、全部暂停或停止命令；连接多个服务器时，每个服务器有自己的子菜单。菜单出现**有可用更新**时，选择它下载新的安装程序并运行；更新会保留所有连接。卸载时，在**设置 → 应用**中选择 Foxwarm Node 并卸载。卸载时会询问是否同时移除这台电脑的所有连接，各 Agent 文件夹中的文件会保留。
 
@@ -94,7 +94,7 @@ Foxwarm Node 把 Mac 作为节点连接到已有的 Foxwarm 服务器。它在�
 
 如果习惯使用终端，也可以改为对你决定信任的应用移除隔离标记：`xattr -dr com.apple.quarantine "/Applications/Foxwarm Node.app"`。
 
-要连接这台 Mac，在 WebUI（完整模式）中点侧栏顶部的**节点 → 添加节点**，选择 **macOS** 和 **Foxwarm Node 应用**，确认名称后选择**连接**。Safari 询问是否允许此网站打开“Foxwarm Node”时，选择**允许**；选择**始终允许**后，下次连接该服务器时不再询问。Foxwarm Node 会显示服务器和节点名称并请你确认，选择**连接**。要连接另一台 Mac，在 WebUI 中选择**复制配对码**，再在那台 Mac 上的 Foxwarm Node 菜单中选择**粘贴配对码**。一台 Mac 最多可以连接 5 个 Foxwarm 服务器，在每个服务器上各是一个节点：在另一个服务器的**添加节点**中按同样的步骤连接即可。来自已连接服务器的配对码会替换该服务器的连接；连接多个服务器时，每个服务器有自己的子菜单。
+要连接这台 Mac，在 WebUI（完整模式）中点侧栏顶部的**节点 → 添加节点**，选择 **macOS**、**Foxwarm Node 应用**和**正在用的这台**，确认名称后选择**连接**。Safari 询问是否允许此网站打开“Foxwarm Node”时，选择**允许**；选择**始终允许**后，下次连接该服务器时不再询问。Foxwarm Node 会显示服务器和节点名称并请你确认，选择**连接**。要连接另一台 Mac，在 WebUI 中选择**另一台电脑**，点**创建配对码**并复制，再在那台 Mac 上的 Foxwarm Node 菜单中选择**粘贴配对码**。一台 Mac 最多可以连接 5 个 Foxwarm 服务器，在每个服务器上各是一个节点：在另一个服务器的**添加节点**中按同样的步骤连接即可。来自已连接服务器的配对码会替换该服务器的连接；连接多个服务器时，每个服务器有自己的子菜单。
 
 当 Foxwarm Node 的命令或文件操作要使用“文稿”“桌面”“下载”文件夹或可移除宗卷、网络宗卷，或者命令要控制其他应用时，macOS 会先询问你，Agent 会等到你回答。Agent 文件保存在这些文件夹之外的 `~/Foxwarm/agents`（之后添加的服务器保存在 `~/Foxwarm/<服务器>/agents`）。如果希望 Agent 无需询问即可使用受保护的文件夹，在**系统设置 → 隐私与安全性 → 完全磁盘访问权限**中打开 Foxwarm Node。由于应用未签名，更新后 macOS 可能会再次询问。
 
@@ -130,7 +130,7 @@ curl -fsSL https://foxwarm.net/install-foxwarm.sh | bash
 curl -fsSL https://foxwarm.net/install-foxwarm.sh | bash -s -- \
   --dir "$PWD/foxwarm" \
   --data-dir "$PWD/foxwarm-data" \
-  --version 0.14.0
+  --version 0.15.0
 ```
 
 `--package FILE` 安装已下载的安装包，`--no-start` 只安装不启动。运行前可以先阅读[安装脚本](https://github.com/550W-HOST/foxwarm/blob/main/install-foxwarm.sh)。
@@ -228,7 +228,13 @@ http://127.0.0.1:3001/#token=...
 
 如果找不到链接，运行 `./foxwarm/foxwarmctl link`（Windows 上是 `.\foxwarm\foxwarmctl.cmd link`）重新输出，或者读取数据目录下 `state/token` 中的 token。请像对待密码一样保管 token 和链接。
 
-新安装只允许本机访问 3001 端口：安装脚本会在 `state/config.yaml` 中写入 `bot.httpHost: 127.0.0.1`。要允许其他设备访问，把 `httpHost` 改为 `0.0.0.0`，然后重启：
+<a id="other-devices"></a>
+
+新安装只允许本机访问 3001 端口。要让其他设备连接，在这台电脑上打开 WebUI，进入**节点 › 添加节点**，打开**允许其他设备连接**。它立即生效，重启后也保持打开；这台电脑没有联网时，要等重启后才生效。电脑换了网络后，把开关关掉再打开，就能使用新地址。打开后，同一网络里的设备都能打开登录页，而且连接没有加密，请只在信任的网络里打开。关闭它要等[重启](#restart)后才生效。
+
+如果 Foxwarm 是通过别的方式访问的，就不会显示这个开关：`url` 设置成了 `localhost`、`127.0.0.1` 以外的地址、在容器里运行、使用桌面版，或者这台电脑自己有公网 IP 地址。如果电脑拿到公网 IP 地址时已经允许其他设备连接，开关会保留，方便你关掉；关掉后请[重启](#restart) Foxwarm。要从互联网访问，请使用带 HTTPS 的[反向代理](#reverse-proxy)。
+
+这个开关修改的是 `state/config.yaml` 里的 `bot.httpHost`。也可以自己修改，然后重启：
 
 ```yaml
 bot:
@@ -239,6 +245,8 @@ bot:
 没有设置 `bot.httpHost` 时，Foxwarm 在所有网络地址（`0.0.0.0`）上监听。早期安装脚本创建的安装和 Docker 镜像就是这样；更新安装不会改变它的监听地址，也不会改动 `config.yaml`。能访问到该端口的人仍然需要 token 才能登录。
 
 `httpHost` 填写本机的 IPv4 或 IPv6 地址，例如 `127.0.0.1`、`::1` 或某个局域网地址，不接受主机名（包括 `localhost`）。桌面版忽略这两项设置。
+
+<a id="reverse-proxy"></a>
 
 ### 在反向代理后面
 
@@ -253,6 +261,8 @@ url: https://foxwarm.example.com/
 WebUI 不能嵌入其他网站的框架（iframe）中，只允许来自它自己地址的框架。
 
 新安装的 Foxwarm 会先显示**连接模型**页面。按照[配置第一个模型](/zh/docs/model-setup/)连接模型服务。
+
+<a id="restart"></a>
 
 ## 启动、停止、更新和查看
 

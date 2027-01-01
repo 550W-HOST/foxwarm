@@ -211,6 +211,8 @@ export interface MessagePart {
   phase?: 'commentary' | 'final_answer'
   text?: string
   system?: string
+  /** The text is part of the system content it stands with. */
+  systemPayload?: boolean
   /** Request bookkeeping replayed by per-message-effort models; never displayed. */
   effortChange?: { modelId: string; previousEffort: string; effort: string }
   thinking?: string
@@ -235,8 +237,10 @@ export interface MessagePart {
     blobId?: string
     apiPath?: string
     byteLength?: number
+    /** The file's size; `turned` when it is shown the other way round (EXIF orientation). */
     width?: number
     height?: number
+    turned?: boolean
   }
   /** A stored audio clip; the browser plays it through its authenticated route. */
   audioRef?: {
@@ -265,6 +269,8 @@ export interface ToolScriptSubCall {
   /** Rows written before delivery lists kept one delivery. */
   sessionMessage?: { targetSessionId: string; message: string; truncated?: boolean };
   sessionMessages?: SessionDeliveryRecord[];
+  /** The caption of a file this call delivered; its receipt is in the script's result. */
+  fileCaption?: { deliveryId: string; text: string }
   id: string
   name: string
   status: 'running' | 'completed' | 'failed'
@@ -449,30 +455,6 @@ export const MiniToggleButton = ({ active, onClick, children }: { active: boolea
     {children}
   </button>
 )
-
-export const copyTextToClipboard = async (text: string) => {
-  if (navigator.clipboard?.writeText) {
-    await navigator.clipboard.writeText(text)
-    return
-  }
-
-  const textarea = document.createElement('textarea')
-  textarea.value = text
-  textarea.setAttribute('readonly', '')
-  textarea.style.position = 'fixed'
-  textarea.style.opacity = '0'
-  textarea.style.pointerEvents = 'none'
-  document.body.appendChild(textarea)
-  textarea.focus()
-  textarea.select()
-
-  const copied = document.execCommand('copy')
-  document.body.removeChild(textarea)
-
-  if (!copied) {
-    throw new Error(t('timeline.copyRejected'))
-  }
-}
 
 export const FOXWARM_METADATA_LINE_RE = /^\s*<\/?foxwarm-(system|metadata|message|image|file)\b/i
 const FOXWARM_TAG_LINE_RE = /^\s*<\/?foxwarm-([a-zA-Z0-9_-]+)\b([^>]*)\/?\s*>\s*$/i

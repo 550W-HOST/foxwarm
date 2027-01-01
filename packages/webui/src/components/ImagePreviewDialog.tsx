@@ -4,7 +4,8 @@ import { createPortal, flushSync } from 'react-dom'
 import { onDialogCancel } from './backdropDismiss'
 import { ChevronLeft, ChevronRight, Download, X, ZoomIn, ZoomOut } from 'lucide-react'
 import { requestImageDownloadUrl, triggerBrowserDownload } from './downloadShared'
-import { ImageGalleryContext, type ImageGalleryEntry } from './imageGallery'
+import { ViewerCaption } from './FileCaption'
+import { ImageGalleryContext, type ImageGallery, type ImageGalleryEntry } from './imageGallery'
 import { useI18n } from '../i18n/react'
 import type { DocumentQuote } from '../messageQuote'
 import { NoteButton, NoteEditor, NotePickHint, NotesBar, useDocNotes, type DocNotesController } from './DocNotes'
@@ -32,6 +33,10 @@ interface Props {
   src: string
   mimeType: string
   title: string
+  caption?: string
+  thumbnail?: string
+  width?: number
+  height?: number
   onClose: () => void
   onDownload?: () => void
   downloadPending?: boolean
@@ -71,6 +76,16 @@ type Area = { x: number; y: number; width: number; height: number }
 const parseRegion = (region: string | undefined): Area | null => {
   const [x, y, width = 0, height = 0] = region?.split(',').map(Number) ?? []
   return x === undefined || y === undefined ? null : { x, y, width, height }
+}
+
+/**
+ * The original's size while only its thumbnail is there, so the view doesn't move when the original
+ * replaces it. The recorded size may be the file's before rotation; the loaded thumbnail is upright
+ * like the browser's view and tells which side is longer. Nothing before it has loaded.
+ */
+function thumbnailSize({ width, height }: ImageGalleryEntry, shown: HTMLImageElement) {
+  if (!shown.naturalWidth || !width || !height) return { width: 0, height: 0 }
+  return (shown.naturalWidth - shown.naturalHeight) * (width - height) < 0 ? { width: height, height: width } : { width, height }
 }
 
 /** Marked places on the image, in its own pixels, and the choice of a new one. */
@@ -131,7 +146,7 @@ function Preview({ image, own, index, count, titleId, onNavigate, onClose, notes
   onClose: () => void
 }) {
   const { t } = useI18n()
-  const { src, mimeType, title } = image
+  const { src, mimeType, title, thumbnail } = image
   const bodyRef = useRef<HTMLDivElement>(null)
   const stageRef = useRef<HTMLDivElement>(null)
   const surfaceRef = useRef<HTMLDivElement>(null)
@@ -146,10 +161,20 @@ function Preview({ image, own, index, count, titleId, onNavigate, onClose, notes
   const [failed, setFailed] = useState(!isSafeImagePreviewMime(mimeType))
   const [loaded, setLoaded] = useState(false)
   const [{ scale, actualSize }, setView] = useState({ scale: 1, actualSize: false })
-  const [natural, setNatural] = useState({ width: 0, height: 0 })
+  const [natural, setNatural] = useState(() => {
+    if (!thumbnail) return { width: 0, height: 0 }
+    // The thumbnail that was just pressed is available at once.
+    const shown = new Image()
+    shown.src = thumbnail
+    return thumbnailSize(image, shown)
+  })
+  // Without its size the thumbnail can't stand in for the original.
+  const [thumbnailFailed, setThumbnailFailed] = useState(false)
+  const placeholder = image.width && image.height && !loaded && !thumbnailFailed ? thumbnail : undefined
   const [bounds, setBounds] = useState({ width: 0, height: 0, left: 0, top: 0 })
   const [dragging, setDragging] = useState(false)
-  const fit = natural.width && bounds.width ? Math.min(1, bounds.width / natural.width, bounds.height / natural.height) : 1
+  // 0 until the stage is measured: at its own size, the image would flash far beyond the screen.
+  const fit = natural.width ? Math.min(1, bounds.width / natural.width, bounds.height / natural.height) : 1
   const maxScale = Math.max(8 * fit, 1)
   const imageWidth = natural.width * (actualSize ? scale : fit)
   const imageHeight = natural.height * (actualSize ? scale : fit)
@@ -166,7 +191,9 @@ function Preview({ image, own, index, count, titleId, onNavigate, onClose, notes
       setBounds({ width: stage.clientWidth - left - parseFloat(style.paddingRight), height: stage.clientHeight - top - parseFloat(style.paddingBottom), left, top })
     }
     measure()
-    const observer = new ResizeObserver(measure)
+    // The dialog opens after the first measurement. Observers run before the browser paints; an
+    // ordinary update would come after it, so the first picture would have the wrong size.
+    const observer = new ResizeObserver(() => flushSync(measure))
     observer.observe(stage)
     return () => observer.disconnect()
   }, [])
@@ -352,6 +379,7 @@ function Preview({ image, own, index, count, titleId, onNavigate, onClose, notes
       <button type="button" className="image-preview-action" data-preview-control="download" disabled={own?.onDownload ? own.downloadPending : pending} aria-label={t('timeline.files.download', { name: title })} data-tooltip={t('timeline.image.download')} onClick={() => { void download() }}><Download size={20} /></button>
       <button type="button" className="image-preview-action" data-preview-control="close" aria-label={t('timeline.image.close')} data-tooltip={t('common.close')} onClick={onClose}><X size={22} /></button>
     </header>
+    {image.caption && <ViewerCaption text={image.caption} />}
     {notes.picking && <NotePickHint image />}
     <div ref={bodyRef} className="image-preview-body">
       <div ref={stageRef} className="image-preview-stage" data-actual-size={actualSize || undefined} data-dragging={dragging || undefined} tabIndex={0} aria-label={t('timeline.image.preview')}
@@ -365,9 +393,18 @@ function Preview({ image, own, index, count, titleId, onNavigate, onClose, notes
         onClickCapture={event => { if (suppressClick.current) { event.preventDefault(); event.stopPropagation() } }}
         onClick={event => { if (!actualSize && (event.target === event.currentTarget || event.target === surfaceRef.current)) onClose() }}>
         {failed ? <span role="status">{t('timeline.files.imageUnavailable')}</span> : <>
-          {!loaded && <span role="status" className="image-preview-loading">{t('timeline.image.loading')}</span>}
+          {!loaded && <span role="status" className={placeholder && natural.width ? 'image-preview-loading image-preview-loading-original' : 'image-preview-loading'}>{t('timeline.image.loading')}</span>}
           <div ref={surfaceRef} className="image-preview-surface" style={{ width: Math.max(bounds.width, imageWidth), height: Math.max(bounds.height, imageHeight) }}>
-            <img ref={imageRef} src={src} alt={title} draggable={false} style={{ width: imageWidth, height: imageHeight }} onLoad={event => { setNatural({ width: event.currentTarget.naturalWidth, height: event.currentTarget.naturalHeight }); setLoaded(true) }} onError={() => { setFailed(true); setLoaded(false) }} onClick={() => { toggleSize(); stageRef.current?.focus({ preventScroll: true }) }} />
+            {placeholder && <img src={placeholder} alt="" aria-hidden="true" draggable={false} data-preview-thumbnail onError={() => setThumbnailFailed(true)}
+              onLoad={event => { const size = thumbnailSize(image, event.currentTarget); setNatural(known => known.width ? known : size) }} style={{ width: imageWidth, height: imageHeight, objectPosition: 'left top' }} />}
+            {/* Above its thumbnail even while loading, so that the browser's own Copy and Save take the original. */}
+            <img ref={imageRef} src={src} alt={title} draggable={false} data-preview-original data-hold-to-save={loaded && !actualSize || undefined} style={{ width: imageWidth, height: imageHeight, opacity: placeholder ? 0 : undefined }} onLoad={event => {
+              const element = event.currentTarget
+              const show = () => { setNatural({ width: element.naturalWidth, height: element.naturalHeight }); setLoaded(true) }
+              // Decoded first, so that nothing is blank between the thumbnail and the original.
+              if (thumbnail) void element.decode().then(show, show)
+              else show()
+            }} onError={() => { setFailed(true); setLoaded(false) }} onClick={() => { if (!loaded) return; toggleSize(); stageRef.current?.focus({ preventScroll: true }) }} />
             {loaded && (notes.enabled || reveal) && <div className="pointer-events-none absolute left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2" style={{ width: imageWidth, height: imageHeight }}><ImageNotes notes={notes} natural={natural} reveal={reveal} /></div>}
           </div>
         </>}
@@ -381,16 +418,22 @@ function Preview({ image, own, index, count, titleId, onNavigate, onClose, notes
   </>
 }
 
+/** The one viewer of a gallery that shows it itself; `ImageGallery.open` opens and closes it. */
+export function ImageGalleryViewer({ gallery }: { gallery: ImageGallery }) {
+  const opened = useSyncExternalStore(gallery.subscribe, gallery.opened, gallery.opened)
+  return opened && <ImagePreviewDialog {...opened.image} galleryItem={opened.key} onClose={() => gallery.open(null)} />
+}
+
 const isEditable = (target: EventTarget | null) => target instanceof HTMLElement && (target.isContentEditable || /^(?:INPUT|TEXTAREA|SELECT)$/.test(target.tagName))
 
-export default function ImagePreviewDialog({ src, mimeType, title, onClose, onDownload, downloadPending, downloadError, galleryItem, noteSource, reveal }: Props) {
+export default function ImagePreviewDialog({ src, mimeType, title, caption, thumbnail, width, height, onClose, onDownload, downloadPending, downloadError, galleryItem, noteSource, reveal }: Props) {
   const dialogRef = useRef<HTMLDialogElement>(null)
   const titleId = useId()
   const gallery = useContext(ImageGalleryContext)
   const entries = useSyncExternalStore(gallery?.subscribe ?? noSubscribe, gallery?.entries ?? noEntries, gallery?.entries ?? noEntries)
   const ownKey = galleryItem !== undefined ? gallery?.keyOf(galleryItem) : undefined
   // The opener's own image always uses its own props: URL, MIME type and download state.
-  const ownImage = useMemo<ImageGalleryEntry>(() => ({ key: OWN_KEY, src, mimeType, title }), [src, mimeType, title])
+  const ownImage = useMemo<ImageGalleryEntry>(() => ({ key: OWN_KEY, src, mimeType, title, caption, thumbnail, width, height }), [src, mimeType, title, caption, thumbnail, width, height])
   const ownIndex = ownKey === undefined ? -1 : entries.findIndex(entry => entry.key === ownKey)
   const sequence = useMemo(() => ownIndex < 0 ? [ownImage] : entries.map((entry, index) => index === ownIndex ? ownImage : entry), [entries, ownImage, ownIndex])
   const [currentKey, setCurrentKey] = useState(OWN_KEY)

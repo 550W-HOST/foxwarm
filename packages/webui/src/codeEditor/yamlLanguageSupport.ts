@@ -11,6 +11,7 @@ import { EditorView, keymap } from '@codemirror/view'
 import DOMPurify from 'dompurify'
 import YamlLanguageServerWorker from '../workers/yamlLanguageServer.worker.ts?worker'
 import { API_BASE_PATH } from '../config'
+import { modelListingGuard } from '../providerKeys'
 import {
   createModelsYamlCompletionSupport,
   YAML_SCALAR_BEFORE_CURSOR,
@@ -99,7 +100,7 @@ export function startYamlLanguageServer() {
 export function yamlEditorSupport(modelUri: string, initialValue: string): { extension: Extension; destroy: () => void } {
   const lsp = languageServer()
   const models = modelUri === MODELS_YAML_MODEL_URI || modelUri === HOSTED_MODELS_YAML_MODEL_URI
-    ? createModelsYamlCompletionSupport(modelUri, listProviderModels) : null
+    ? createModelsYamlCompletionSupport(modelUri, listProviderModels, (connection) => modelListingGuard.allows(connection)) : null
   models?.update(initialValue, true)
   return {
     extension: [

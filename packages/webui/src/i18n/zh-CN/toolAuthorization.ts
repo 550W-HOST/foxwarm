@@ -3,6 +3,7 @@ import type { Translation } from '../types'
 
 const zh: Translation<typeof en> = {
   'toolAuthorization.description': '这些规则决定 Agent 和已连接的客户端可以使用哪些工具。',
+  'toolAuthorization.hint': '平时不用改这里。想让某些命令运行前先问你，可以直接告诉 Agent，也可以从「插入示例」开始。',
   'toolAuthorization.absent': '还没有策略。Agent 可以使用自身规则允许的所有工具；已连接的客户端不能使用任何工具。',
   'toolAuthorization.management.open': '选择管理 Agent…',
   'toolAuthorization.management.help': '只允许你选择的 Agent 修改配置、模型和工具授权。你也可以在下方自行编写策略。',

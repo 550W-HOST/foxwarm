@@ -12,6 +12,7 @@ internal enum DecodeOperation
     RequireHeif,
     Crop,
     Identify,
+    Thumbnail,
 }
 
 internal static class DecoderProtocol
@@ -64,6 +65,7 @@ internal static class DecoderProtocol
         "Image crop encoding failed.",
         "HEIF pixel allocation failed.",
         "image_crop supports PNG, JPEG, WebP, and HEIF images on this host.",
+        HeifDecoder.DamagedMessage,
     ];
     internal const int FirstError = 3;
 

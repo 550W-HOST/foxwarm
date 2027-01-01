@@ -12,15 +12,20 @@ internal sealed record ProposalEdit(string OldText, string NewText)
     internal JsonObject ToJson() => new() { ["oldText"] = OldText, ["newText"] = NewText };
 }
 
-// What a proposal changes. memory: Agent and top-level memory file. skill: Agent, Agent-local
-// skill and a file inside it (SKILL.md by default). note: the Agent whose Sessions should judge
-// it and what it is about (a repository document, the Code Index, a global skill, Foxwarm).
+// What a proposal changes. memory: Agent and a file in its memory directory. skill: Agent,
+// Agent-local skill and a file inside it (SKILL.md by default). note: the Agent whose Sessions
+// should judge it, and either a project file or the Foxwarm tool, command or bundled skill with
+// a defect. Root and Node say where a relative project file was seen. Older notes have only
+// About, free text.
 internal sealed record ProposalTarget(
     string Agent,
     string? File = null,
     string? Skill = null,
     string? Path = null,
-    string? About = null
+    string? About = null,
+    string? Component = null,
+    string? Root = null,
+    string? Node = null
 )
 {
     internal JsonObject ToJson()
@@ -34,6 +39,12 @@ internal sealed record ProposalTarget(
             result["path"] = Path;
         if (About is not null)
             result["about"] = About;
+        if (Component is not null)
+            result["component"] = Component;
+        if (Root is not null)
+            result["root"] = Root;
+        if (Node is not null)
+            result["node"] = Node;
         return result;
     }
 
@@ -43,7 +54,10 @@ internal sealed record ProposalTarget(
             SessionWait.Text(value["file"]),
             SessionWait.Text(value["skill"]),
             SessionWait.Text(value["path"]),
-            SessionWait.Text(value["about"])
+            SessionWait.Text(value["about"]),
+            SessionWait.Text(value["component"]),
+            SessionWait.Text(value["root"]),
+            SessionWait.Text(value["node"])
         );
 }
 
@@ -58,7 +72,10 @@ internal sealed record ProposalDraft(
     string? Confidence,
     IReadOnlyList<string> Evidence,
     string? BaseSha256 = null,
-    string? Details = null
+    string? Details = null,
+    // ProposalBasis, and the user's words or the wrong sentence it rests on.
+    string? Basis = null,
+    string? Quote = null
 )
 {
     internal bool Creates => Content is not null;

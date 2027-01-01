@@ -223,7 +223,7 @@ export class NodeClient {
   private getNodeCapabilities() {
     return {
       ...CLI_NODE_CAPABILITIES,
-      features: { fileStream: 1, unifiedEdit: true, execWaitCancellation: true, remoteExecBackgroundRegistration: true, programmaticToolData: true, ...(!this.toolCallInterceptor ? { externalToolOwner: 1 } : {}) },
+      features: { ...(process.platform !== 'win32' ? { privateCreate: 1 } : {}), fileStream: 1, unifiedEdit: true, execWaitCancellation: true, remoteExecBackgroundRegistration: true, programmaticToolData: true, ...(!this.toolCallInterceptor ? { externalToolOwner: 1 } : {}) },
       services: {
         ...CLI_NODE_CAPABILITIES.services,
         ...(this.nodePtyService ? { 'vscode-pty': 1 } : {}),
@@ -775,7 +775,7 @@ export class NodeClient {
       : 'main';
 
     try {
-      const result = await writeNodeTransferFile(filePath, agentName, String(message.dataBase64 || ''), message.overwrite === true, message.restrictToAgentDir === true, typeof message.sessionCwd === 'string' ? message.sessionCwd : undefined);
+      const result = await writeNodeTransferFile(filePath, agentName, String(message.dataBase64 || ''), message.overwrite === true, message.restrictToAgentDir === true, typeof message.sessionCwd === 'string' ? message.sessionCwd : undefined, message.privateCreate === true);
       this.send({
         type: 'file_write_response',
         transferId,

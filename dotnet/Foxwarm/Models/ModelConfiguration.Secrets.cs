@@ -58,23 +58,45 @@ internal sealed partial class ModelConfiguration
         );
     }
 
-    // Where each secret name is referenced, for Setup. Unreadable files contribute nothing.
+    // Where each secret name is referenced, for Setup. A provider's entry also lists the exact places
+    // in `at`: a field of the provider, or of one of its models. Unreadable files contribute nothing.
     internal IReadOnlyDictionary<string, List<JsonObject>> SecretUsages(JsonObject mcpServers)
     {
         var usages = new Dictionary<string, List<JsonObject>>(StringComparer.Ordinal);
-        void Add(JsonNode? node, string kind, string id)
+        void Add(JsonNode? node, string kind, string id, string? field = null, string? model = null)
         {
             foreach (var name in SecretReferences.ReferencedNames(node))
             {
                 if (!usages.TryGetValue(name, out var list))
                     usages[name] = list = [];
-                if (
-                    !list.Any(item =>
-                        SessionWait.Text(item["kind"]) == kind && SessionWait.Text(item["id"]) == id
-                    )
-                )
-                    list.Add(new JsonObject { ["kind"] = kind, ["id"] = id });
+                var usage = list.FirstOrDefault(item =>
+                    SessionWait.Text(item["kind"]) == kind && SessionWait.Text(item["id"]) == id
+                );
+                if (usage is null)
+                    list.Add(usage = new JsonObject { ["kind"] = kind, ["id"] = id });
+                if (field is null)
+                    continue;
+                var place = new JsonObject { ["field"] = field };
+                if (model is not null)
+                    place["model"] = model;
+                if (usage["at"] is not JsonArray places)
+                    usage["at"] = places = [];
+                places.Add(place);
             }
+        }
+        void AddProvider(string id, JsonNode? provider)
+        {
+            if (provider is not JsonObject fields)
+                return;
+            foreach (var (field, value) in fields)
+                if (field is "models" or "model" && value is JsonArray models)
+                {
+                    foreach (var model in models.OfType<JsonObject>())
+                        foreach (var (modelField, modelValue) in model)
+                            Add(modelValue, "provider", id, modelField, SessionWait.Text(model["id"]) ?? "");
+                }
+                else
+                    Add(value, "provider", id, field);
         }
         try
         {
@@ -83,7 +105,7 @@ internal sealed partial class ModelConfiguration
                 var root = ConfigurationYaml.Parse(text, "models config");
                 if ((root["providers"] ?? root["models"]) is JsonObject providers)
                     foreach (var (key, provider) in providers)
-                        Add(provider, "provider", key);
+                        AddProvider(key, provider);
                 Add(root["defaults"], "setting", "models.defaults.textRedaction.apiKey");
                 Add(root["live"], "setting", "models.live");
             }

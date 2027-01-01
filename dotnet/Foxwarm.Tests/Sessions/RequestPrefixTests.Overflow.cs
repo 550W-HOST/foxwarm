@@ -141,20 +141,33 @@ public sealed partial class RequestPrefixTests
         Assert.Contains(owner.History(), row => row.ToJsonString().Contains("Synthetic completed reply."));
     }
 
-    [Theory]
-    [InlineData(32000)]
-    [InlineData(128000)]
-    public async Task Eight_reads_finish_through_a_32k_gateway(int configured)
+    // The prompt and the tools of an ordinary Session here. They grow with the framework's own text,
+    // so a limit that leaves room for a certain history is counted from them.
+    private static async Task<int> PromptAndToolTokens()
     {
         using var temp = new TempDirectory();
+        await using var manager = await CreateManager(temp.Path, new Uri("http://127.0.0.1:1"));
+        var owner = await manager.CreateNamedAsync("main", "measured", null, null);
+        return CompactCandidateBuilder.Tokens(SessionWait.Text(owner.Entry.Snapshot().AuthorityEnvelope["persistentMemorySnapshot"])!)
+            + CompactCandidateBuilder.Tokens(manager.ModelDefinitions(owner).ToJsonText());
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task Eight_reads_finish_through_a_small_gateway(bool configured)
+    {
+        using var temp = new TempDirectory();
+        var measured = await PromptAndToolTokens();
+        var limit = measured + 17000;
         var sizes = new List<int>();
         await using var peer = new ScriptedResponsesSequenceServer(7, async (i, stream, request) =>
         {
             var tokens = CompactCandidateBuilder.Tokens(request.Body);
             sizes.Add(tokens);
-            if (tokens > 32000)
+            if (tokens > limit)
             {
-                await Send(stream, "This model's maximum context length is 32000 tokens.", 400);
+                await Send(stream, $"This model's maximum context length is {limit} tokens.", 400);
                 return;
             }
             if (i == 0)
@@ -168,13 +181,13 @@ public sealed partial class RequestPrefixTests
             var planning = JsonNode.Parse(request.Body)!["input"]!.AsArray()[^1]!.ToString().Contains("sourceStart");
             await Send(stream, Reply(planning ? SummarizeCandidates(request.Body) : null));
         });
-        await using var manager = await CreateManager(temp.Path, peer.BaseUri, contextLimit: configured);
+        await using var manager = await CreateManager(temp.Path, peer.BaseUri, contextLimit: configured ? limit : 128000);
         var owner = await manager.CreateNamedAsync("main", "large-batch", null, null);
         owner.Registry.TriggerOverride = _ => Task.CompletedTask;
         await File.WriteAllTextAsync(Path.Combine(temp.Path, "work", "large"), new string('x', 27000));
         await Append(owner, Text(new string('y', 31000)));
         await Turn(owner);
-        Assert.True(sizes[0] <= 32000 && sizes[1] > 32000 && sizes[^1] <= 32000, string.Join(",", sizes));
+        Assert.True(sizes[0] <= limit && sizes[1] > limit && sizes[^1] <= limit, string.Join(",", sizes));
         Assert.Contains(owner.History(), row => row.ToJsonString().Contains("Synthetic completed reply."));
         var result = Assert.Single(owner.History(), row => row["role"]?.ToString() == "tool");
         Assert.Equal(8, result["parts"]!.AsArray().Count);

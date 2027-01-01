@@ -124,7 +124,12 @@ try:
     elif operation in ("create", "ensure", "inspect", "destroy"):
         assert mode == "lifecycle"
         assert set(body) <= {"sourceSessionId", "nodeId", "parameters", "context"}
-        assert set(body["context"]) == {"agent"}
+        if "parentNode" in body["context"]:
+            assert operation in ("create", "ensure")
+            assert body["context"]["parentNode"].startswith(request["providerId"] + "/")
+            assert set(body["context"]) == {"agent", "parentNode"}
+        else:
+            assert set(body["context"]) == {"agent"}
         assert body["sourceSessionId"]
         local = body.get("nodeId", "generated")
         assert "/" not in local
@@ -133,6 +138,8 @@ try:
         descriptor_path = environments / (local + ".json")
         parameters = body["parameters"]
         if operation in ("create", "ensure"):
+            if parameters.get("refuseBeforeCreate"):
+                raise OSError(errno.ENOSPC, "No room")
             descriptor = {"id": local, "label": parameters.get("label", local), "type": "fixture", "kind": "sandbox",
                           "availability": "ready", "filesystem": "read-write", "exec": True, "defaultCwd": "opaque://root"}
             descriptor_path.write_text(json.dumps(descriptor))

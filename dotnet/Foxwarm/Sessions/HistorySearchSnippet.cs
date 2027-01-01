@@ -161,7 +161,7 @@ internal static class HistorySearchSnippet
                 break;
         }
         var words = text.ToString();
-        return Collapse(SessionWait.Text(message["role"]) == "user" ? UserTextReferences.Names(words) : words);
+        return Collapse(SessionWait.Text(message["role"]) == "user" ? UserTextReferences.Names(Foxwarm.Channels.ChannelFileNames.WithoutHints(words)) : words);
     }
 
     private static string Collapse(string text) =>

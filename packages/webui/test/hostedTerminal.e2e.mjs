@@ -12,7 +12,7 @@ import { mkdir, mkdtemp, readFile, rm } from 'node:fs/promises'
 import { join, resolve } from 'node:path'
 import puppeteer from 'puppeteer-core'
 import { processEnvironment } from '../../../deploy/hosted/drills/env-process.mjs'
-import { chooseManagementSection, until } from './mainHostFixture.mjs'
+import { chooseManagementSection, codeChromeArgs, until } from './mainHostFixture.mjs'
 import { waitForWebUiReady } from './webuiReadiness.mjs'
 import { catalog } from './i18nCatalog.mjs'
 import { INPUT, openPalette } from './globalSearchHelpers.mjs'
@@ -74,7 +74,7 @@ test('hosted terminal entries without a Node, then with a sandbox Node, never ta
     const models = JSON.stringify({ default: 'mock/wire', providers: { mock: { providerType: 'openai-responses', apiKey: 'synthetic', baseUrl: env.modelBaseUrl, models: ['wire'] } } }, null, 2) + '\n'
     assert.equal((await api('POST', '/api/setup/models', { yaml: models })).status, 200)
 
-    browser = await puppeteer.launch({ executablePath: process.env.FOXWARM_E2E_CHROMIUM || process.env.FOXWARM_CHROMIUM || '/usr/bin/chromium', headless: true, args: ['--no-sandbox', '--disable-dev-shm-usage'], userDataDir: join(root, 'browser') })
+    browser = await puppeteer.launch({ executablePath: process.env.FOXWARM_E2E_CHROMIUM || process.env.FOXWARM_CHROMIUM || '/usr/bin/chromium', headless: true, args: ['--no-sandbox', '--disable-dev-shm-usage', ...codeChromeArgs], userDataDir: join(root, 'browser') })
     const page = await browser.newPage(); await page.setViewport({ width: 1280, height: 800 })
     const errors = []; page.on('pageerror', error => errors.push(error.message))
     const oldTerminalId = 'old-master-terminal'

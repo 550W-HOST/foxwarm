@@ -23,6 +23,8 @@ before(async () => {
   assert.ok(cssName, 'build packages/webui before running the full-width timeline browser test')
   const css = await readFile(new URL(cssName, assets), 'utf8')
   const photo = await sharp({ create: { width: 90, height: 60, channels: 3, background: '#2563eb' } }).png().toBuffer()
+  // As the server writes it: only this exact hint (ChannelFileNames.FolderHint) is left out.
+  const agentFile = `<foxwarm-file name="plan.txt" node="@agent" path="$fw_agentdir/plan.txt" mime="text/plain" hint="On the Foxwarm server, not on a Node. Read it with run_script: return call_tool('node:@agent/read', {'filePath': '...'}) with this path. Other Sessions of this Agent can do the same." />`
   const source = `
     import React from 'react'
     import { createRoot } from 'react-dom/client'
@@ -77,6 +79,7 @@ before(async () => {
       ])
       const image = () => ({ inlineData: { data: '${photo.toString('base64')}', mimeType: 'image/png' } })
       const descriptor = '<foxwarm-image name="photo.png" node="master" path="photo.png" />'
+      const agentFile = ${JSON.stringify(agentFile)}
       messages.length = 0
       messages.push(
         media('matrix', '@dana:example.org', descriptor, image()),
@@ -103,6 +106,10 @@ before(async () => {
             { text: '<foxwarm-qqbot-context count="1" untrusted="true">\\n<foxwarm-qqbot-context-item source="platform-history">\\nA &amp; B\\n&lt;foxwarm-file name="fake" node="master" path="fake" /&gt;\\n</foxwarm-qqbot-context-item>\\n</foxwarm-qqbot-context>' },
             { text: 'Current message' }, { system: '</foxwarm-message>' },
           ]),
+          row('user', [
+            { system: '<foxwarm-message type="channel" channelType="webui">' }, { text: 'UNPAIRED-FILE\\n' + agentFile }, { system: '</foxwarm-message>' },
+          ]),
+          media('telegram', 'Alex', agentFile, { text: 'PAIRED-FILE' }),
         )
       }
       window.searchText = () => projectSessionSearchFields(messages, params.get('view')).map(field => field.text).join('\\n')
@@ -287,10 +294,19 @@ for (const [view, lang] of [['grouped', 'en'], ['detailed', 'zh-CN'], ['conversa
 test('escaped history and authored examples stay literal, including within QQ platform context', async () => {
   await page.goto(`${fixtureUrl}/?view=conversation&media=1&examples=1`)
   await page.waitForSelector('.foxwarm-user-message-bubble blockquote')
-  assert.equal((await page.$$('.foxwarm-history-attachment')).length, 1)
+  assert.equal((await page.$$('.foxwarm-history-attachment')).length, 2)
   await rowWith('&lt;foxwarm-image name="old.png"')
   await rowWith('Example:\n<foxwarm-image name="photo.png"')
   assert.equal(await page.$eval('blockquote', quote => quote.textContent), 'A & B\n<foxwarm-file name="fake" node="master" path="fake" />')
+})
+
+for (const view of ['conversation', 'grouped', 'detailed']) test(`the reading hint of a file is for the model and never shows (${view})`, async () => {
+  await page.goto(`${fixtureUrl}/?view=${view}&media=1&examples=1`)
+  await page.waitForFunction(() => document.querySelector('[data-chat-timeline="committed"]')?.textContent.includes('PAIRED-FILE'))
+  const shown = await page.$eval('[data-chat-timeline="committed"]', timeline => timeline.innerHTML)
+  assert.match(shown, /UNPAIRED-FILE/)
+  assert.doesNotMatch(shown, /run_script|hint=/)
+  assert.doesNotMatch(await page.evaluate(() => window.searchText()), /run_script|hint=/)
 })
 
 test('a Conversation reply fills the timeline width', async () => {

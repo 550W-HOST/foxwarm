@@ -350,12 +350,15 @@ internal static partial class CtlParser
 
         internal bool Literal => literal;
 
-        // The bound value of an exact `@name` token, or null for literal text.
-        internal bool TryBind(string text, out JsonNode? value, out string literal)
+        // The bound value of an exact `@name` token, or null for literal text. With `agentFolder`,
+        // an `@agent` that no value binds is literal text.
+        internal bool TryBind(string text, out JsonNode? value, out string literal, bool agentFolder = false)
         {
             value = null;
             literal = text;
             if (Literal || !text.StartsWith('@'))
+                return false;
+            if (agentFolder && text == AgentStorePaths.Endpoint && values?.ContainsKey(text[1..]) != true)
                 return false;
             if (text.StartsWith("@@", StringComparison.Ordinal))
             {
@@ -838,7 +841,7 @@ internal static partial class CtlParser
         var isBound = input.Bound;
         if (input.Token is string token)
         {
-            isBound = bound.TryBind(token, out var node, out var literal);
+            isBound = bound.TryBind(token, out var node, out var literal, parameter.AgentFolder);
             value = isBound ? node : JsonValue.Create(literal);
         }
         if (parameter.IsArray)

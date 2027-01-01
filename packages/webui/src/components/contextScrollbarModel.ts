@@ -67,7 +67,7 @@ const estimateRenderedMessageHeight = (message: Message, pairedResponse?: Messag
   return Math.max(30, (isThreadCard ? 34 : 28) + representedLines * 20 + imageCount * 96)
 }
 
-const getPersistedReasoningTokens = (message: Message): number | null => {
+export const getPersistedReasoningTokens = (message: Message): number | null => {
   if (message.role !== 'model') return null
   const usage = message.__meta?.usage as { reasoningTokens?: unknown } | undefined
   const value = usage?.reasoningTokens

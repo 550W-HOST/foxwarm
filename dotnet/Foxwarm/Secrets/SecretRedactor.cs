@@ -92,6 +92,46 @@ internal sealed partial class SecretRedactor
     internal string Redact(string text, ICollection<string>? hits = null) =>
         Scan(text, true, hits) ?? text;
 
+    // Shorter starts say nothing about a value and are common in ordinary text.
+    private const int MinimumPartialLength = 4;
+
+    // Redacts text that is still being written, without its longest ending that is the start of a
+    // known form. The ending is found in the text as written: once the finished lines of a key are
+    // masked one by one, what is written of the next one no longer continues the whole key.
+    internal string RedactUnfinished(string text, ICollection<string>? hits = null)
+    {
+        var end = PartialStart(text, 0);
+        StringBuilder? output = null;
+        var last = 0;
+        while (last < end && Next(text, last) is { } match && match.Start < end)
+        {
+            output ??= new StringBuilder(text.Length);
+            output.Append(text, last, match.Start - last).Append(Marker(match.Pattern.Label));
+            if (hits is not null && !hits.Contains(match.Pattern.Label))
+                hits.Add(match.Pattern.Label);
+            last = match.Start + match.Pattern.Text.Length;
+            // A complete value whose own ending starts another form: only what follows it counts.
+            if (last > end)
+                end = PartialStart(text, last);
+        }
+        return output is null ? text[..end] : output.Append(text, last, end - last).ToString();
+    }
+
+    // Where the longest ending of text[from..] that starts a known form begins; its length if none.
+    private int PartialStart(string text, int from)
+    {
+        var longest = 0;
+        foreach (var pattern in candidates.Values.SelectMany(group => group))
+            for (
+                var length = Math.Min(pattern.Text.Length - 1, text.Length - from);
+                length >= MinimumPartialLength && length > longest;
+                length--
+            )
+                if (text.AsSpan(text.Length - length).SequenceEqual(pattern.Text.AsSpan(0, length)))
+                    longest = length;
+        return text.Length - longest;
+    }
+
     // Copy-on-write: returns the same node when nothing matched.
     internal JsonNode? Redact(JsonNode? node, ICollection<string>? hits = null)
     {
@@ -163,12 +203,30 @@ internal sealed partial class SecretRedactor
     // pattern length. Without build it only reports whether anything matched.
     private string? Scan(string text, bool build, ICollection<string>? hits)
     {
-        if (IsEmpty || text.Length < window)
-            return null;
         StringBuilder? output = null;
         var last = 0;
-        var position = 0;
-        var hash = Hash(text.AsSpan(0, window));
+        while (Next(text, last) is { } match)
+        {
+            if (!build)
+                return text;
+            output ??= new StringBuilder(text.Length);
+            output.Append(text, last, match.Start - last).Append(Marker(match.Pattern.Label));
+            if (hits is not null && !hits.Contains(match.Pattern.Label))
+                hits.Add(match.Pattern.Label);
+            last = match.Start + match.Pattern.Text.Length;
+        }
+        if (output is null)
+            return null;
+        output.Append(text, last, text.Length - last);
+        return output.ToString();
+    }
+
+    // The first match at or after a position.
+    private (int Start, Pattern Pattern)? Next(string text, int position)
+    {
+        if (IsEmpty || position + window > text.Length)
+            return null;
+        var hash = Hash(text.AsSpan(position, window));
         while (position + window <= text.Length)
         {
             if (
@@ -176,29 +234,14 @@ internal sealed partial class SecretRedactor
                 && candidates.TryGetValue(hash, out var group)
                 && Match(text, position, group) is { } pattern
             )
-            {
-                if (!build)
-                    return text;
-                output ??= new StringBuilder(text.Length);
-                output.Append(text, last, position - last).Append(Marker(pattern.Label));
-                if (hits is not null && !hits.Contains(pattern.Label))
-                    hits.Add(pattern.Label);
-                position += pattern.Text.Length;
-                last = position;
-                if (position + window <= text.Length)
-                    hash = Hash(text.AsSpan(position, window));
-                continue;
-            }
+                return (position, pattern);
             if (position + window < text.Length)
                 hash = unchecked(
                     (hash - text[position] * power) * HashBase + text[position + window]
                 );
             position++;
         }
-        if (output is null)
-            return null;
-        output.Append(text, last, text.Length - last);
-        return output.ToString();
+        return null;
     }
 
     private static Pattern? Match(string text, int position, Pattern[] group)
@@ -222,10 +265,8 @@ internal sealed partial class SecretRedactor
     internal static IEnumerable<string> Forms(string value)
     {
         yield return value;
-        yield return JsonEncodedText
-            .Encode(value, JsonText.Encoder)
-            .Value;
-        yield return JsonEncodedText.Encode(value).Value;
+        foreach (var json in JsonForms(value))
+            yield return json;
         var percent = Uri.EscapeDataString(value);
         yield return percent;
         yield return LowerPercent(percent);
@@ -243,6 +284,12 @@ internal sealed partial class SecretRedactor
             yield return core;
             yield return core.Replace('+', '-').Replace('/', '_');
         }
+    }
+
+    private static IEnumerable<string> JsonForms(string value)
+    {
+        yield return JsonEncodedText.Encode(value, JsonText.Encoder).Value;
+        yield return JsonEncodedText.Encode(value).Value;
     }
 
     private const int MinimumKeyLineLength = 20;
@@ -272,12 +319,15 @@ internal sealed partial class SecretRedactor
     {
         var whole = SecretStore.NormalizeValue(value);
         yield return whole;
+        // Each also as JSON writes it: tool arguments still being written are read that way.
         if (whole.Contains('\n'))
-        {
-            yield return whole.Replace("\n", "\r\n");
-            yield return whole.Replace("\n", " ");
-            yield return whole.Replace("\n", "");
-        }
+            foreach (var separator in new[] { "\n", "\r\n", " ", "" })
+            {
+                var form = whole.Replace("\n", separator);
+                yield return form;
+                foreach (var json in JsonForms(form))
+                    yield return json;
+            }
         foreach (Match key in PrivateKeyPattern().Matches(whole))
         {
             var lines = KeyLineBreakPattern()

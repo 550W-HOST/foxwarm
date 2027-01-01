@@ -8,6 +8,7 @@ import { hasBrief, useBriefUnread } from './sessionBrief'
 import { loadMasterNodeOffered } from './masterNode'
 import GlobalSearchPalette from './components/GlobalSearchPalette'
 import { beginJump, noteRevealPlace, requestMessageReveal, type MessageHit } from './globalSearch'
+import { beginComposerFocus } from './composerFocus'
 import { modalUiActive, shortcutPlatform, workbenchShortcut } from './workbenchShortcuts'
 import Chat from './components/Chat'
 import SimpleSidebar, { SimpleDrawer } from './components/SimpleSidebar'
@@ -15,7 +16,7 @@ import SimpleAccountCard from './components/SimpleAccountCard'
 import { PageCatalog, useSimplePageCatalog } from './management/pageSearch'
 import type { ManagementSection } from './management/sections'
 import type { ManagementFocusTarget } from './pageCatalog'
-import type { ManagementNavigationRequest } from './management/StandaloneManagement'
+import type { ManagementNavigationRequest } from './management/NavigationRequests'
 import { useLiveSystemRows } from './components/SystemShared'
 import { loadReminders } from './simpleReminders'
 import { useBackgroundWork, WORK_CHANGED_EVENT } from './simpleBackground'
@@ -189,6 +190,12 @@ export default function SimpleApp() {
     setSetupSection({ section, focus })
     setSetupNonce(value => value + 1)
   }, [])
+  // Leaves an open Settings for a conversation, unless the user keeps an unsaved Models draft there.
+  const leaveSettings = () => {
+    if (setupOpen.current && !confirmDiscardModels()) return false
+    setSetupNonce(0)
+    return true
+  }
   const pageCatalog = useSimplePageCatalog(openSettings)
   const [sidebarCollapsed, setSidebarCollapsed] = useState(() => {
     try { const stored = localStorage.getItem(SIDEBAR_COLLAPSED_KEY); return stored === null ? window.innerWidth < 1024 : stored === 'true' } catch { return false }
@@ -237,7 +244,8 @@ export default function SimpleApp() {
     storeTopic(sessionId)
   }, [])
 
-  const focusComposer = () => window.setTimeout(() => document.querySelector<HTMLElement>('[data-simple-app] .foxwarm-chat-root .cm-content')?.focus(), 0)
+  // Not under an open Settings, where a conversation can start by itself.
+  const focusComposer = () => window.setTimeout(() => !setupOpen.current && document.querySelector<HTMLElement>('[data-simple-app] .foxwarm-chat-root .cm-content')?.focus(), 0)
 
   const canCreate = !isMember() || workAgents().length > 0
   const newTopic = useCallback(async () => {
@@ -305,8 +313,7 @@ export default function SimpleApp() {
   const { closeNotification } = useSessionIdleNotifications(notified, { visibleSessionIds: visibleTopic, onOpenSession: openTopic })
   useNewResults(notified, { visibleSessionIds: visibleTopic, onSeen: closeNotification })
   const pushNotice = usePushNavigation(({ topic, session, request }) => {
-    if (setupNonce && !confirmDiscardModels()) return
-    setSetupNonce(0)
+    if (!leaveSettings()) return
     setDrawerOpen(false)
     setStartError(null)
     openTopic(topic)
@@ -377,8 +384,10 @@ export default function SimpleApp() {
     return () => window.removeEventListener('keydown', onKeyDown)
   }, [openSearch])
   // A hit opens its topic; one in background work also opens that work's view. Either Chat
-  // scrolls to the message once its history is ready.
+  // scrolls to the message once its history is ready. The topic's composer takes focus; the
+  // background work's view is read-only and focuses its Close button.
   const openHit = useCallback((hit: MessageHit) => {
+    if (!leaveSettings()) { closeSearch(true); return }
     closeSearch(false)
     setMessageGone(0)
     const topic = hit.topicId || hit.sessionId
@@ -386,6 +395,7 @@ export default function SimpleApp() {
     if (hit.sessionId === topic) setDetail(null)
     else setDetail({ id: hit.sessionId, displayName: hit.displayName ?? null })
     if (hit.anchorSeq) requestMessageReveal(hit.sessionId, hit.anchorSeq, { current: beginJump(), onUnavailable: () => setMessageGone(Date.now()) })
+    if (hit.sessionId === topic) beginComposerFocus()(topic)
   }, [closeSearch, openTopic, topicId])
 
   // A Session a command opened (`/session new`, `/fork --attach`): a topic (a top-level Session
@@ -480,7 +490,7 @@ export default function SimpleApp() {
     <LiveCallPanel focused={topicId} open={id => { closeDrawer(); openTopic(id); setTopicName(null) }}
       title={id => [subtree?.root, ...subtree?.sessions ?? [], ...topics].find(session => session?.id === id)?.displayName?.trim() || t('simple.header.untitled')} />
     {pushNotice}
-    <div data-simple-app className="foxwarm-fixed-viewport-shell flex h-full min-h-0 overflow-hidden bg-fw-canvas">
+    <div data-simple-app className={`foxwarm-safe-area-shell foxwarm-fixed-viewport-shell flex h-full min-h-0 overflow-hidden bg-fw-canvas ${isMobile ? 'fixed inset-x-0' : ''}`}>
       {!isMobile && (sidebarCollapsed
         ? <SimpleSidebar variant="rail" {...sidebarProps} onToggle={toggleSidebar} account={accountCard('rail')} />
         : <SimpleSidebar variant="panel" {...sidebarProps} onToggle={toggleSidebar} account={accountCard('panel')} />)}
@@ -512,7 +522,7 @@ export default function SimpleApp() {
             <Chat key={topicId} sessionId={topicId} webUiIdentityMode={!canWork(subtree?.root?.agent)} canonicalSessionId={topicId} sessionDisplayName={title} surface="simple" aboveInput={aboveInput} onLatestUserInput={noteUserInput}
               sendKeyMode={preferences.sendKeyMode} onSendKeyModeChange={preferences.setSendKeyMode} timelineView="conversation" showUsageBadge={false}
               showUserMessageMetadata={false} showInterAgentMessages={false} showCommentary={preferences.showCommentary} fullWidth={false}
-              onOpenModelSettings={() => openSettings('models')} onOpenConnections={() => openSettings('connections')} onOpenCommandSession={openCommandSession} />
+              onOpenModelSettings={isMember() ? undefined : modelKey => openSettings('models', modelKey ? { modelKey } : undefined)} onOpenConnections={() => openSettings('connections')} onOpenCommandSession={openCommandSession} />
           </WebUiImageSessionContext.Provider>
         ) : !startError ? <div className="flex h-full items-center justify-center text-sm text-fw-text-muted">{t('common.loading')}</div> : null}
       </main>
@@ -535,10 +545,10 @@ export default function SimpleApp() {
       </NoticeToast>}
       {notice && !messageGone && <TopicNoticeToast notice={notice} onDismiss={dismissNotice} onOpen={id => { openTopic(id); setTopicName(null) }} />}
       {searchOpen && <PageCatalog.Provider value={pageCatalog}><GlobalSearchPalette variant="simple" onClose={() => closeSearch(true)} onOpenedPage={() => closeSearch(false)}
-        onOpenSession={id => { closeSearch(false); if (id !== topicId) { openTopic(id); setTopicName(null) } else setDetail(null) }}
+        onOpenSession={id => { if (!leaveSettings()) { closeSearch(true); return } closeSearch(false); if (id !== topicId) { openTopic(id); setTopicName(null) } else setDetail(null); beginComposerFocus()(id) }}
         onOpenHit={openHit} /></PageCatalog.Provider>}
       {setupNonce > 0 && (
-        <div data-simple-setup className="fixed inset-0 z-50 flex flex-col bg-fw-canvas">
+        <div data-simple-setup className="foxwarm-safe-area-shell foxwarm-fixed-viewport-shell fixed inset-x-0 z-50 flex flex-col bg-fw-canvas">
           <div className="flex shrink-0 justify-end border-b border-fw-border px-3 py-2" data-frame-row="inline" data-frame-drag>
             <button type="button" data-simple-setup-close onClick={() => { if (confirmDiscardModels()) setSetupNonce(0) }} aria-label={t('common.close')} data-tooltip className="inline-flex h-9 w-9 items-center justify-center rounded-full text-fw-text hover:bg-fw-hover">
               <X className="h-5 w-5" aria-hidden="true" />

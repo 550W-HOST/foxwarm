@@ -3,7 +3,6 @@ import type { ReactNode } from 'react'
 import { FileJson, Download, Timer, Copy, Check, Image as ImageIcon, Music } from 'lucide-react'
 import {
   IconToggleButton,
-  copyTextToClipboard,
   MiniToggleButton,
   ToolTag,
   ToolTagList,
@@ -25,6 +24,7 @@ import {
   type ToolScriptSubCall,
   type ToolTagItem,
 } from './chatShared'
+import { copyTextToClipboard } from '../clipboard'
 import { ToolCallActivityContext } from './ToolCallActivityContext'
 import type { ToolCallOutcome } from '../toolCallActivity'
 import { ToolScriptProgressContext } from './ToolScriptProgressContext'
@@ -34,6 +34,7 @@ import { isStreamingAssistantDraftMeta, shouldUseStreamingToolPlaceholder } from
 import { dumpToolYaml } from '../../../shared/src/toolResponseYaml'
 import { formatToolArguments, formatToolArgumentValue, formatToolResponsePayload, formatToolScriptExecutionResponse } from '../../../shared/src/toolResponseFormatting'
 import ImageParts from './ImageParts'
+import ImageStrip, { hasStripImage } from './ImageStrip'
 import AudioParts, { isAudioPart } from './AudioParts'
 import { SyntaxHighlightedText } from './SyntaxHighlightedText'
 import { requestAgentFileDownloadUrl, requestPathDownloadUrl, triggerBrowserDownload } from './downloadShared'
@@ -292,8 +293,10 @@ const toolHeaderToneClasses: Record<ToolThreadTone, string> = {
   error: '-ml-2 bg-fw-danger-surface/85 pl-2 pr-0 py-1 dark:bg-fw-danger-surface-strong/20',
 }
 
-export const ToolGroupSummaryCard = memo(function ToolGroupSummaryCard({ items, onExpand, expanded = false, headerEnd, children }: {
+export const ToolGroupSummaryCard = memo(function ToolGroupSummaryCard({ items, onExpand, expanded = false, headerEnd, images, children }: {
   items: ToolTagItem[]
+  /** The collapsed group's images, below its header. */
+  images?: ReactNode
   /** Ends the header line: the collapsed group's usage badge. */
   headerEnd?: ReactNode
   onExpand: () => void
@@ -306,7 +309,7 @@ export const ToolGroupSummaryCard = memo(function ToolGroupSummaryCard({ items, 
     <div
       data-tool-group-card
       data-group-expanded={expanded}
-      className={`foxwarm-tool-card foxwarm-tool-group-card foxwarm-tool-tone-neutral group relative min-w-0 max-w-full pl-2 pr-2 text-xs text-fw-text-muted ${expanded ? 'pb-1' : 'cursor-pointer hover:text-fw-text-muted dark:hover:text-fw-text-strong [&_*]:cursor-pointer'} ${toolSurfaceToneClasses.neutral}`}
+      className={`foxwarm-tool-card foxwarm-tool-group-card foxwarm-tool-tone-neutral group relative min-w-0 max-w-full pl-2 pr-2 text-xs text-fw-text-muted ${expanded || images ? 'pb-1' : ''} ${expanded ? '' : 'cursor-pointer hover:text-fw-text-muted dark:hover:text-fw-text-strong [&_*]:cursor-pointer'} ${toolSurfaceToneClasses.neutral}`}
       onClick={!expanded ? onExpand : undefined}
     >
       <ThreadLineButton
@@ -323,6 +326,7 @@ export const ToolGroupSummaryCard = memo(function ToolGroupSummaryCard({ items, 
         <ToolTagList items={countedItems} />
         {headerEnd && <span className="ml-auto flex shrink-0 items-center">{headerEnd}</span>}
       </div>
+      {images && <div className="pt-1">{images}</div>}
       {expanded && <div className="foxwarm-tool-group-body mt-1 min-w-0 max-w-full pl-2">{children}</div>}
     </div>
   )
@@ -755,7 +759,7 @@ const ToolAudioIndicator = ({ count }: { count: number }) => {
   )
 }
 
-/** Collapsed-header mark for a result that carries images; the count is in its label. */
+/** Collapsed-header mark for a result whose images the browser can't show; the count is in its label. */
 const ToolImageIndicator = ({ count }: { count: number }) => {
   const label = t('tools.images', { count })
   return (
@@ -808,6 +812,8 @@ const ToolCallResponseItem = memo(function ToolCallResponseItem({
   // Result media: images and audio clips of this call.
   const imageParts = useMemo(() => mediaParts.filter(part => !isAudioPart(part)), [mediaParts])
   const audioParts = useMemo(() => mediaParts.filter(isAudioPart), [mediaParts])
+  // The collapsed card's thumbnails; the open card shows the images in its result instead.
+  const stripImages = useMemo(() => hasStripImage(imageParts) ? imageParts.map((part, index) => ({ part, title: t('timeline.attachments.image', { number: index + 1 }) })) : null, [imageParts])
   // A ctl command renders as the call it runs; the command stays visible beside it.
   const ctlCommand = ctlCommandText(storedCall)
   // Its own summary, unless the tool it runs states one; shown like an exec purpose.
@@ -897,7 +903,7 @@ const ToolCallResponseItem = memo(function ToolCallResponseItem({
   // Approval of this call: the Session's live record while it waits, then the stored outcome.
   const sessionQuestions = useSessionQuestionsContext()
   const liveApproval = call?.id && !hasResponseContent ? sessionQuestions?.approvalByCallId.get(call.id) : undefined
-  const pendingApproval = liveApproval?.status === 'pending' ? liveApproval : undefined
+  const pendingApproval = liveApproval?.status === 'pending' && !sessionQuestions?.acceptedIds.has(liveApproval.id) ? liveApproval : undefined
   const approval = pendingApproval || primaryResponse?.__meta?.approval
   const approvalNotice = approval && (
     <ToolApprovalNotice approval={approval} onReview={pendingApproval && sessionQuestions && !sessionQuestions.readOnly ? () => sessionQuestions.requestDock(pendingApproval.id) : undefined} />
@@ -926,6 +932,8 @@ const ToolCallResponseItem = memo(function ToolCallResponseItem({
   const responsePreview = useMemo(() => {
     if (hideCollapsedContent) return null
     const firstResponse = responses[0]
+    // The thumbnail replaces the line that only says an image was loaded.
+    if (stripImages && responses.length === 1 && /^\[Image loaded(?:: [^\n]*)?\]$/.test(String(firstResponse.response?.output ?? ''))) return null
     if (firstResponse) {
       const previewNode = renderToolResponseContent(firstResponse, false, call)
       if (responses.length > 1) {
@@ -939,18 +947,18 @@ const ToolCallResponseItem = memo(function ToolCallResponseItem({
       return previewNode
     }
     if (imageParts.length > 0) {
-      return <div>{t('tools.images', { count: imageParts.length })}</div>
+      return stripImages ? null : <div>{t('tools.images', { count: imageParts.length })}</div>
     }
     if (audioParts.length > 0) {
       return <div>{t('tools.audio', { count: audioParts.length })}</div>
     }
     return null
-  }, [audioParts.length, call, hideCollapsedContent, imageParts.length, responses])
+  }, [audioParts.length, call, hideCollapsedContent, imageParts.length, responses, stripImages])
 
   const baseTextClass = 'font-mono text-fw-text'
   // The status line, its result and ToolScript sub-call tags share one slot; tags are 18px tall.
   const resultSlotClass = isToolScriptTool ? 'min-h-[18px]' : 'min-h-4'
-  const hasBody = expanded || !hideCollapsedContent && (!!responsePreview || hasToolScriptProgress || !!callStatus) || !!approvalNotice
+  const hasBody = expanded || !!stripImages || !hideCollapsedContent && (!!responsePreview || hasToolScriptProgress || !!callStatus) || !!approvalNotice
 
   const actionButtonsToneClass = `foxwarm-tool-action-buttons-${tagTone}`
   const resultSeparatorClass = `pt-2 border-t ${isError ? 'border-fw-danger-border dark:border-fw-danger-border/40' : 'border-fw-tool-border dark:border-fw-tool-border/40'}`
@@ -1001,7 +1009,7 @@ const ToolCallResponseItem = memo(function ToolCallResponseItem({
           {headerStatus === 'running' && <span aria-hidden="true" className="h-1.5 w-1.5 shrink-0 animate-pulse rounded-full bg-fw-accent motion-reduce:animate-none" />}
           {statusText(headerStatus)}
         </span>}
-        {!expanded && imageParts.length > 0 && <ToolImageIndicator count={imageParts.length} />}
+        {!expanded && imageParts.length > 0 && !stripImages && <ToolImageIndicator count={imageParts.length} />}
         {!expanded && audioParts.length > 0 && <ToolAudioIndicator count={audioParts.length} />}
         {invocationDurationMs !== null && invocationDurationMs >= 1000 && <span data-tool-execution-time className="ml-auto inline-flex shrink-0 items-center gap-1 font-mono text-[10px] tabular-nums text-fw-text-muted" title={t('tools.duration')}><Timer aria-hidden="true" size={11} />{formatCompactDuration(invocationDurationMs)}</span>}
         <ReasoningTokenBadge badges={reasoningBadges} />
@@ -1039,6 +1047,7 @@ const ToolCallResponseItem = memo(function ToolCallResponseItem({
             {approvalNotice}
             {!hideCollapsedContent && ((responsePreview && !hasToolScriptProgress) || callStatus) && <div ref={resultFade.ref} data-quote-source={responseMessage && quoteSource(responseMessage)} {...resultFade.overflowFadeProps} className={`foxwarm-tool-result-preview ${resultSlotClass} pr-2 text-fw-text`} style={{ ...clampContentStyle(3), ...resultFade.overflowFadeProps.style }}>{statusLine || responsePreview}</div>}
             {!hideCollapsedContent && hasToolScriptProgress && <ToolScriptSubCallsTags subCalls={toolScriptSubCalls!} neutralSuccess={neutralSuccess} />}
+            {stripImages && <div className="pr-2 pt-0.5"><ImageStrip images={stripImages} compact /></div>}
           </div>
         </div>
       ) : (

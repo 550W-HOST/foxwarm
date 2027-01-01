@@ -382,6 +382,9 @@ internal sealed partial class SessionManager
             : resolved is { Source: "builtin", Name: "export_agent" } ? ExportPaths(resolved.Args)
             : resolved.Source == "builtin" && resolved.Name == "copy_between_nodes"
                 ? CopyAuthorizationPaths(owner, resolved.Args, files)
+            : resolved is { Source: "builtin", Name: "node_create_auth_token" }
+                && SessionWait.Text(resolved.Args["destinationNode"]) is { } destination
+                ? RemoteAuthorizationPaths(resolved with { ExecutionNode = destination })
             : remote ? RemoteAuthorizationPaths(resolved)
             : resolved.Source == "builtin"
             && resolved.Name == "artifact"
@@ -426,7 +429,8 @@ internal sealed partial class SessionManager
             nodeEffects = await NodeProviders.EnsureAuthorizationTargetsAsync(
                 RequiredNodeArgument(resolved.Args, "providerId", 64).Trim(),
                 RequiredNodeArgument(resolved.Args, "nodeId", 193, exact: true),
-                token
+                token,
+                SessionWait.Text(resolved.Args["parentNode"])
             );
         var request = AuthorizationRequest(
             owner,

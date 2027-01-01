@@ -78,6 +78,19 @@ When you expand a tool call, a long result shows only its start and end, and a l
 
 The Session options menu also shows or hides inter-agent messages, the agent's commentary, usage badges and the turn scrollbar, and switches to full width. On a desktop in Full mode it also opens the Session panel.
 
+## Images and files in the conversation
+
+Images that the agent reads, captures or generates appear as a row of thumbnails, even while the tool call or activity summary is collapsed. Select one to see the original at full size. When they don't all fit, **+2** or a similar button at the end of the row opens the rest.
+
+Files the agent sends are at the end of its reply, where you can open or download them. If the agent wrote a caption, it appears beside the file, and under the title when you open it. To get one, ask for it: *"Send me the chart with a short caption."* **Show more** opens a long caption.
+
+## Running commands and child Sessions
+
+In Full mode, a line under the status at the end of the conversation counts the commands and child Sessions that are still running, such as "1 command · 2 child sessions running". Members don't see it.
+
+- Select the commands to see what each one is, where it runs and for how long. **Stop** ends one, if its Node supports that.
+- On a desktop, select the child Sessions to open **Child sessions** in the Session panel. It lists the Sessions below this one at every level: running, waiting and failed ones first, the others under **Finished**. Select one to open it.
+
 ## Quote a message
 
 Select text in the conversation and choose **Quote**, or choose **Quote message** in a message's actions. The quote appears as a chip in the message box, and you can add several. After sending, select a quote to go back to its source. The agent sees which message each quote came from.
@@ -124,6 +137,16 @@ The browser needs microphone access, which it grants only on HTTPS or `localhost
 When older parts of a Session are [compacted](/docs/history-search/), the Detailed and Grouped views show them as context blocks at the top of the timeline. Expand a block to read its summary; the original messages remain in the archive, and the agent can recall them. The Conversation view doesn't show these blocks.
 
 Use **Find in chat** in the Session options menu to search the current conversation. In a long Session it searches the loaded messages first; choose **Search the whole session** to cover the rest, without semantic search. Use **Search** in the sidebar to find Sessions across the instance; searching inside messages there needs [semantic search](/docs/history-search/#enable-semantic-search).
+
+## Delete messages
+
+An administrator can remove messages from what the model sees, for example a long output that leads it astray:
+
+1. In Full mode, open the Session options menu and choose **Advanced › Delete messages…**. The conversation switches to the Detailed view.
+2. Select the messages. Hold <kbd>Shift</kbd> to select a range, or choose **Select all after** to add everything after the first one you selected. A tool call and its result are always selected together.
+3. Choose **Delete…** and confirm. If the Session is running, wait until it stops.
+
+The originals stay in the archive, but you can't put them back into the conversation. Sessions that use an [external runtime](#switch-a-sessions-runtime) don't have this option.
 
 ## Get notified when the page is closed
 

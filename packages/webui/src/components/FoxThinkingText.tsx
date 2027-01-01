@@ -1,5 +1,6 @@
-import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties } from 'react'
+import { useEffect, useState } from 'react'
 import { useI18n } from '../i18n/react'
+import { CopyWipe, useCopyWipe } from './CopyWipe'
 
 // Rotating playful captions, as catalog keys (status.fox.*).
 
@@ -65,61 +66,31 @@ export const FOX_EXEC_PHRASES = [
   'status.fox.exec24',
 ] as const
 
-const WIPE_MS = 450
+const next = (count: number, except?: number) => except === undefined
+  ? Math.floor(Math.random() * count) : (except + 1 + Math.floor(Math.random() * (count - 1))) % count
+
+/** The decorative phrase to show; while `active`, another one follows every 5 to 7 seconds. */
+export function useFoxPhrase(active: boolean, mode: 'thinking' | 'exec' = 'thinking'): string {
+  const { t } = useI18n()
+  const phrases = mode === 'exec' ? FOX_EXEC_PHRASES : FOX_THINKING_PHRASES
+  const [index, setIndex] = useState(() => next(phrases.length))
+  useEffect(() => {
+    if (!active) return
+    const timeout = window.setTimeout(() => setIndex(next(phrases.length, index)), 5000 + Math.random() * 2000)
+    return () => window.clearTimeout(timeout)
+  }, [active, index, phrases])
+  // The next time starts with another phrase.
+  useEffect(() => active ? () => setIndex(shown => next(phrases.length, shown)) : undefined, [active, phrases])
+  return t(phrases[index % phrases.length])
+}
 
 /** Decorative thinking copy; the accessible status stays stable during rotation. */
 export default function FoxThinkingText({ label, mode = 'thinking', title }: { label?: string; mode?: 'thinking' | 'exec'; title?: string }) {
   const { t } = useI18n()
-  const phrases = (mode === 'exec' ? FOX_EXEC_PHRASES : FOX_THINKING_PHRASES).map(key => t(key))
-  return <RotatingFoxCopy key={mode} mode={mode} label={label ?? t('status.thinking')} title={title} phrases={phrases} />
-}
-
-const useBrowserLayoutEffect = typeof window === 'undefined' ? useEffect : useLayoutEffect
-
-function RotatingFoxCopy({ label, mode, phrases, title }: { label: string; mode: 'thinking' | 'exec'; phrases: readonly string[]; title?: string }) {
-  const measureRef = useRef<HTMLSpanElement>(null)
-  const [width, setWidth] = useState<number>()
-  const [frame, setFrame] = useState(() => ({
-    current: Math.floor(Math.random() * phrases.length),
-    previous: null as number | null,
-    generation: 0,
-  }))
-
-  useBrowserLayoutEffect(() => {
-    const element = measureRef.current
-    if (!element) return
-    const measure = () => setWidth(Math.ceil(element.getBoundingClientRect().width))
-    measure()
-    const observer = new ResizeObserver(measure)
-    observer.observe(element)
-    return () => observer.disconnect()
-  }, [frame.current])
-
-  useEffect(() => {
-    const timeout = window.setTimeout(() => {
-      setFrame(previous => ({
-        current: (previous.current + 1 + Math.floor(Math.random() * (phrases.length - 1))) % phrases.length,
-        previous: previous.current,
-        generation: previous.generation + 1,
-      }))
-    }, 5000 + Math.random() * 2000)
-    return () => window.clearTimeout(timeout)
-  }, [frame.current])
-
-  useEffect(() => {
-    if (frame.previous === null) return
-    const timeout = window.setTimeout(() => setFrame(previous => ({ ...previous, previous: null })), WIPE_MS)
-    return () => window.clearTimeout(timeout)
-  }, [frame.generation, frame.previous])
-
-  return (
-    <span className="fw-fox-thinking-copy" data-fox-thinking-copy data-fox-copy-mode={mode} data-thinking-transition={frame.generation > 0 || undefined} style={{ '--fw-fox-copy-width': width === undefined ? undefined : `${width}px` } as CSSProperties}>
-      <span className="sr-only">{label}</span>
-      <span ref={measureRef} className="fw-fox-thinking-measure" aria-hidden="true">{phrases[frame.current]}</span>
-      <span className="fw-fox-thinking-phrases" aria-hidden="true" title={title || phrases[frame.current]} style={{ '--fw-fox-copy-duration': `${WIPE_MS}ms` } as CSSProperties}>
-        {frame.previous !== null && <span key={frame.generation - 1} data-thinking-phrase="outgoing">{phrases[frame.previous]}</span>}
-        <span key={frame.generation} data-thinking-phrase={frame.generation ? 'incoming' : 'initial'}>{phrases[frame.current]}</span>
-      </span>
-    </span>
-  )
+  const text = useFoxPhrase(true, mode)
+  const wipe = useCopyWipe({ text, decorative: true })
+  return <>
+    <span className="sr-only">{label ?? t('status.thinking')}</span>
+    <CopyWipe wipe={wipe} aria-hidden="true" title={title || text} />
+  </>
 }

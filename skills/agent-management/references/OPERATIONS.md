@@ -142,13 +142,15 @@ Use one long-lived worker Agent for all assignments of a kind instead of one Age
 
 The `restricted-worker` template also lets workers read, copy and run their own skills, except `advisor`, which forks the Session. A skill script runs as the worker: each call it makes is checked against the template, and its model requests are allowed.
 
+<foxwarm-if master-node="true">
 The development workflow of the `node-setup` skill (`ctl skill load node-setup references/development-workflow.md`) runs these steps with source transfer and delivery.
 
+</foxwarm-if>
 ### Channel assistants
 
 For an Agent that answers a chat channel, reserve one long-lived Node for it (an `ensure`d container or a paired machine), then create the Agent with `defaultNode` set to that Node and the rules from `channel-assistant.rules.json`. Channel Sessions start on the default Node. The template allows tools on the current Node, file delivery to the same conversation, its own history, and reading skills and copying their files to that Node; it does not run skill scripts.
 
-Files people send to an Agent are saved on `master` in its directory under `.temp/channel-files`, not on its Node; the template's first rule allows reading only that directory there. All conversations of the Agent share its Node and these files. Use one Agent and Node per group of people who may see each other's material.
+Files people send to an Agent are saved in its folder under `.temp/channel-files`, not on its Node. The message gives the node and path, and `call_tool("node:<node>/read", {"filePath": "<path>"})` in `run_script` reads the file; the template's first rule allows reading only that directory there. All conversations of the Agent share its Node and these files. Use one Agent and Node per group of people who may see each other's material.
 
 A channel's `guestAgent` configuration gives unknown users their own guest Agent, and `guestAgent.template` names the Agent whose rules apply to them. Create the template with local rules, for example from the channel-assistant template. In `inherited` mode, each guest Agent is created by the template, so its rules apply; it inherits memory from `agentId`, which must be the template or an Agent above it on its creator chain, and uses `node` as its `defaultNode`. In `single` mode, `agentId` must be the template or an Agent created by it, with `node` as its `defaultNode`. Without a template, new guests are refused unless the configuration sets `isolated: false` to allow unrestricted guests.
 

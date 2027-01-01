@@ -58,7 +58,7 @@ public abstract partial class LlmJournalContractTests
             },
         ];
 
-    private static JsonObject Usage(long cached, long input, long output, double? cost)
+    private protected static JsonObject Usage(long cached, long input, long output, double? cost)
     {
         var usage = new JsonObject
         {
@@ -71,7 +71,7 @@ public abstract partial class LlmJournalContractTests
         return usage;
     }
 
-    private static async Task<string> StartAsync(
+    private protected static async Task<string> StartAsync(
         ILlmJournalStore store,
         string? session,
         string purpose,
@@ -101,7 +101,7 @@ public abstract partial class LlmJournalContractTests
         return id;
     }
 
-    private static ChatResult Result(JsonObject? usage) =>
+    private protected static ChatResult Result(JsonObject? usage) =>
         new(
             new JsonObject
             {
@@ -120,6 +120,144 @@ public abstract partial class LlmJournalContractTests
             new JsonObject { ["text"] = "ok", ["usage"] = usage },
             null
         );
+
+    [Fact]
+    public async Task A_range_read_finds_one_Sessions_requests_with_their_attempts_and_usage()
+    {
+        await using var backend = await CreateAsync();
+        await using var store = backend.Open();
+        async Task Answer(string id, int attempt) =>
+            await store.AppendChatResultAsync(id, attempt, Result(Usage(1, 2, 3, 0.25)));
+        await Answer(await StartAsync(store, "s", "review", "p/m"), 1);
+        await Task.Delay(5);
+        var from = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
+        var retried = await StartAsync(store, "s", "review", "p/m");
+        await Answer(await StartAsync(store, "other", "review", "p/m"), 1);
+        await Answer(await StartAsync(store, "s", "normal-turn", "p/m"), 1);
+        await store.AppendAttemptResultAsync(
+            retried,
+            1,
+            "failure",
+            null,
+            new JsonObject { ["message"] = "busy" }
+        );
+        await store.AppendAttemptStartAsync(
+            retried,
+            2,
+            "p/n",
+            null,
+            "t",
+            new JsonObject(),
+            "System"
+        );
+        await Answer(retried, 2);
+        var open = await StartAsync(store, "s", "review", "p/m");
+        var to = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
+        await Task.Delay(5);
+        await Answer(await StartAsync(store, "s", "review", "p/m"), 1);
+
+        await store.ReadRangeAsync(
+            new("s", "review", from, to),
+            (rows, requests, usage) =>
+            {
+                Assert.Equal([retried, open], requests.Select(request => request.RequestId));
+                Assert.Equal((retried, 0.25), (usage.Single().RequestId, usage.Single().Cost));
+                Assert.Equal(["p/m", "p/n"], rows.Starts(retried).Select(s => s.ConcreteModelId));
+                Assert.Equal("failure", rows.LatestResult(retried, 1)!.Outcome);
+                Assert.Equal("success", rows.LatestResult(retried, 2)!.Outcome);
+                Assert.Single(rows.Starts(open));
+                Assert.Null(rows.LatestResult(open, 1));
+                // The same validated reconstruction reads through the range.
+                Assert.Equal(
+                    "complete",
+                    LlmJournalReconstruction.Reconstruct(rows, retried)[
+                        "completeness"
+                    ]!.GetValue<string>()
+                );
+                return true;
+            }
+        );
+    }
+
+    [Fact]
+    public async Task A_run_that_changed_models_names_both_and_shows_the_answering_prompt()
+    {
+        await using var backend = await CreateAsync();
+        await using var store = backend.Open();
+        var from = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
+        async Task Fail(string id, int attempt) =>
+            await store.AppendAttemptResultAsync(
+                id,
+                attempt,
+                "failure",
+                null,
+                new JsonObject { ["message"] = "unavailable" }
+            );
+        async Task<JsonObject> Overview(Foxwarm.Proposals.ReviewRun run) =>
+            await Process().OverviewAsync(run, CancellationToken.None);
+        Foxwarm.Channels.WebUi.ReviewProcess Process() => new(store, () => 0);
+        Foxwarm.Proposals.ReviewRun Run(string session) =>
+            new(
+                "run_" + session,
+                "review",
+                "a",
+                session,
+                from,
+                DateTimeOffset.UtcNow.ToUnixTimeMilliseconds(),
+                "done",
+                null,
+                0
+            );
+        async Task<string> Prompt(Foxwarm.Proposals.ReviewRun run) =>
+            (await Process().TextAsync(run, 0, "system", 0, CancellationToken.None))![
+                "text"
+            ]!.GetValue<string>();
+
+        var id = await StartAsync(store, "s", "review", "p/first");
+        await Fail(id, 1);
+        await store.AppendAttemptStartAsync(
+            id,
+            2,
+            "p/second",
+            null,
+            "t",
+            new JsonObject(),
+            "System for second"
+        );
+        // Until a model answers, the prompt is the one last sent.
+        Assert.Equal("System for second", await Prompt(Run("s")));
+        await store.AppendChatResultAsync(id, 2, Result(Usage(1, 2, 3, 0.25)));
+        var run = Run("s");
+        Assert.Equal(
+            ["p/first", "p/second"],
+            (await Overview(run))["models"]!.AsArray().Select(model => model!.GetValue<string>())
+        );
+        Assert.Equal("System for second", await Prompt(run));
+        var batch = await Process().BatchAsync(run, 0, 0, CancellationToken.None);
+        var failure = batch!["entries"]!.AsArray()[0]!;
+        Assert.Equal("failure", failure["type"]!.GetValue<string>());
+        Assert.Equal("p/first", failure["model"]!.GetValue<string>());
+
+        // The first model answered and a later attempt failed: its own prompt is shown.
+        var other = await StartAsync(store, "o", "review", "p/first");
+        await store.AppendChatResultAsync(other, 1, Result(Usage(1, 2, 3, 0.25)));
+        await store.AppendAttemptStartAsync(
+            await StartAsync(store, "o", "review", "p/first"),
+            2,
+            "p/second",
+            null,
+            "t",
+            new JsonObject(),
+            "System for second"
+        );
+        Assert.Equal("System", await Prompt(Run("o")));
+
+        // Nothing found: whether requests were sent is unknown.
+        Assert.Equal(
+            "not-kept",
+            (await Overview(Run("unrecorded")))["state"]!.GetValue<string>()
+        );
+    }
 
     [Fact]
     public async Task Stores_deltas_and_reconstructs_attempts_and_prompt_overrides()

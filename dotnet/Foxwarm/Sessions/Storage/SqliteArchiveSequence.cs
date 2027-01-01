@@ -214,6 +214,11 @@ internal static partial class SqliteArchiveSequence
 
     private const string Part = "p.fullkey";
 
+    // What a person sent is shown without the hint its file descriptors carry for the model. It
+    // goes before the text is cut, which could leave a part of it.
+    private static string WithoutHints(string text) =>
+        $"replace({text},'{Channels.ChannelFileNames.FolderHint.Replace("'", "''")}','')";
+
     // A ctl call keeps enough of its command and values to name the command it runs; a longer
     // command or values are cut, and such a call is shown as ctl.
     private const int CtlCommandLength = 4000;
@@ -288,10 +293,10 @@ internal static partial class SqliteArchiveSequence
             FROM json_each(message_json,'$.parts') p
             WHERE json_type(message_json,{Part}||'.functionResponse')='object'))
         ELSE json_object(
-          'system',(SELECT json_group_array({Text("message_json", $"{Part}||'.system'", 1600)})
+          'system',(SELECT json_group_array(substr({WithoutHints($"json_extract(message_json,{Part}||'.system')")},1,1600))
             FROM json_each(message_json,'$.parts') p
             WHERE json_type(message_json,{Part}||'.system')='text'),
-          'text',(SELECT substr(group_concat(json_extract(message_json,{Part}||'.text'),' '),1,{PreviewLength})
+          'text',(SELECT substr({WithoutHints($"group_concat(json_extract(message_json,{Part}||'.text'),' ')")},1,{PreviewLength})
             FROM json_each(message_json,'$.parts') p
             WHERE json_type(message_json,{Part}||'.text')='text'),
           'visible',json_extract(message_json,'$.modelVisible'))

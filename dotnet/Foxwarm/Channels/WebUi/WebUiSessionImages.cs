@@ -1,3 +1,4 @@
+using System.Text.Json;
 using System.Text.Json.Nodes;
 using System.Text.RegularExpressions;
 using Foxwarm.Images;
@@ -59,7 +60,7 @@ internal sealed partial class WebUIChannel
         var owner = await FindRouteAsync(request, id) ?? throw new WebUiAccessException();
         var snapshot = owner.Entry.Snapshot();
         var referenced = snapshot.History.Any(message =>
-            WebUiSessionImages.References(message.ToJson(), blobId)
+            WebUiSessionImages.References(message.Data, blobId)
         );
         var rawSeq =
             WebUiDownloadSignatures.Text(request.Query, "archiveSeq")
@@ -106,6 +107,24 @@ internal static class WebUiSessionImages
                 SessionWait.Text(part["inlineDataRef"]?["blobId"]) == blobId
                 || SessionWait.Text(part["audioRef"]?["blobId"]) == blobId
             );
+
+    // Read in place: a member's Chat checks every image it shows against the whole history.
+    internal static bool References(JsonElement message, string blobId)
+    {
+        if (!message.TryGetProperty("parts", out var parts) || parts.ValueKind != JsonValueKind.Array)
+            return false;
+        foreach (var part in parts.EnumerateArray())
+            if (part.ValueKind == JsonValueKind.Object && (Named(part, "inlineDataRef") || Named(part, "audioRef")))
+                return true;
+        return false;
+
+        bool Named(JsonElement part, string field) =>
+            part.TryGetProperty(field, out var reference)
+            && reference.ValueKind == JsonValueKind.Object
+            && reference.TryGetProperty("blobId", out var id)
+            && id.ValueKind == JsonValueKind.String
+            && id.ValueEquals(blobId);
+    }
 
     // Continuous pages carry committed message sequences. The browser must retain the sequence
     // when a compacted message is no longer present in active history.

@@ -51,6 +51,37 @@ New Sessions, and existing Sessions at their next normal refresh, pick up memory
 /session refresh-snapshot [session-id]
 ```
 
+## Proposals
+
+A review looks through a Session's work for lessons worth keeping and turns them into proposals: suggested changes to memory or Skills. Nothing changes until an administrator accepts one. Proposals are in Full mode, under **Proposals** at the top of the sidebar.
+
+### Start a review
+
+Review is off for each Agent until you turn it on: open **Proposals**, choose **Review settings**, select the Agent and turn on **Review**. Then:
+
+- **Review a Session:** open the Session's menu in the sidebar and choose **Review recent work**. It covers what has happened since the last review. In the conversation, `/review` does the same, and `/review msg#20-60` reviews only those messages. A review makes model requests with the Session's model.
+- **Review facts across Sessions:** turn on **Weekly fact promotion** in **Review settings**, or choose **Run fact promotion now**. It looks at facts recorded when conversations were compacted, in this Agent and the Agents it shares memory with.
+
+### What a proposal is based on
+
+Each proposal from a Session review says why it was made, and links to the messages behind it:
+
+- **Happened more than once:** the same thing came up repeatedly.
+- **Stated by the user:** you said that something should hold from now on. Your words are quoted.
+- **Existing text is wrong:** memory or a Skill says something that turned out to be incorrect.
+
+### See how a review went
+
+Choose **View process** in the bar above the reviewed conversation, or under **Recent runs** in **Review settings**. You see what the model was given, what it read and its answer, also while the review is still running. For fact promotion, you can also open the Agent's `fact-review` Session and select a run.
+
+### Accept or reject
+
+Open a proposal to compare the change with the current file:
+
+- **Accept** applies it. **Edit and accept** lets you change the text first. Sessions pick up changed memory as described in [When changes take effect](#when-changes-take-effect).
+- **Reject** discards it. Later reviews see the reason if you give one.
+- **Suggested tasks** are about something a review can't change itself, such as a project file. **Hand off as a task** gives one to a Session, which decides what to do.
+
 ## Sessions
 
 A **Session** is one conversation of an Agent. It has its own history, message queue, model choice and current [Node](/docs/nodes/). One Agent can have a main Session plus separate threads for reviews, experiments or recurring jobs, all sharing the Agent's memory.
@@ -91,12 +122,20 @@ In **Management › Agents**, choose **New agent**. Start from a template, or ch
 
 ### Start from a template
 
-- **Project lead**: The one you talk to. Its main Session splits up the work, hands it to child Sessions, checks the results and reports back. When the work calls for it, it suggests adding Agents, such as a worker, one for shared memory, or product and testing roles, and creates them once you agree. It has no extra limits, so asking you first is an instruction in its memory, not a permission. The Agents that do the work can have limits.
+- **Project lead**: The one you talk to. It splits up the work, hands it to helpers, checks the results and reports back. When the work calls for it, it suggests adding Agents, such as one that does the work, one for shared memory, or ones for product and testing, and creates them once you agree. It has no extra limits: asking you first is an instruction in its prompt, and permissions don't enforce it. The Agents that do the work can have limits.
 - **Weekly check**: Checks one machine's disks, services, backups and updates.
 - **Channel assistant**: Answers other people's questions in a chat app.
 - **Topic watch**: Searches for what you follow and reports only what's new.
 
-Each template shows a sample result, what the Agent does first, its permissions and anything it still needs, such as a separate Node or a chat channel. Choose **Use this template**, check the form and create the Agent. The first message is then ready in the message box; nothing happens until you send it. If the template has a schedule, it runs only when you turn it on.
+Each template shows a sample result, what the Agent does first, its permissions and anything it still needs, such as a separate Node (another machine) or a chat channel. Choose **Use this template**, answer two or three questions and create the Agent.
+
+- Project lead needs only the project's name. Choose the project folder and it looks through the files there first to understand the project; leave it empty if there is no folder yet, and it talks the project over with you first.
+- With more than one Node available, the form asks for the **Node**, the machine the Agent works on.
+- Weekly check can look at another Node, or at `master`, the machine Foxwarm is installed on, if you select **Check this machine**. It can then run any command there. Channel assistant needs a separate Node.
+- **Permissions** says in a line what the Agent can do. Choose **Change** to pick others.
+- The display name, Agent ID and prompt are already filled in. Open **More settings** to change them.
+
+The first message is then ready in the message box. Change it if you like; the Agent starts working once you send it. If the template has a schedule, it runs by itself only when you select it. Topic watch can run on a schedule once the default model can search the web.
 
 To reuse a setup of your own, ask an agent to write a template for it. Your templates appear below the built-in ones.
 

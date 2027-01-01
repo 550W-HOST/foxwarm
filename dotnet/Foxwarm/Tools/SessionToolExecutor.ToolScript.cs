@@ -245,6 +245,12 @@ internal sealed partial class SessionToolExecutor
                         }
                     if (execution.ExecPlacement is { } placement)
                         context.ExecPlacementObserved?.Invoke(placement);
+                    // A direct call's caption is in its arguments; a script's are not kept.
+                    if (
+                        resolved.Name == "send_file"
+                        && FileCaptions.Record(hosted.Id, resolved.Args, execution.Response) is { } caption
+                    )
+                        context.FileCaptioned?.Invoke(caption);
                     if (execution.Target is { } target)
                         context.TargetObserved?.Invoke(target);
                     if (execution.ResolvedPaths is { Count: > 0 } paths)

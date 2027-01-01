@@ -6,6 +6,7 @@ import test from 'node:test'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 
 import * as esbuild from 'esbuild'
+import { Marked } from 'marked'
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url))
 const webuiRoot = path.resolve(__dirname, '..')
@@ -149,6 +150,70 @@ test('autolinks keep path text and existing ASCII URL behavior', () => {
 
   const balanced = renderMarkdownWithSanitizer('http://example.test/path(ok)_test。', identitySanitizer)
   assert.match(balanced, /href="http:\/\/example\.test\/path\(ok\)_test">http:\/\/example\.test\/path\(ok\)_test<\/a>。<\/p>/)
+})
+
+test('emphasis next to CJK text may start or end with punctuation', () => {
+  const html = source => renderMarkdownWithSanitizer(source, identitySanitizer).trim()
+  for (const [source, expected] of [
+    ['**这台电脑（master）**上', '<strong>这台电脑（master）</strong>上'],
+    ['**9 点（UTC+8）**检查', '<strong>9 点（UTC+8）</strong>检查'],
+    ['请打开**「设置」**页', '请打开<strong>「设置」</strong>页'],
+    ['请看*「设置」*页', '请看<em>「设置」</em>页'],
+    ['***（重要）***内容', '<em><strong>（重要）</strong></em>内容'],
+    ['**「甲」**和**「乙」**', '<strong>「甲」</strong>和<strong>「乙」</strong>'],
+    ['打开**`a.md`（可选）**后', '打开<strong><code>a.md</code>（可选）</strong>后'],
+    // These already rendered.
+    ['**中文**English', '<strong>中文</strong>English'],
+    ['中文 **「甲」** 中文', '中文 <strong>「甲」</strong> 中文'],
+  ]) assert.equal(html(source), `<p>${expected}</p>`, source)
+})
+
+test('CJK emphasis leaves code, links, plain English and unfinished text as they were', () => {
+  const html = source => renderMarkdownWithSanitizer(source, identitySanitizer).trim()
+  assert.equal(html('`**「甲」**乙`'), '<p><code>**「甲」**乙</code></p>')
+  assert.equal(html('```\n**「甲」**乙\n```'), '<pre><code>**「甲」**乙\n</code></pre>')
+  assert.match(html('[文档](http://example.test/**（甲）**乙)'), /href="http:\/\/example\.test\/\*\*%EF%BC%88%E7%94%B2%EF%BC%89\*\*%E4%B9%99">文档<\/a>/)
+  assert.equal(html('**"a"**b, 2 * 3 * 4, snake_case_name and **bold (x)**y'), '<p>**&quot;a&quot;**b, 2 * 3 * 4, snake_case_name and **bold (x)**y</p>')
+
+  // While a reply streams, no prefix shows more asterisks than plain Marked does.
+  const plain = new Marked({ breaks: true, gfm: true })
+  const stars = value => value.replace(/<[^>]*>/g, '').split('*').length - 1
+  const reply = '**这台电脑（master）**上，*「设置」*页里 **a** 和**「乙」**：\n\n- ***（重要）***内容\n- 5 * 3，`**「丙」**丁`'
+  for (let end = 1; end <= reply.length; end++) {
+    const prefix = reply.slice(0, end)
+    assert.ok(stars(html(prefix)) <= stars(plain.parse(prefix)), prefix)
+  }
+})
+
+test('CJK emphasis pairs around formulas and bare URLs, streamed or final', () => {
+  const html = (source, streaming) => renderAssistantMarkdownSegmentsWithSanitizer(source, identitySanitizer, { streaming })
+    .map(segment => segment.html ?? '').join('').trim().replaceAll(' target="_blank" rel="noopener noreferrer"', '')
+  const formulas = value => [...value.matchAll(/<annotation encoding="application\/x-tex">([^<]*)</g)].map(match => match[1])
+  const links = value => [...value.matchAll(/href="([^"]*)"/g)].map(match => match[1])
+  for (const streaming of [true, false]) {
+    for (const [source, tag, formula] of [
+      ['取**\\(x^* = 1\\)**为最优解。', 'strong', 'x^* = 1'],
+      ['取*\\(x^*\\)*为最优解。', 'em', 'x^*'],
+      ['取**\\[x^* = 1\\]**为最优解。', 'strong', 'x^* = 1'],
+      ['取**「\\(a^* b\\)」**为最优解。', 'strong', 'a^* b'],
+      ['取~~\\(a ~~ b\\)~~为最优解。', 'del', 'a ~~ b'],
+    ]) {
+      const result = html(source, streaming)
+      assert.deepEqual(formulas(result), [formula], source)
+      assert.match(result, new RegExp(`^<p>取<${tag}>.*</${tag}>为最优解。</p>$`, 's'), source)
+      // A formula still being written shows as it did, without emphasis inside it.
+      for (let end = 1; end < source.indexOf('\\', 5); end++) assert.doesNotMatch(html(source.slice(0, end), streaming), /<(em|strong|del)>/, source.slice(0, end))
+    }
+    assert.equal(html('读取*（https://example.test/a*b）*后', streaming), '<p>读取<em>（<a href="https://example.test/a*b">https://example.test/a*b</a>）</em>后</p>')
+    assert.deepEqual(links(html('读取**「https://example.test/**/x?q=*&n=1」**后', streaming)), ['https://example.test/**/x?q=*&n=1'])
+    // Emphasis that ends at a URL still ends there, and code keeps what looks like a formula.
+    assert.equal(html('**https://example.test/a**后面和**「乙」**丙', streaming), '<p><strong><a href="https://example.test/a">https://example.test/a</a></strong>后面和<strong>「乙」</strong>丙</p>')
+    assert.equal(html('写 `\\(` 和**「乙」**丙，再写 `\\)`', streaming), '<p>写 <code>\\(</code> 和<strong>「乙」</strong>丙，再写 <code>\\)</code></p>')
+    assert.equal(html('**用 \\( 开头**，正文', streaming), '<p><strong>用 ( 开头</strong>，正文</p>')
+    assert.equal(html('**用 \\( 开头**，用 \\) 结尾', streaming), '<p><strong>用 ( 开头</strong>，用 ) 结尾</p>')
+    // A lone asterisk doesn't pair into a formula.
+    assert.deepEqual(formulas(html('*（\\(x^* = 1\\)）为注', streaming)), ['x^* = 1'])
+  }
 })
 
 test('Markdown after an autolink still parses', () => {

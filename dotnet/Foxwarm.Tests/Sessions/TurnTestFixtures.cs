@@ -35,7 +35,9 @@ internal sealed class ControlledChat : IChatService
             }
         );
 
-    public void Complete(string result) => pendingResult?.TrySetResult(ChatResult.Text(result));
+    public void Complete(string result) => Complete(ChatResult.Text(result));
+
+    public void Complete(ChatResult result) => pendingResult?.TrySetResult(result);
 
     public async Task WaitForStarted(string sessionId) =>
         await startedById.GetOrAdd(sessionId, _ => NewSignal()).Task;

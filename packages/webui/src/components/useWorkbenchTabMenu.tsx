@@ -1,6 +1,7 @@
 import { useMemo, useState, type MouseEvent } from 'react'
 import { Bookmark, Copy, ExternalLink, ListX, RotateCcw, SquareX, X } from 'lucide-react'
 import ContextMenu, { type ContextMenuEntry } from './ContextMenu'
+import { copyTextToClipboard } from '../clipboard'
 import type { WorkbenchTab } from '../workbench/types'
 import { useI18n } from '../i18n/react'
 
@@ -23,26 +24,7 @@ interface TabContextMenuState {
   preferredPlacement?: 'point' | 'bottom-start' | 'bottom-end'
 }
 
-async function copyTextToClipboard(text: string) {
-  try {
-    if (navigator.clipboard?.writeText) {
-      await navigator.clipboard.writeText(text)
-      return
-    }
-  } catch {
-    // Fallback below
-  }
-
-  const textarea = document.createElement('textarea')
-  textarea.value = text
-  textarea.setAttribute('readonly', 'true')
-  textarea.style.position = 'fixed'
-  textarea.style.opacity = '0'
-  document.body.appendChild(textarea)
-  textarea.select()
-  document.execCommand('copy')
-  document.body.removeChild(textarea)
-}
+const copy = (text: string) => void copyTextToClipboard(text).catch(error => console.error('Failed to copy from the tab menu:', error))
 
 function getTabCopyId(tab: WorkbenchTab) {
   if (tab.type === 'chat') return tab.sessionId
@@ -82,7 +64,7 @@ export function useWorkbenchTabMenu({ tabs, onCloseTab, onKeepTab, onMoveTabToNe
       label: t('workbench.menu.copyId'),
       icon: <Copy className="h-4 w-4" />,
       onSelect: () => {
-        void copyTextToClipboard(getTabCopyId(contextMenuTab))
+        copy(getTabCopyId(contextMenuTab))
       },
     })
 
@@ -92,7 +74,7 @@ export function useWorkbenchTabMenu({ tabs, onCloseTab, onKeepTab, onMoveTabToNe
         label: t('workbench.menu.copyPath'),
         icon: <Copy className="h-4 w-4" />,
         onSelect: () => {
-          void copyTextToClipboard(copyPath)
+          copy(copyPath)
         },
       })
     }

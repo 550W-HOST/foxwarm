@@ -321,6 +321,12 @@ journeys:
         sources:
           - test: mainHostProposals.e2e.mjs
             shots: ['*']
+      - id: review-process
+        title: See how a review or fact promotion went
+        titleZh: 查看复盘和事实提升的过程
+        sources:
+          - test: mainHostReviewProcess.e2e.mjs
+            shots: ['*']
       - id: compaction-recall
         title: Compacted context and recall
         titleZh: 上下文压缩与回忆

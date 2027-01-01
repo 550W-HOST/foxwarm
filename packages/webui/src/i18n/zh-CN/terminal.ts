@@ -28,7 +28,6 @@ const zh: Translation<typeof en> = {
   'terminal.keyboard.copy': '复制',
   'terminal.keyboard.paste': '粘贴',
   'terminal.keyboard.nothingSelected': '没有选中内容',
-  'terminal.keyboard.copyUnavailable': '无法复制',
   'terminal.keyboard.copied': '已复制',
   'terminal.keyboard.copyBlocked': '复制被浏览器阻止',
   'terminal.keyboard.pasteUnavailable': '无法粘贴',

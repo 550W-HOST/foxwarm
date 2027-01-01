@@ -546,6 +546,10 @@ internal static class ProposalTools
         if (!full)
             return row;
         row["reason"] = draft.Reason;
+        if (draft.Basis is { } basis)
+            row["basis"] = basis;
+        if (draft.Quote is { } quote)
+            row["quote"] = quote;
         row["evidence"] = new JsonArray(draft.Evidence.Select(item => (JsonNode?)item).ToArray());
         if (draft.Details is { } details)
             row["details"] = details;

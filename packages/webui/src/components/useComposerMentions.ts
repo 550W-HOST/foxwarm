@@ -4,13 +4,14 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { API_BASE_PATH } from '../config'
 import {
-  filterEntries, holdsWords, isDriveList, mayBeName, parentMentionDirectory, parseDirectoryEntries, parseMentionQuery, referencePath,
+  filterEntries, holdsWords, isDriveList, mayBeName, parentMentionDirectory, parseMentionQuery, referencePath,
   relativeMentionPath, resolveMentionDirectory, shownPath, type DirectoryEntry, type MentionQuery, type MentionTrigger,
 } from '../composerMentions'
 import { readRecentMentions, readRecentSessions, readSessionsById, recentFirst, recordRecentMention, searchSessions } from '../globalSearch'
 import { useI18n } from '../i18n/react'
 import { isMember } from '../memberAccess'
 import type { MessageReference, ReferenceIcon } from '../messageReference'
+import { FOLDER_TIMEOUT_MS, HOME, readFolder } from '../nodeFolders'
 import { filterNodeLaunchTargets, orderNodeRows } from '../nodeLaunch'
 import { getNodeTargetAvailability } from '../nodeTargets'
 import { sessionDisplayTitle } from '../sessionTitle'
@@ -36,8 +37,7 @@ export type MentionRow = {
 export type MentionFiles = { node: string; cwd: string | null }
 
 const EMPTY_ROWS = 4, SEARCH_ROWS = 5, ENTRY_ROWS = 50, SEARCHED_SESSIONS = 20
-const SEARCH_DELAY_MS = 150, FOLDER_TIMEOUT_MS = 15_000
-const HOME = '~'
+const SEARCH_DELAY_MS = 150
 const spaced = (text: string) => /\s/.test(text)
 
 /** The Sessions found for a text. `all`: no other Session matches it. */
@@ -49,14 +49,6 @@ type Listing = { status: 'loading' } | { status: 'ready'; path: string; entries:
 
 /** Home directories Nodes have named, for this page. */
 const homes = new Map<string, string>()
-
-async function readFolder(node: string, path: string, memberSession: string | null, signal: AbortSignal): Promise<{ path: string; entries: DirectoryEntry[] }> {
-  const params = new URLSearchParams({ nodeId: node, path, ...(memberSession ? { sessionId: memberSession } : {}) })
-  const response = await fetch(`${API_BASE_PATH}/vscode-web/fs/read-directory?${params}`, { credentials: 'same-origin', signal })
-  const payload = await response.json().catch(() => null)
-  if (!response.ok) throw Object.assign(new Error(typeof payload?.error === 'string' ? payload.error : `HTTP ${response.status}`), { code: String(payload?.code ?? '') })
-  return { path: typeof payload?.path === 'string' ? payload.path : path, entries: parseDirectoryEntries(payload) }
-}
 
 /** The Node's default directory, for a Session without its own; undefined until the answer is there. */
 function useDefaultCwd(sessionId: string, node: string | null, wanted: boolean): string | null | undefined {

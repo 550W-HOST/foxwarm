@@ -1,6 +1,7 @@
 import { Check, Code, Copy, Eye } from 'lucide-react'
 import { memo, type ReactNode, useCallback, useEffect, useRef, useState } from 'react'
-import { copyTextToClipboard, IconToggleButton } from './chatShared'
+import { copyTextToClipboard } from '../clipboard'
+import { IconToggleButton } from './chatShared'
 import { getMermaidSourcePolicyError } from './mermaidPolicy'
 import { mermaidThemeFromSnapshot } from '../theme/integrations'
 import type { ThemeRuntimeSnapshot } from '../theme/runtime'

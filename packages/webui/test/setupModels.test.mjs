@@ -67,15 +67,30 @@ const SYNTH_SERVICES = [
     recommendedModels: ['deepseek-chat'],
   },
   {
-    id: 'moonshot',
+    id: 'kimi',
     name: 'Kimi',
     group: 'more',
     providerType: 'openai-completions',
     baseUrl: 'https://api.moonshot.ai/v1',
     protocols: ['openai-completions'],
-    extraHosts: ['api.moonshot.cn'],
+    region: 'global',
     requiresKey: true,
     keyPrefix: ['sk-'],
+    listModels: true,
+    supports: [],
+    recommendedModels: ['kimi-k2'],
+  },
+  {
+    id: 'kimi-cn',
+    name: 'Kimi',
+    group: 'more',
+    region: 'china',
+    regionOf: 'kimi',
+    providerType: 'openai-completions',
+    baseUrl: 'https://api.moonshot.cn/v1',
+    protocols: ['openai-completions'],
+    requiresKey: true,
+    keyPrefix: [],
     listModels: true,
     supports: [],
     recommendedModels: ['kimi-k2'],
@@ -337,11 +352,12 @@ test('pasted :8080 curl and Kimi .cn preserve exact endpoint; protocols and .env
   assert.equal(localCurl?.providerType, 'openai-completions')
   assert.equal(localCurl?.apiKey, 'sk-local-8080-token')
 
-  // 2. Kimi api.moonshot.cn must NOT turn into api.moonshot.ai.
+  // 2. Each Kimi site matches its own row: api.moonshot.cn must NOT turn into api.moonshot.ai.
   const kimiCn = mod.parsePastedInput('https://api.moonshot.cn/v1', SYNTH_SERVICES)
   assert.equal(kimiCn?.kind, 'url')
-  assert.equal(kimiCn?.service, null)
+  assert.equal(kimiCn?.service?.id, 'kimi-cn')
   assert.equal(kimiCn?.baseUrl, 'https://api.moonshot.cn/v1')
+  assert.equal(mod.parsePastedInput('https://api.moonshot.ai/v1', SYNTH_SERVICES)?.service?.id, 'kimi')
 
   // 3. Exact OpenAI Chat Completions curl matches OpenAI AND keeps Chat Completions protocol.
   const openaiChat = mod.parsePastedInput(
@@ -669,6 +685,14 @@ providers:
     apiKey: 'k1',
   })
 
+  // A merged address is the one the request names, not the default the entry would have without it.
+  const mergedYaml = 'base: &base {baseUrl: "https://relay.example/a%2Fb/v1", apiKey: k1}\nproviders:\n  relay:\n    <<: *base\n    providerType: openai-completions\n    models: [relay-m]\n'
+  assert.deepEqual(compMod.getProviderModelCompletionContext(mergedYaml, mergedYaml.indexOf('relay-m') + 3)?.connection, {
+    providerType: 'openai-completions',
+    baseUrl: 'https://relay.example/a%2Fb/v1',
+    apiKey: 'k1',
+  })
+
   // Legacy provider omitting apiKey includes providerKey so backend can match saved fallback
   const legacyYaml = `providers:
   legacy:
@@ -777,6 +801,31 @@ test('model test requests merge the model connection over the provider draft', (
     baseUrl: 'http://127.0.0.1:9/v1',
   })
   assert.equal(mod.secretNameForModel('Relay', 'gpt-5.1/fast'), 'relay-gpt-5-1-fast-key')
+})
+
+test('a key prefix several services share asks whose key it is; a distinctive one is recognized', () => {
+  const generic = 'sk-' + 'a1'.repeat(16)
+  const choice = mod.parsePastedInput(generic, SYNTH_SERVICES)
+  assert.equal(choice?.kind, 'key-choice')
+  assert.deepEqual(choice.services.map((s) => s.id), ['openai', 'deepseek', 'kimi'])
+  assert.equal(choice.apiKey, generic)
+  // The same key under a name that says nothing about the service is just as unclear.
+  assert.equal(mod.parsePastedInput(`LLM_API_KEY=${generic}`, SYNTH_SERVICES)?.kind, 'key-choice')
+  for (const [text, id] of [['sk-proj-synthetic-1234', 'openai'], ['sk-ant-synthetic-1234', 'anthropic'],
+    [`MOONSHOT_API_KEY=${generic}`, 'kimi'], [`OPENAI_API_KEY=${generic}`, 'openai']]) {
+    const detected = mod.parsePastedInput(text, SYNTH_SERVICES)
+    assert.equal(detected?.kind, 'service-key', text)
+    assert.equal(detected.service.id, id)
+  }
+})
+
+test('a service with two sites starts on the one the interface language suggests', () => {
+  const kimi = SYNTH_SERVICES.find((s) => s.id === 'kimi')
+  assert.deepEqual(mod.serviceSites(kimi, SYNTH_SERVICES).map((s) => s.id), ['kimi-cn', 'kimi'])
+  assert.equal(mod.defaultServiceSite(kimi, SYNTH_SERVICES, 'zh-CN').id, 'kimi-cn')
+  assert.equal(mod.defaultServiceSite(kimi, SYNTH_SERVICES, 'en').id, 'kimi')
+  const openai = SYNTH_SERVICES.find((s) => s.id === 'openai')
+  assert.equal(mod.defaultServiceSite(openai, SYNTH_SERVICES, 'zh-CN').id, 'openai')
 })
 
 test('unique secret names keep room for the numeric suffix', async () => {

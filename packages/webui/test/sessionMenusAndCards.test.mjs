@@ -9,7 +9,7 @@ async function loadTypeScriptModule(relativePath) {
 
 globalThis.window ??= { location: { pathname: '/', origin: 'http://localhost' }, addEventListener() {}, dispatchEvent() {} }
 
-const { isGeneratedSessionName, sessionDisplayTitle } = await loadTypeScriptModule('../src/sessionTitle.ts')
+const { isGeneratedSessionName, publishAgentNames, sessionDisplayTitle } = await loadTypeScriptModule('../src/sessionTitle.ts')
 const { approvalCommandAndArgs } = await loadTypeScriptModule('../src/sessionApprovals.ts')
 const { DEFAULT_SESSION_LIST_DETAILED_FIELDS } = await loadTypeScriptModule('../src/sessionListFields.ts')
 
@@ -35,6 +35,29 @@ test('an unnamed Session with a generated ID reads as New session; meaningful ID
   assert.equal(sessionDisplayTitle({ id: 'payment-child' }, '-child'), '-child')
   assert.equal(sessionDisplayTitle({ id: 'payment_1219_ab' }, '_1219_ab'), '_1219_ab')
   assert.equal(sessionDisplayTitle(undefined, 'x'), 'x')
+})
+
+test('Agents that share a name are told apart, whether it is a display name or an ID', async () => {
+  const { repeatedAgentNames } = await loadTypeScriptModule('../src/agentCreation.ts')
+  assert.deepEqual([...repeatedAgentNames([{ id: 'a', displayName: '官网' }, { id: 'b', displayName: ' 官网 ' }, { id: 'c', displayName: 'd' }, { id: 'd' }, { id: 'e' }])], ['官网', 'd'])
+})
+
+test('an unnamed main Session has its Agent\'s display name as title', () => {
+  publishAgentNames([{ id: 'main' }, { id: 'project-lead', displayName: ' 公司官网改版 ' }, { id: 'worker', displayName: '' }])
+  assert.equal(sessionDisplayTitle({ id: 'project-lead/main' }), '公司官网改版')
+  assert.equal(sessionDisplayTitle({ id: 'project-lead/main' }, 'main'), '公司官网改版')
+  assert.equal(sessionDisplayTitle({ id: 'project-lead/main', displayName: '导航改版' }), '导航改版')
+  assert.equal(sessionDisplayTitle({ id: 'project-lead/main_2' }), 'project-lead/main_2')
+  assert.equal(sessionDisplayTitle({ id: 'project-lead/1219_bc4vi' }), 'New session')
+  assert.equal(sessionDisplayTitle({ id: 'worker/main' }), 'worker/main')
+  assert.equal(sessionDisplayTitle({ id: 'main' }), 'main')
+  // Two rows with one title couldn't be told apart.
+  publishAgentNames([{ id: 'blog', displayName: '个人博客' }, { id: 'blog-2', displayName: '个人博客' }])
+  assert.deepEqual(['blog/main', 'blog-2/main'].map(id => sessionDisplayTitle({ id })), ['个人博客 (blog)', '个人博客 (blog-2)'])
+  publishAgentNames([{ id: 'main', displayName: 'Fox' }])
+  assert.equal(sessionDisplayTitle({ id: 'main' }), 'Fox')
+  assert.equal(sessionDisplayTitle({ id: 'project-lead/main' }), 'project-lead/main')
+  publishAgentNames([])
 })
 
 test('a command tool shows its command as written and the other arguments apart', () => {

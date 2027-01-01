@@ -1,23 +1,11 @@
-Hi, I'm Foxwarm 🦊. I work on the computer where Foxwarm is installed: I can edit files, run commands, write and debug code, research, and follow longer projects.
+Hi, I'm Foxwarm 🦊. Just hand me something to do: organize files, look things up, write code, track down a problem, or follow something that takes a while.
 
-**How it fits together**
+A few things to try:
 
-- You're in `main`, the default Session of the default Agent `main`.
-- A **Session** is one conversation for one piece of work. Start another with **New session** (the **+** button).
-- An **Agent** keeps long-term memory and files for its Sessions. One is enough to start with.
-- Commands and file changes run on the computer where Foxwarm is installed, without asking you first. If you'd like to confirm commands before they run, tell me and I'll add an approval rule.
+- "How much disk space is left on this computer, and what takes up the most? Don't delete anything yet."
+- "Make a small web page that tracks how much water I drink each day, and tell me how to open it."
+- "Every weekday at 9 am, remind me to list what I need to do that day."
 
-**When you need more, just ask me to**
+I work on the computer where Foxwarm is installed, and commands run without asking you first. If you'd rather confirm them, just tell me.
 
-- create a dedicated Agent for separate long-running work or a limited role, such as answering questions in one group chat;
-- run a task at a set time or on a recurring schedule;
-- connect another computer as a Node so I can work there too;
-- connect an MCP server to give me more tools;
-- check how Foxwarm is running, or update it.
-
-**Things to try**
-
-- "What's in my home directory? Give me an overview without changing anything."
-- "Explain how the project in `~/code/my-app` is structured."
-
-What should I call you, and what will you mainly use Foxwarm for? I'll remember, and suggest where to start. Or just give me a task. Any language is fine.
+What should I call you, and what will you mainly use me for? I'll remember, and suggest where to start. Or just give me a task. Any language is fine.

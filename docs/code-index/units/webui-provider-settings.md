@@ -9,10 +9,11 @@ The settings of one provider in Management › Models, opened from its row in th
 
 ## Behavior
 
-- `ProviderSettingsDialog` edits `service`, protocol, base URL, API key with secret storage, provider limits, list prices, empty-response handling and web search, and removes the provider. `updateProviderSettingsInYaml` receives only the changed fields, so untouched keys and comments stay as they are. A field that is an alias, carries a referenced anchor or merges is read-only.
+- `ProviderSettingsDialog` edits `service`, protocol, base URL, an API key written in the file (with secret storage), provider limits, list prices, empty-response handling and web search, and removes the provider. `updateProviderSettingsInYaml` receives only the changed fields, so untouched keys and comments stay as they are. A field that is an alias, carries a referenced anchor or merges is read-only.
 
 - **Layout.** Three borderless groups separated by hairlines, in order of use: connection (service, protocol, base URL, API key), the web search switch, and **Advanced**, closed on open, with context window, max output, empty responses, per-message effort and list prices. A switch row has no frame, because a frame makes it read as an input.
 - **Values without a choice** are text, not a disabled Select: ChatGPT's service, and the protocol of a service that offers only one. A Select that is only locked (shared YAML, service list unavailable) stays disabled under the notice that says why.
+- **A saved key** reads **Saved key** with **Replace key**, which opens the [one-step dialog](./webui-model-keys.md#d-setup-replace-key) on top. It is off while the service or address is edited but not applied, since the new key would be checked against the old connection.
 - **Closed Advanced** lists every value the draft sets, by name and value, or else names its contents. Its fields stay mounted, so the browser still checks numbers on apply; a refused one opens the section and takes focus.
 
 ## Models dialog keyboard

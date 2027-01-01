@@ -1,18 +1,21 @@
 import { isMember } from '../memberAccess'
 import { createPortal } from 'react-dom'
-import { lazy, Suspense, useContext, useEffect, useRef, useState } from 'react'
+import { lazy, Suspense, useContext, useEffect, useMemo, useRef, useState } from 'react'
 import { OverlayOwnerVisible } from './menuPositioning'
 import { useConfirm } from './ConfirmDialog'
 import { same } from '../agentPermissions'
 import { ArrowLeft, ChevronDown, Plus, Snowflake, X } from 'lucide-react'
 import FrozenAgentLine from './FrozenAgentLine'
 import { makeApiUrl } from '../config'
-import { AgentPartlyCreatedError } from '../createAgent'
-import { agentDisplayName, agentStartLocation, childStartLocation, runtimeChoices, validateAgentId, validateSessionId, type AgentCreationRequest, type AgentSummary, type RuntimeChoice, type SessionRuntimeSelection } from '../agentCreation'
+import { AgentCreationUnknownError, AgentIdTakenError, AgentPartlyCreatedError } from '../createAgent'
+import { agentDisplayName, agentStartLocation, childStartLocation, repeatedAgentNames, runtimeChoices, validateAgentId, validateSessionId, type AgentCreationRequest, type AgentSummary, type RuntimeChoice, type SessionRuntimeSelection } from '../agentCreation'
 import { parseAgentDefaultNode, parseWebUiNodeTargets, type WebUiNodeTarget } from '../nodeTargets'
-import AgentSettingsFields, { agentCreationRequest, DEFAULT_CREATION_CHOICES, EMPTY_AGENT_SETTINGS, nodeDisplayName, templateDraft, unfinishedCreationChoice, type AgentCreationChoices, type AgentSettingsDraft } from './AgentSettingsFields'
+import AgentSettingsFields, { agentCreationRequest, DEFAULT_CREATION_CHOICES, EMPTY_AGENT_SETTINGS, nodeDisplayName, unfinishedCreationChoice, useStartNode, type AgentCreationChoices, type AgentSettingsDraft } from './AgentSettingsFields'
+import AgentTemplateFields, { isFolderProblem, startingNode, templateCreationRequest, templateDraft, templateNode, templateProblem, type AgentTemplateDraft, type NodeListState, type TemplateProblem } from './AgentTemplateFields'
 import { WarningNote } from './AgentPermissionPicker'
 import { isFinishedTemporary } from '../temporaryAgents'
+import { notifyAgentsChanged } from '../agentTransfers'
+import { checkFolder, createFolder } from '../nodeFolders'
 import Select from './Select'
 import { useI18n } from '../i18n/react'
 import { recordDirectoryMasterNode, useMasterNodeOffered } from '../masterNode'
@@ -23,6 +26,7 @@ import type { AgentTemplate } from '../agentTemplates'
 const AgentTemplateChooser = lazy(() => import('./AgentTemplateChooser'))
 
 type CreationMode = 'agent' | 'session'
+const NO_NODES: WebUiNodeTarget[] = []
 /** Opens the New session dialog for a child of an existing Session. */
 /** Presets for the New session dialog: an Agent, and optionally the parent of a child Session. */
 export interface SessionCreationRequest {
@@ -80,19 +84,33 @@ export default function AgentCreationMenu({
   const [agentId, setAgentId] = useState('')
   const [agentSettings, setAgentSettings] = useState<AgentSettingsDraft>(EMPTY_AGENT_SETTINGS)
   const [agentChoices, setAgentChoices] = useState<AgentCreationChoices>(DEFAULT_CREATION_CHOICES)
-  // New agent starts by choosing a purpose; the form follows, blank or filled in from a template.
+  // New agent starts by choosing a purpose; the form follows: a template's questions, or the plain form when this is null.
   const [choosing, setChoosing] = useState(false)
-  const [initialDraft, setInitialDraft] = useState({ agentId: '', settings: EMPTY_AGENT_SETTINGS, choices: DEFAULT_CREATION_CHOICES })
+  const [fromTemplate, setFromTemplate] = useState<AgentTemplateDraft | null>(null)
+  const [searchesWeb, setSearchesWeb] = useState<boolean | null>(null)
+  const [templateRefusal, setTemplateRefusal] = useState<{ kind: TemplateProblem } | null>(null)
+  const [takenIds, setTakenIds] = useState<string[]>([])
+  const [initialDraft, setInitialDraft] = useState<{ agentId: string; settings: AgentSettingsDraft; choices: AgentCreationChoices; template: AgentTemplateDraft | null }>({ agentId: '', settings: EMPTY_AGENT_SETTINGS, choices: DEFAULT_CREATION_CHOICES, template: null })
   // Set when the Agent was created but a later step failed; the form can't be submitted again.
   const [partlyCreated, setPartlyCreated] = useState<AgentPartlyCreatedError | null>(null)
+  // The ID of a request that got no answer: the Agent may exist, so another attempt keeps the ID.
+  const [attemptedId, setAttemptedId] = useState<string | null>(null)
   const [nodes, setNodes] = useState<WebUiNodeTarget[]>(() => parseWebUiNodeTargets({ nodes: [] }))
   // Undefined until the Node directory has answered.
   const [installDefaultNode, setInstallDefaultNode] = useState<string | null | undefined>(undefined)
+  const [nodeList, setNodeList] = useState<NodeListState>('loading')
+  const [nodeListAttempt, setNodeListAttempt] = useState(0)
+  // What an earlier opening read may have changed since.
+  const currentNodes = nodeList === 'ready' ? nodes : NO_NODES
+  const currentDefault = nodeList === 'ready' ? installDefaultNode : undefined
+  // The folder someone asked to create, until it is known to be there.
+  const wantedFolder = useRef<{ node: string | null; path: string } | null>(null)
   const masterOffered = useMasterNodeOffered()
   const [sessionAgent, setSessionAgent] = useState('')
   // Finished temporary Agents aren't offered for new Sessions, unless one was asked for by name.
   const [requestedAgent, setRequestedAgent] = useState('')
-  const agents = allAgents.filter(agent => !isFinishedTemporary(agent) || agent.id === requestedAgent)
+  const agents = useMemo(() => allAgents.filter(agent => !isFinishedTemporary(agent) || agent.id === requestedAgent), [allAgents, requestedAgent])
+  const repeatedNames = useMemo(() => repeatedAgentNames(agents), [agents])
   const [sessionId, setSessionId] = useState('')
   const [runtime, setRuntime] = useState<SessionRuntimeSelection>('foxwarm')
   // Null until edited: the field then follows the selected Agent's default directory.
@@ -109,7 +127,7 @@ export default function AgentCreationMenu({
   // Session ID, runtime and working directory are rarely changed; they wait behind More options.
   const [moreOptionsOpen, setMoreOptionsOpen] = useState(false)
   const triggerRef = useRef<HTMLButtonElement>(null)
-  const agentIdInputRef = useRef<HTMLInputElement>(null)
+  const agentFormRef = useRef<HTMLDivElement>(null)
   const sessionIdInputRef = useRef<HTMLInputElement>(null)
   const createButtonRef = useRef<HTMLButtonElement>(null)
   const newAgentButtonRef = useRef<HTMLButtonElement>(null)
@@ -123,7 +141,7 @@ export default function AgentCreationMenu({
     const timer = window.setTimeout(() => {
       // Someone already typing in another field keeps the focus; what they type next belongs there.
       if (document.activeElement?.matches('form[role="dialog"] :is(input, textarea)')) return
-      if (mode === 'agent') agentIdInputRef.current?.focus()
+      if (mode === 'agent') agentFormRef.current?.querySelector<HTMLElement>('input, textarea')?.focus()
       else if (agents.length > 0) createButtonRef.current?.focus()
       else newAgentButtonRef.current?.focus()
     }, 0)
@@ -147,17 +165,24 @@ export default function AgentCreationMenu({
   useEffect(() => {
     if (!open || isMember()) return
     const controller = new AbortController()
+    setNodeList('loading')
     void fetch(makeApiUrl('/nodes'), { signal: controller.signal })
-      .then(response => response.ok ? response.json() : null)
+      .then(response => { if (!response.ok) throw new Error(); return response.json() })
       .then(payload => {
-        if (!payload || controller.signal.aborted) return
+        if (controller.signal.aborted) return
+        const listed = parseWebUiNodeTargets(payload), installDefault = parseAgentDefaultNode(payload)
         recordDirectoryMasterNode(payload)
-        setNodes(parseWebUiNodeTargets(payload))
-        setInstallDefaultNode(parseAgentDefaultNode(payload))
+        setNodes(listed)
+        setInstallDefaultNode(installDefault)
+        setNodeList('ready')
+        // A form that opened before the answer starts with the Node it would have had.
+        const filled = (draft: AgentTemplateDraft | null) => draft && !draft.defaultNode ? { ...draft, defaultNode: templateDraft(draft.source, listed, installDefault).defaultNode } : draft
+        setFromTemplate(filled)
+        setInitialDraft(initial => ({ ...initial, template: filled(initial.template) }))
       })
-      .catch(() => {})
+      .catch(() => { if (!controller.signal.aborted) setNodeList('failed') })
     return () => controller.abort()
-  }, [open])
+  }, [open, nodeListAttempt])
 
   useEffect(() => {
     if (mode !== 'session') return
@@ -210,6 +235,8 @@ export default function AgentCreationMenu({
   }
 
   const openSessionModal = (request: SessionCreationRequest | null = null) => {
+    // Another window or an Agent may have created Agents since; the ones known so far show meanwhile.
+    notifyAgentsChanged()
     setMode('session')
     setParent(request?.parent || null)
     setRequestedAgent(request?.agent || '')
@@ -237,26 +264,91 @@ export default function AgentCreationMenu({
     setPartlyCreated(null)
   }
 
-  const startDraft = (id: string, settings: AgentSettingsDraft, choices: AgentCreationChoices) => {
-    setAgentId(id); setAgentSettings(settings); setAgentChoices(choices)
-    setInitialDraft({ agentId: id, settings, choices })
+  const startDraft = (id: string, settings: AgentSettingsDraft, choices: AgentCreationChoices, template: AgentTemplateDraft | null = null) => {
+    setAgentId(id); setAgentSettings(settings); setAgentChoices(choices); setFromTemplate(template)
+    setInitialDraft({ agentId: id, settings, choices, template })
+    setTemplateRefusal(null)
+    setAttemptedId(null)
+    wantedFolder.current = null
     setChoosing(false)
     setError('')
   }
 
-  const chooseTemplate = (template: AgentTemplate | null) => {
-    if (!template) return startDraft('', EMPTY_AGENT_SETTINGS, DEFAULT_CREATION_CHOICES)
-    let id = template.agentId
-    for (let suffix = 2; allAgents.some(agent => agent.id === id); suffix++) id = `${template.agentId}-${suffix}`
-    const draft = templateDraft(template, nodes, installDefaultNode)
-    startDraft(id, draft.settings, draft.choices)
+  const chooseTemplate = (template: AgentTemplate | null, searchesWeb: boolean | null) => {
+    setSearchesWeb(searchesWeb)
+    startDraft('', EMPTY_AGENT_SETTINGS, DEFAULT_CREATION_CHOICES, template && templateDraft(template, currentNodes, currentDefault))
   }
 
   // What was filled in on New agent; one that was already created has nothing left to lose.
   const agentDirty = mode === 'agent' && !partlyCreated
-    && !choosing && (agentId !== initialDraft.agentId || !same(agentSettings, initialDraft.settings) || !same(agentChoices, initialDraft.choices))
+    && !choosing && (agentId !== initialDraft.agentId || !same(agentSettings, initialDraft.settings) || !same(agentChoices, initialDraft.choices) || !same(fromTemplate, initialDraft.template))
   const discardAgent = async () => !agentDirty || await confirmDiscard({ title: t('agentCreation.discard.title'), body: t('agentCreation.discard.body'), confirmLabel: t('management.channels.discard'), cancelLabel: t('management.channels.keepEditing') })
   const backToTemplates = async () => { if (!loading && await discardAgent()) { setError(''); setChoosing(true) } }
+
+  const openSection = onOpenSection && ((section: ManagementSection) => { setMode(null); onOpenSection(section) })
+
+  const templateStart = useStartNode(fromTemplate ? templateNode(fromTemplate) : '', nodes, installDefaultNode)
+  const refuseTemplate = (kind: TemplateProblem) => {
+    const { source, agentId: id } = fromTemplate!
+    setTemplateRefusal({ kind })
+    // The form says these where they are.
+    if (isFolderProblem(kind) || kind === 'nodeList') return
+    setError(kind === 'name' || kind === 'answer' || kind === 'directory'
+      ? t('agentCreation.error.fillIn', { field: (kind === 'name' ? source.nameLabel : kind === 'answer' ? source.fieldLabel : source.directoryLabel) ?? t('agentCreation.settings.cwd') })
+      : kind === 'directoryPath' ? t('agentCreation.error.fullPath')
+      : kind === 'node' ? !startNodeOfTemplate ? t('agentCreation.error.needsNode') : startNodeOfTemplate !== 'master' ? t('agentCreation.error.otherNode', { node: nodeDisplayName(nodes, startNodeOfTemplate) }) : source.masterLabel ? t('agentCreation.error.nodeOrMaster', { choice: source.masterLabel }) : t('agentCreation.error.node')
+      : kind === 'agentIdTaken' ? t('agentCreation.error.agentIdTaken')
+      : kind === 'agentId' ? validateAgentId(id ?? '') ?? ''
+      : t('agentCreation.error.permissionSource'))
+  }
+
+  const startNodeOfTemplate = nodeList === 'ready' ? startingNode(templateStart.startNode, nodes) : undefined
+  /** The draft with its directory looked at and written out in full, or null when that refused it. */
+  const withFolder = async (draft: AgentTemplateDraft, make: boolean): Promise<AgentTemplateDraft | null> => {
+    if (!draft.defaultCwd.trim()) return draft
+    const node = startNodeOfTemplate ?? null
+    const { state, path } = await checkFolder(node, draft.defaultCwd)
+    const checked = path === draft.defaultCwd ? draft : { ...draft, defaultCwd: path }
+    setFromTemplate(checked)
+    const refuse = (kind: TemplateProblem) => { refuseTemplate(kind); return null }
+    if (state === 'folder') return checked
+    if (state === 'noHome') return refuse('directoryNoHome')
+    if (state === 'notFolder') return refuse('directoryNotFolder')
+    if (state === 'noAccess') return refuse('directoryNoAccess')
+    // Whoever asked for the folder gets no Agent without it, however the form is submitted next.
+    if (make || wantedFolder.current?.node === node && wantedFolder.current.path === path) {
+      wantedFolder.current = { node, path }
+      const made = node ? await createFolder(node, path) : 'notMade'
+      if (made === 'made') wantedFolder.current = null
+      return made === 'made' ? checked : refuse(made === 'noAccess' ? 'directoryNoAccess' : 'directoryNotMade')
+    }
+    // A Node that doesn't answer holds up only `~`, which stands for nothing without it.
+    return state === 'missing' ? refuse('directoryMissing') : checked
+  }
+
+  // The Agent of an attempt without an answer doesn't change the suggestions for the same form.
+  const formAgents = useMemo(() => attemptedId ? allAgents.filter(agent => agent.id !== attemptedId) : allAgents, [allAgents, attemptedId])
+  const keepAttempt = (id: string) => {
+    setAttemptedId(id)
+    setFromTemplate(draft => draft && { ...draft, agentId: id })
+  }
+  const maybeCreated = mode === 'agent' && !choosing && attemptedId !== null && ((fromTemplate ? fromTemplate.agentId?.trim() || attemptedId : agentId.trim()) === attemptedId)
+    ? allAgents.find(agent => agent.id === attemptedId) : undefined
+
+  /** Creates the Agent of a template. An ID nobody typed gives way to the next free one. */
+  const createFromTemplate = async (draft: AgentTemplateDraft): Promise<AgentCreationRequest> => {
+    for (let taken = takenIds; ; ) {
+      const request = templateCreationRequest(draft, formAgents, taken)
+      try {
+        await onCreateAgent(request)
+        return request
+      } catch (cause) {
+        if (cause instanceof AgentCreationUnknownError) keepAttempt(request.agentId)
+        if (!(cause instanceof AgentIdTakenError) || draft.agentId?.trim() || request.agentId === attemptedId || taken.length >= 50) throw cause
+        setTakenIds(taken = [...taken, request.agentId])
+      }
+    }
+  }
 
   const closeDialog = async () => {
     if (loading) return
@@ -270,16 +362,23 @@ export default function AgentCreationMenu({
     window.setTimeout(() => triggerRef.current?.focus(), 0)
   }
 
-  const submit = async (event: React.FormEvent) => {
-    event.preventDefault()
-    setError('')
+  /** Whether a typed ID belongs to an Agent that was there before this form asked for one. */
+  const listedBefore = (id: string | null) => !!id?.trim() && id.trim() !== attemptedId && allAgents.some(agent => agent.id === id.trim())
 
-    if (mode === 'agent') {
+  const submit = async (makeFolder = false) => {
+    if (maybeCreated) return
+    setError('')
+    setTemplateRefusal(null)
+
+    if (mode === 'agent' && fromTemplate) {
+      const problem = templateProblem(fromTemplate, startNodeOfTemplate)
+      if (problem) return refuseTemplate(problem)
+      if (listedBefore(fromTemplate.agentId)) return refuseTemplate('agentIdTaken')
+    } else if (mode === 'agent') {
       const validationError = validateAgentId(agentId)
       if (validationError) return setError(validationError)
+      if (listedBefore(agentId)) return setError(t('agentCreation.error.agentIdTaken'))
       const unfinished = unfinishedCreationChoice(agentSettings, agentChoices)
-      if (unfinished === 'directory') return setError(t('agentCreation.error.fillIn', { field: agentChoices.template?.source.directoryLabel ?? t('agentCreation.settings.cwd') }))
-      if (unfinished === 'answer') return setError(t('agentCreation.error.fillIn', { field: agentChoices.template!.source.fieldLabel! }))
       if (unfinished) return setError(unfinished === 'memory' ? t('agentCreation.error.memorySource') : t('agentCreation.error.permissionSource'))
     } else if (mode === 'session') {
       if (!sessionAgent) return setError(t('agentCreation.error.chooseAgent'))
@@ -297,8 +396,10 @@ export default function AgentCreationMenu({
     setLoading(true)
     try {
       if (mode === 'agent') {
-        const request = agentCreationRequest(agentId, agentSettings, agentChoices)
-        await onCreateAgent(request)
+        const draft = fromTemplate && await withFolder(fromTemplate, makeFolder)
+        if (fromTemplate && !draft) return
+        const request = draft ? await createFromTemplate(draft) : agentCreationRequest(agentId, agentSettings, agentChoices)
+        if (!fromTemplate) await onCreateAgent(request).catch(cause => { if (cause instanceof AgentCreationUnknownError) setAttemptedId(request.agentId); throw cause })
         if (request.editRules) onShowAgent(request.agentId, 'rules')
       } else {
         // Only a directory other than the one the Session would start in is sent.
@@ -309,6 +410,7 @@ export default function AgentCreationMenu({
       setMode(null)
     } catch (cause) {
       if (cause instanceof AgentPartlyCreatedError) setPartlyCreated(cause)
+      else if (cause instanceof AgentIdTakenError && fromTemplate) refuseTemplate('agentIdTaken')
       else setError(cause instanceof Error ? cause.message : String(cause))
     } finally {
       setLoading(false)
@@ -363,16 +465,16 @@ export default function AgentCreationMenu({
           if (event.target === event.currentTarget) void closeDialog()
         }}>
           {mode === 'agent' && choosing ? <Suspense fallback={null}>
-            <AgentTemplateChooser nodes={nodes} initial={agentChoices.template?.source.id} canCopy={allAgents.length > 0} onChoose={chooseTemplate}
+            <AgentTemplateChooser nodes={nodes} initial={fromTemplate?.source.id} canCopy={allAgents.length > 0} onChoose={chooseTemplate}
               onCopyAgent={() => startDraft('', EMPTY_AGENT_SETTINGS, { ...DEFAULT_CREATION_CHOICES, memory: 'copy', permissions: { preset: 'agent', source: null } })}
               onClose={() => void closeDialog()} closeLabel={t(agentOnly ? 'agentCreation.close' : 'agentCreation.backToSession')}
-              onOpenSection={onOpenSection && (section => { setMode(null); onOpenSection(section) })} />
+              onOpenSection={openSection} />
           </Suspense> : <>
           {/* The scroll padding keeps a field that gets focus clear of the button bar, also when the bar shows an error. */}
-          <form onSubmit={submit} role="dialog" aria-modal="true" aria-labelledby="creation-dialog-title" className={`scroll-pb-32 max-h-[calc(100dvh-2rem)] w-full min-w-0 ${mode === 'agent' && agentChoices.template ? 'max-w-[520px]' : 'max-w-md'} overflow-y-auto rounded-fw-lg border border-fw-border bg-fw-surface p-5 shadow-fw-float`}>
+          <form onSubmit={event => { event.preventDefault(); void submit() }} role="dialog" aria-modal="true" aria-labelledby="creation-dialog-title" className={`scroll-pb-32 max-h-[calc(100dvh-2rem)] w-full min-w-0 ${mode === 'agent' && fromTemplate ? 'max-w-[520px]' : 'max-w-md'} overflow-y-auto rounded-fw-lg border border-fw-border bg-fw-surface p-5 shadow-fw-float`}>
             <div className="mb-4 flex items-center gap-3">
               {mode === 'agent' && !partlyCreated ? <button type="button" data-agent-template-back onClick={() => void backToTemplates()} disabled={loading} aria-label={t('agentCreation.templates.back')} data-tooltip className="foxwarm-touch-target foxwarm-touch-target-28 -ml-1 -mr-1 rounded-md p-1 text-fw-text-muted hover:bg-fw-hover disabled:opacity-50"><ArrowLeft className="h-5 w-5" /></button> : null}
-              <h2 id="creation-dialog-title" className="min-w-0 flex-1 truncate text-lg font-semibold text-fw-text-strong">{mode === 'agent' ? agentChoices.template ? t('agentCreation.templates.title', { template: agentChoices.template.source.name }) : t('agentCreation.title.agent') : parent ? t('agentCreation.title.childSession') : t('agentCreation.title.session')}</h2>
+              <h2 id="creation-dialog-title" className="min-w-0 flex-1 text-lg font-semibold text-fw-text-strong">{mode === 'agent' ? fromTemplate ? t('agentCreation.templates.title', { template: fromTemplate.source.name }) : t('agentCreation.title.agent') : parent ? t('agentCreation.title.childSession') : t('agentCreation.title.session')}</h2>
               <button type="button" onClick={() => void closeDialog()} disabled={loading} className="foxwarm-touch-target foxwarm-touch-target-28 rounded-md p-1 text-fw-text-muted hover:bg-fw-hover disabled:opacity-50 dark:text-fw-text-muted dark:hover:bg-fw-hover" aria-label={mode === 'agent' && !agentOnly && !partlyCreated ? t('agentCreation.backToSession') : t('agentCreation.close')} data-tooltip>
                 <X className="h-5 w-5" />
               </button>
@@ -386,18 +488,25 @@ export default function AgentCreationMenu({
                   <p>{partlyCreated.message}</p>
                 </WarningNote>
               </div>
+            ) : mode === 'agent' && fromTemplate ? (
+              <div ref={agentFormRef}>
+                <AgentTemplateFields value={fromTemplate} onChange={next => { setFromTemplate(next); setTemplateRefusal(null); setError('') }} agents={formAgents} takenIds={takenIds} nodes={currentNodes} nodeList={nodeList} onRetryNodes={() => setNodeListAttempt(attempt => attempt + 1)} installDefaultNode={currentDefault} searchesWeb={searchesWeb} problem={templateRefusal} onMakeFolder={() => void submit(true)}
+                  onOpenSection={openSection && (section => void discardAgent().then(confirmed => { if (confirmed) openSection(section) }))} disabled={loading} />
+              </div>
             ) : mode === 'agent' ? (
-              <div className="space-y-4">
+              <div ref={agentFormRef} className="space-y-4">
                 <AgentSettingsFields value={agentSettings} onChange={next => { setAgentSettings(next); setError('') }} idField={(
                   <label className="block text-fw-control font-medium text-fw-text-strong">
                     {t('agentCreation.agentId')}
-                    <input ref={agentIdInputRef} value={agentId} onChange={event => setAgentId(event.target.value)} autoComplete="off" placeholder="my-agent" data-agent-id className="fw-field mt-1" />
+                    <input value={agentId} onChange={event => setAgentId(event.target.value)} autoComplete="off" placeholder="my-agent" data-agent-id className="fw-field mt-1" />
                     <span className="mt-1 block text-fw-small font-normal text-fw-text-muted">{t('agentCreation.agentIdHint')}</span>
                   </label>
                 )} creation={{ value: agentChoices, onChange: next => { setAgentChoices(next); setError('') } }} agentId={agentId} agents={allAgents} nodes={nodes} installDefaultNode={installDefaultNode} disabled={loading} />
               </div>
             ) : (
               <div className="space-y-4">
+                {/* Someone with many Agents knows this. */}
+                {!parent && !isMember() && agents.length <= 2 ? <p data-creation-explained className="text-fw-small text-fw-text-muted">{t('agentCreation.sessionExplained')}</p> : null}
                 {parent && (
                   <p className="min-w-0 truncate text-sm text-fw-text-muted" data-creation-parent={parent.sessionId} title={parent.sessionId}>
                     {rich('agentCreation.parent', { parent: <span className="font-medium text-fw-text-strong">{parent.label}</span> })}
@@ -424,6 +533,7 @@ export default function AgentCreationMenu({
                             : 'border-fw-border-strong bg-fw-surface-sunken text-fw-text hover:border-fw-accent-border hover:bg-fw-hover hover:text-fw-text-strong dark:border-fw-border-strong dark:bg-fw-canvas dark:text-fw-text dark:hover:border-fw-accent-border/70 dark:hover:bg-fw-hover dark:hover:text-fw-text-strong'}`}
                         >
                           <span className="min-w-0 max-w-full truncate">{agentDisplayName(agent.id, agent)}</span>
+                          {repeatedNames.has(agentDisplayName(agent.id, agent)) ? <span data-creation-agent-id className="ml-1.5 min-w-0 truncate font-mono text-fw-small font-normal opacity-80">{agent.id}</span> : null}
                           {agent.frozenForTransfer && <Snowflake data-creation-agent-frozen className="ml-1.5 h-3.5 w-3.5 shrink-0 text-fw-info" aria-label={t('systemAgents.row.frozenForTransfer')} />}
                         </button>
                       )
@@ -432,11 +542,10 @@ export default function AgentCreationMenu({
                       ref={newAgentButtonRef}
                       type="button"
                       onClick={() => openAgentModal()}
-                      aria-label={t('agentCreation.title.agent')}
-                      data-tooltip
-                      className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-full border border-dashed border-fw-border-strong bg-fw-surface-sunken text-fw-text-muted transition-colors hover:border-fw-accent-border hover:bg-fw-hover hover:text-fw-accent focus:outline-none focus:ring-2 focus:ring-fw-focus-ring/30 dark:border-fw-border-strong dark:bg-fw-canvas dark:text-fw-text-muted dark:hover:border-fw-accent-border/70 dark:hover:bg-fw-hover dark:hover:text-fw-accent"
+                      data-creation-new-agent
+                      className="inline-flex shrink-0 items-center gap-1 rounded-full px-3 py-1.5 text-sm font-medium border border-dashed border-fw-border-strong bg-fw-surface-sunken text-fw-text-muted transition-colors hover:border-fw-accent-border hover:bg-fw-hover hover:text-fw-accent focus:outline-none focus:ring-2 focus:ring-fw-focus-ring/30 dark:border-fw-border-strong dark:bg-fw-canvas dark:text-fw-text-muted dark:hover:border-fw-accent-border/70 dark:hover:bg-fw-hover dark:hover:text-fw-accent"
                     >
-                      <Plus className="h-4 w-4" />
+                      <Plus className="h-4 w-4" aria-hidden="true" />{t('agentCreation.title.agent')}
                     </button>}
                   </div>
                   {agents.length === 0 && <p className="mt-2 text-xs text-fw-text-muted">{t('agentCreation.noAgents')}</p>}
@@ -477,7 +586,14 @@ export default function AgentCreationMenu({
             {/* A refusal because the Agent is frozen is the line under the Agents, with Unfreeze. */}
             {/* The buttons and a refusal stay in view while a long form scrolls. */}
             <div className="sticky -bottom-5 -mx-5 -mb-5 mt-1 bg-fw-surface px-5 pb-5 pt-3">
-            {error && !selectedAgentFrozen && <div role="alert" className="mb-3 rounded-fw-md bg-fw-danger-surface px-3 py-2 text-fw-control text-fw-danger dark:bg-fw-danger-surface-strong/40">{error}</div>}
+            {maybeCreated ? <div role="alert" data-agent-maybe-created={maybeCreated.id} className="mb-3">
+              <WarningNote>
+                <p className="font-medium">{t('agentCreation.maybe.title', { agent: agentDisplayName(maybeCreated.id, maybeCreated) })}</p>
+                <p>{t('agentCreation.maybe.body')}</p>
+                <button type="button" data-agent-view-created onClick={() => { setMode(null); onShowAgent(maybeCreated.id) }} className="font-medium underline">{t('agentCreation.partly.view')}</button>
+              </WarningNote>
+            </div> : null}
+            {error && !maybeCreated && !selectedAgentFrozen && <div role="alert" className="mb-3 rounded-fw-md bg-fw-danger-surface px-3 py-2 text-fw-control text-fw-danger dark:bg-fw-danger-surface-strong/40">{error}</div>}
 
             <div className="flex justify-end gap-2">
               {mode === 'agent' && partlyCreated ? <>
@@ -485,7 +601,7 @@ export default function AgentCreationMenu({
                 <button type="button" data-agent-view-created onClick={() => { setMode(null); onShowAgent(partlyCreated.agentId) }} className="fw-button fw-button-primary">{t('agentCreation.partly.view')}</button>
               </> : <>
               <button type="button" onClick={closeDialog} disabled={loading} className="fw-button">{t('common.cancel')}</button>
-              <button ref={createButtonRef} type="submit" disabled={loading || (mode === 'session' && (agents.length === 0 || runtimeUnavailable || selectedAgentFrozen))} className="fw-button fw-button-primary">
+              <button ref={createButtonRef} type="submit" disabled={loading || !!maybeCreated || (mode === 'session' && (agents.length === 0 || runtimeUnavailable || selectedAgentFrozen))} className="fw-button fw-button-primary">
                 {loading ? t('agentCreation.creating') : t('agentCreation.create')}
               </button>
               </>}

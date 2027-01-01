@@ -78,6 +78,9 @@ internal sealed partial class SessionCompactor
                 PublishRuntime(run);
             }
         }
+        // The pending file as the model is told about it: a file on a Node that went away can't be
+        // repaired, so every instruction then asks for the fields directly.
+        CompactPlanRepairFile? Repairable() => repairFile is { Files.NodeConnected: true } ? repairFile : null;
         try
         {
             for (var round = 0; round < 15; round++)
@@ -224,34 +227,26 @@ internal sealed partial class SessionCompactor
                                 "Compact arguments file updated."
                             );
                         }
-                        prompt = RepairInstructions(repairFile);
                     }
-                    catch (Exception error)
-                        when (error
-                                is InvalidDataException
-                                    or IOException
-                                    or UnauthorizedAccessException
-                                    or ArgumentException
-                                    or NotSupportedException
-                                    or ToolAuthorizationDeniedException
-                        )
+                    catch (Exception error) when (CompactPlanFiles.IsFileFailure(error))
                     {
                         AppendToolFeedback(
                             detached,
                             calls[0]!,
                             $"Compact repair failed: {error.Message}"
                         );
-                        prompt = RepairInstructions(repairFile);
                     }
+                    prompt = RepairInstructions(Repairable());
                     continue;
                 }
                 if (calls.Length != 1 || wrongName is not null)
                 {
                     Progress(round, "rejected");
                     requestStep = "waiting-for-revision";
+                    var repairable = Repairable();
                     prompt =
-                        CompactPrompt.InvalidTool(wrongName, calls.Length, repairFile is not null)
-                        + (repairFile is null ? "" : " " + RepairInstructions(repairFile));
+                        CompactPrompt.InvalidTool(wrongName, calls.Length, repairable is not null)
+                        + (repairFile is null ? "" : " " + RepairInstructions(repairable));
                     AppendRejectedCalls(detached, calls, prompt);
                     continue;
                 }
@@ -262,10 +257,13 @@ internal sealed partial class SessionCompactor
                     Progress(round, "rejected");
                     requestStep = "waiting-for-revision";
                     AppendToolFeedback(detached, submitted, controlledPlan.Preset.ToJsonText());
+                    if (repairFile is not null)
+                        prompt = RepairInstructions(Repairable());
                     continue;
                 }
                 JsonObject repairInput = controlledPlan.Call;
                 var submittedPendingFile = false;
+                CompactPlanFiles? source = null;
                 try
                 {
                     Progress(round, "checking");
@@ -276,6 +274,7 @@ internal sealed partial class SessionCompactor
                         if (repairFile is not null && path == repairFile.FilePath)
                         {
                             submittedPendingFile = true;
+                            source = repairFile.Files;
                             text = await repairFile.ReadAsync(path, cancellationToken);
                         }
                         else
@@ -286,14 +285,14 @@ internal sealed partial class SessionCompactor
                                     "Plan file input requires a hosted SessionManager."
                                 );
                             var placement = manager.ExecutionPlacement(hosted);
-                            var files = new CompactPlanFiles(
+                            source = new CompactPlanFiles(
                                 manager,
                                 hosted,
                                 placement.Node,
                                 placement.Cwd,
                                 manager.IdentityWorkspace(hosted)
                             );
-                            text = await files.ReadAsync(path, cancellationToken);
+                            text = await source.ReadAsync(path, cancellationToken);
                         }
                         repairInput = new JsonObject { ["rawArgsText"] = text };
                         args = CompactPlanInput.ParseFile(text);
@@ -325,7 +324,7 @@ internal sealed partial class SessionCompactor
                     requestStep = "waiting-for-revision";
                     if (error is CompactPlanBudgetException)
                         budgetRejections++;
-                    prompt = PlanRejected(error.Message, repairFile);
+                    prompt = PlanRejected(error.Message, Repairable());
                     if (!submittedPendingFile)
                     {
                         try
@@ -342,17 +341,9 @@ internal sealed partial class SessionCompactor
                             if (repairFile is not null)
                                 await repairFile.DisposeAsync();
                             repairFile = replacement;
-                            prompt = PlanRejected(error.Message, repairFile);
+                            prompt = PlanRejected(error.Message, Repairable());
                         }
-                        catch (Exception saveError)
-                            when (saveError
-                                    is InvalidDataException
-                                        or IOException
-                                        or UnauthorizedAccessException
-                                        or ArgumentException
-                                        or NotSupportedException
-                                        or ToolAuthorizationDeniedException
-                            )
+                        catch (Exception saveError) when (CompactPlanFiles.IsFileFailure(saveError))
                         {
                             prompt =
                                 PlanRejected(error.Message, null)
@@ -362,19 +353,13 @@ internal sealed partial class SessionCompactor
                     }
                     AppendRejectedCalls(detached, calls, prompt);
                 }
-                catch (Exception error)
-                    when (error
-                            is InvalidDataException
-                                or IOException
-                                or UnauthorizedAccessException
-                                or ArgumentException
-                                or NotSupportedException
-                                or ToolAuthorizationDeniedException
-                    )
+                catch (Exception error) when (CompactPlanFiles.IsFileFailure(error))
                 {
                     Progress(round, "rejected");
                     requestStep = "waiting-for-revision";
                     prompt = "Plan file input failed: " + error.Message;
+                    if (source is { NodeConnected: false })
+                        prompt += " " + RepairInstructions(null);
                     AppendRejectedCalls(
                         detached,
                         calls,

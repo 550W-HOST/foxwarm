@@ -13,6 +13,31 @@ internal sealed class SetupProviderRequestException(
 {
     internal string Code { get; } = code;
     internal int StatusCode { get; } = statusCode;
+
+    /// <summary>
+    /// What went wrong, for the client to say in its own language: <c>key-rejected</c>,
+    /// <c>key-missing</c>, <c>access-denied</c>, <c>model-not-found</c>, <c>http</c>,
+    /// <c>timeout</c>, <c>unreachable</c>, <c>invalid-response</c> or <c>secret-missing</c>.
+    /// </summary>
+    internal string? Reason { get; init; }
+
+    /// <summary>The provider's HTTP status.</summary>
+    internal int? ProviderStatus { get; init; }
+
+    /// <summary>The provider's own words, bounded and without the credentials the request sent.</summary>
+    internal string? Detail { get; init; }
+
+    internal JsonObject ToJson()
+    {
+        var body = new JsonObject { ["error"] = Message, ["code"] = Code };
+        if (Reason is not null)
+            body["reason"] = Reason;
+        if (ProviderStatus is { } status)
+            body["status"] = status;
+        if (!string.IsNullOrWhiteSpace(Detail))
+            body["detail"] = Detail;
+        return body;
+    }
 }
 
 internal static class SetupProviderRequests
@@ -153,7 +178,10 @@ internal static class SetupProviderRequests
                 "secret-unavailable",
                 Foxwarm.Secrets.SecretUnavailableException.For("This provider", leaf.MissingSecrets).Message,
                 400
-            );
+            )
+            {
+                Reason = "secret-missing",
+            };
         return leaf;
     }
 
@@ -285,23 +313,10 @@ internal static class SetupProviderRequests
     )
     {
         var endpoint = ResolveListEndpoint(model);
-        using var request = new HttpRequestMessage(HttpMethod.Get, endpoint);
-        request.Headers.Accept.ParseAdd("application/json");
-        request.Headers.UserAgent.ParseAdd("foxwarm/" + ProductVersion.Value);
-        if (OpenAiProviderTypes.Contains(model.ProviderType))
-        {
-            if (model.Token.Length > 0)
-                SetHeader(request, "Authorization", "Bearer " + model.Token);
-        }
-        else
-        {
-            if (model.Token.Length > 0)
-                SetHeader(request, "x-api-key", model.Token);
-            SetHeader(request, "anthropic-version", "2023-06-01");
-        }
-        AddHeaders(request, model.Configuration["extraHeaders"] as JsonObject);
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
         timeout.CancelAfter(ListTimeoutMs);
+        await CheckKeyAsync(http, model, timeout.Token, cancellationToken).ConfigureAwait(false);
+        using var request = ProviderRequest(endpoint, model);
         HttpResponseMessage response;
         try
         {
@@ -314,40 +329,29 @@ internal static class SetupProviderRequests
         }
         catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
         {
-            throw new SetupProviderRequestException(
-                "timeout",
-                "Provider model list request timed out.",
-                504
-            );
+            throw TimedOut();
         }
         catch (Exception error)
         {
+            var refusal = Foxwarm.Net.EgressFailure.Reason(error);
             throw new SetupProviderRequestException(
                 "upstream",
-                Foxwarm.Net.EgressFailure.Reason(error) is { } reason
-                    ? "Provider model list request failed. " + reason
+                refusal is not null
+                    ? "Provider model list request failed. " + refusal
                     : "Provider model list request failed.",
                 502
-            );
+            )
+            {
+                Reason = "unreachable",
+                Detail = refusal is null
+                    ? ModelAttemptFailure.Summary(ConfiguredModelRequests.SafeReason(error.Message, model))
+                    : null,
+            };
         }
         using (response)
         {
             if (!response.IsSuccessStatusCode)
-            {
-                var status = (int)response.StatusCode;
-                throw new SetupProviderRequestException(
-                    "upstream",
-                    status switch
-                    {
-                        401 => model.Token.Length == 0
-                            ? $"The provider requires an API key ({status})."
-                            : $"The provider rejected the API key ({status}).",
-                        403 => $"The provider denied access with this API key ({status}).",
-                        _ => $"Provider model list request failed ({status}).",
-                    },
-                    502
-                );
-            }
+                throw await RejectionAsync(response, model, timeout.Token).ConfigureAwait(false);
             JsonNode? payload;
             try
             {
@@ -355,11 +359,7 @@ internal static class SetupProviderRequests
             }
             catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
             {
-                throw new SetupProviderRequestException(
-                    "timeout",
-                    "Provider model list request timed out.",
-                    504
-                );
+                throw TimedOut();
             }
             catch (SetupProviderRequestException)
             {
@@ -367,18 +367,10 @@ internal static class SetupProviderRequests
             }
             catch
             {
-                throw new SetupProviderRequestException(
-                    "invalid-response",
-                    "Provider returned an invalid model list response.",
-                    502
-                );
+                throw InvalidList();
             }
             if (payload is not JsonObject root || root["data"] is not JsonArray data)
-                throw new SetupProviderRequestException(
-                    "invalid-response",
-                    "Provider returned an invalid model list response.",
-                    502
-                );
+                throw InvalidList();
             var seen = new HashSet<string>(StringComparer.Ordinal);
             var result = new List<SetupListedModel>();
             foreach (var item in data)
@@ -399,17 +391,117 @@ internal static class SetupProviderRequests
         }
     }
 
+    // A public model list says nothing about the key, so a service that has one names an endpoint
+    // that does. Only its refusal counts: any other outcome is left to the listing.
+    private static async Task CheckKeyAsync(
+        HttpClient http,
+        ConcreteHostModel model,
+        CancellationToken timeout,
+        CancellationToken cancellationToken
+    )
+    {
+        if (model.Token.Length == 0 || model.Resolution?.EndpointService?.KeyCheckPath is not { } path)
+            return;
+        using var request = ProviderRequest(new Uri(model.BaseUrl!.TrimEnd('/') + path), model);
+        try
+        {
+            using var response = await http.SendAsync(
+                    request,
+                    HttpCompletionOption.ResponseHeadersRead,
+                    timeout
+                )
+                .ConfigureAwait(false);
+            if (response.StatusCode == System.Net.HttpStatusCode.Unauthorized)
+                throw await RejectionAsync(response, model, timeout).ConfigureAwait(false);
+        }
+        catch (Exception error)
+            when (error is HttpRequestException or IOException
+                || error is OperationCanceledException && !cancellationToken.IsCancellationRequested
+            ) { }
+    }
+
+    private static HttpRequestMessage ProviderRequest(Uri endpoint, ConcreteHostModel model)
+    {
+        var request = new HttpRequestMessage(HttpMethod.Get, endpoint);
+        request.Headers.Accept.ParseAdd("application/json");
+        request.Headers.UserAgent.ParseAdd("foxwarm/" + ProductVersion.Value);
+        if (OpenAiProviderTypes.Contains(model.ProviderType))
+        {
+            if (model.Token.Length > 0)
+                SetHeader(request, "Authorization", "Bearer " + model.Token);
+        }
+        else
+        {
+            if (model.Token.Length > 0)
+                SetHeader(request, "x-api-key", model.Token);
+            SetHeader(request, "anthropic-version", "2023-06-01");
+        }
+        AddHeaders(request, model.Configuration["extraHeaders"] as JsonObject);
+        return request;
+    }
+
+    private static async Task<SetupProviderRequestException> RejectionAsync(
+        HttpResponseMessage response,
+        ConcreteHostModel model,
+        CancellationToken cancellationToken
+    )
+    {
+        var status = (int)response.StatusCode;
+        var body = "";
+        var truncated = false;
+        try
+        {
+            await using var stream = await response
+                .Content.ReadAsStreamAsync(cancellationToken)
+                .ConfigureAwait(false);
+            var buffer = new byte[4096];
+            var read = await stream
+                .ReadAtLeastAsync(buffer, buffer.Length, false, cancellationToken)
+                .ConfigureAwait(false);
+            body = Encoding.UTF8.GetString(buffer, 0, read);
+            truncated = read == buffer.Length;
+        }
+        catch (Exception error) when (error is IOException or HttpRequestException or OperationCanceledException)
+        {
+            // The status alone still says what happened.
+        }
+        var reason =
+            ModelAttemptFailure.KeyRejected(status, body)
+                ? model.Token.Length == 0 ? "key-missing" : "key-rejected"
+            : status == 403 ? "access-denied"
+            : "http";
+        return new SetupProviderRequestException(
+            "upstream",
+            reason switch
+            {
+                "key-missing" => $"The provider requires an API key ({status}).",
+                "key-rejected" => $"The provider rejected the API key ({status}).",
+                "access-denied" => $"The provider denied access with this API key ({status}).",
+                _ => $"Provider model list request failed ({status}).",
+            },
+            502
+        )
+        {
+            Reason = reason,
+            ProviderStatus = status,
+            Detail = ModelAttemptFailure.Summary(ConfiguredModelRequests.SafeReason(body, model, truncated)),
+        };
+    }
+
+    private static SetupProviderRequestException TimedOut() =>
+        new("timeout", "Provider model list request timed out.", 504) { Reason = "timeout" };
+
+    private static SetupProviderRequestException InvalidList(
+        string message = "Provider returned an invalid model list response."
+    ) => new("invalid-response", message, 502) { Reason = "invalid-response" };
+
     private static async Task<JsonNode?> ReadBoundedJsonAsync(
         HttpResponseMessage response,
         CancellationToken cancellationToken
     )
     {
         if (response.Content.Headers.ContentLength is long length && length > ListMaxResponseBytes)
-            throw new SetupProviderRequestException(
-                "invalid-response",
-                "Provider model list response is too large.",
-                502
-            );
+            throw InvalidList("Provider model list response is too large.");
         await using var stream = await response.Content.ReadAsStreamAsync(cancellationToken);
         var buffer = new byte[8192];
         using var output = new MemoryStream();
@@ -419,11 +511,7 @@ internal static class SetupProviderRequests
             if (read == 0)
                 break;
             if (output.Length + read > ListMaxResponseBytes)
-                throw new SetupProviderRequestException(
-                    "invalid-response",
-                    "Provider model list response is too large.",
-                    502
-                );
+                throw InvalidList("Provider model list response is too large.");
             output.Write(buffer, 0, read);
         }
         string text;
@@ -433,11 +521,7 @@ internal static class SetupProviderRequests
         }
         catch (DecoderFallbackException)
         {
-            throw new SetupProviderRequestException(
-                "invalid-response",
-                "Provider returned an invalid model list response.",
-                502
-            );
+            throw InvalidList();
         }
         try
         {
@@ -445,11 +529,7 @@ internal static class SetupProviderRequests
         }
         catch (JsonException)
         {
-            throw new SetupProviderRequestException(
-                "invalid-response",
-                "Provider returned an invalid model list response.",
-                502
-            );
+            throw InvalidList();
         }
     }
 

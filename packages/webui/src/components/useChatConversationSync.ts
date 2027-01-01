@@ -345,6 +345,9 @@ export function useChatConversationSync(sessionId: string, webUiIdentityMode: bo
   const sessionHistoryVersionRef = useRef(0)
   const representedMessageCountRef = useRef(0)
   const representedHistoryVersionRef = useRef(0)
+  // The same version for the render: it changes with the messages it belongs to.
+  const [representedHistoryVersion, setRepresentedHistoryVersion] = useState(prepared?.historyVersion || 0)
+  const representHistory = useCallback((version: number) => { representedHistoryVersionRef.current = version; setRepresentedHistoryVersion(version) }, [])
   const latestCommittedSeqRef = useRef(0)
   const hasTrustedHistoryFrontierRef = useRef(false)
   const historyBootstrapStartedRef = useRef(false)
@@ -392,7 +395,7 @@ export function useChatConversationSync(sessionId: string, webUiIdentityMode: bo
     sessionMessageCountRef.current = prepared?.session?.messageCount || 0
     sessionHistoryVersionRef.current = prepared?.historyVersion || 0
     representedMessageCountRef.current = countCommittedHistoryMessages(prepared?.messages || [])
-    representedHistoryVersionRef.current = prepared?.historyVersion || 0
+    representHistory(prepared?.historyVersion || 0)
     latestCommittedSeqRef.current = getLatestCommittedMessageSeq(prepared?.messages || [])
     hasTrustedHistoryFrontierRef.current = false
     historyBootstrapStartedRef.current = false
@@ -626,7 +629,7 @@ export function useChatConversationSync(sessionId: string, webUiIdentityMode: bo
         const version = typeof data.historyVersion === 'number'
           ? data.historyVersion
           : typeof data.session?.historyVersion === 'number' ? data.session.historyVersion : 0
-        representedHistoryVersionRef.current = version
+        representHistory(version)
         const responseLatestSeq = typeof data.latestSeq === 'number' ? data.latestSeq : getLatestCommittedMessageSeq(snapshotMessages)
         const hasAuthoritativeFrontier = typeof data.latestSeq === 'number'
         if (hasAuthoritativeFrontier) {
@@ -1069,7 +1072,7 @@ export function useChatConversationSync(sessionId: string, webUiIdentityMode: bo
           sessionMessageCountRef.current = 0
           sessionHistoryVersionRef.current = 0
           representedMessageCountRef.current = 0
-          representedHistoryVersionRef.current = 0
+          representHistory(0)
           latestCommittedSeqRef.current = 0
           hasTrustedHistoryFrontierRef.current = false
           fullHistoryLoadedRef.current = true
@@ -1169,7 +1172,7 @@ export function useChatConversationSync(sessionId: string, webUiIdentityMode: bo
             const clientMessageId = getClientMessageId(message)
             if (clientMessageId) pendingSentMessageIdsRef.current.delete(clientMessageId)
           }
-          representedHistoryVersionRef.current = historyVersion
+          representHistory(historyVersion)
           latestCommittedSeqRef.current = hasTrustedHistoryFrontierRef.current ? batchFrontier : Math.max(latestCommittedSeqRef.current, endSeq)
           hasTrustedHistoryFrontierRef.current = endSeq > 0 || hasTrustedHistoryFrontierRef.current
           queueRefreshNeededRef.current = false
@@ -1558,6 +1561,7 @@ export function useChatConversationSync(sessionId: string, webUiIdentityMode: bo
     toolCallActivity,
     historyLoaded,
     isFullHistoryLoaded,
+    representedHistoryVersion,
     earlierHistoryError,
     connectionState,
     reconnectCountdown,

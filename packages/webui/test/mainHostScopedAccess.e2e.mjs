@@ -311,6 +311,12 @@ try {
   assert.equal((await alice('GET', route(moved) + '/blobs/' + seed.image.blobId + '?archiveSeq=150')).status, 200)
   assert.equal((await alice('GET', route(moved) + '/blobs/' + seed.image.blobId + '?archiveSeq=999999')).status, 403)
   assert.equal((await alice('GET', '/api/blobs/' + seed.image.blobId)).status, 403)
+  // A thumbnail needs the same proof as its original, on the same routes, cached or not.
+  for (const blobId of [seed.image.blobId, seed.unreferenced.blobId]) assert.equal((await admin('GET', '/api/blobs/' + blobId + '?thumb=1')).status, 200)
+  assert.equal((await alice('GET', '/api/blobs/' + seed.image.blobId + '?thumb=1')).status, 403)
+  assert.equal((await alice('GET', route(moved) + '/blobs/' + seed.image.blobId + '?thumb=1')).status, 403)
+  assert.equal((await alice('GET', route(moved) + '/blobs/' + seed.image.blobId + '?archiveSeq=150&thumb=1')).status, 200)
+  assert.equal((await alice('GET', route(moved) + '/blobs/' + seed.unreferenced.blobId + '?archiveSeq=150&thumb=1')).status, 403)
   const archive = await alice('GET', route(moved) + '/history/continuous?afterSeq=149'); assert(archive.body.messages[0].parts.some(part => part.inlineDataRef?.apiPath?.includes('?archiveSeq=150')))
   const grant = await alice('POST', route(moved) + '/blobs/' + seed.image.blobId + '/download', { archiveSeq: '150', filename: 'archive.png' }); assert.equal(grant.status, 200)
   const signed = new URL(grant.body.url, host.origin + '/nested/app' + route(moved) + '/blobs/').href

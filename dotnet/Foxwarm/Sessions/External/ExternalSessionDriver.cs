@@ -198,6 +198,7 @@ internal abstract class ExternalSessionDriver(
                     requestToken,
                     textOnly: PrefersStructuredContent
                 );
+                owner.NoteExternalActivity();
                 return await WithMidTurnInputAsync(result, requestToken);
             }
             catch (ToolAuthorizationUnavailableException error)
@@ -218,6 +219,7 @@ internal abstract class ExternalSessionDriver(
         try
         {
             run.Require();
+            owner.BeginExternalGeneration();
             await ExecuteAsync(inputParts);
             return new ChatResult(LastAssistant) { Terminal = false };
         }
@@ -260,6 +262,7 @@ internal abstract class ExternalSessionDriver(
         {
             manager.RuntimeCredentials.Retire(run);
             owner.ClearDraft();
+            owner.EndExternalGeneration();
             renewalStop.Cancel();
             await renewal;
             processStop.Dispose();
@@ -508,6 +511,7 @@ internal abstract class ExternalSessionDriver(
             },
         };
         LastAssistant = (await host.AppendHistoryMessageStrictAsync(row))[^1];
+        owner.NoteExternalActivity();
         if (owner.Entry.AssistantCommitted is { } present)
             await present(LastAssistant);
         Text.Clear();

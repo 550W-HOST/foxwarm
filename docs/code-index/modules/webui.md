@@ -15,9 +15,10 @@ Owns the browser application and WebUI-facing server surface: workbench/session 
 - [webui-login](../units/webui-login.md) — asset-independent token sign-in, shared fox/theme rendering, generated public HTML and authentication feedback.
 
 - [webui-app](../units/webui-app.md) — authenticated entry, routing, restricted WebUI identity chat root, global administrator list state, embedded leaf roots, URL helpers, and Code frame host.
-- [webui-session-list](../units/webui-session-list.md) — hierarchy, search, order, pinning, row menu, display titles and drag behavior.
+- [webui-session-list](../units/webui-session-list.md) — hierarchy, search, order, pinning, row menu and display titles.
 - [webui-session-idle-notifications](../units/webui-session-idle-notifications.md) — browser-local Notify when idle.
 - [session-new-results](../units/session-new-results.md) — the Session list's New result mark, seen per viewer across devices.
+- [webui-session-drag](../units/webui-session-drag.md) — dragging rows to panes and other rows, and what stays still meanwhile.
 - [webui-session-list-first-load](../units/webui-session-list-first-load.md) — loading, failed first load and Retry before the list's empty state, and rows kept across refreshes.
 - [webui-sidebar-navigation](../units/webui-sidebar-navigation.md) — the Sidebar navigation row, the Nodes menu and the rail entries.
 - [webui-session-row](../units/webui-session-row.md) — Normal/Detailed row rendering, browser-local density and field preferences, status line priority, and Node display.
@@ -50,7 +51,7 @@ Owns the browser application and WebUI-facing server surface: workbench/session 
 - [webui-workbench-tabs](../units/webui-workbench-tabs.md) — the tab strip: widths, reveal, keyboard use and close order.
 - [webui-window-frame](../units/webui-window-frame.md) — title-area layout and window drag for the Desktop hosts and the PWA window-controls overlay.
 - [webui-workbench-content](../units/webui-workbench-content.md) — stable tab instances, shared slot geometry, current-pane headers/focus, and content error isolation.
-- [webui-setup-view](../units/webui-setup-view.md), [Provider settings](../units/webui-provider-settings.md), [Tool authorization panel](../units/webui-setup-authorization.md), [Models platform view](../units/webui-models-platform.md), [webui-settings](../units/dotnet-webui-tasks-relations.md), [settings menu](../units/webui-settings-menu.md).
+- [webui-setup-view](../units/webui-setup-view.md), [Provider settings](../units/webui-provider-settings.md), [Sites and API keys](../units/webui-model-keys.md), [Tool authorization panel](../units/webui-setup-authorization.md), [Models platform view](../units/webui-models-platform.md), [webui-settings](../units/dotnet-webui-tasks-relations.md), [settings menu](../units/webui-settings-menu.md).
 - [webui-agent-transfers](../units/webui-agent-transfers.md) — Management › Agent transfers: export (Migrate or Backup) with download to disk, and frozen Agents with Unfreeze where Agents are listed.
 - [webui-agent-transfer-import](../units/webui-agent-transfer-import.md) — Management › Agent transfers › Import, where the server offers it: resumable upload, preview with Import as, the display name and review, progress and receipt; a layer over the transfer UI.
 - [webui-i18n](../units/webui-i18n.md) — browser-local language choice, typed English catalogs with on-demand Simplified Chinese, fallback rules and locale-aware formatting ([D-webui-i18n](../units/webui-i18n.md#d-webui-i18n)).

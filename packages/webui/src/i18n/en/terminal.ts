@@ -26,7 +26,6 @@ export default {
   'terminal.keyboard.copy': 'Copy',
   'terminal.keyboard.paste': 'Paste',
   'terminal.keyboard.nothingSelected': 'Nothing selected',
-  'terminal.keyboard.copyUnavailable': 'Copy unavailable',
   'terminal.keyboard.copied': 'Copied',
   'terminal.keyboard.copyBlocked': 'Copy blocked',
   'terminal.keyboard.pasteUnavailable': 'Paste unavailable',

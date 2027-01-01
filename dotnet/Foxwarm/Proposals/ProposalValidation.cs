@@ -39,11 +39,58 @@ internal sealed record ResolvedProposalFile(
 }
 
 // Resolves proposal targets with the memory tools' and skills' containment rules. Only an
-// Agent's top-level memory files, the installation's framework addition, and local or shared
-// skill files are editable targets; everything else is a note.
+// Agent's memory files, the installation's framework addition, and local or shared skill files
+// are editable targets; everything else is a note.
 internal sealed class ProposalTargets(SessionManager manager)
 {
     internal const string Framework = "framework";
+    private const int ListedMemoryFiles = 100;
+    private const int MemoryDepth = 4;
+
+    // The files that these Agents keep in subdirectories of their memory, for a producer's
+    // instruction, or empty when none does. No Session loads them, so its prompt doesn't show
+    // them. The list is bounded; it says how many files it leaves out.
+    internal string NestedMemoryFiles(IReadOnlyCollection<string> agents)
+    {
+        var lines = new List<string>();
+        var left = ListedMemoryFiles;
+        foreach (var agent in agents)
+        {
+            var files = new List<string>();
+            var folders = new Queue<string>(["memory"]);
+            var visited = 0;
+            while (folders.Count > 0 && visited++ < ListedMemoryFiles)
+            {
+                var folder = folders.Dequeue();
+                foreach (var entry in manager.FolderFiles.List(agent, folder))
+                {
+                    if (entry.IsLink || entry.Name.StartsWith('.'))
+                        continue;
+                    var path = folder + "/" + entry.Name;
+                    if (!entry.IsDirectory)
+                    {
+                        if (
+                            folder != "memory"
+                            && entry.Name.EndsWith(".md", StringComparison.Ordinal)
+                        )
+                            files.Add(path["memory/".Length..]);
+                    }
+                    else if (path.Count(c => c == '/') < MemoryDepth)
+                        folders.Enqueue(path);
+                }
+            }
+            if (files.Count == 0)
+                continue;
+            var shown = files.Take(left).ToArray();
+            left -= shown.Length;
+            lines.Add(
+                $"- {agent}: "
+                    + string.Join(", ", shown)
+                    + (files.Count > shown.Length ? $" (+{files.Count - shown.Length} more)" : "")
+            );
+        }
+        return string.Join('\n', lines);
+    }
 
     internal bool AgentExists(string agent) =>
         agent == Framework || (IsAgentName(agent) && manager.AgentMetadata.Exists(agent));
@@ -92,12 +139,11 @@ internal sealed class ProposalTargets(SessionManager manager)
             else
             {
                 if (
-                    file.Contains('/')
-                    || file.Contains('\\')
-                    || !file.EndsWith(".md", StringComparison.Ordinal)
+                    !file.EndsWith(".md", StringComparison.Ordinal)
+                    || MemoryTools.RelativeName(file) != file
                 )
                     throw new InvalidDataException(
-                        "target.file must be a top-level .md file of the Agent's memory directory, such as MEMORY.md."
+                        "target.file must be a .md file, relative to the Agent's memory directory, such as MEMORY.md."
                     );
                 if (manager.AgentStore is { } store)
                     return Stored(store, target.Agent, MemoryTools.ResolveStorePath(file));
@@ -188,6 +234,7 @@ internal sealed class ProposalValidator
     private const int RuleLimit = 1200;
     internal const int ReasonLimit = 400;
     private const int DetailsLimit = 4000;
+    private const int QuoteLimit = 400;
     internal const int ContentLimit = 20000;
 
     internal required ProposalTargets Targets { get; init; }
@@ -204,6 +251,12 @@ internal sealed class ProposalValidator
 
     // Fact promotion: the facts of the input by hash, and whether the recurrence rule applies.
     internal IReadOnlyDictionary<string, IReadOnlyList<FactOccurrence>>? Facts { get; init; }
+
+    // Manual review: what its Session's messages show, and where its relative paths start.
+    internal ReviewEvidence? Session { get; init; }
+
+    // Reads as the reviewing Session, while its job runs.
+    internal ReviewRead? Read { get; set; }
 
     internal static readonly Regex Fence = new(
         "```json[ \\t]*\\r?\\n(?<body>[\\s\\S]*?)\\r?\\n```",
@@ -383,8 +436,10 @@ internal sealed class ProposalValidator
         foreach (var locator in evidence)
             if (CheckEvidence(locator) is { } invalid)
                 problems.Add(invalid);
-        if (Facts is not null && problems.Count == 0)
-            CheckRecurrence(evidence, problems);
+        var (basis, quote) =
+            problems.Count > 0 ? (null, null)
+            : Facts is not null ? (CheckRecurrence(evidence, problems), null)
+            : CheckBasis(item, evidence, problems);
         var editsValue = item["edits"] as JsonArray;
         var edits = new List<ProposalEdit>();
         foreach (var edit in editsValue ?? [])
@@ -404,11 +459,27 @@ internal sealed class ProposalValidator
         {
             if (edits.Count > 0)
                 problems.Add("a note has no edits; put the proposed text in details.");
-            var about = target.About?.Trim();
-            if (string.IsNullOrEmpty(about))
+            if (basis == ProposalBasis.Wrong)
                 problems.Add(
-                    "a note's target.about must say what it is for (a document, the Code Index, a component)."
+                    "basis wrong is for memory and skills. A note needs basis repeated or stated, or drop the proposal."
                 );
+            var path = target.File?.Trim();
+            string? root = null;
+            var component = target.Component?.Trim();
+            if (string.IsNullOrEmpty(path) == string.IsNullOrEmpty(component))
+                problems.Add(
+                    "a note's target needs either file, the path of one project file, or component, the Foxwarm tool, command or bundled skill with the defect."
+                );
+            else if (!string.IsNullOrEmpty(path))
+            {
+                // Facts come from other Sessions, so there is no directory to find the file from.
+                if (Facts is not null)
+                    problems.Add(
+                        "fact promotion can't check a project file, so it files no note about one. Name a Foxwarm component if that is the cause; otherwise drop the facts."
+                    );
+                else if (problems.Count == 0)
+                    (path, root) = await CheckProjectFile(path, problems, token);
+            }
             var details = SessionWait.Text(item["details"])?.Trim();
             if (details is { Length: > DetailsLimit })
                 problems.Add($"details must be at most {DetailsLimit} characters.");
@@ -420,14 +491,23 @@ internal sealed class ProposalValidator
                 ? null
                 : new ProposalDraft(
                     kind,
-                    new ProposalTarget(owner, About: about),
+                    string.IsNullOrEmpty(path)
+                        ? new ProposalTarget(owner, Component: component)
+                        : new ProposalTarget(
+                            owner,
+                            File: path,
+                            Root: root,
+                            Node: Session?.Node
+                        ),
                     rule,
                     reason,
                     [],
                     null,
                     confidence,
                     evidence,
-                    Details: string.IsNullOrEmpty(details) ? null : details
+                    Details: string.IsNullOrEmpty(details) ? null : details,
+                    Basis: basis,
+                    Quote: quote
                 );
         }
         if (!TargetAgents.Contains(target.Agent))
@@ -468,9 +548,22 @@ internal sealed class ProposalValidator
                 problems.Add($"create needs content of at most {ContentLimit} characters.");
             if (edits.Count > 0)
                 problems.Add("a created file has content, not edits.");
+            if (basis == ProposalBasis.Wrong)
+                problems.Add("a new file corrects no sentence; edit the file that is wrong.");
             return problems.Count > 0
                 ? null
-                : new ProposalDraft(kind, target, rule, reason, [], content, confidence, evidence);
+                : new ProposalDraft(
+                    kind,
+                    target,
+                    rule,
+                    reason,
+                    [],
+                    content,
+                    confidence,
+                    evidence,
+                    Basis: basis,
+                    Quote: quote
+                );
         }
         if (edits.Count == 0)
         {
@@ -482,19 +575,25 @@ internal sealed class ProposalValidator
             problems.Add(
                 kind == "skill"
                     ? "the skill file does not exist; load the skill, or create the file with create:true and content."
-                    : "the memory file does not exist."
+                    : "the memory file does not exist; use an existing one or drop the proposal."
             );
             return null;
         }
         var (current, _) = await file.ReadAsync(token);
+        string updated;
         try
         {
-            ProposalText.Apply(current, edits);
+            updated = ProposalText.Apply(current, edits);
         }
         catch (InvalidDataException error)
         {
+            // Only text the Session has in its prompt, or one of its skills. Files in memory
+            // subdirectories are read through memory read and its permission.
+            var nested = kind == "memory" && target.File!.Contains('/');
             var shown =
-                target.Agent != Skills.SharedDirectory && shownFiles.Add(Describe(kind, target))
+                nested
+                    ? $" Read {Describe(kind, target)} again with memory read and copy oldText from it."
+                : target.Agent != Skills.SharedDirectory && shownFiles.Add(Describe(kind, target))
                     ? $" Current text of {Describe(kind, target)}:\n{Bounded(current)}"
                     : "";
             problems.Add(error.Message + shown);
@@ -504,6 +603,13 @@ internal sealed class ProposalValidator
             problems.Add(
                 $"a memory proposal adds at most {MemoryAdditionLimit} characters; shorten the rule."
             );
+        if (basis == ProposalBasis.Wrong)
+        {
+            if (!Contains(current, quote!))
+                problems.Add("quote must be the wrong sentence exactly as the target file has it.");
+            else if (Contains(updated, quote!))
+                problems.Add("the edits leave the quoted wrong sentence in place; replace it.");
+        }
         return problems.Count > 0
             ? null
             : new ProposalDraft(
@@ -515,14 +621,133 @@ internal sealed class ProposalValidator
                 null,
                 confidence,
                 evidence,
-                ProposalText.Sha256(current)
+                ProposalText.Sha256(current),
+                Basis: basis,
+                Quote: quote
             );
     }
 
+    private static bool Contains(string text, string value)
+    {
+        static string Fold(string text) =>
+            string.Join(' ', text.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries));
+        return Fold(text).Contains(Fold(value), StringComparison.Ordinal);
+    }
+
+    private static bool IsAbsolute(string path) =>
+        path.StartsWith('/')
+        || path.StartsWith('~')
+        || path.StartsWith('\\')
+        || path.Length > 2 && path[1] == ':';
+
+    // Why a manual review's proposal is worth making, checked against its Session.
+    private (string? Basis, string? Quote) CheckBasis(
+        JsonObject item,
+        string[] evidence,
+        List<string> problems
+    )
+    {
+        var basis = SessionWait.Text(item["basis"]);
+        var quote = SessionWait.Text(item["quote"])?.Trim();
+        if (string.IsNullOrEmpty(quote))
+            quote = null;
+        if (quote is { Length: > QuoteLimit })
+            problems.Add($"quote must be at most {QuoteLimit} characters.");
+        switch (basis)
+        {
+            case ProposalBasis.Repeated:
+                if (Session is { } places && !places.SeparatePlaces(evidence))
+                    problems.Add(
+                        "basis repeated needs at least two separate places in evidence, one for each time it happened. If it happened once, drop the proposal."
+                    );
+                // The user's words are welcome here too, when they really are the user's.
+                if (quote is not null && Session?.UserWrote(evidence, quote) == false)
+                    quote = null;
+                break;
+            case ProposalBasis.Stated:
+                if (quote is null)
+                    problems.Add("basis stated needs the user's exact words in quote.");
+                else if (Session?.UserWrote(evidence, quote) == false)
+                    problems.Add(
+                        "quote is not in a user message cited as evidence. Copy one unbroken passage of the user's message and cite that message; if the user didn't say it, drop the proposal."
+                    );
+                // Naming the words makes the model tell a standing rule from a firm instruction.
+                else if (
+                    ProposalText.Normalize(SessionWait.Text(item["lasting"]) ?? "")
+                        is not { Length: > 0 } lasting
+                    || !ProposalText.Normalize(quote).Contains(lasting, StringComparison.Ordinal)
+                )
+                    problems.Add(
+                        "lasting must be the words in quote, copied without explanation, that say it holds beyond this work, such as \"from now on\". If there are none, drop the proposal."
+                    );
+                break;
+            case ProposalBasis.Wrong:
+                if (quote is null)
+                    problems.Add("basis wrong needs the wrong sentence in quote.");
+                break;
+            default:
+                problems.Add("basis must be repeated, stated or wrong.");
+                break;
+        }
+        return (basis, quote);
+    }
+
+    // A note about a project file: the file still exists and this work isn't changing it.
+    // Returns the path to file and, when it is relative, the directory it starts from.
+    private async Task<(string Path, string? Root)> CheckProjectFile(
+        string path,
+        List<string> problems,
+        CancellationToken token
+    )
+    {
+        var root = IsAbsolute(path) ? null : Session?.Cwd;
+        if (Session is null)
+            return (path, root);
+        var result = Read is null ? null : await Read(path, token);
+        // A Session without a directory works in the file tools' default one, which only the
+        // read itself tells.
+        var found = SessionWait.Text(result?.ResolvedPaths?.FirstOrDefault()?["resolved"]);
+        if (Session.Changed(path) || found is not null && Session.Changed(found))
+        {
+            problems.Add(
+                $"{path} was edited, moved or deleted in the reviewed range; that work covers it. Drop the proposal."
+            );
+            return (path, root);
+        }
+        var read = result?.Response;
+        // Anything but a clear "not found" (an offline Node, a refusal) says nothing about it.
+        if (ToolFailure.Message(read) is { } failure)
+        {
+            if (MissingFile.IsMatch(failure))
+                problems.Add(
+                    $"{path} was not found from this Session's working directory. Give the path of a file that exists, or drop the proposal."
+                );
+        }
+        else if (
+            SessionWait
+                .Text(read?["output"])
+                ?.StartsWith("Directory listing for `", StringComparison.Ordinal) == true
+        )
+            problems.Add(
+                $"{path} is a directory. Give the path of one file that exists, or drop the proposal."
+            );
+        if (root is not null || found is null || IsAbsolute(path))
+            return (path, root);
+        var name = "/" + path.Replace('\\', '/');
+        return found.Replace('\\', '/').EndsWith(name, StringComparison.Ordinal)
+            ? (path, found[..^name.Length])
+            : (found, null);
+    }
+
+    private static readonly Regex MissingFile = new(
+        @"\bfile\b.*\bnot found\b|\bENOENT\b",
+        RegexOptions.IgnoreCase | RegexOptions.Compiled
+    );
+
     // Fact promotion's recurrence rule: facts from at least two Sessions or two Agents, or one
     // standing preference or decision the user stated. At least one cited fact must still be
-    // pending, so decided clusters don't come back on their own.
-    private void CheckRecurrence(string[] evidence, List<string> problems)
+    // pending, so decided clusters don't come back on their own. Returns the basis it found.
+    private string? CheckRecurrence(string[] evidence, List<string> problems)
     {
         var facts = evidence
             .Where(locator => locator.StartsWith("fact:", StringComparison.Ordinal))
@@ -531,12 +756,12 @@ internal sealed class ProposalValidator
         if (facts.Length == 0)
         {
             problems.Add("cite the facts it promotes as fact:<hash>.");
-            return;
+            return null;
         }
         if (facts.All(fact => fact.State != FactStates.Pending))
         {
             problems.Add("every cited fact was already decided; cite at least one new fact.");
-            return;
+            return null;
         }
         var sessions = facts.Select(fact => fact.SessionId).Distinct().Count();
         var agents = facts.Select(fact => fact.Agent).Distinct().Count();
@@ -547,6 +772,7 @@ internal sealed class ProposalValidator
             problems.Add(
                 "its facts come from one Session; promote only lessons that recur in at least two Sessions, or a standing preference or decision the user stated."
             );
+        return standing ? ProposalBasis.Stated : ProposalBasis.Repeated;
     }
 
     internal static string Describe(string kind, ProposalTarget target) =>
@@ -556,7 +782,8 @@ internal sealed class ProposalValidator
             "skill" when target.Agent == Skills.SharedDirectory =>
                 $"{Skills.SharedDirectory}/{target.Skill}/{target.Path ?? "SKILL.md"}",
             "skill" => $"{target.Agent} skill {target.Skill}/{target.Path ?? "SKILL.md"}",
-            _ => $"note for {target.Agent}: {target.About}",
+            _ =>
+                $"note for {target.Agent}: {target.File ?? (target.Component is { } component ? "Foxwarm " + component : target.About)}",
         };
 
     private static string Bounded(string text) =>

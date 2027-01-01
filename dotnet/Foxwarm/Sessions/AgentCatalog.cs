@@ -330,7 +330,7 @@ internal sealed partial class AgentCatalog
                 || store is null && (Directory.Exists(directory) || File.Exists(directory))
                 || store is not null && store.AgentExists(name)
             )
-                throw new InvalidDataException(
+                throw IdTaken(
                     $"Agent '{name}' already exists or its directory is reserved."
                 );
             var previous = MetadataSnapshot()[name] as JsonObject;
@@ -370,7 +370,7 @@ internal sealed partial class AgentCatalog
                 && previous is not null
                 && new[] { "createdBy", "rules" }.Any(previous.ContainsKey)
             )
-                throw new InvalidDataException(
+                throw IdTaken(
                     "This name has retained Agent authority. Use administrator restoration or explicit retained-record cleanup."
                 );
             ValidateCreatorAdmission(createdBy, MetadataSnapshot(), unlimitedChildren);

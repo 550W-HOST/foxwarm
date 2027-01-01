@@ -75,17 +75,24 @@ static int Serve(string[] args)
                     break;
                 case DecodeOperation.Optimize:
                 case DecodeOperation.Crop:
-                    var variant =
-                        op == DecodeOperation.Optimize
-                            ? RasterCodec.Optimize(bytes, mime, flag == 1 ? "jpeg" : "webp")
-                            : RasterCrop.Crop(
-                                bytes,
-                                mime,
-                                Read(header, 4),
-                                Read(header, 5),
-                                Read(header, 6),
-                                Read(header, 7)
-                            );
+                case DecodeOperation.Thumbnail when !RasterCodec.IsHeif(mime):
+                    var variant = op switch
+                    {
+                        DecodeOperation.Optimize => RasterCodec.Optimize(
+                            bytes,
+                            mime,
+                            flag == 1 ? "jpeg" : "webp"
+                        ),
+                        DecodeOperation.Thumbnail => RasterThumbnail.Create(bytes, mime),
+                        _ => RasterCrop.Crop(
+                            bytes,
+                            mime,
+                            Read(header, 4),
+                            Read(header, 5),
+                            Read(header, 6),
+                            Read(header, 7)
+                        ),
+                    };
                     m = Array.IndexOf(Mimes, variant.MimeType);
                     width = variant.Width!.Value;
                     height = variant.Height!.Value;

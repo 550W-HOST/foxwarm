@@ -5,7 +5,7 @@ import test, { after, before } from 'node:test'
 import assert from 'node:assert/strict'
 import { writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
-import { createHostFixture, sleep, until } from './mainHostFixture.mjs'
+import { createHostFixture, restingBox, sleep, until } from './mainHostFixture.mjs'
 import { waitForWebUiReady } from './webuiReadiness.mjs'
 import { screenshotDir } from './screenshots.mjs'
 
@@ -167,6 +167,64 @@ test('switching to a tab and dragging it at once moves that tab', async () => {
   assert.deepEqual(state.root.children.map(item => [...item.tabIds].sort()), [[id('refund'), id('sdk')].sort(), [id('invoice'), id('weekly')].sort()])
   await page.mouse.move(700, 600)
   await until(async () => (await box(tab('refund'))).width > 160, 'the current tab at its own width')
+})
+
+test('a click on a tab whose pointer slips still selects it', async () => {
+  const tabs = ['refund', 'weekly', 'sdk', 'ticket']
+  const overlay = () => page.waitForSelector('[data-workbench-tab-overlay]')
+  const rest = name => restingBox(page, tab(name))
+  // After a drag the tabs slide back into place, so a tab is measured only once it rests.
+  const press = async (name, { fromRight, clickCount = 1 } = {}) => {
+    const at = await rest(name), x = fromRight ? at.right - fromRight : at.left + 30, y = at.top + at.height / 2
+    await page.mouse.move(x, y)
+    assert.deepEqual(await rest(name), at, 'the tab stays under the pointer')
+    await page.mouse.down({ clickCount })
+    return { ...at, move: (dx, dy = 0) => page.mouse.move(x + dx, y + dy, { steps: 3 }) }
+  }
+  /** The tab on the left makes room for the dragged one. */
+  const makesRoom = (name, before) => until(async () => (await box(tab(name))).left < before.left - 20, `room in place of ${name}`)
+  const shown = () => page.evaluate(() => document.querySelector('[data-tab-id][aria-selected="true"]').dataset.tabId)
+  const shows = name => until(async () => (await only()).activeTabId === id(name), `the tab ${name}`)
+  await seed(pane('only', tabs), { preview: ['ticket'] })
+  // Within the tab, a little and far, and onto the next one, which would reorder them.
+  for (const [name, fromRight, path] of [['weekly', 0, [[8, 3]]], ['sdk', 0, [[60, 2], [20, 0]]], ['weekly', 4, [[14, 0]]]]) {
+    const sdk = await rest('sdk'), at = await press(name, { fromRight })
+    for (const point of path) await at.move(...point)
+    await overlay()
+    if (fromRight) await makesRoom('sdk', sdk)
+    await page.mouse.up()
+    await shows(name); await rest(name)
+    assert.deepEqual((await only()).tabIds, tabs.map(id))
+  }
+  // Too short for a drag, but across the edge: into the space between the tabs, and onto the next one.
+  await page.evaluate(() => { window.__clicks = 0; window.addEventListener('click', () => { window.__clicks++ }) })
+  for (const [name, dx] of [['sdk', 3], ['weekly', 6]]) {
+    const at = await press(name, { fromRight: 1 })
+    await at.move(dx)
+    assert.notEqual((await under({ x: at.right - 1 + dx, y: at.top + at.height / 2 })).tab, id(name))
+    await page.mouse.up()
+    await shows(name); await rest(name)
+    assert.deepEqual([(await only()).tabIds, await page.evaluate(() => window.__clicks)], [tabs.map(id), 0])
+  }
+  // Out of the tab and back, or cancelled: the shown tab stays.
+  let at = await press('sdk')
+  await at.move(0, 200); await overlay(); await at.move(0); await page.mouse.up()
+  await rest('sdk')
+  assert.deepEqual([(await only()).activeTabId, await shown()], [id('weekly'), id('weekly')], 'left the tab')
+  at = await press('sdk')
+  await at.move(9); await overlay(); await page.keyboard.press('Escape'); await rest('sdk'); await page.mouse.up()
+  await rest('sdk')
+  assert.deepEqual([(await only()).activeTabId, await shown()], [id('weekly'), id('weekly')], 'cancelled')
+  // A double-click keeps a preview although its second click slips.
+  at = await press('ticket'); await page.mouse.up()
+  at = await press('ticket', { clickCount: 2 }); await at.move(9); await overlay(); await page.mouse.up({ clickCount: 2 })
+  await until(async () => !(await layout()).tabsById[id('ticket')].preview, 'the kept tab')
+  assert.deepEqual((await only()).tabIds, tabs.map(id))
+  // Past the slip a tab still moves.
+  const sdk = await rest('sdk'), over = middle(sdk)
+  at = await press('refund'); await at.move(20); await overlay()
+  await page.mouse.move(over.x, over.y, { steps: 6 }); await makesRoom('sdk', sdk); await page.mouse.up()
+  await until(async () => (await only()).tabIds.indexOf(id('refund')) === 2, 'the moved tab')
 })
 
 test('two taps with a finger land on the same tab', async () => {

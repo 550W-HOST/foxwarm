@@ -77,7 +77,7 @@ internal sealed partial class SessionManager
             // Source resolves (and may create) its source only after the target-main preflight.
             // Do not hold the target creation key while entering another lifetime's creation owner.
             if (createMainSession && await IdReservedAsync(mainId))
-                throw new InvalidDataException("Agent main Session ID is already reserved.");
+                throw AgentCatalog.IdTaken("Agent main Session ID is already reserved.");
             sourceSession = createMainSession
                 ? await ResolveAgentCreationSourceAsync(sourceSessionId, creator)
                 : await GetExistingAsync(sourceSessionId);
@@ -104,7 +104,7 @@ internal sealed partial class SessionManager
             if (
                 createMainSession && await IdReservedAsync(SessionIdentity.Build(agentName, "main"))
             )
-                throw new InvalidDataException("Agent main Session ID is already reserved.");
+                throw AgentCatalog.IdTaken("Agent main Session ID is already reserved.");
             try
             {
                 await agents.CreateAsync(

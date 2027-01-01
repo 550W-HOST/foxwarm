@@ -4,7 +4,7 @@ Files: `dotnet/Foxwarm/Skills.cs`, `dotnet/Foxwarm/SkillRuns.cs`, `dotnet/Foxwar
 
 ## Purpose
 
-`Skills` enumerates and resolves the configured Agent skills (Agent-local, inherited, shared and global) for the catalog, `skill load` and `skill run`, and validates a skill's optional runnable entry. The catalog text in the memory snapshot is owned by the [Session domain](./session-domain.md); running an entry is a [ToolScript](./toolscript.md#d-toolscript-skill-entry-source) run, and the `skill` commands are in the [ctl command registry](./ctl-command-registry.md).
+`Skills` enumerates and resolves the configured Agent skills (Agent-local, inherited, shared and global) for the catalog, `skill load` and `skill run`, and validates a skill's optional runnable entry. The catalog text in the memory snapshot is owned by the [Session domain](./session-domain.md); running an entry is a [ToolScript](./toolscript-source-and-errors.md#d-toolscript-skill-entry-source) run, and the `skill` commands are in the [ctl command registry](./ctl-command-registry.md).
 
 ## Shared skills
 
@@ -16,7 +16,7 @@ Sessions can [propose changes to shared files](./proposals.md#shared-skill-propo
 
 ## Runnable skills
 
-**User decisions (2026-11-23).** A skill may declare one runnable entry, run with `ctl skill run` without loading `SKILL.md`. The entry's source is read through the skill subsystem under the `run_skill` rule, not through `read` on master (Q9), and every entry is one self-contained file (Q10; ToolScript has no local import, [D-toolscript-top-level-source](./toolscript.md#d-toolscript-top-level-source)).
+**User decisions (2026-11-23).** A skill may declare one runnable entry, run with `ctl skill run` without loading `SKILL.md`. The entry's source is read through the skill subsystem under the `run_skill` rule, not through `read` on master (Q9), and every entry is one self-contained file (Q10; ToolScript has no local import, [D-toolscript-top-level-source](./toolscript-source-and-errors.md#d-toolscript-top-level-source)).
 
 **User decision (2026-11-25).** The catalog shows a runnable skill's args schema, so a model can call it without loading it or running `--help`: a skill with `run.args` gets `<args>` holding the compact JSON Schema right after its `<run>`, and the catalog's sentence says that `<args>` gives the arguments and a skill without it takes none. The compact schema may have at most 1000 characters (`Skills.MaxArgsLength`).
 
@@ -27,6 +27,10 @@ Sessions can [propose changes to shared files](./proposals.md#shared-skill-propo
 `Skills.ReadEntryAsync` resolves the name exactly as `LoadAsync` does (Agent-local, inherited, shared, global; the first valid match wins, so a non-runnable local skill shadows a runnable global one; nested skills are rejected), rechecks the entry path, reads it as strict UTF-8 (a leading BOM is dropped; an empty entry is an error) and returns it with the SHA-256 of its bytes. The Main server reads the entry from its physical directory or Agent store, whatever the Session's current Node. `Skills.ValidateArgs` checks run arguments against the schema; errors name the field (`args.question`) and what it expects. The errors of `skill run` are the `skill load` error for an unknown skill, "has no runnable entry; load it with `ctl skill load <name>`", the invalid block's reason, a missing, non-UTF-8 or empty entry, argument errors, and the ordinary failures of the run itself.
 
 **Granted entry.** `run_skill` with a `grant` requires the requested name to equal the grant's skill. `Skills.ReadGrantedEntryAsync` reads that skill only from the execution Agent's local root, checks containment and links from the local `skills` directory down, and executes the entry bytes read for that invocation. Argument validation returns the same field-level details as ordinary skill runs. The deployment must prevent the requester from writing or replacing the execution Agent's skill files. See [grant admission](./tool-authorization.md#skill-run-grants).
+
+## Bundled team delegation
+
+`skills/agent-management/references/LEAD-AND-WORKERS.md` covers both lasting roles and disposable teams. For disposable teams the lead runs `skills/agent-management/scripts/team.py` to create a team root and a temporary coordinator. The coordinator runs the same script with `step: delegate` under its own rules, creating a separate child Node and Task per entry in `workers`. It can ensure an existing worker after a stop. Each assignee completes its own Task; assignment and completion notifications require child and parent message grants respectively. The lead collects the result before cascading Node removal. The [container example](./example-container-provider.md) supplies optional local tree profiles.
 
 ## Bundled web search
 

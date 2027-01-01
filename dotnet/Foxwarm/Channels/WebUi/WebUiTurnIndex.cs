@@ -34,12 +34,14 @@ internal static partial class WebUiTurnIndex
     /// </summary>
     /// <param name="snapshot">A resident owner's last committed seq bounds the read.
     /// ACP also supplies membership for the current conversation.</param>
+    /// <param name="deleted">Turns deleted from the conversation, which are left out.</param>
     internal static JsonObject Read(
         IArchiveSession archive,
         long after,
         long? before = null,
         int limit = DefaultLimit,
-        SessionSnapshot? snapshot = null
+        SessionSnapshot? snapshot = null,
+        DeletedHistory? deleted = null
     )
     {
         var stored = archive.EffectiveLastMessageSeq() ?? 0;
@@ -56,9 +58,9 @@ internal static partial class WebUiTurnIndex
                 .History.Where(row => row.Role == "user")
                 .Select(row => row.Sequence)
                 .ToHashSet();
-            covered = WebUiHistorySource.CoveredRanges(archive, snapshot);
+            covered = new HistoryMembership(archive).Covered(snapshot);
             var first = Math.Min(prefix.First ?? latest + 1, visible.Min() ?? latest + 1);
-            after = Math.Max(after, (covered.Count == 0 ? first : Math.Min(first, covered[^1].First)) - 1);
+            after = Math.Max(after, (covered.Count == 0 ? first : Math.Min(first, covered[0].First)) - 1);
         }
         // Most user-role rows are turns; the batch grows when notices dominate.
         var batch = Math.Clamp(limit, 63, 4095) + 1;
@@ -67,7 +69,8 @@ internal static partial class WebUiTurnIndex
             var rows = archive.ReadEffectiveInputMessagesDescending(after, cursor, batch);
             foreach (var record in rows)
                 if (
-                    (prefix is null || prefix.Contains(record.Seq) || visible!.Contains(record.Seq)
+                    deleted?.Contains(record.Seq) != true
+                    && (prefix is null || prefix.Contains(record.Seq) || visible!.Contains(record.Seq)
                         || covered.Any(range => range.First <= record.Seq && record.Seq <= range.Last))
                     && Turn(record.Seq, record.Timestamp, record.Message) is { } turn
                 )
@@ -170,6 +173,12 @@ internal static partial class WebUiTurnIndex
             : own;
     }
 
+    // The text between quoted messages: what the sender wrote.
+    internal static IEnumerable<string> OwnPassages(string text) =>
+        Quote()
+            .Replace(text, match => Reference(match) is null ? match.Value : "\0")
+            .Split('\0', StringSplitOptions.RemoveEmptyEntries);
+
     // The quote's reference; null for a pasted block or a range that doesn't ascend, which stay.
     private static string? Reference(Match match)
     {
@@ -222,7 +231,7 @@ internal static partial class WebUiTurnIndex
                     : system;
             if (string.IsNullOrWhiteSpace(value))
                 continue;
-            text.Append(' ').Append(WithoutQuotes(UserTextReferences.Names(value)));
+            text.Append(' ').Append(WithoutQuotes(UserTextReferences.Names(ChannelFileNames.WithoutHints(value))));
             if (text.Length > PreviewLength * 4)
                 break;
         }

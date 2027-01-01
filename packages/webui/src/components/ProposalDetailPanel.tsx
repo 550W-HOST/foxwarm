@@ -7,7 +7,6 @@ import { formatDateTime } from '../i18n'
 import { useI18n } from '../i18n/react'
 import { openSessionAtSeq } from '../chatViewportState'
 import {
-  defaultHandoffSession,
   editSides,
   proposalsApi,
   useProposalRead,
@@ -16,7 +15,8 @@ import {
   type Proposal,
   type ProposalDetail,
 } from '../proposals'
-import { ProposalChip, ProposalText, proposalKindLabel, proposalStatusLabel, useDecidedBy } from './proposalLabels'
+import { copyTextToClipboard } from '../clipboard'
+import { ProposalChip, ProposalText, ProposalTitle, noteHint, proposalBasisLabel, proposalStatusLabel, useDecidedBy } from './proposalLabels'
 
 type Mode = 'view' | 'edit' | 'reject' | 'rebase'
 
@@ -69,13 +69,14 @@ export default function ProposalDetailPanel({ id, onClose, onOpenSession, onOpen
   const [reason, setReason] = useState('')
   const [handoff, setHandoff] = useState<string | null>(null)
   const [handoffNote, setHandoffNote] = useState('')
+  const [copied, setCopied] = useState(false)
 
   useEffect(() => {
-    setMode('view'); setError(''); setNotice(null); setReason(''); setHandoffNote(''); setHandoff(null)
+    setMode('view'); setError(''); setNotice(null); setReason(''); setHandoffNote(''); setCopied(false)
   }, [id])
   useEffect(() => {
-    if (detail && handoff === null) setHandoff(defaultHandoffSession(detail.proposal))
-  }, [detail, handoff])
+    setHandoff(detail?.proposal.handoffSession || null)
+  }, [detail?.proposal.id, detail?.proposal.handoffSession])
 
   const proposal = detail?.proposal
   const preview = detail?.preview
@@ -118,6 +119,18 @@ export default function ProposalDetailPanel({ id, onClose, onOpenSession, onOpen
       setError(cause instanceof Error ? cause.message : String(cause))
     } finally {
       setBusy(false)
+    }
+  }
+
+  // What a person can post for Foxwarm's maintainers: the problem, without Session IDs or quotes.
+  const copyReport = async () => {
+    if (!proposal) return
+    setError('')
+    try {
+      await copyTextToClipboard([`${proposal.target.component}: ${proposal.rule}`, proposal.reason, proposal.details].filter(Boolean).join('\n\n'))
+      setCopied(true)
+    } catch {
+      setError(t('proposals.report.failed'))
     }
   }
 
@@ -182,7 +195,6 @@ export default function ProposalDetailPanel({ id, onClose, onOpenSession, onOpen
     <div className="tasks-detail-head mb-3 flex items-center justify-between gap-2">
       <div className="flex min-w-0 items-center gap-2">
         {proposal && <ProposalChip tone={proposal.status}>{proposalStatusLabel(proposal.status)}</ProposalChip>}
-        {proposal && <ProposalChip>{proposalKindLabel(proposal.kind)}</ProposalChip>}
         {proposal?.edited && <ProposalChip>{t('proposals.edited')}</ProposalChip>}
       </div>
       <button type="button" className="task-button task-icon-button" data-proposal-close aria-label={t('proposals.detail.close')} data-tooltip onClick={onClose}><X className="h-4 w-4" /></button>
@@ -190,15 +202,25 @@ export default function ProposalDetailPanel({ id, onClose, onOpenSession, onOpen
     {loading && !detail ? <p role="status" className="text-sm text-fw-text-muted">{t('proposals.detail.loading')}</p>
       : loadError && !detail ? <p role="alert" className="text-sm text-fw-danger">{loadError}</p>
       : proposal && preview && <>
-        <h4 className="tasks-detail-title" data-proposal-rule><ProposalText text={proposal.rule} /></h4>
+        <h4 className="tasks-detail-title" data-proposal-title><ProposalTitle proposal={proposal} /></h4>
+        {undecided && proposal.kind === 'note' && <div className="proposals-banner space-y-1" data-proposal-note-hint>
+          {proposal.target.component && <p>{t('proposals.report.hint')}</p>}
+          <p>{noteHint(handoff)}</p></div>}
+        <p className="proposals-detail-rule" data-proposal-rule><ProposalText text={proposal.rule} /></p>
         {proposal.reason !== proposal.rule && <p className="text-sm text-fw-text-muted"><ProposalText text={proposal.reason} /></p>}
+        {proposalBasisLabel(proposal.basis) && <div className="proposals-basis" data-proposal-basis={proposal.basis}>
+          <div className="text-xs text-fw-text-muted">{t('proposals.field.basis')}</div>
+          <p>{proposalBasisLabel(proposal.basis)}</p>
+          {proposal.quote && <blockquote data-proposal-quote>{proposal.quote}</blockquote>}
+        </div>}
         {notice && <p role="status" className="proposals-banner" data-tone={notice.tone} data-proposal-notice>{notice.text}</p>}
         {undecided && preview.state === 'rebase' && <p className="proposals-banner" data-tone="warning" data-proposal-preview="rebase">{t('proposals.preview.rebase')}</p>}
         {undecided && preview.state === 'stale' && <p className="proposals-banner" data-tone="danger" data-proposal-preview="stale">{t('proposals.preview.stale')}{preview.message ? <span className="mt-1 block text-xs opacity-80">{preview.message}</span> : null}</p>}
         <dl className="mt-4 space-y-3 text-sm">
-          <div><dt className="mb-1 text-xs text-fw-text-muted">{proposal.kind === 'note' ? t('proposals.field.about') : t('proposals.field.target')}</dt>
-            <dd className="break-words [overflow-wrap:anywhere]">{proposal.kind === 'note' ? proposal.target.about : proposal.targetLabel}
-              {proposal.targetAgent === '@skills' ? <> · {t('proposals.sharedSkills')}</> : onOpenAgent && <> · <button type="button" className="proposals-link" onClick={() => onOpenAgent(proposal.targetAgent)}>{proposal.targetAgent}</button></>}</dd></div>
+          <div><dt className="mb-1 text-xs text-fw-text-muted">{proposal.kind !== 'note' || proposal.target.file ? t('proposals.field.target') : proposal.target.component ? t('proposals.field.component') : t('proposals.field.about')}</dt>
+            <dd className="break-words [overflow-wrap:anywhere]">{proposal.kind === 'note' ? proposal.target.file || proposal.target.component || proposal.target.about : proposal.targetLabel}
+              {proposal.targetAgent === '@skills' ? <> · {t('proposals.sharedSkills')}</> : onOpenAgent && <> · <button type="button" className="proposals-link" onClick={() => onOpenAgent(proposal.targetAgent)}>{proposal.targetAgent}</button></>}
+              {proposal.kind === 'note' && (proposal.target.node || proposal.target.root) && <span className="block text-xs text-fw-text-muted" data-proposal-root>{[proposal.target.node, proposal.target.root].filter(Boolean).join(' · ')}</span>}</dd></div>
           {proposal.kind !== 'note' && <div><dt className="mb-1 text-xs text-fw-text-muted">{t('proposals.field.reaches')}</dt>
             <dd data-proposal-reaches>{detail.reaches ? detail.reaches.join(', ') : t('proposals.reaches.everyAgent')}</dd></div>}
           <div><dt className="mb-1 text-xs text-fw-text-muted">{t('proposals.field.from')}</dt>
@@ -264,6 +286,7 @@ export default function ProposalDetailPanel({ id, onClose, onOpenSession, onOpen
               {proposal.kind === 'note'
                 ? <button type="button" className="task-button task-primary" data-proposal-accept disabled={busy || !handoff} onClick={() => void accept({ sessionId: handoff, note: handoffNote.trim() || undefined })}>{busy ? t('proposals.action.applying') : t('proposals.action.handOff')}</button>
                 : <button type="button" className="task-button task-primary" data-proposal-accept disabled={busy || preview.state === 'stale'} onClick={() => preview.state === 'rebase' ? setMode('rebase') : void accept({})}>{busy ? t('proposals.action.applying') : t('proposals.action.accept')}</button>}
+              {proposal.target.component && <button type="button" className="task-button" data-proposal-copy-report onClick={() => void copyReport()}>{copied ? t('common.copied') : t('proposals.report.copy')}</button>}
               {proposal.kind !== 'note' && <button type="button" className="task-button" data-proposal-edit disabled={busy || preview.state === 'stale'} onClick={startEdit}>{t('proposals.action.edit')}</button>}
               <button type="button" className="task-button" data-proposal-reject disabled={busy} onClick={() => { setError(''); setMode('reject') }}>{t('proposals.action.reject')}</button>
             </>}

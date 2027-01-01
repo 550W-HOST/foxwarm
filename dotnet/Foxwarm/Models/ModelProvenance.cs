@@ -258,7 +258,8 @@ internal static class ModelEffectivePreview
 
     /// <summary>
     /// Returns a display-safe endpoint URL containing only scheme, host, non-default port and path.
-    /// Userinfo (username/password), query parameters and fragments are stripped.
+    /// Userinfo (username/password), query parameters and fragments are stripped. An encoded slash stays
+    /// encoded, because Setup also sends requests to an address that only the app settings name.
     /// </summary>
     internal static string? SanitizeDisplayUrl(string? raw)
     {
@@ -267,7 +268,7 @@ internal static class ModelEffectivePreview
         if (Uri.TryCreate(raw.Trim(), UriKind.Absolute, out var uri))
             return uri.GetComponents(
                 UriComponents.SchemeAndServer | UriComponents.Path,
-                UriFormat.Unescaped
+                UriFormat.SafeUnescaped
             );
         return null;
     }

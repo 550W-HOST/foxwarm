@@ -13,13 +13,17 @@ Open the WebUI using the installer's login URL. If you need to recover it, follo
 
 First-run setup shows **Connect a model**. To use a ChatGPT plan, see [Use your ChatGPT plan](#use-your-chatgpt-plan). With an API key or a local server:
 
-1. **Service.** Pick a hosted service such as OpenAI, Anthropic, Google Gemini, DeepSeek, OpenRouter or xAI; **More services** lists further providers. Under **On this computer**, Ollama and LM Studio point at their usual local addresses, and **Other service** takes any compatible endpoint. A listed service fills in its address and API type.
+1. **Service.** Pick a hosted service such as OpenAI, Anthropic, Google Gemini, DeepSeek, OpenRouter or xAI; **More services** lists further providers. Under **On this computer**, Ollama and LM Studio point at their usual local addresses, and **Other service** takes any compatible endpoint. A listed service fills in its address and API type. Kimi, Qwen, MiniMax and GLM each have a China site and an international one with separate accounts and keys; under **Site**, choose the one your key is from.
 2. **Base URL and API type** (Other service only). Enter the API base, for example `https://api.example.com/v1`, and choose **Chat Completions**, **Responses**, **Responses over WebSocket** or **Anthropic Messages**. To reach a listed service through a proxy or gateway, use **Other service** with that address.
-3. **API key.** Required for hosted services; a local server can leave it empty. With **Save as secret** selected, Foxwarm keeps the key in its secret store and writes only a reference such as `${secret:openai-key}` into `models.yaml`.
+3. **API key.** Required for hosted services; a local server can leave it empty. With **Save as secret** selected, Foxwarm keeps the key in its secret store and writes only a reference such as `${secret:openai-key}` into `models.yaml`. You can also start by pasting a key, URL or `curl` command instead of picking a service. When keys from several services start the same way, Foxwarm asks **Which service is this key from?** and doesn't send the key anywhere until you choose.
 4. **Models.** Select **List models**. Foxwarm checks the key and address, shows **Connected** with the number of models it found and selects the recommended ones; **All** shows the rest. You can also type an exact model ID and press Enter; a typed ID that isn't in the list is also added when you choose **Save and continue**. When the service reports a model's context and output limits, or that it can't read images, Foxwarm saves that with the model.
 5. **Default model.** The model new conversations use.
 
-**Advanced** sets the provider name and, for a listed service, the API type. **Adds to your configuration** previews the YAML that will be written. Select **Save and continue**. First-run setup will not finish while the API key is still a placeholder or missing for a hosted service that needs one.
+**Advanced** sets the provider name and, for a listed service, the API type. **Adds to your configuration** previews the YAML that will be written. Select **Save and continue**.
+
+If you haven't listed the models yet, Foxwarm first checks the key by asking the service for its model list, which costs nothing. When the service rejects the key, nothing is saved and the page says what to check, such as the site. Correct it, or choose **Save anyway**. A service that can't be reached or has no model list doesn't stop you from saving.
+
+First-run setup will not finish while the API key is still a placeholder or missing for a hosted service that needs one.
 
 ### Use your ChatGPT plan
 
@@ -46,6 +50,20 @@ Model settings live in **Management › Models**. In Simple mode, open the **Fox
 
 **Test connection** checks that Foxwarm can reach the provider with its key, by listing the provider's models, and names any model IDs you configured that aren't in the list. Some services don't offer a list. For those, Foxwarm sends a short test request to the provider's first model, which may cost a little; the other models aren't tested, and a mistyped ID shows up when you send a message with it.
 
+### Replace a key
+
+You can open **Replace key** from three places:
+
+- in **Management › Models**, expand the provider and choose **Replace key** under its models;
+- in **Provider settings**, next to the saved key;
+- in a conversation, choose **Open model settings** on a reply that failed because the key was rejected.
+
+Enter the new key and choose **Save and check**. Foxwarm checks it in the same way as when you add a provider, then saves it at once. If other providers or features use the same saved key, the dialog lists them, and you choose whether to **Use the new key everywhere** or **Replace it only here and keep the old key elsewhere**. For a service with two sites, you can switch the site here too. Save or discard other changes on the page first.
+
+If you change a provider's address in **Provider settings**, its saved key isn't sent there automatically: enter a new key, or choose **Keep using the saved key**.
+
+### Edit the YAML
+
 Switch to the **YAML** tab to see or edit the file directly; on the first-run page, choose **Edit YAML instead**. The YAML view is also where failover, several endpoints of one provider and other model options live. The model page opens in YAML by itself only when it can't parse the saved file.
 
 The same configuration in YAML looks like this:
@@ -61,7 +79,7 @@ providers:
       - my-model
 ```
 
-Use `openai-responses` for an endpoint implementing the Responses API, or `anthropic` for an Anthropic-compatible endpoint. A local OpenAI-compatible gateway can leave `apiKey` empty when the gateway does not require one. Saving validates the YAML and resolves the model entries; only **List models**, **Test connection** or your first message contacts the provider.
+Use `openai-responses` for an endpoint implementing the Responses API, or `anthropic` for an Anthropic-compatible endpoint. A local OpenAI-compatible gateway can leave `apiKey` empty when the gateway does not require one. Saving here validates the YAML and resolves the model entries without contacting the provider; **Test connection** or your first message does.
 
 :::caution
 Keep real API keys only in your own data directory. Do not commit `models.yaml` or paste credentials into public issues, docs, or screenshots.
@@ -87,7 +105,7 @@ The bundled `about-foxwarm` Skill can explain concepts and point to deeper featu
 
 ## Troubleshooting
 
-- If the API key is rejected, the model ID is unknown, the service can't be reached, the request is too large for the model or no model is configured, the reply fails with the cause and an **Open model settings** button. Fix the key, address or model in **Management › Models**; for a request that is too large, compact the conversation or start a new Session. While Foxwarm retries a service it can't reach, the notice names the address it is trying.
+- If the API key is rejected, the model ID is unknown, the service can't be reached, the request is too large for the model or no model is configured, the reply fails with the cause and an **Open model settings** button. If the key was rejected, the button opens [**Replace key**](#replace-a-key). Otherwise fix the address or model in **Management › Models**; for a request that is too large, compact the conversation or start a new Session. While Foxwarm retries a service it can't reach, the notice names the address it is trying.
 - **Save models** refuses a default model that isn't one of your models or aliases, and points to that line in the YAML. Choose another default model.
 - If the first prompt fails for another reason, check the API type, base URL, model ID, and credentials. **Test connection** shows the provider's response.
 - In Docker, `localhost` refers to the container. Use a host-reachable address such as `host.docker.internal` where supported.

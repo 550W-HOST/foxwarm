@@ -109,6 +109,44 @@ internal static class SessionRuntimeState
         SessionCatalog.Flag(row["busy"])
         && !SessionCatalog.Flag((row["_runtimeState"] ?? row["runtimeState"])?["awaitingApproval"]);
 
+    /// <summary>
+    /// How a catalog row's work stands: failed, waiting for the user, going on (it runs, waits for
+    /// a command, another Session or a wake, or has something queued), or finished. A wait that
+    /// <paramref name="window"/> no longer shows is as good as none. The WebUI's
+    /// <c>progressState</c> is the same rule, and <c>ISessionCatalogStore</c>'s
+    /// <c>DescendantActivity</c> and <c>ActiveDescendants</c> apply it to persisted rows.
+    /// </summary>
+    internal static SessionProgress Progress(JsonObject row, AttentionWindow window)
+    {
+        var meta = row["meta"];
+        var runtime = row["_runtimeState"];
+        var busy = SessionCatalog.Flag(row["busy"]);
+        var wait = busy ? null : SessionCatalog.WaitProjection(meta?["wait"]);
+        if (
+            SessionCatalog.Flag(runtime?["retry"]?["final"])
+            || !busy && wait is null && SessionCatalog.Flag(meta?["llmFailed"])
+        )
+            return SessionProgress.Failed;
+        if (wait is not null && !window.ShowsWait(wait, SessionCatalog.Number(meta?["lastMessageTime"]) ?? 0))
+            wait = null;
+        if (
+            SessionCatalog.Number(meta?["questions"]?["open"]) > 0
+            || SessionCatalog.Flag(runtime?["awaitingApproval"])
+            || SessionWait.Strings(wait?["waitQuestionIds"]).Length > 0
+        )
+            return SessionProgress.Waiting;
+        return busy
+            || wait is not null
+            || SessionCatalog.Number(row["queueLength"]) > 0
+            || SessionCatalog.Flag(runtime?["processing"])
+            || runtime?["compaction"] is not null
+            ? SessionProgress.Running
+            : SessionProgress.Finished;
+    }
+
+    internal static bool InProgress(JsonObject row, AttentionWindow window) =>
+        Progress(row, window) == SessionProgress.Running;
+
     private static string ExternalName(SessionMetadata meta) =>
         ExternalRuntimeState.SelectionDisplayName(
             SessionWait.Text(meta.ExternalRuntime?["runtimeName"]) ?? meta.Runtime
@@ -222,6 +260,9 @@ internal static class SessionRuntimeState
     }
 }
 
+/// <summary>How a Session's work stands (<see cref="SessionRuntimeState.Progress"/>).</summary>
+internal enum SessionProgress { Finished, Running, Waiting, Failed }
+
 internal sealed partial class SessionOwner
 {
     private readonly object runtimeGate = new();
@@ -249,7 +290,7 @@ internal sealed partial class SessionOwner
             );
             if (meta.Busy && ApprovalWaits(meta.BusyStartedAt) is { Count: > 0 } waits)
                 runtime["approvalWaits"] = waits;
-            running = runningTools.Select(tool => SessionWait.Text(tool.Projection["tool"]?["id"])).Distinct().Count();
+            running = RunningToolCountLocked();
             runtime["perCallToolActivity"] = true;
             if (Processing)
                 runtime["processing"] = true;
@@ -264,6 +305,10 @@ internal sealed partial class SessionOwner
             runtime["moreRunning"] = activity is null || activity.CallId == shown ? running - 1 : running;
         return runtime;
     }
+
+    // Under runtimeGate. A ToolScript's last call can hold a lease under the script's own call ID.
+    private int RunningToolCountLocked() =>
+        runningTools.Select(tool => SessionWait.Text(tool.Projection["tool"]?["id"])).Distinct().Count();
 
     internal void BeginModelAttempt(bool preparing = false)
     {
@@ -317,6 +362,8 @@ internal sealed partial class SessionOwner
                 System.Text.RegularExpressions.Regex.Replace(value.Reason, @"\s+", " ").Trim(),
                 1024
             ),
+            // The kind of failure in fixed words, for statuses that don't show `reason`.
+            ["fault"] = value.Fault,
         };
         if (value.Cause == "connection-failed")
         {

@@ -1,7 +1,7 @@
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { Check, Copy, FileText, RotateCcw, X } from 'lucide-react'
-import { copyTextToClipboard } from './chatShared'
+import { copyTextToClipboard } from '../clipboard'
 import { countPastedTextCharacters, getPastedTextPreview, PASTED_TEXT_CLOSE } from '../pastedText'
 import { useI18n } from '../i18n/react'
 import { formatCount } from '../i18n/format'

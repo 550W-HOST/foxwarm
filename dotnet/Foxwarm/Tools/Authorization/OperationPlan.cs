@@ -1361,6 +1361,9 @@ internal sealed partial record OperationPlan(
                             )
                         );
                     break;
+                case (_, "credential-write") when Text("destinationNode") is string destination && Text("filePath") is string path:
+                    yield return Planned(request: SessionManager.CredentialWrite(destination, path));
+                    break;
                 case (_, "default-cwd") when NodeTarget is string target:
                     yield return Planned(
                         request: new(

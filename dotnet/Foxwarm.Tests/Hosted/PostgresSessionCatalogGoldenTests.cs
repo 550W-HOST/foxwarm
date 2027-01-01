@@ -73,7 +73,7 @@ public sealed class PostgresSessionCatalogGoldenTests(ITestOutputHelper output)
         );
 
     private static JsonNode Activity(Dictionary<string, DescendantActivity> values) =>
-        Json(values.ToDictionary(pair => pair.Key, pair => $"{pair.Value.Busy}/{pair.Value.Waiting}"));
+        Json(values.ToDictionary(pair => pair.Key, pair => $"{pair.Value.Busy}/{pair.Value.Waiting}/{pair.Value.Running}"));
 
     private static JsonNode? JsonValueOf<TValue>(TValue value) =>
         value switch
@@ -161,8 +161,18 @@ public sealed class PostgresSessionCatalogGoldenTests(ITestOutputHelper output)
             compare.Same("get many", Json(files.GetMany(batch)), Json(hosted.GetMany(batch)));
             compare.Same("group keys agent", Json(files.GroupKeys(batch, "agent")), Json(hosted.GroupKeys(batch, "agent")));
             compare.Same("group keys node", Json(files.GroupKeys(batch, "node")), Json(hosted.GroupKeys(batch, "node")));
-            compare.Same("descendant activity", Activity(files.DescendantActivity(batch, ids, [], ids)), Activity(hosted.DescendantActivity(batch, ids, [], ids)));
-            compare.Same("descendant requests", Activity(files.DescendantActivity(batch, [], [], [])), Activity(hosted.DescendantActivity(batch, [], [], [])));
+            compare.Same("descendant activity", Activity(files.DescendantActivity(batch, ids, [], ids, ids, new(3, 5))), Activity(hosted.DescendantActivity(batch, ids, [], ids, ids, new(3, 5))));
+            compare.Same("descendant requests", Activity(files.DescendantActivity(batch, [], [], [], [], new(3, 5))), Activity(hosted.DescendantActivity(batch, [], [], [], [], new(3, 5))));
+        }
+        foreach (var id in ids.Take(200))
+        {
+            JsonNode Active(ISessionCatalogStore store, string[] active, string[] local)
+            {
+                var (found, total) = store.ActiveDescendants(id, active, local, new(3, 5), 50);
+                return Json(new Dictionary<string, string> { [total.ToString()] = string.Join(' ', found) });
+            }
+            compare.Same("active descendants", Active(files, [], []), Active(hosted, [], []));
+            compare.Same("local active descendants", Active(files, ids[..1], ids[..2]), Active(hosted, ids[..1], ids[..2]));
         }
         // Selections without a defined order compare as sets.
         compare.SameItems("restart", files.RestartIds().Order(StringComparer.Ordinal), hosted.RestartIds());

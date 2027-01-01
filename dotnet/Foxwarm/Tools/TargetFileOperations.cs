@@ -15,6 +15,7 @@ internal interface ITargetFileOperations
 internal static class TargetFileContent
 {
     internal const int ChunkBytes = 1024 * 1024;
+    internal const string FolderVariablesUnavailable = "Native Agent path variables are unavailable on this Node.";
 
     internal static void RequirePath(string path)
     {
@@ -27,7 +28,7 @@ internal static class TargetFileContent
             var name = path[1..(slash < 0 ? path.Length : slash)];
             throw new ArgumentException(
                 name is "fw_agentdir" or "fw_tmp"
-                    ? "Native Agent path variables are unavailable on this Node."
+                    ? FolderVariablesUnavailable
                     : "Unknown Agent path variable: $" + name
             );
         }

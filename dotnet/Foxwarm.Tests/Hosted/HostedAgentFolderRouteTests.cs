@@ -292,10 +292,10 @@ public sealed class HostedAgentFolderRouteTests(ITestOutputHelper output)
             var fixture = store?.Inner ?? folders!;
             var tools = await AgentAsync(fixture, "discovered", rules);
             var call = await fixture.Call("ctl", AgentRead("docs/a.md"), tools);
-            var search = await fixture.Call("ctl", new() { ["command"] = "tool search --node-id @@agent --source node --limit 20" }, tools);
+            var search = await fixture.Call("ctl", new() { ["command"] = "tool search --node-id @agent --source node --limit 20" }, tools);
             output.WriteLine(call.ToJsonString() + "\n" + search.ToJsonString());
             var dispatched = call.FailureCode() != "tool_authorization_denied";
-            var listed = SessionWait.Text(search["output"])?.Contains("--name read --node-id @@agent") == true;
+            var listed = SessionWait.Text(search["output"])?.Contains("--name read --node-id @agent") == true;
             Assert.Equal(!hosted, dispatched);
             Assert.Equal(dispatched, listed);
         }

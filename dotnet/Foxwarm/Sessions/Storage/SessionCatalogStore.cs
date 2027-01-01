@@ -3,7 +3,7 @@ using System.Text.Json.Nodes;
 namespace Foxwarm.Sessions;
 
 /// <summary>A root's busy descendants and those waiting for the user.</summary>
-internal readonly record struct DescendantActivity(int Busy, int Waiting);
+internal readonly record struct DescendantActivity(int Busy, int Waiting, int Running);
 
 /// <summary>
 /// Main's Session catalog: the queryable projection of every Session's authority and Main-owned
@@ -107,15 +107,26 @@ internal interface ISessionCatalogStore : IDisposable
     );
     HashSet<string> FilterDescendants(string id, string[] candidates);
     /// <summary>
-    /// Per root, its busy descendants and those with an open question or pending approval.
-    /// <paramref name="busy"/> and <paramref name="waiting"/> come from the Main-local overlay
-    /// rows <paramref name="local"/>; persisted requests count for the other Sessions.
+    /// The descendants whose <see cref="SessionRuntimeState.Progress"/> isn't finished, most recent
+    /// first and failed ones last, and how many there are beyond <paramref name="limit"/> too.
+    /// <paramref name="active"/> are those among the Main-local overlay rows
+    /// <paramref name="local"/>; the persisted row decides for the others.
+    /// </summary>
+    (string[] Ids, int Total) ActiveDescendants(string id, string[] active, string[] local, AttentionWindow window, int limit);
+    /// <summary>
+    /// Per root, its busy descendants, those with an open question or pending approval, and those
+    /// whose work goes on (<see cref="SessionRuntimeState.InProgress"/>). <paramref name="busy"/>,
+    /// <paramref name="waiting"/> and <paramref name="running"/> come from the Main-local overlay
+    /// rows <paramref name="local"/>; persisted requests, waits within
+    /// <paramref name="window"/> and queues count for the others.
     /// </summary>
     Dictionary<string, DescendantActivity> DescendantActivity(
         string[] roots,
         string[] busy,
         string[] waiting,
-        string[] local
+        string[] running,
+        string[] local,
+        AttentionWindow window
     );
     Dictionary<string, long> GroupCounts(string by, bool tree);
     CatalogPage GroupPage(

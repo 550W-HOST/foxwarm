@@ -63,8 +63,10 @@ public sealed class AgentTemplateSkillTests
         {
             ["template"] = template,
             ["language"] = language,
-            ["answer"] = "a recipe site",
+            ["name"] = "Recipes",
+            ["answer"] = "a recipe site\nwith photos",
             ["directory"] = "/srv/recipes",
+            ["background"] = "Launch in June.",
         };
         if (node is not null)
             args["node"] = node;
@@ -76,8 +78,73 @@ public sealed class AgentTemplateSkillTests
         Assert.Equal(rules, agent["rules"]?.AsArray().Count ?? 0);
         Assert.Equal(string.IsNullOrEmpty(node) ? null : node.Trim(), (string?)agent["defaultNode"]);
         var memory = await File.ReadAllTextAsync(Path.Combine(agents.MemoryDirectory(template), "MEMORY.md"));
-        Assert.Contains("a recipe site", memory);
+        Assert.Contains("\n\na recipe site\nwith photos\n\n", memory);
         Assert.DoesNotContain("{{", memory);
+        // The first request goes to the new Session, with what the user said before.
+        var sent = (string)run["result"]!["sent"]!;
+        Assert.DoesNotContain("{{", sent);
+        Assert.Contains("\nLaunch in June.\n", sent);
+        // Project lead's memory tells a worker by its parent Session, so the lead must have none.
+        var main = await fixture.Manager.RequiredAsync(template + "/main");
+        Assert.Null(main.Metadata().ParentSessionId);
+        var received = Assert.Single(main.Entry.Snapshot().Queue);
+        Assert.Contains("\n" + sent + "\n", received.Parts![0]["system"]!.GetValue<string>());
+    }
+
+    [Fact]
+    public async Task An_empty_answer_leaves_its_line_or_its_whole_section_out()
+    {
+        await using var fixture = await Fixture();
+        async Task<string> Memory(string template, string agent, string? name)
+        {
+            var run = await Create(fixture, new()
+            {
+                ["template"] = template,
+                ["language"] = "en",
+                ["agentId"] = agent,
+                ["name"] = name,
+                ["node"] = "studio",
+            });
+            Assert.True((string?)run["status"] == "completed", run.ToJsonString());
+            return await File.ReadAllTextAsync(Path.Combine(fixture.Manager.AgentMetadata.MemoryDirectory(agent), "MEMORY.md"));
+        }
+
+        Assert.Contains("\n## This project\n\nName: Recipes\n\n## Project directory\n", await Memory("project-lead", "recipes", "Recipes"));
+        Assert.Equal("Recipes", (string?)Agent(fixture, "recipes")!["displayName"]);
+        var check = await Memory("weekly-check", "check", null);
+        Assert.DoesNotContain("Also check", check);
+        Assert.DoesNotContain("\n\n\n", check);
+    }
+
+    [Fact]
+    public async Task A_project_without_a_directory_starts_by_talking_about_it()
+    {
+        await using var fixture = await Fixture();
+        var run = await Create(fixture, new() { ["template"] = "project-lead", ["language"] = "en", ["name"] = "Recipes" });
+        Assert.True((string?)run["status"] == "completed", run.ToJsonString());
+        Assert.EndsWith("agree.", (string)run["result"]!["sent"]!);
+        Assert.Contains("Let's talk about the project “Recipes” first", (string)run["result"]!["sent"]!);
+        Assert.DoesNotContain("already said", (string)run["result"]!["sent"]!);
+    }
+
+    [Fact]
+    public async Task A_check_of_master_is_asked_for_by_name_and_has_no_extra_limits()
+    {
+        await using var fixture = await Fixture();
+        var run = await Create(fixture, new() { ["template"] = "weekly-check", ["language"] = "zh-CN", ["node"] = "master" });
+        Assert.True((string?)run["status"] == "completed", run.ToJsonString());
+        Assert.Equal("none", (string?)run["result"]!["permissions"]);
+        Assert.Empty(Agent(fixture, "weekly-check")!["rules"]?.AsArray() ?? []);
+    }
+
+    [Fact]
+    public async Task A_project_needs_a_name()
+    {
+        await using var fixture = await Fixture();
+        var run = await Create(fixture, new() { ["template"] = "project-lead", ["language"] = "en" });
+        Assert.Equal("failed", (string?)run["status"]);
+        Assert.Contains("`name`", (string?)run["error"]);
+        Assert.Null(Agent(fixture, "project-lead"));
     }
 
     [Theory]

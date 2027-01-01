@@ -36,6 +36,7 @@ const zh: Translation<typeof en> = {
   'tasks.notLoaded': '另有 {count} 个任务未加载。',
   'tasks.noMatches': '没有符合筛选条件的任务',
   'tasks.empty': '没有任务',
+  'tasks.emptyHint': '一个会话把工作交给另一个会话时，会在这里记下谁在做、进展和结果。你也可以自己新建任务，交给某个会话。',
   'tasks.board.empty': '此列没有任务',
   'tasks.column.task': '任务',
   'tasks.column.status': '状态',

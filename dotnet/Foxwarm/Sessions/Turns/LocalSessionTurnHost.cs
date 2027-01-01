@@ -2,6 +2,7 @@ using System.Collections.Concurrent;
 using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
+using Foxwarm.Channels;
 using Foxwarm.Sessions;
 using Foxwarm.Tools;
 
@@ -143,6 +144,8 @@ public sealed partial class LocalSessionTurnHost
             if (tools is SessionToolExecutor && chat is RequestChatService { SessionChat: { } service })
                 entry.FastThread = new(entry, service,
                     (run, token) => RunFastAsync(run, token, providerShutdown), registered.Token, providerShutdown);
+            // Continue claims a turn without new input.
+            var turnFrom = (long?)SessionWait.Number(entry.TurnInputs.FirstOrDefault()?["__meta"]?["seq"]);
             for (var iteration = 0; iteration < maxToolIterations; iteration++)
             {
                 AssertCanContinue();
@@ -195,10 +198,14 @@ public sealed partial class LocalSessionTurnHost
                     entry.Steering = null;
                     entry.ProviderContinuationPending = result.ProviderContinuationPending;
                     entry.WithState(state => DeferredQueueInput.Mark(state.Queue));
+                    var quiet = !registered.Token.IsCancellationRequested && EndsQuietly(result, turnFrom);
                     if (result.AssistantMessage is null)
                     {
-                        if (result.Usage is not null)
-                            await AppendHistoryMessageStrictAsync(null, result.Usage)
+                        if (quiet || result.Usage is not null)
+                            await AppendHistoryMessageStrictAsync(
+                                    quiet ? SessionTurnResult.QuietEndRow() : null,
+                                    result.Usage
+                                )
                                 .ConfigureAwait(false);
                         if (
                             result.ConfirmedSteeringParent
@@ -222,6 +229,8 @@ public sealed partial class LocalSessionTurnHost
                         throw new InvalidOperationException(
                             "Chat result assistant message must be a canonical model message."
                         );
+                    if (quiet)
+                        (assistant["__meta"] ??= new JsonObject())[SessionTurnResult.QuietEnd] = true;
                     var calls = ExtractFunctionCalls(assistant);
                     if (Fast?.Parallel == true && (calls.Count == 0 || calls.Any(NeedsForegroundAnchor)))
                     {
@@ -911,6 +920,9 @@ public sealed partial class LocalSessionTurnHost
             meta[NotifiedSessions.Targets] = notified.DeepClone();
         if (item.OpenFields?[NotifiedSessions.Source] is JsonObject notifiedBy)
             meta[NotifiedSessions.Source] = notifiedBy.DeepClone();
+        // Not shown: a review doesn't take forwarded words for the sender's.
+        if (SessionCatalog.Flag(item.OpenFields?[ChannelOwnText.Forwarded]))
+            meta[ChannelOwnText.Forwarded] = true;
         // Administrator-only evidence of who sent WebUI input; scoped projections remove it.
         if (item.OpenFields?["sender"] is JsonObject sender)
         {
@@ -1165,6 +1177,15 @@ public sealed partial class LocalSessionTurnHost
             state.Meta[SessionTurnResult.Field] = now;
             return now;
         });
+
+    // A request that completed with nothing to say ends the turn, and no person waits for a reply.
+    private bool EndsQuietly(ChatResult result, long? turnFrom) =>
+        !result.ContinueTurn
+        && !result.ProviderContinuationPending
+        && !(result.ConfirmedSteeringParent && result.FinishReason != "stop")
+        && SessionForeground.Outcome(result) == ForegroundEnding.Completed
+        && SessionTurnResult.SaysNothing(result.AssistantMessage)
+        && entry.WithState(state => SessionTurnResult.IsUnattended(state, entry.TurnInputs, turnFrom));
 
     // Audit record of who started the turn, kept on each of its tool rows.
     private void NoteInitiator(IReadOnlyList<JsonObject> rows)

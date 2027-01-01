@@ -107,6 +107,16 @@ internal static partial class UnifiedTools
         }
     }
 
+    // A tool's parameters described as its command describes them on this installation.
+    private static JsonNode? WithCopy(JsonNode? parameters, CtlCopy copy)
+    {
+        var result = parameters?.DeepClone();
+        foreach (var (name, help) in copy.Parameters)
+            if (result?["properties"]?[name] is JsonObject property)
+                property["description"] = help;
+        return result;
+    }
+
     // The first sentence of a description's first line, on one line, escaped and bounded.
     internal static string Summary(string description)
     {

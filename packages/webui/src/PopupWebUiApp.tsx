@@ -11,11 +11,13 @@ import { makeFoxwarmPopupUrl, type FoxwarmPopupTarget } from './popupWebUi'
 import { useChatPreferences } from './chatPreferences'
 import { useFrozenAgentsSource } from './agentTransfers'
 import { useTheme } from './theme/useTheme'
+import { useRunningChildren } from './useRunningChildren'
 import { makeVscodeWebUrl, type CodeCommitTarget } from './vscodeWeb'
 import { requestCloseWindow, subscribeWindowFrame, windowFrameActive } from './windowFrame'
 import { FoxwarmMark } from './components/FoxwarmMark'
 import { nodeTargetAllowed, requireNodeTarget, useMasterNodeOffered, useMasterNodeRoot } from './masterNode'
 import { noteRevealPlace } from './globalSearch'
+import { publishAgentNames } from './sessionTitle'
 import { modalUiActive, shortcutPlatform, workbenchShortcut } from './workbenchShortcuts'
 
 const StandaloneManagement = lazy(() => import('./management/StandaloneManagement'))
@@ -39,7 +41,7 @@ export default function PopupWebUiApp({ target }: { target: FoxwarmPopupTarget }
     const controller = new AbortController()
     void fetch(`${API_BASE_PATH}/agents`, { signal: controller.signal })
       .then(response => response.ok ? response.json() : null)
-      .then(data => { if (Array.isArray(data?.agents)) setAgents(data.agents) }, () => {})
+      .then(data => { if (Array.isArray(data?.agents)) { publishAgentNames(data.agents); setAgents(data.agents) } }, () => {})
     return () => controller.abort()
   }, [target.kind])
 
@@ -92,6 +94,7 @@ export default function PopupWebUiApp({ target }: { target: FoxwarmPopupTarget }
   }
 
   const chatSessionId = target.kind === 'chat' ? target.sessionId : null
+  const runningChildren = useRunningChildren(chatSessionId)
   useEffect(() => { noteRevealPlace([chatSessionId]) }, [chatSessionId])
 
   let content
@@ -101,6 +104,7 @@ export default function PopupWebUiApp({ target }: { target: FoxwarmPopupTarget }
         sessionId={target.sessionId}
         canonicalSessionId={target.sessionId}
         sessionDisplayName={target.title}
+        runningChildren={runningChildren}
         sendKeyMode={preferences.sendKeyMode}
         timelineView={preferences.timelineView}
         showUsageBadge={preferences.showUsageBadge}

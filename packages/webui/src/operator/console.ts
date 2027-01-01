@@ -1,6 +1,7 @@
 // Operator console: the static page served at the operator origin. The build bundles this file
 // with its catalogs into operator/console.js (build/operatorConsole.ts); there is no React here.
 import { text, formatDateTime, formatUsd, consoleLocale, consolePreference, setConsolePreference, refreshConsoleLocale, LOCALE_STORAGE_KEY, type PlainKey } from './text'
+import { copyTextToClipboard } from '../clipboard'
 import { parseLocalePreference } from '../i18n/locale'
 
 type Amount = number | string
@@ -823,10 +824,11 @@ for (const [button, source] of [
   $(button).onclick = async () => {
     const field = input(source)
     try {
-      await navigator.clipboard.writeText(field.value)
+      await copyTextToClipboard(field.value)
     } catch {
+      // Selected, for copying by hand.
       field.select()
-      document.execCommand('copy')
+      return
     }
     $(button).dataset.copied = 'true'
     renderDialogs()

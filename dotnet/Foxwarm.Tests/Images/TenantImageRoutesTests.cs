@@ -61,6 +61,19 @@ public sealed class TenantImageRoutesTests
                     hydrated["parts"]![0]!["inlineData"]!["mimeType"]!.ToString()
                 );
             }
+            // GIF always converts: through the tenant's isolated decoder in hosted mode.
+            var thumbnail = await f.Manager.Images.ThumbnailAsync(reference["blobId"]!.ToString(), default);
+            Assert.Equal(("image/webp", true), (thumbnail.MimeType, thumbnail.Settled));
+            Assert.True(File.Exists(f.Manager.Images.ThumbnailPath(reference["blobId"]!.ToString())));
+            // The isolated decoder reports damage as such, not as its own failure.
+            var cut = ImageThumbnailTests.Noise(800, 500)[..300_000];
+            var damaged = await f.Manager.Images.PutAsync(cut, "image/png", "cut");
+            var refused = await f.Manager.Images.HydrateAsync(
+                [new JsonObject { ["role"] = "user", ["parts"] = new JsonArray(new JsonObject { ["inlineDataRef"] = damaged }) }],
+                "responses"
+            );
+            Assert.Contains("damaged or incomplete", refused[0]["parts"]![0]!["text"]!.ToString());
+            Assert.True((await f.Manager.Images.ThumbnailAsync(damaged["blobId"]!.ToString(), default)).Broken);
             var crop = await f.Manager.CropImageAsync(
                 f.Owner,
                 new JsonObject

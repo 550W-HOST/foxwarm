@@ -15,6 +15,8 @@ export default function DockActions({ className = '', children }: { className?: 
     let frame = 0
     const measure = () => {
       frame = 0
+      // The dock keeps room for the buttons (index.css), and a field scrolled into view stops above them.
+      bar.closest<HTMLElement>('[data-question-dock]')?.style.setProperty('--dock-actions-height', `${bar.offsetHeight}px`)
       const above = bar.previousElementSibling
       setCovers(!!above && above.getBoundingClientRect().bottom > bar.getBoundingClientRect().top + 1)
     }
@@ -22,6 +24,7 @@ export default function DockActions({ className = '', children }: { className?: 
     measure()
     const sizes = new ResizeObserver(schedule)
     sizes.observe(form)
+    sizes.observe(bar)
     // Whichever ancestor scrolls: the dock's body, or the panel around it.
     window.addEventListener('scroll', schedule, true)
     window.addEventListener('resize', schedule)

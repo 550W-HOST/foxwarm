@@ -78,13 +78,20 @@ try {
   if (await page.$('[data-session-panel]')) await page.click('[data-session-panel-toggle]')
 
   // A ToolScript image is a hosted blob, separate from the sent file's Agent-store thumbnail.
-  const script = '.foxwarm-tool-card:has([data-tool-image-indicator="1"]) .foxwarm-tool-header-toggle'
-  await page.waitForSelector(script)
-  await page.click(script)
-  await page.waitForFunction(() => {
-    const image = document.querySelector('.foxwarm-tool-card .foxwarm-image-item img')
-    return image?.naturalWidth > 0 && new URL(image.src).origin === location.origin
-  })
+  // Its card shows the thumbnail without being opened, and the viewer the original.
+  const picture = await page.waitForSelector('.foxwarm-tool-card [data-image-strip="1"] .foxwarm-image-item')
+  await picture.evaluate(element => element.scrollIntoView({ block: 'center', behavior: 'instant' }))
+  const shows = (selector, thumbnail) => page.waitForFunction((selector, thumbnail) => {
+    const image = document.querySelector(selector)
+    if (!(image?.complete && image.naturalWidth > 0)) return false
+    const url = new URL(image.src)
+    return url.origin === location.origin && url.pathname.includes('/blobs/') && url.searchParams.has('thumb') === thumbnail
+  }, {}, selector, thumbnail)
+  await shows('.foxwarm-tool-card [data-image-strip="1"] img', true)
+  await picture.click()
+  await shows('[data-image-preview] [data-preview-original]', false)
+  await page.keyboard.press('Escape')
+  await page.waitForSelector('[data-image-preview]', { hidden: true })
 
   // Both source text and the binary fallback read the unsigned Agent file after reload.
   await page.click('[data-reply-files] [aria-label="View vector.svg"]')

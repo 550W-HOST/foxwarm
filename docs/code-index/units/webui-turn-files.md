@@ -9,7 +9,7 @@ Shows which files a turn changed, under the turn's last activity in the Conversa
 
 ## D-webui-turn-files
 
-- [2026-12-29] User decision: the changed files are one line by default, below the activity line and styled like it, and open in place. There is no expanded card under the reply. With several activities in a turn, only the last one has the line.
+- [2026-12-29] User decision: the changed files are one line by default, below the activity line and styled like it, and open in place. There is no expanded card under the reply. With several activities in a turn, only the last one has the line. [2026-12-31] User decision: styled like it includes height and width. The line is as high as the activity line at every size, by the same touch rule in `index.css`, and takes the whole row for its hover and press, also where a usage badge ends the activity line sooner.
 - The line names the count and up to two files. Its list shows what a reader can look at first (documents, pages, images, audio, video, Agent memory), five at a time, then code and other files behind one row, and says that files changed by commands are not included. A turn that changed only code lists it directly.
 - Files the viewer renders open in it at once. Others (HTML, PDF, Office, code) open the [file menu](./webui-file-viewer.md).
 - A file the turn also sent from the same Node and path is left out: it is already below the reply. A sent copy at another path doesn't hide the original, because equal names can be different files. Child Sessions' changes belong to their own turns.

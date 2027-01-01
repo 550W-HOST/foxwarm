@@ -15,8 +15,9 @@ const { readSignedInAccount } = await loadTypeScriptModule('../src/accountLogin.
 const { approvalActionKind, approvalModelSummary } = await loadTypeScriptModule('../src/sessionApprovals.ts')
 const { parseWebUiModeSettings } = await loadTypeScriptModule('../src/webUiMode.ts')
 const { groupTopics } = await loadTypeScriptModule('../src/simpleTopic.ts')
-const { cronRepeat, repeatText, reminderSchedule, reminderText, orderReminders, isTopicReminder } = await loadTypeScriptModule('../src/simpleReminders.ts')
-const { backgroundItems, orderBackgroundItems, workMissing, readTopicWork, topicWorkReader, stopWork, stopState, canStop } = await loadTypeScriptModule('../src/simpleBackground.ts')
+const { reminderSchedule, reminderText, orderReminders, isTopicReminder } = await loadTypeScriptModule('../src/simpleReminders.ts')
+const { cronRepeat, repeatText, timerRepeat } = await loadTypeScriptModule('../src/timerRepeat.ts')
+const { backgroundItems, orderBackgroundItems, workMissing, topicWorkReader, stopWork, stopState, canStop } = await loadTypeScriptModule('../src/simpleBackground.ts')
 const { plainCommunicationText } = await loadTypeScriptModule('../src/components/sessionCommunications.ts')
 
 const idle = { runtimeState: { state: 'idle' } }
@@ -39,6 +40,15 @@ test('progress cards show running, waiting for the user, done, failed and stoppe
   assert.equal(progressState({ id: 'a', ...idle, task: { taskId: 't', title: 'T', status: 'cancelled' } }), 'stopped')
   assert.equal(progressState({ id: 'a', ...idle, task: { taskId: 't', title: 'T', status: 'active' } }), 'stopped')
   assert.equal(progressState({ id: 'a', runtimeState: { state: 'running-tool' }, task: { taskId: 't', title: 'T', status: 'active' } }), 'running')
+  // Three days after the last message a wait counts only while it resumes by itself.
+  const old = (waiting, more = {}) => progressState({ id: 'a', lastMessageTime: Date.now() - 4 * 86400000, runtimeState: { state: 'waiting', waiting }, ...more })
+  assert.equal(old({ waitingFor: 'any-session' }), 'done')
+  assert.equal(old({ waitingFor: 'input' }, { task: { taskId: 't', title: 'T', status: 'active' } }), 'stopped')
+  assert.equal(old({ waitingFor: 'timeout', timeoutAt: Date.now() - 1000 }), 'done')
+  assert.equal(old({ waitingFor: 'timeout', timeoutAt: Date.now() + 60000 }), 'running')
+  assert.equal(old({ waitingFor: 'exec', waitExecIds: ['calm-otter'] }), 'running')
+  assert.equal(old({ waitingFor: 'input' }, { queueLength: 1 }), 'running')
+  assert.equal(old({ waitingFor: 'question' }, { questions: { open: 1 } }), 'waiting')
 })
 
 test('cards needing attention come first, newest first within a state', () => {
@@ -98,7 +108,7 @@ test('subtree responses parse defensively', () => {
   assert.deepEqual(parsed.requests, [{ sessionId: 'a', questions: [], approvals: [] }])
   assert.equal(parsed.total, 4)
   assert.equal(parsed.truncated, true)
-  assert.deepEqual(parseTopicSubtree(null), { sessionId: '', root: null, sessions: [], total: 0, truncated: false, requests: [] })
+  assert.deepEqual(parseTopicSubtree(null), { sessionId: '', root: null, sessions: [], listed: 0, total: 0, activeTotal: 0, truncated: false, requests: [] })
 })
 
 test('the remembered topic opens while it is still a topic, otherwise the newest', () => {
@@ -164,16 +174,29 @@ test('the sidebar groups topics by the local day of their last activity, in orde
   assert.deepEqual(groupTopics([], now), [])
 })
 
-test('reminders read their common repeats in words, and anything else as a repeat', () => {
+test('timers read their common repeats in words, and nothing else', () => {
   assert.deepEqual(cronRepeat('0 19 * * 0'), { kind: 'weekly', day: 0, time: '7:00 PM' })
   assert.deepEqual(cronRepeat('30 9 * * 7'), { kind: 'weekly', day: 0, time: '9:30 AM' })
   assert.deepEqual(cronRepeat('0 9 * * 1-5'), { kind: 'weekdays', time: '9:00 AM' })
   assert.deepEqual(cronRepeat('0 9 1 * *'), { kind: 'monthly', day: 1, time: '9:00 AM' })
   assert.deepEqual(cronRepeat('15 * * * *'), { kind: 'hourly', minute: 15 })
   assert.deepEqual(cronRepeat('*/30 * * * *'), { kind: 'minutes', every: 30 })
-  for (const cron of ['0 9 * 1 *', '0 9,18 * * *', '0 9 * * 1,3', '@daily', undefined]) assert.deepEqual(cronRepeat(cron), { kind: 'custom' }, String(cron))
+  for (const cron of ['*/45 * * * *', '0 9 * 1 *', '0 9,18 * * *', '0 9 * * 1,3', '@daily', undefined]) assert.deepEqual(cronRepeat(cron), { kind: 'custom' }, String(cron))
   assert.deepEqual(['0 21 * * *', '0 19 * * 0', '0 9 1 * *', '*/30 * * * *', '0 9 * 1 *'].map(cron => repeatText(cronRepeat(cron))),
-    ['Daily, 9:00 PM', 'Sundays, 7:00 PM', 'Monthly, day 1, 9:00 AM', 'Every 30 minutes', 'Repeats'])
+    ['Daily, 9:00 PM', 'Sundays, 7:00 PM', 'Monthly, day 1, 9:00 AM', 'Every 30 minutes', null])
+})
+
+test('a repeat is stated only when its time is known to hold on this device', () => {
+  const at = (day, hour, minute = 0) => new Date(2026, 11, day, hour, minute).getTime()
+  const timer = { mode: 'cron', cron: '30 8 * * 1-5' }
+  const text = row => repeatText(timerRepeat({ ...timer, ...row }))
+  assert.equal(text({ nextRunAt: at(21, 8, 30) }), 'Weekdays, 8:30 AM')
+  // The server's 8:30 falls at another time here, or nothing says when it falls.
+  assert.equal(text({ nextRunAt: at(21, 16, 30) }), null)
+  assert.equal(text({ nextRunAt: null, paused: true }), null)
+  // A paused timer has no next run; its last one tells as much.
+  assert.equal(text({ nextRunAt: null, paused: true, lastTriggeredAt: at(18, 8, 30) }), 'Weekdays, 8:30 AM')
+  assert.equal(text({ nextRunAt: null, paused: true, timeZone: 'Asia/Tokyo' }), 'Weekdays, 8:30 AM')
 })
 
 test('a reminder row says what, how it repeats and when it comes next, or that it is paused', () => {
@@ -300,29 +323,13 @@ test('other topics are read one at a time, and switching from A to B reads A nex
   } finally { globalThis.fetch = realFetch }
 })
 
-test('background work beyond the first subtree page is read from the next pages, within a limit', async () => {
+test('active descendants beyond the first page follow it once', () => {
   const running = id => ({ id, busy: true, runtimeState: { state: 'requesting-model' } })
   const done = id => ({ id, runtimeState: { state: 'idle' } })
   assert.equal(workMissing([done('a'), running('b')], 1, 0), false)
   assert.equal(workMissing([done('a')], 1, 0), true)
   assert.equal(workMissing([{ id: 'q', runtimeState: { state: 'idle' }, questions: { open: 1 } }], 0, 1), false)
-  const realFetch = globalThis.fetch
-  const requested = []
-  const pages = [[done('a'), done('b')], [done('c'), done('d')], [running('e'), done('f')], [done('g')]]
-  globalThis.fetch = async url => {
-    const offset = Number(new URL(url, 'http://localhost').searchParams.get('offset') ?? 0)
-    requested.push(offset)
-    const sessions = pages[offset / 2] ?? []
-    return { ok: true, status: 200, json: async () => ({ sessionId: 'trip', root: { id: 'trip' }, sessions, total: 7, truncated: offset + sessions.length < 7, requests: [] }) }
-  }
-  try {
-    assert.deepEqual((await readTopicWork('trip', 1, 0)).map(session => session.id), ['a', 'b', 'c', 'd', 'e', 'f'])
-    assert.deepEqual(requested, [0, 2, 4], 'stops once the counted work is found')
-    requested.length = 0
-    assert.deepEqual((await readTopicWork('trip', 0, 0)).map(session => session.id), ['a', 'b'])
-    assert.deepEqual(requested, [0], 'nothing missing, one page')
-    requested.length = 0
-    await readTopicWork('trip', 2, 0)
-    assert.deepEqual(requested, [0, 2, 4, 6], 'to the end when the work is not there')
-  } finally { globalThis.fetch = realFetch }
+  const subtree = parseTopicSubtree({ sessionId: 'trip', sessions: [done('a'), running('b')], active: [running('b'), running('z')], activeTotal: 2, total: 60, truncated: true })
+  assert.deepEqual([subtree.sessions.map(session => session.id), subtree.listed, subtree.activeTotal], [['a', 'b', 'z'], 2, 2])
+  assert.deepEqual(backgroundItems(subtree, 'trip', null).map(item => item.session.id), ['b', 'z'])
 })

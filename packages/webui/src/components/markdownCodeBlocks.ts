@@ -4,7 +4,7 @@
 // starts again from plain blocks.
 import { loadCodeHighlighter } from '../codeEditor/loader'
 import { t } from '../i18n/core'
-import { copyTextToClipboard } from './chatShared'
+import { copyTextToClipboard } from '../clipboard'
 
 /** Larger blocks stay plain: highlighting them would hold up the page for little benefit. */
 const HIGHLIGHT_MAX_CHARS = 20_000

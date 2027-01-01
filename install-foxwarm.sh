@@ -191,7 +191,8 @@ show_signin() {
 # Main has already used, keeps its binding: config.yaml is never replaced.
 LOOPBACK=false
 loopback_hint() {
-  echo "Only this computer can connect. To allow other devices, set bot.httpHost to 0.0.0.0 in '$1/state/config.yaml' and run '$FOXWARM_DIR/foxwarmctl' restart."
+  echo "Only this computer can connect. To let other devices connect, open Nodes > New nodes in the WebUI and turn on \"Allow other devices to connect\"."
+  echo "If this computer is directly on the internet, set up a reverse proxy with HTTPS first: https://foxwarm.net/docs/installing/#reverse-proxy"
 }
 
 if [ -e "$FOXWARM_DIR/runtime/current/release.json" ]; then

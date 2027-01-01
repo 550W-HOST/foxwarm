@@ -353,7 +353,7 @@ internal sealed partial class ProposalService : IAsyncDisposable
         return new(
             AcceptOutcome.Applied,
             accepted,
-            $"Applied {(edited ? "an edited version " : "")}to {ProposalValidator.Describe(draft.Kind, draft.Target)}. Sessions see it when their prompt is next rebuilt."
+            $"Applied {(edited ? "an edited version " : "")}to {ProposalValidator.Describe(draft.Kind, draft.Target)}. {(draft.Kind == "memory" && draft.Target.File?.Contains('/') == true ? "Sessions read this file when they need it." : "Sessions see it when their prompt is next rebuilt.")}"
         );
     }
 
@@ -367,6 +367,11 @@ internal sealed partial class ProposalService : IAsyncDisposable
     // The Session a note is handed to: the named one, else the note Agent's main Session.
     internal static string HandoffOwner(Proposal proposal, string? sessionId) =>
         sessionId ?? SessionIdentity.Build(proposal.Draft.Target.Agent, "main");
+
+    // The Session a note goes to unless the person names another; null when the Agent has no
+    // main Session.
+    internal string? DefaultHandoff(Proposal proposal) =>
+        manager.ResolveTaskSessionId(HandoffOwner(proposal, null));
 
     // The Task that hands a note over, as the deciding identity creates it.
     internal static JsonObject HandoffTask(Proposal proposal, string owner, string? note) =>
@@ -433,11 +438,30 @@ internal sealed partial class ProposalService : IAsyncDisposable
         text.Append(
             "This proposal was accepted as work for this Agent. Check it against the current state of its subject, then carry it out, adapt it, or decline it with a reason in the Task result.\n\n"
         );
-        text.Append("Subject: ").Append(draft.Target.About).Append('\n');
+        var target = draft.Target;
+        if (target.File is { } file)
+        {
+            text.Append("Project file: ").Append(file);
+            if (target.Root is { } root)
+                text.Append(" (relative to ").Append(root).Append(')');
+            if (target.Node is { } node)
+                text.Append(" on Node ").Append(node);
+            text.Append('\n');
+        }
+        else if (target.Component is { } component)
+            text.Append("Foxwarm component: ").Append(component).Append('\n');
+        else
+            text.Append("Subject: ").Append(target.About).Append('\n');
         text.Append("Proposed rule: ").Append(draft.Rule).Append('\n');
         text.Append("Why: ").Append(draft.Reason).Append('\n');
         if (draft.Details is { } details)
             text.Append("Details:\n").Append(details).Append('\n');
+        if (draft.Quote is { } quote)
+            text.Append(
+                    draft.Basis == ProposalBasis.Wrong ? "Wrong sentence: " : "The user's words: "
+                )
+                .Append(quote)
+                .Append('\n');
         text.Append("Evidence: ").Append(string.Join(", ", draft.Evidence));
         if (proposal.SourceSessionId is { } source)
             text.Append(" (in Session ").Append(source).Append(')');

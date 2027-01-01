@@ -320,17 +320,13 @@ internal static class ConfiguredModelRequests
         return SafeReason(message, model);
     }
 
-    internal static string SafeReason(string message, ConcreteHostModel model)
+    /// <summary>
+    /// A provider's own words without the credentials this model sends. <paramref name="truncated"/>
+    /// says the text was cut, possibly in the middle of one.
+    /// </summary>
+    internal static string SafeReason(string message, ConcreteHostModel model, bool truncated = false)
     {
-        var secrets = new[] { model.Token }.Concat(
-            (model.Configuration["extraHeaders"] as JsonObject ?? new JsonObject()).Select(pair =>
-                SessionWait.Text(pair.Value) ?? ""
-            )
-        );
-        return secrets.Any(secret =>
-            secret.Length > 0 && message.Contains(secret, StringComparison.Ordinal)
-        )
-            ? "Configured model request failed."
-            : message;
+        var credentials = new ModelCredentialRedactor(model);
+        return credentials.SafeText(truncated ? credentials.TrimCredentialSuffix(message) : message);
     }
 }

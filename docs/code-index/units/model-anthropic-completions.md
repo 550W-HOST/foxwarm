@@ -114,4 +114,4 @@ Compatible native serialization expands those arrays in place, preserving citati
 
 `AnthropicStreamingTests` checks indexed native block assembly, usage, EOF and incomplete streams. `AnthropicHostedSearchTests`, `AnthropicMessageThreadsTests` and `AnthropicMessageEffortTests` exercise ordinary tool turns and native continuation, cross-provider replay, same-attempt fallback and byte-identical prefixes before a persisted effort change. `CompletionsTests` covers SSE framing and EOF; `CompletionsOpaqueFieldsTests` exercises normal tool continuation, cold reopen and compatible/incompatible replay.
 
-`mainHostAnthropic.e2e.mjs` exercises Main, the built WebUI and a local Messages peer.
+`mainHostAnthropic.e2e.mjs` exercises Main, the built WebUI and a local Messages peer. The peer withholds `message_stop` until the browser shows both the live answer and a tool argument, which can arrive in [separate draft updates](../threads/streaming-pipeline.md#d-streaming-delta-and-bootstrap).

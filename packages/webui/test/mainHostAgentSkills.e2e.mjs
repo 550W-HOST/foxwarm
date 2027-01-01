@@ -7,7 +7,7 @@ import test, { after, before } from 'node:test'
 import assert from 'node:assert/strict'
 import { access, mkdir, readFile, writeFile } from 'node:fs/promises'
 import { join, resolve } from 'node:path'
-import { chooseManagementSection, createHostFixture, until } from './mainHostFixture.mjs'
+import { chooseManagementSection, codeChromeArgs, createHostFixture, until } from './mainHostFixture.mjs'
 import { catalog } from './i18nCatalog.mjs'
 import { waitForWebUiReady } from './webuiReadiness.mjs'
 import { screenshotDir } from './screenshots.mjs'
@@ -17,6 +17,7 @@ const skip = assets ? false : 'Needs the prepared Code assets installed beside t
 const screenshots = screenshotDir(import.meta.url)
 const theme = mode => JSON.stringify({ version: 3, themeId: 'foxwarm.default', lightThemeId: 'foxwarm.default', darkThemeId: 'foxwarm.default', colorMode: mode })
 const host = await createHostFixture('agent-skills', {
+  chromeArgs: codeChromeArgs,
   onPage: page => page.evaluateOnNewDocument(light => {
     if (!localStorage.getItem('foxwarm_theme_selection_v3')) localStorage.setItem('foxwarm_theme_selection_v3', light)
   }, theme('light')),

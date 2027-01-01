@@ -86,7 +86,8 @@ internal static partial class SessionLiveActivity
 
     /// <summary>
     /// The last heading of reasoning text under the Reasoning card rule: the text must open with a
-    /// bold heading line, and every bold-only line is a heading.
+    /// bold heading line, and every bold-only line is a heading. As written: the owner masks and
+    /// shortens it when it shows it.
     /// </summary>
     internal static string? ReasoningTitle(string text)
     {
@@ -100,7 +101,7 @@ internal static partial class SessionLiveActivity
             if (value.Length > 0)
                 title = value;
         }
-        return title is null ? null : ToolActivity.SingleLine(title);
+        return title;
     }
 
     /// <summary>
@@ -155,7 +156,7 @@ internal static partial class SessionLiveActivity
         return items.ToArray();
     }
 
-    /// <summary>The summary of a committed call; unparsable arguments are read as a JSON prefix.</summary>
+    /// <summary>The summary of a committed call, as written; unparsable arguments are read as a JSON prefix.</summary>
     internal static string? CallSummary(JsonObject call)
     {
         var name = SessionWait.Text(call["name"]);
@@ -164,7 +165,7 @@ internal static partial class SessionLiveActivity
             && SessionWait.Text(call["rawArgsText"]) is { } raw
                 ? PartialObject(raw)
                 : call["args"] as JsonObject;
-        return args is null ? null : ToolActivity.CaptionSummary(name, args);
+        return args is null ? null : ToolActivity.StatedSummary(name, args);
     }
 
     /// <summary>

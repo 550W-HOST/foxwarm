@@ -106,6 +106,17 @@ export function agentDisplayName(agentId: string, agent?: Pick<AgentSummary, 'di
   return agent?.displayName?.trim() || agentId
 }
 
+/** The names several of these Agents are shown by, so that a list adds their IDs. */
+export function repeatedAgentNames(agents: readonly AgentSummary[]): ReadonlySet<string> {
+  const seen = new Set<string>(), repeated = new Set<string>()
+  for (const agent of agents) {
+    const name = agentDisplayName(agent.id, agent)
+    if (seen.has(name)) repeated.add(name)
+    seen.add(name)
+  }
+  return repeated
+}
+
 /** Display names by Agent ID, for surfaces that only know a Session's Agent ID. */
 export function agentDisplayNames(agents: readonly AgentSummary[] | undefined): ReadonlyMap<string, string> {
   const names = new Map<string, string>()
@@ -114,6 +125,12 @@ export function agentDisplayNames(agents: readonly AgentSummary[] | undefined): 
     if (name) names.set(agent.id, name)
   }
   return names
+}
+
+/** Display names as `agentDisplayNames`, with the ID added to those several Agents share. */
+export function distinctAgentNames(agents: readonly AgentSummary[] | undefined): ReadonlyMap<string, string> {
+  const repeated = repeatedAgentNames(agents || [])
+  return new Map([...agentDisplayNames(agents)].map(([id, name]) => [id, repeated.has(name) ? `${name} (${id})` : name]))
 }
 
 /** A skill to copy into a new Agent: its name as `agent` finds it. */

@@ -64,7 +64,10 @@ export default {
   'status.commands.stopFailed': 'Couldn\'t stop this command.',
   'status.commands.stop': 'Stop',
   'status.commands.loadFailed': 'Couldn\'t load running commands.',
-  'status.commands.count': { one: '{count} running command', other: '{count} running commands' },
+  'status.commands.count': { one: '{count} command running', other: '{count} commands running' },
+  // Before the running child sessions, which end with "running" for both.
+  'status.commands.short': { one: '{count} command', other: '{count} commands' },
+  'status.children.count': { one: '{count} child session running', other: '{count} child sessions running' },
   'status.commands.title': 'Running commands',
   'status.commands.empty': 'No commands are running.',
   'status.fox.thinking1': 'Negotiating with squirrels…',

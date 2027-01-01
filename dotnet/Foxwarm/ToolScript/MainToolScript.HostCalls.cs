@@ -81,6 +81,7 @@ internal sealed partial class MainToolScript
                     Emit();
                     var previousDeliveryCapture = context.SessionMessageDelivered;
                     var previousPlacementCapture = context.ExecPlacementObserved;
+                    var previousCaptionCapture = context.FileCaptioned;
                     var previousTargetCapture = context.TargetObserved;
                     var previousPathsCapture = context.PathsObserved;
                     var previousImageCapture = context.ImageProduced;
@@ -117,6 +118,8 @@ internal sealed partial class MainToolScript
                         };
                         context.ExecPlacementObserved = placement =>
                             subcall["exec"] = placement.DeepClone();
+                        context.FileCaptioned = caption =>
+                            subcall["fileCaption"] = caption.DeepClone();
                         context.TargetObserved = target => subcall["target"] = target.DeepClone();
                         context.PathsObserved = paths =>
                             subcall["resolvedPaths"] = paths.DeepClone();
@@ -148,6 +151,7 @@ internal sealed partial class MainToolScript
                     {
                         context.SessionMessageDelivered = previousDeliveryCapture;
                         context.ExecPlacementObserved = previousPlacementCapture;
+                        context.FileCaptioned = previousCaptionCapture;
                         context.TargetObserved = previousTargetCapture;
                         context.PathsObserved = previousPathsCapture;
                         context.ImageProduced = previousImageCapture;
@@ -278,9 +282,6 @@ internal sealed partial class MainToolScript
             "read",
             "write",
             "edit",
-            "image_crop",
-            "image_write_to_file",
-            "send_file",
             "exec",
             "browser_tabs",
             "browser_open",
@@ -540,6 +541,7 @@ internal sealed partial class MainToolScript
                     output[key] = record[key]?.DeepClone();
         // A nested granted invocation may carry private audit metadata on its target.
         Foxwarm.Sessions.InputSender.Strip(output["subCalls"]);
+        FileCaptions.Remove(output["subCalls"]);
         return output;
     }
 }

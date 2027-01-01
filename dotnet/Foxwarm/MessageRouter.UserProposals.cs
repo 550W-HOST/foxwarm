@@ -81,6 +81,22 @@ internal sealed partial class MessageRouter
         text.Append('\n');
         text.Append("Rule: ").Append(draft.Rule).Append('\n');
         text.Append("Why: ").Append(draft.Reason).Append('\n');
+        if (draft.Basis is { } basis)
+        {
+            text.Append("Basis: ")
+                .Append(
+                    basis switch
+                    {
+                        ProposalBasis.Repeated => "happened more than once",
+                        ProposalBasis.Stated => "stated by the user",
+                        ProposalBasis.Wrong => "existing text is wrong",
+                        _ => basis,
+                    }
+                );
+            if (draft.Quote is { } quote)
+                text.Append(" — “").Append(quote).Append('”');
+            text.Append('\n');
+        }
         text.Append("Evidence: ").Append(string.Join(", ", draft.Evidence)).Append('\n');
         if (proposal.Occurrences is { Count: > 0 } occurrences)
             text.Append($"Proposed again {occurrences.Count} time(s) since.\n");

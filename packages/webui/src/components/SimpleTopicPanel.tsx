@@ -3,9 +3,9 @@ import { useApprovalDock } from './ApprovalRuleForm'
 import { QuestionDockView, ownDockItems, type DockItem } from './QuestionCard'
 import ProgressCards, { progressCardName } from './ProgressCards'
 import { useSessionQuestionsContext } from '../sessionQuestionsState'
-import { submitQuestionAnswer, type QuestionAnswerBody } from '../sessionQuestions'
-import { submitApprovalDecision, type ApprovalDecisionBody } from '../sessionApprovals'
-import { clearQuestionAnswerDraft } from '../questionAnswerDrafts'
+import type { QuestionAnswerBody } from '../sessionQuestions'
+import type { ApprovalDecisionBody } from '../sessionApprovals'
+import { answerQuestion, decideApproval } from '../requestSubmissions'
 import type { CardMemory, SubtreeSession, TopicSubtree } from '../simpleTopic'
 import type { SendKeyMode } from '../chatPreferences'
 import { useI18n } from '../i18n/react'
@@ -25,16 +25,11 @@ export function topicDockItems(own: DockItem[], subtree: TopicSubtree | null, un
     const waiting = new Set(group.waitingQuestionIds ?? [])
     for (const record of group.approvals) children.push({
       kind: 'approval', id: record.id, record, sessionId, waiting: true, ownerLabel,
-      decide: async (body: ApprovalDecisionBody) => { try { return await submitApprovalDecision(sessionId, record.id, body) } finally { onChanged() } },
+      decide: async (body: ApprovalDecisionBody) => { try { return await decideApproval(sessionId, record.id, body) } finally { onChanged() } },
     })
     for (const record of group.questions) children.push({
       kind: 'question', id: record.id, record, sessionId, waiting: waiting.has(record.id), ownerLabel,
-      submit: async (body: QuestionAnswerBody) => {
-        try {
-          await submitQuestionAnswer(sessionId, record.id, body)
-          clearQuestionAnswerDraft(sessionId, record.id)
-        } finally { onChanged() }
-      },
+      submit: async (body: QuestionAnswerBody) => { try { await answerQuestion(sessionId, record.id, body) } finally { onChanged() } },
     })
   }
   // Approvals hold work up, so they lead; then waited questions; the topic's own requests first within each.

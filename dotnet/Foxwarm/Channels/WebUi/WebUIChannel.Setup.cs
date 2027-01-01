@@ -67,6 +67,7 @@ internal sealed partial class WebUIChannel
                             ["models"] = models,
                             ["config"] = config,
                             ["channels"] = channels,
+                            ["restart"] = sessions.Restart?.Invoke().ToJson(),
                             ["sharedChannelAccess"] = JsonData.WebNode(sessions.ChannelAuthorization?.SharedTypes ?? []),
                             ["capabilities"] = new JsonObject
                             {
@@ -335,10 +336,7 @@ internal sealed partial class WebUIChannel
                 }
                 catch (SetupProviderRequestException error)
                 {
-                    return Results.Json(
-                        new JsonObject { ["error"] = error.Message, ["code"] = error.Code },
-                        statusCode: error.StatusCode
-                    );
+                    return Results.Json(error.ToJson(), statusCode: error.StatusCode);
                 }
                 catch (JsonException error)
                 {
@@ -389,9 +387,9 @@ internal sealed partial class WebUIChannel
                 }
                 catch (SetupProviderRequestException error)
                 {
-                    return Results.BadRequest(
-                        new JsonObject { ["success"] = false, ["error"] = error.Message }
-                    );
+                    var body = error.ToJson();
+                    body["success"] = false;
+                    return Results.BadRequest(body);
                 }
                 catch (JsonException error)
                 {

@@ -143,9 +143,9 @@ internal sealed partial class ImageBlobStore
                 var variant = new RasterCodec.Variant(bytes, mime);
                 if (!nativeReplay && !nonvisual)
                 {
-                    void AsFile(string reason)
+                    void AsFile(string reason, bool explain = false)
                     {
-                        var file = AppendFileFallback(parts, part, mime, reason);
+                        var file = AppendFileFallback(parts, part, mime, reason, explain);
                         if (SessionWait.Text(message["role"]) == "tool")
                             toolFiles.Add((file, SessionWait.Text(part["toolUseId"])));
                     }
@@ -178,6 +178,21 @@ internal sealed partial class ImageBlobStore
                             failure: true
                         );
                         AsFile("the image could not be processed.");
+                        continue;
+                    }
+                    catch (ImageInputException error) when (reference is not null && error.Damaged)
+                    {
+                        // Never decodable, so every request with this history says the same.
+                        token.ThrowIfCancellationRequested();
+                        AsFile(
+                            "its data is damaged or incomplete and can't be decoded."
+                                + (
+                                    SessionWait.Text(message["role"]) == "tool"
+                                        ? " If the file was still being written, read it again."
+                                        : ""
+                                ),
+                            explain: true
+                        );
                         continue;
                     }
                     catch (ImageInputException error)
@@ -330,7 +345,8 @@ internal sealed partial class ImageBlobStore
                 || path.Length == 0
             )
                 continue;
-            lines[index] = ChannelFileNames.Descriptor(name, path, mime, node, false);
+            // A message stored without the hint is sent as before.
+            lines[index] = ChannelFileNames.Descriptor(name, path, mime, node, false, attributes.ContainsKey("hint"));
             return string.Join('\n', lines);
         }
         return null;
@@ -340,9 +356,13 @@ internal sealed partial class ImageBlobStore
         List<JsonObject> parts,
         JsonObject part,
         string mime,
-        string reason
+        string reason,
+        bool explain
     )
     {
+        // A file descriptor alone doesn't say why the image is missing; `explain` adds it.
+        var notSent = "Image content was not sent because " + reason;
+        var suffix = explain ? "\n" + notSent : "";
         var own = FileDescriptor(SessionWait.Text(part["text"]), mime);
         var previous = parts.LastOrDefault();
         var preceding =
@@ -357,7 +377,7 @@ internal sealed partial class ImageBlobStore
         part.Remove("imageMeta");
         if (preceding is not null)
         {
-            previous!["text"] = preceding;
+            previous!["text"] = preceding + suffix;
             if (
                 part["text"] is not null
                 || part["functionCall"] is not null
@@ -366,14 +386,14 @@ internal sealed partial class ImageBlobStore
                 parts.Add(part);
             return previous;
         }
-        part["text"] =
-            own
-            ?? string.Join(
+        part["text"] = own is not null
+            ? own + suffix
+            : string.Join(
                 "\n",
                 new[]
                 {
                     SessionWait.Text(part["text"]),
-                    "Image content was not sent because " + reason + " "
+                    notSent + " "
                         + (
                             imageId is not null
                                 ? "The original is retained as image "
@@ -402,7 +422,7 @@ internal sealed partial class ImageBlobStore
                         + mime
                         + "\0"
                         + output
-                        + "\0skia4.153.1-heif1.23.5-edge2560-v3"
+                        + "\0skia4.153.1-heif1.23.5-edge2560-v4"
                 )
             )
         );
@@ -494,7 +514,7 @@ internal sealed partial class ImageBlobStore
                         await file.WriteAsync(converted.Bytes);
                 }
                 File.Move(temp, path, true);
-                TrimDerivedCache(root);
+                TrimDerivedCache(root, "*.cache", 512L * 1024 * 1024);
             }
             catch (Exception error) when (error is IOException or UnauthorizedAccessException) { }
             finally
@@ -509,7 +529,8 @@ internal sealed partial class ImageBlobStore
         }
     }
 
-    private static void TrimDerivedCache(string root)
+    // Down to three quarters of the limit, oldest first, at most every ten minutes.
+    internal static void TrimDerivedCache(string root, string pattern, long limit)
     {
         // A best-effort, process-exit-safe lease applies only to disposable variants.
         try
@@ -532,16 +553,16 @@ internal sealed partial class ImageBlobStore
             lease.SetLength(8);
             lease.Flush();
             var entries = new DirectoryInfo(root)
-                .EnumerateFiles("*.cache", SearchOption.AllDirectories)
+                .EnumerateFiles(pattern, SearchOption.AllDirectories)
                 .OrderBy(file => file.LastWriteTimeUtc)
                 .ToArray();
             var total = entries.Sum(file => file.Length);
-            if (total > 512L * 1024 * 1024)
+            if (total > limit)
                 foreach (var entry in entries)
                 {
                     total -= entry.Length;
                     entry.Delete();
-                    if (total <= 384L * 1024 * 1024)
+                    if (total <= limit / 4 * 3)
                         break;
                 }
         }

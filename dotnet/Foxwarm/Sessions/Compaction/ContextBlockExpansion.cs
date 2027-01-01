@@ -9,6 +9,7 @@ internal static class ContextBlockExpansion
         string id,
         long blockId,
         int previewLength,
-        TimeZoneInfo? zone = null
-    ) => new ArchiveContextReader(archive, zone).Expand(id, blockId, previewLength);
+        TimeZoneInfo? zone = null,
+        DeletedHistory? deleted = null
+    ) => new ArchiveContextReader(archive, zone).Expand(id, blockId, previewLength, deleted);
 }

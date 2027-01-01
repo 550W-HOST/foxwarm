@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
+import { useCallback, useEffect, useState, type ReactNode } from 'react'
 import { API_BASE_PATH } from '../config'
 import { setSpaceTimeZone } from '../webUiMode'
 import { normalizeWebUiBranding, type WebUiBranding } from '../webUiBranding'
@@ -7,26 +7,12 @@ import ManagementCenter from '../components/ManagementCenter'
 import type { SetupViewProps } from '../components/SetupView'
 import type { TimelineScope } from '../components/SessionTimeline'
 import type { SystemViewProps } from '../components/SystemView'
-import { ManagementRuntimeProvider, useManagementNavigator } from './ManagementRuntime'
+import { ManagementRuntimeProvider } from './ManagementRuntime'
+import { NavigationRequests, type ManagementNavigationRequest } from './NavigationRequests'
 import { managementAvailability, type ManagementAvailability } from './offered'
 import { SIMPLE_SECTION_IDS, type ManagementSection } from './sections'
 import type { ManagementFocusTarget } from '../pageCatalog'
 
-/** A request to show a section (and focus a setting there) in an already open place. */
-export interface ManagementNavigationRequest { section: ManagementSection; focus?: ManagementFocusTarget; nonce: number }
-
-// Navigates like a navigation row, so the place keeps its drafts: no remount.
-function NavigationRequests({ request, navigate }: { request?: ManagementNavigationRequest | null; navigate: (section: ManagementSection) => void }) {
-  const open = useManagementNavigator(navigate)
-  // A request made before this place opened was its initial section.
-  const handled = useRef(request?.nonce)
-  useEffect(() => {
-    if (!request || request.nonce === handled.current) return
-    handled.current = request.nonce
-    open(request)
-  }, [request, open])
-  return null
-}
 
 /**
  * Popups and the embedded System can open Sessions. Embedded Setup stays in settings; simple mode's

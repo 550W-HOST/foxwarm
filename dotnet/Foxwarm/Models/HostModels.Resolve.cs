@@ -13,7 +13,8 @@ internal sealed partial class HostModels
         string Token,
         KnownServiceRow? Service,
         JsonObject Headers,
-        List<string> MissingSecrets
+        List<string> MissingSecrets,
+        List<string> SecretValues
     );
 
     // Select each field before looking up secrets. A missing overridden credential must
@@ -46,15 +47,23 @@ internal sealed partial class HostModels
         foreach (var pair in Map(model?["extraHeaders"], "extraHeaders"))
             headers[pair.Key] = pair.Value?.DeepClone();
         var missing = new List<string>();
+        var values = new List<string>();
         if (lookupSecret is not null)
         {
+            string? Lookup(string name)
+            {
+                var value = lookupSecret(name);
+                if (value is not null)
+                    values.Add(value);
+                return value;
+            }
             if (SecretReferences.Contains(token))
-                token = SecretReferences.Resolve(token, lookupSecret, missing);
+                token = SecretReferences.Resolve(token, Lookup, missing);
             foreach (var (name, value) in headers.ToArray())
                 if (SessionWait.Text(value) is { } text && SecretReferences.Contains(text))
-                    headers[name] = SecretReferences.Resolve(text, lookupSecret, missing);
+                    headers[name] = SecretReferences.Resolve(text, Lookup, missing);
         }
-        return new(type, url, token, service ?? known.MatchServiceByBaseUrl(url), headers, missing);
+        return new(type, url, token, service ?? known.MatchServiceByBaseUrl(url), headers, missing, values);
     }
 
     private static ConcreteHostModel Build(
@@ -420,6 +429,7 @@ internal sealed partial class HostModels
         )
         {
             MissingSecrets = connection.MissingSecrets,
+            SecretValues = connection.SecretValues,
             DropsMismatchedThinking =
                 type == "anthropic"
                 && builtin?.DropMismatchedThinking == true
@@ -435,12 +445,11 @@ internal sealed partial class HostModels
         };
     }
 
-    // The plan includes its models, so built-in prices don't apply either.
+    // Built-in API prices stay, as the cost estimate.
     private static KnownModelSettings PlanSettings(KnownModelSettings? builtin, ChatGptModel? listed)
     {
         var settings = (builtin ?? new()) with
         {
-            Pricing = null,
             AudioInput = null,
             PerMessageEffort = null,
         };

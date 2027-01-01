@@ -24,6 +24,8 @@ internal sealed partial class NodeProviderRegistry
             },
             _ => await RequiredProvider(providerId).DescribeAsync(token),
         };
+        if (grantFiltered)
+            description.Remove("dynamicParent");
         description["id"] = providerId;
         return description;
     }
@@ -45,6 +47,8 @@ internal sealed partial class NodeProviderRegistry
                 ["label"] = description["label"]!.DeepClone(),
                 ["lifecycle"] = description["lifecycle"]!.DeepClone(),
             };
+            if (description["dynamicParent"]?.GetValue<bool>() == true)
+                summary["dynamicParent"] = true;
             ExecutableNodeProvider.BoundedJson(summary, 64 * 1024, 12, int.MaxValue, true);
             result.Add(summary);
         }
@@ -62,7 +66,8 @@ internal sealed partial class NodeProviderRegistry
     internal async Task<IReadOnlyList<string>> EnsureAuthorizationTargetsAsync(
         string providerId,
         string nodeId,
-        CancellationToken token
+        CancellationToken token,
+        string? requestedParent = null
     )
     {
         var provider = CreationProvider("ensure", providerId, nodeId);
@@ -74,7 +79,7 @@ internal sealed partial class NodeProviderRegistry
             _ = await ResolveAsync(nodeId, token, mutation);
         }
         return native.Registry.Forest().Contains(nodeId) ? [nodeId]
-            : provider.ParentNode is string parent ? [parent]
+            : (requestedParent ?? provider.ParentNode) is string parent ? [parent]
             : [];
     }
 
@@ -107,18 +112,49 @@ internal sealed partial class NodeProviderRegistry
         string sessionId,
         string agent,
         CancellationToken token,
-        Func<string?, bool, Task>? authorize = null
+        Func<string?, bool, Task>? authorize = null,
+        string? requestedParent = null,
+        bool cascade = false
     )
     {
         ApprovedNodeRegistry.Mutation? mutation = null;
         if (action == "inspect")
-            return await InvokeLifecycleAsync();
+            return await InvokeLifecycleAsync(nodeId);
         using var scope = await native.Registry.BeginMutationAsync(token);
         mutation = scope;
         token.ThrowIfCancellationRequested();
-        return await InvokeLifecycleAsync();
+        if (!cascade || action != "destroy")
+            return await InvokeLifecycleAsync(nodeId);
 
-        async Task<JsonObject> InvokeLifecycleAsync()
+        ArgumentNullException.ThrowIfNull(nodeId);
+        ValidateId(nodeId);
+        if (!nodeId.Contains('/') || grantFiltered)
+            throw new InvalidDataException("Cascade requires a local executable Provider.");
+        _ = RequiredProvider(nodeId[..nodeId.IndexOf('/')]);
+        _ = await ResolveAsync(nodeId, token, mutation, fresh: true);
+        var members = native.Registry.Forest().Subtree(nodeId).Reverse().ToArray();
+        var prefix = nodeId[..(nodeId.IndexOf('/') + 1)];
+        if (members.Any(id => !id.StartsWith(prefix, StringComparison.Ordinal)))
+            throw new InvalidDataException("Cascade requires one executable Provider for the entire subtree.");
+        foreach (var member in members)
+            if (authorize is not null)
+                await authorize(member, true);
+        var destroyed = new JsonArray();
+        foreach (var member in members)
+        {
+            try
+            {
+                await InvokeLifecycleAsync(member, preauthorized: true);
+                destroyed.Add((JsonNode?)member);
+            }
+            catch (Exception error)
+            {
+                throw new IOException($"Cascade stopped at {member} (effect unconfirmed). Confirmed destroyed: {destroyed.ToJsonText()}. {error.Message}", error);
+            }
+        }
+        return new JsonObject { ["nodeId"] = nodeId, ["destroyed"] = destroyed };
+
+        async Task<JsonObject> InvokeLifecycleAsync(string? nodeId, bool preauthorized = false)
         {
             var creating = action is "create" or "ensure";
             ExecutableNodeProvider provider;
@@ -131,9 +167,13 @@ internal sealed partial class NodeProviderRegistry
             {
                 ValidateId(nodeId!);
                 // Resolve the exact namespace owner without requiring readiness.
-                var existing =
-                    await ResolveAsync(nodeId!, token, mutation, fresh: true)
-                    ?? throw new NodeProviderException(
+                var existing = await ResolveAsync(nodeId!, token, mutation, fresh: true);
+                // The inventory can retain a missing parent until its last child is removed.
+                // A successful fresh list confirms absence; failed discovery still throws.
+                if (existing is null && preauthorized)
+                    return new JsonObject { ["nodeId"] = nodeId };
+                if (existing is null)
+                    throw new NodeProviderException(
                         "NODE_EXECUTION_NODE_UNAVAILABLE",
                         "Node is not available: " + nodeId,
                         true
@@ -153,6 +193,10 @@ internal sealed partial class NodeProviderRegistry
             var description = await provider.DescribeAsync(token);
             if (!description["lifecycle"]!.AsArray().Any(item => SessionWait.Text(item) == action))
                 throw Unsupported(provider.Id, action);
+            if (requestedParent is not null && (grantFiltered || !creating || nodeId is null
+                || description["dynamicParent"]?.GetValue<bool>() != true
+                || !requestedParent.StartsWith(provider.Id + "/", StringComparison.Ordinal)))
+                throw new InvalidDataException("Dynamic parenting requires explicit IDs and a supporting Provider owning both Nodes.");
             JsonArray? inventory = null;
             if (creating && (nodeId is null || provider.Quotas is not null))
                 inventory = (await DiscoverProviderAsync(provider, token, mutation)).Nodes;
@@ -179,15 +223,17 @@ internal sealed partial class NodeProviderRegistry
                 var target =
                     action == "ensure" && nodeId is null ? null
                     : existingIdentity ? nodeId
-                    : provider.ParentNode;
+                    : requestedParent ?? provider.ParentNode;
+                if (existingIdentity && requestedParent is not null && native.Registry.Forest().Parent(nodeId!) != requestedParent)
+                    throw new InvalidDataException("Ensure cannot change a Node's parent.");
                 if (authorize is not null)
                     await authorize(target, existingIdentity);
                 if (!existingIdentity && (action != "ensure" || nodeId is not null))
-                    native.Registry.RequireNewNode(nodeId, provider.ParentNode, mutation!);
+                    native.Registry.RequireNewNode(nodeId, target, mutation!);
             }
             else if (action == "destroy")
             {
-                if (authorize is not null)
+                if (!preauthorized && authorize is not null)
                     await authorize(nodeId, true);
                 if (native.Registry.Forest().Subtree(nodeId!).Count != 1)
                     throw new InvalidDataException("Node has descendants.");
@@ -217,6 +263,20 @@ internal sealed partial class NodeProviderRegistry
             if (creating && provider.TenantId.HasValue && description["createTimeZone"]?.GetValue<bool>() == true
                 && clock?.TenantZone is { } zone)
                 request["context"]!["timeZone"] = zone.Id;
+            if (creating && nodeId is not null)
+            {
+                var parent = requestedParent ?? native.Registry.DynamicParent(nodeId);
+                if (parent is not null)
+                {
+                    if (grantFiltered || description["dynamicParent"]?.GetValue<bool>() != true)
+                        throw new InvalidDataException("Provider no longer supports this Node's dynamic parent.");
+                    request["context"]!["parentNode"] = parent;
+                    // Persist the edge before dispatch. If the effect outlives its receipt, a
+                    // subsequent authoritative list fills in the descriptor or drops the reservation.
+                    if (!before.Contains(nodeId))
+                        native.Registry.RecordProviderNode(provider.Id, nodeId, null, mutation!, parent);
+                }
+            }
             var result = await provider.LifecycleAsync(action, request, token);
             var returned =
                 action == "destroy"
@@ -235,7 +295,7 @@ internal sealed partial class NodeProviderRegistry
                         "Provider create returned an existing identity after its effect; inspect before retrying."
                     );
                 if (action != "inspect")
-                    native.Registry.RecordProviderNode(provider.Id, descriptor, mutation!);
+                    native.Registry.RecordProviderNode(provider.Id, returned!, descriptor, mutation!, requestedParent);
                 PublishDescriptor(descriptor);
                 result["node"] = LifecycleDescriptor(descriptor);
             }

@@ -468,7 +468,7 @@ internal static class AgentToolDefinitions
             ),
             Tool(
                 "refresh_session_snapshot",
-                "Refresh a session's prompt snapshot now after changes to memory, inheritance, or available skills, without waiting for an automatic refresh.",
+                "Rebuild a session's prompt snapshot now, applying changes to memory, inheritance or available skills without waiting for an automatic refresh. It replaces the start of the session's context, so the next request can't use the prompt cache and processes the whole context again, which is slow and expensive in a long session.",
                 Parameters(
                     new JsonObject
                     {

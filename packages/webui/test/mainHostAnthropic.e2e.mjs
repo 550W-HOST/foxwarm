@@ -153,7 +153,11 @@ try {
   await page.waitForFunction(id => document.querySelector('.foxwarm-chat-root')?.dataset.chatSessionId?.startsWith(id), {}, actor)
   await page.evaluate(() => window.foxwarmTest.sendMessage('ANTH:flow'))
   await until(() => holds.has('flow'), 'all blocks closed, terminal withheld')
-  await until(async () => (await page.evaluate(() => document.body.innerText)).includes('Live streamed answer'), 'actual original App text progress')
+  // Text, tool identities and tool arguments can arrive in separate draft updates.
+  await until(() => page.evaluate(() => {
+    const text = document.querySelector('[data-chat-timeline="committed"]')?.innerText
+    return text?.includes('Live streamed answer') && text.includes('note.txt')
+  }), 'live answer and tool arguments before message_stop')
   const frames = await page.evaluate(() => window.observedFrames.join('\n')); assert(frames.includes('reasoningDelta')); assert(frames.includes('toolCallDeltas')); assert(!frames.includes(signature)); assert(!frames.includes(redacted))
   assert(!(await saved(actor)).history.some(row => row.role === 'model' && row.modelVisible !== false)); assert(!await exists(join(fixture.data, 'agents/team/note.txt')))
   holds.get('flow')()

@@ -14,8 +14,12 @@ Use this skill to explain, bootstrap, troubleshoot, or coordinate development wo
 </foxwarm-if>
 <foxwarm-if master-node="false">
 </foxwarm-if>
-- **Disposable environments:** read [the container Provider guide](examples/container/README.md). It creates one Docker or Podman container per Node from administrator-defined profiles, without network access. Registration is administrator opt-in.
+- **Disposable environments:** read [the container Provider guide](examples/container/README.md). It creates one Docker or Podman container per Node, offline by default. Registration is administrator opt-in.
+<foxwarm-if master-node="true">
+- **Restricted Agent teams:** [delegated trees](examples/container/README.md#delegated-trees) use a local Docker Provider with one root per team, fixed resource budgets and separate workspaces. For a temporary team, load `ctl skill load agent-management references/LEAD-AND-WORKERS.md` and use its `scripts/team.py` workflow. A coordinator creates a worker with `ctl node create --provider-id sandbox --node-id sandbox/job-1 --parent-node sandbox/team-1 --parameters @profile`; supply `{"profile":"leaf"}` in `values.profile`. Keep the full Node IDs. Collect results before `ctl node destroy sandbox/team-1 --cascade --confirmation "destroy node sandbox/team-1"`. Split mixed-Provider trees at the boundary and remove their children first.
+</foxwarm-if>
 - **Existing Linux machines:** read [the Linux SSH adapter guide](examples/linux-ssh/README.md). It includes opt-in registration for existing hosts; it is neither a default backend nor an OS/network sandbox. Python 3 and OpenSSH are administrator prerequisites.
+- **A user asks how to connect a computer:** follow [Guide a user through New nodes](#guide-a-user-through-new-nodes), which has the current button names.
 - **Pairing and bootstrap:** use the sections below. Policy syntax belongs to `access-control`; Agent lifecycle, local rules and restricted-worker templates belong to `agent-management`.
 
 ## First: tools vs commands
@@ -79,7 +83,7 @@ The pairing and agent-management helpers are `ctl node` commands; `ctl node --he
 lists them.
 </foxwarm-if>
 <foxwarm-if master-node="false">
-Use that tool when you want LLM-friendly bootstrap info instead of re-parsing prose help text. In this deployment it can't write the pairing token to a file, so ask the user to pair a new Node in the WebUI, under Management Center › Nodes › New nodes.
+That tool isn't available in this deployment, because it writes the pairing token to a file on `master`. To add a Node yourself, write its own token to a connected resident Node with `ctl node token`, as described under [Pairing / approval flow](#pairing--approval-flow). Otherwise ask the user to add it in the WebUI, under Management › Nodes › New nodes (管理 › 节点 › 添加节点); see [Guide a user through New nodes](#guide-a-user-through-new-nodes).
 </foxwarm-if>
 
 <foxwarm-if master-node="true">
@@ -193,10 +197,38 @@ For an agent-managed setup, run `ctl node token <node-id> --file-path <path>`
 (`node_create_auth_token`). This is separate from `ctl node create`: the
 latter runs a configured provider lifecycle,
 while this tool reserves a new approved Node ID and writes its credential to a
-new owner-only file on master. It returns only `{ nodeId, filePath }`; it never
+new owner-only file on master by default. It returns the Node ID, path and any explicit destination; it never
 returns the token. The Node ID and destination file must both be new, and this
 tool does not rotate an existing credential.
+</foxwarm-if>
+<foxwarm-if master-node="false">
+To create a credential yourself, write it to a connected resident Node: make a private directory there, for example with `mktemp -d /tmp/team-XXXXXXXX`, then run `ctl node token <new-node-id> --destination-node <node-id> --file-path <absolute-path>`. A Node of a Provider can't receive the file. If no resident Node is connected, ask the user to add the Node in the WebUI and use the setup command shown there, or to send `/node token <node-id>` in a Foxwarm chat.
+</foxwarm-if>
 
+### Let a restricted Agent add a resident Node
+
+An Agent created by another Agent must use a parent. It cannot approve a request from the global pairing list. To put a credential on a connected resident Node directly, first create a private directory there, for example with `mktemp -d /tmp/team-XXXXXXXX` on Linux or macOS. Substitute the resulting absolute directory below:
+
+```text
+ctl node token job-1 --parent-node team-1 --destination-node team-1 --file-path /tmp/team-abcdefgh/job-1.token
+```
+
+The destination may be a different authorized Node. Use an absolute path on that Node in an existing private directory. A current C# CLI supports Linux, macOS and Windows; the TypeScript client supports POSIX. A client without private creation support, or an executable Provider, cannot receive the file. No fallback to master occurs. Only start the new client after the tool succeeds. A lost receipt can leave an inactive file: inspect the path and retry with a new one. If activation is unconfirmed, check the registry first and revoke the unused identity. `ctl node remove job-1` revokes access; separately stop the client and remove its files. A native cascade requires permission at every Node and cannot include Provider Nodes.
+
+For a coordinator whose root is `team-1`, insert these rules **before** the final deny in its local rules. Keep the exact-root denial before the subtree grant. Use a fresh root per team. Scope the target write grant to a private directory with a path rule when the client supports directory checks.
+
+```json
+[
+  {"tool":{"source":"builtin","name":"node_create_auth_token"},"node":"team-1","args":{"destinationNode":"team-1"},"action":"allow"},
+  {"tool":{"source":"node","name":"write"},"node":{"exact":"team-1"},"action":"allow"},
+  {"tool":{"source":"builtin","name":"node_remove"},"node":{"exact":"team-1"},"action":"deny"},
+  {"tool":{"source":"builtin","name":"node_remove"},"node":"team-1","action":"allow"}
+]
+```
+
+The credential grants access as that Node. The installation's `nodeTree.maxDepth` and `maxChildren` limit admission. A subtree grant follows the Nodes regardless of who created them. Removing an Agent leaves the Nodes for the lead or administrator to clean up.
+
+<foxwarm-if master-node="true">
 Keep the file path private and pass only file paths, host names, and Node IDs to
 the existing `exec`/SSH or file-transfer tools. A concise local ToolScript
 pattern is:
@@ -219,9 +251,6 @@ put the token in a command argument, environment interpolation visible to the
 tool call, script output, or a captured `cat`; avoid shell tracing such as
 `set -x`. The protected file may remain on master until the operator moves or
 deletes it.
-</foxwarm-if>
-<foxwarm-if master-node="false">
-Agents can't create per-Node credentials in this deployment, because the credential would have to be written to a file. Ask the user to create the Node in the WebUI and use the setup command shown there, or to send `/node token <node-id>` in a Foxwarm chat.
 </foxwarm-if>
 
 For the existing request/approve path, start the Node with the shared pairing token:
@@ -534,8 +563,27 @@ Check the `FOXWARM_DATA_DIR` its compose file sets; a different data directory i
 
 Use **`agent-management`** for Agent creation, local rules, the restricted-worker and channel-assistant templates, migration, cleanup and snapshot refresh. Use **`access-control`** for policy syntax and identities.
 
-## WebUI onboarding
+## Guide a user through New nodes
 
-Open **Management Center › Nodes**. This view shows Node identity, type, connection/compatibility status and available services without Session rows or inspectors. **New nodes** opens setup methods for Linux CLI, interactive CLI, Shell, Docker and Windows. The address defaults to `config.url`, or the current browser address including its deployment path. You can explicitly change it for the new Node's network.
+When the user asks how to connect another computer, walk them through the WebUI. It is the recommended way; use the commands above when they ask for them or can't use the WebUI. Name the buttons in the language of their interface; the Chinese labels are in parentheses. Say for each step whether it happens in Foxwarm or on the computer to connect. Never ask for the pairing code or a setup command in chat: both contain a credential.
 
-Copy a setup command and keep it private. CLI clients using pairing appear in **Pending approvals**; approve only requests you recognize. The button's pending count excludes already approved clients waiting to reconnect. Shell setup instead requires an explicit **Create** action, which reserves a Node name and shows its one-time per-node credential in the command. Copy that command before closing; closing the dialog discards its credentials.
+1. In Foxwarm, open **Nodes › New nodes** (**节点 › 添加节点**) at the top of the sidebar, or **Management › Nodes › New nodes** (**管理 › 节点 › 添加节点**). It needs Full mode; in Simple mode, first choose **Switch to full mode** (**切换到完整模式**) in the **Foxwarm** menu at the bottom left.
+2. Choose the system of the computer to connect: **Windows**, **macOS**, **Linux**, **Android** or **Browser** (**浏览器**). The method marked **Recommended** (**推荐**) is selected; **Other methods** (**其他方式**) has the rest.
+<foxwarm-if master-node="true">
+3. If **Allow other devices to connect** (**允许其他设备连接**) is shown and off, turn it on. It takes effect at once; only without a network connection does it wait for a restart, which the page explains. Every device on the same network can then open the sign-in page, over an unencrypted connection, so it is for trusted networks. It appears only on the computer that runs Foxwarm, and not when `url` in the config file is a public address, in a container or on a computer with a public IP address. If it is on and the page says the computer is directly on the internet, have the user turn it off and restart Foxwarm as the page shows.
+</foxwarm-if>
+
+Then, for **Windows** and **macOS** (Apple silicon), the recommended Foxwarm Node app:
+
+- For another computer, choose **Another computer** (**另一台电脑**). It isn't always the one selected at first, and **Create pairing code** only appears with it:
+  1. On that computer, open `https://foxwarm.net/node/windows` or `https://foxwarm.net/node/macos` and install the app. No sign-in is needed.
+  2. In Foxwarm, enter a **Node name** (**节点名称**), choose **Create pairing code** (**创建配对码**), then **Copy pairing code** (**复制配对码**).
+  3. On that computer, choose **Paste pairing code** (**粘贴配对码**) in the menu of Foxwarm Node's icon (notification area on Windows, menu bar on macOS) and confirm. New nodes then says the Node is connected. No approval is needed.
+- For the computer the user is on now, choose **The one I'm using now** (**正在用的这台**), install the app, then choose **Connect** (**连接**).
+
+For **Linux**, and the command-line methods of other systems: in Foxwarm choose **Copy command** (**复制命令**) and run the command in a terminal on the computer to connect. After changing a field, choose **Update command** (**更新命令**) first. Approval depends on the method:
+
+- **Pairing approval** (**配对审批**), the default of the CLI and Docker methods, and **Browser**: choose **Approve** (**批准**) in New nodes when the request appears.
+- **Pre-created token** (**预先创建的令牌**), the Linux and Windows Shell methods, and **Android**: choose **Create** (**创建**) first; no approval is needed.
+
+A pairing code keeps working until its Node is deleted or its connection is replaced, and serves one computer at a time. To connect an existing Node again, use **Reconnect…** (**重新连接…**) in its row menu under **Management › Nodes**.

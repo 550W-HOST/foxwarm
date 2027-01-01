@@ -7,13 +7,14 @@ import { Check, ClipboardList, Copy, X, Plus, RefreshCw, List, Columns3, Sliders
 import { makeApiUrl } from '../config'
 import { ManagementSectionActions } from '../management/ManagementRuntime'
 import SessionSelector from './SessionSelector'
+import EmptyState from './EmptyState'
 import Select from './Select'
 import SegmentedControl from './SegmentedControl'
 import { StatusBadge, TaskStatusBadge, taskStatusLabel } from './StatusBadge'
 import { formatDateTime, t } from '../i18n'
 import { useI18n } from '../i18n/react'
 import './TasksView.css'
-import { copyTextToClipboard } from './chatShared'
+import { copyTextToClipboard } from '../clipboard'
 import { listenForFocusIntoFrame } from './menuPositioning'
 import { mergeWaitingTasks, taskNeedsAnswer, useTaskSessions } from '../taskSessions'
 import { TaskDelivery, TaskQuestions, splitTaskResult, type TaskActions } from './TaskWork'
@@ -604,7 +605,7 @@ export default function TasksView({ phone, active, onOpenSession: navigateToSess
               <span className="tasks-status-counts" data-task-status-counts>{waitingIds.size > 0 && <button type="button" data-task-answer-filter aria-pressed={answering} onClick={() => setAnswerOnly(!answering)} className="tasks-answer-filter"><span className="tasks-count-dot" />{t('sessionPanel.requests')} {waitingIds.size}</button>}{scopedStatuses.map(status => <span key={status}><span className="tasks-count-dot" data-status={status} />{taskStatusLabel(status)} {scopedTasks.filter(task => task.status === status).length}</span>)}</span>
             </div>
             {(filteredOut > 0 || scopedOmitted > 0) && <p className="tasks-secondary-summary" data-task-secondary-summary>{filteredOut > 0 && scopedOmitted > 0 ? t('common.sentences', { first: t('tasks.hiddenByFilters', { count: filteredOut }), second: t('tasks.notLoaded', { count: scopedOmitted }) }) : filteredOut > 0 ? t('tasks.hiddenByFilters', { count: filteredOut }) : t('tasks.notLoaded', { count: scopedOmitted })}</p>}
-            {view === 'table' ? visibleTasks.length === 0 ? <div className="tasks-empty"><ClipboardList size={28} /><p>{agentFilter || search ? t('tasks.noMatches') : t('tasks.empty')}</p></div> : <div className="tasks-table-shell">
+            {view === 'table' ? visibleTasks.length === 0 ? <div data-tasks-empty>{filteredOut > 0 || agentFilter || search ? <EmptyState variant="filtered" title={t('tasks.noMatches')} /> : <EmptyState icon={<ClipboardList />} title={t('tasks.empty')} description={t('tasks.emptyHint')} />}</div> : <div className="tasks-table-shell">
               <table className="tasks-table">
                 <thead><tr><th scope="col">{t('tasks.column.task')}</th><th scope="col">{t('tasks.column.status')}</th><th scope="col">{t('tasks.field.owner')}</th><th scope="col">{t('tasks.field.updated')}</th></tr></thead>
                 <tbody>{visibleTasks.map(task => <tr key={task.id} data-task-row={task.id} data-selected={selectedId === task.id || undefined}>

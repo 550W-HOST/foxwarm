@@ -32,6 +32,7 @@ import { countPastedTextCharacters, getPastedTextPreview } from '../pastedText'
 import { formatQuoteReference, type QuoteReference } from '../messageQuote'
 import { mayHoldReference, referenceIcon, referenceIconShapes, referenceName, splitReferenceName, withoutNotify, type MessageReference } from '../messageReference'
 import { caretKeepsMention, findMentionTrigger, type MentionTrigger } from '../composerMentions'
+import { isPrimaryPointerCoarse } from '../pointerQueries'
 import { PastedTextModal } from './PastedTextBlock'
 import ImagePreviewDialog, { isSafeImagePreviewMime } from './ImagePreviewDialog'
 import { ImageGalleryContext, useImageGalleryStore, type ImageGalleryEntry } from './imageGallery'
@@ -40,12 +41,24 @@ import { t } from '../i18n/core'
 import { formatCount } from '../i18n/format'
 
 const COMPOSES_WORDS = typeof navigator !== 'undefined' && /Android/i.test(navigator.userAgent)
+/** Longer than iOS takes to end a composition once focus has left its editor, about 100ms. */
+const COMPOSITION_END_TIMEOUT_MS = 500
+/** What an IME added to `before` while it went on composing, without the thin spaces it puts between syllables. */
+function addedWhileComposing(before: string, after: string): string {
+  const [old, now] = [before, after].map(text => text.replaceAll('\u2006', ''))
+  let start = 0
+  while (start < old.length && old[start] === now[start]) start += 1
+  const rest = old.length - start
+  return now.length > old.length && now.endsWith(old.slice(start)) ? now.slice(start, now.length - rest) : ''
+}
 const NO_DRAFT_IMAGES: readonly ImageGalleryEntry[] = []
 
 export type DraftEdit = (current: ComposerDraft) => { draft: ComposerDraft; caretShift: number } | null
 
 export interface InlineComposerEditorHandle {
   focus: () => void
+  /** Whether an action may leave focus in the editor: always with a mouse, on touch only while the user is typing. */
+  keepsFocus: () => boolean
   flushForSubmit: () => ComposerDraft
   insertAttachments: (files: File[], point?: { x: number; y: number }) => void
   /** Puts a quote at the retained caret and the focus after it; while input is locked (recording) it waits. */
@@ -401,6 +414,7 @@ const InlineComposerEditor = forwardRef<InlineComposerEditorHandle, InlineCompos
   const transcriptionRef = useRef<Transcription | null>(null)
   const caretWasPlacedRef = useRef(false)
   const focusAfterTranscriptionRef = useRef(false)
+  const focusedAtPressRef = useRef(false)
   const openChipKeyRef = useRef<string | null>(null)
   const [activeBlockId, setActiveBlockId] = useState<string | null>(null)
   const activeBlockIdRef = useRef(activeBlockId)
@@ -415,8 +429,17 @@ const InlineComposerEditor = forwardRef<InlineComposerEditorHandle, InlineCompos
     callbacksRef.current.onCompositionPresenceChange?.(present)
   }, [])
 
+  // On a touch device focus raises the on-screen keyboard, so an action elsewhere in the composer
+  // gives focus back only if its press found the editor focused (the press itself takes it away).
+  useEffect(() => {
+    const notePress = () => { focusedAtPressRef.current = !!viewRef.current?.hasFocus }
+    document.addEventListener('pointerdown', notePress, true)
+    return () => document.removeEventListener('pointerdown', notePress, true)
+  }, [])
+  const keepsFocus = useCallback(() => !isPrimaryPointerCoarse() || !!viewRef.current?.hasFocus || focusedAtPressRef.current, [])
+
   const emit = useCallback((view: EditorView) => {
-    if (suppressEmitRef.current) return
+    if (suppressEmitRef.current || view !== viewRef.current) return
     const draft = documentToDraft(view.state)
     const key = JSON.stringify(draft)
     if (key === lastEmittedRef.current) return
@@ -469,8 +492,8 @@ const InlineComposerEditor = forwardRef<InlineComposerEditorHandle, InlineCompos
       userEvent: 'delete.chip',
       annotations: isolateHistory.of('full'),
     })
-    view.focus()
-  }, [])
+    if (keepsFocus()) view.focus()
+  }, [keepsFocus])
 
   const toggleNotify = useCallback((view: EditorView, chip: ComposerChip) => {
     if (chip.segment.type !== 'reference' || chip.segment.reference.kind !== 'session') return
@@ -519,9 +542,9 @@ const InlineComposerEditor = forwardRef<InlineComposerEditorHandle, InlineCompos
       range = EditorSelection.cursor(snapOutsideChips(view.state, pos))
     }
     const segments = callbacksRef.current.onAttachFiles(files)
-    view.focus()
+    if (keepsFocus()) view.focus()
     insertChips(view, segments, range)
-  }, [insertChips])
+  }, [insertChips, keepsFocus])
 
   const createState = useCallback((draft: ComposerDraft) => createComposerState(draft, [
     composerChipExtensions,
@@ -625,6 +648,7 @@ const InlineComposerEditor = forwardRef<InlineComposerEditorHandle, InlineCompos
     scrollOwnScroller,
     composerTheme,
     EditorView.updateListener.of(update => {
+      if (update.view !== viewRef.current) return
       const owner = transcriptionRef.current
       if (owner && update.docChanged) {
         owner.from = update.changes.mapPos(owner.from, -1)
@@ -649,32 +673,83 @@ const InlineComposerEditor = forwardRef<InlineComposerEditorHandle, InlineCompos
     }),
   ]), [disabledCompartment, emit, insertAttachmentsAt, insertChips, placeholderCompartment, scheduleCompositionFlush, setCompositionPresence, updateMention])
 
+  // iOS ends a composition only some 100ms after a press elsewhere, such as Send's, has taken
+  // focus. An editor whose text is replaced and that is focused again before then stays tied to the
+  // replaced text, and the next words never reach it. So a new editor takes over at once, with
+  // whatever is typed next, and the old one stays out of sight until its composition has ended.
+  const retiredViewRef = useRef<{ view: EditorView; finish: () => void } | null>(null)
+  const replaceComposingView = useCallback((old: EditorView, state: EditorState) => {
+    retiredViewRef.current?.finish()
+    const focused = old.hasFocus
+    const replaced = old.state.doc.toString()
+    const draftId = draftIdRef.current
+    const view = new EditorView({ state })
+    old.dom.setAttribute('aria-hidden', 'true')
+    // Out of a hardware keyboard's Tab order; the IME can still focus it.
+    old.contentDOM.tabIndex = -1
+    // CodeMirror's own position is !important too.
+    old.dom.style.cssText += ';position:absolute!important;inset:0;opacity:0;pointer-events:none'
+    old.dom.before(view.dom)
+    viewRef.current = view
+    if (focused) view.focus()
+    let left = false
+    const notePress = (event: Event) => { left = !(event.target instanceof Node && view.dom.contains(event.target)) }
+    // iOS focuses the old editor to end its composition. Focus goes on to the new one, unless the
+    // user has since pressed something else.
+    const passFocusOn = () => { if (old.hasFocus && !left && viewRef.current === view) view.focus() }
+    const finish = () => {
+      if (retiredViewRef.current?.view !== old) return
+      retiredViewRef.current = null
+      clearTimeout(timeout)
+      old.contentDOM.removeEventListener('compositionend', ended)
+      document.removeEventListener('pointerdown', notePress, true)
+      passFocusOn()
+      // A key pressed before the end still joins the old composition.
+      const added = addedWhileComposing(replaced, old.state.doc.toString())
+      if (added && viewRef.current === view && draftIdRef.current === draftId) {
+        const { anchor, head } = view.state.selection.main
+        view.dispatch({ changes: { from: 0, insert: added }, selection: EditorSelection.single(anchor + added.length, head + added.length), userEvent: 'input.type' })
+      }
+      old.destroy()
+    }
+    // CodeMirror may read the text an IME ends with only in the next frame.
+    const ended = () => { setTimeout(() => { passFocusOn(); requestAnimationFrame(() => setTimeout(finish)) }) }
+    const timeout = setTimeout(finish, COMPOSITION_END_TIMEOUT_MS)
+    old.contentDOM.addEventListener('compositionend', ended)
+    document.addEventListener('pointerdown', notePress, true)
+    retiredViewRef.current = { view: old, finish }
+    return view
+  }, [])
+  useEffect(() => () => retiredViewRef.current?.finish(), [])
+
   const resetState = useCallback((draft: ComposerDraft) => {
-    const view = viewRef.current
+    let view = viewRef.current
     if (!view) return
     transcriptionRef.current = null
-    view.setState(createState(draft))
+    if (view.composing) view = replaceComposingView(view, createState(draft))
+    else view.setState(createState(draft))
     lastEmittedRef.current = JSON.stringify(documentToDraft(view.state))
     setCompositionPresence(false)
     updateMention(null, false)
     setActiveBlockId(null)
     setActiveAttachmentRef(null)
-  }, [createState, setCompositionPresence, updateMention])
+  }, [createState, replaceComposingView, setCompositionPresence, updateMention])
 
   useEffect(() => {
     const host = hostRef.current
     if (!host) return
-    const view = new EditorView({ parent: host, state: createState(value) })
-    viewRef.current = view
-    lastEmittedRef.current = JSON.stringify(documentToDraft(view.state))
+    const initial = new EditorView({ parent: host, state: createState(value) })
+    viewRef.current = initial
+    lastEmittedRef.current = JSON.stringify(documentToDraft(initial.state))
     // iOS moves a collapsed caret past either end of the document into the
     // neighboring page text while the editor keeps focus, where no caret is
     // painted. CodeMirror ignores selections outside its content, so put the
     // DOM selection back at the editor's own selection. Real focus moves
     // change the active element and are left alone.
     const keepCaretInEditor = () => {
+      const view = viewRef.current
       const selection = document.getSelection()
-      if (!selection || selection.rangeCount === 0 || !selection.isCollapsed || view.composing) return
+      if (!view || !selection || selection.rangeCount === 0 || !selection.isCollapsed || view.composing) return
       if (document.activeElement !== view.contentDOM || view.contentDOM.contains(selection.focusNode)) return
       view.focus()
       if (!view.contentDOM.contains(document.getSelection()?.focusNode ?? null)) {
@@ -684,11 +759,18 @@ const InlineComposerEditor = forwardRef<InlineComposerEditorHandle, InlineCompos
     }
     // Registered after CodeMirror's own listener, which records the new DOM selection first.
     document.addEventListener('selectionchange', keepCaretInEditor)
+    // Making room for an open request or a keyboard, or wrapping anew, must not hide the line being typed.
+    const sizes = new ResizeObserver(() => {
+      const view = viewRef.current
+      if (view?.hasFocus) view.dispatch({ effects: EditorView.scrollIntoView(view.state.selection.main) })
+    })
+    sizes.observe(host)
     return () => {
+      sizes.disconnect()
       document.removeEventListener('selectionchange', keepCaretInEditor)
       if (compositionFrameRef.current !== null) cancelAnimationFrame(compositionFrameRef.current)
       compositionFrameRef.current = null
-      view.destroy()
+      viewRef.current?.destroy()
       viewRef.current = null
     }
     // The view is created once; later drafts arrive through draftId changes or replaceDraft.
@@ -749,6 +831,8 @@ const InlineComposerEditor = forwardRef<InlineComposerEditorHandle, InlineCompos
   }, [placeholder, placeholderCompartment])
 
   const flushForSubmit = useCallback((): ComposerDraft => {
+    // Letters that joined the last sent composition belong to this draft.
+    retiredViewRef.current?.finish()
     const view = viewRef.current
     if (!view) return makePlainComposerDraft()
     setCompositionPresence(false)
@@ -811,7 +895,8 @@ const InlineComposerEditor = forwardRef<InlineComposerEditorHandle, InlineCompos
         annotations: [composerEdit.of(true), isolateHistory.of('full')],
       })
     }
-    if (shouldFocus) {
+    // Recording has already closed a touch keyboard; its end doesn't bring it back.
+    if (shouldFocus && !isPrimaryPointerCoarse()) {
       if (disabledRef.current) focusAfterTranscriptionRef.current = true
       else view.focus()
     }
@@ -820,6 +905,7 @@ const InlineComposerEditor = forwardRef<InlineComposerEditorHandle, InlineCompos
 
   useImperativeHandle(forwardedRef, () => ({
     focus: () => viewRef.current?.focus(),
+    keepsFocus,
     flushForSubmit,
     insertAttachments: (files, point) => {
       const view = viewRef.current
@@ -868,7 +954,7 @@ const InlineComposerEditor = forwardRef<InlineComposerEditorHandle, InlineCompos
     beginTranscription,
     updateTranscription,
     endTranscription,
-  }), [applyRemovals, beginTranscription, endTranscription, findChip, flushForSubmit, focusEnd, insertAttachmentsAt, insertChips, insertPendingQuotes, openChip, removeChip, resetState, updateTranscription])
+  }), [applyRemovals, beginTranscription, endTranscription, findChip, flushForSubmit, focusEnd, insertAttachmentsAt, insertChips, insertPendingQuotes, keepsFocus, openChip, removeChip, resetState, updateTranscription])
 
   const handleClick = useCallback((event: React.MouseEvent) => {
     const view = viewRef.current
@@ -939,6 +1025,7 @@ const InlineComposerEditor = forwardRef<InlineComposerEditorHandle, InlineCompos
 
   return (
     <div
+      data-composer-editor
       className="relative"
       onClick={handleClick}
       // Ticking keeps the caret, and a phone's keyboard, where they are.

@@ -21,6 +21,24 @@ internal sealed partial class SessionOwner
     private readonly Dictionary<int, (string Text, string? Title)> streamReasoning = [];
     private readonly Dictionary<int, StreamCall> streamCalls = [];
     private string? publishedActivity;
+    private ShownText? shownReasoning;
+    private ShownText? shownSummary;
+
+    // The items keep their text as written. What is shown is masked first and shortened after,
+    // once per text and set of known secrets.
+    private sealed record ShownText(string Written, Foxwarm.Secrets.SecretRedactor? By, string Text);
+
+    private string? Shown(string? written, ref ShownText? cache)
+    {
+        if (written is null)
+            return null;
+        var by = Secrets?.Redactor;
+        if (cache is { } known && known.Written == written && ReferenceEquals(known.By, by))
+            return known.Text;
+        var text = ToolActivity.SingleLine(Secrets?.Redact(written, "activity", Id) ?? written);
+        cache = new(written, by, text);
+        return text;
+    }
 
     private sealed record StreamCall(string? Name, string Arguments, string? Summary);
 
@@ -29,6 +47,7 @@ internal sealed partial class SessionOwner
         if (!busy)
             return null;
         var history = Entry.WithState(state => state.History.Snapshot());
+        LiveActivity? activity;
         lock (liveActivityGate)
         {
             if (
@@ -40,7 +59,7 @@ internal sealed partial class SessionOwner
                 liveActivityHistory = history;
                 liveActivityHistoryFloor = liveActivityFloor;
             }
-            return SessionLiveActivity.Select(
+            activity = SessionLiveActivity.Select(
                 liveActivitySegment,
                 streamActivity,
                 streamActivityStartedAt,
@@ -48,6 +67,13 @@ internal sealed partial class SessionOwner
                 runningCallId is not null
             );
         }
+        return activity is null
+            ? null
+            : activity with
+            {
+                Reasoning = Shown(activity.Reasoning, ref shownReasoning),
+                Tool = Shown(activity.Tool, ref shownSummary),
+            };
     }
 
     private static string? RunningCallId(JsonObject runtime) =>
@@ -180,6 +206,6 @@ internal sealed partial class SessionOwner
     private static string? StreamSummary(string? name, string arguments) =>
         name is "exec" or "run_script" or "ctl" or "call_tool"
         && SessionLiveActivity.PartialObject(arguments) is { } args
-            ? ToolActivity.CaptionSummary(name, args)
+            ? ToolActivity.StatedSummary(name, args)
             : null;
 }

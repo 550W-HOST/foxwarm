@@ -1,8 +1,8 @@
 import { memo, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
 import RuntimeFox from './RuntimeFox'
-import FoxThinkingText from './FoxThinkingText'
-import WaitReasonText from './WaitReasonText'
+import { CopyWipe, useCopyWipe } from './CopyWipe'
+import { useFoxPhrase } from './FoxThinkingText'
 import { isRuntimeStateInactiveName, type SessionRuntimeState } from '../sessionRuntimeState'
 import { getRuntimeActivityText, getRuntimeStatusView, plainRuntimeLabel, type RuntimeStatusView } from '../runtimeStatus'
 import { usePlainPresentation } from '../plainPresentation'
@@ -30,8 +30,10 @@ interface ProcessingStatusProps {
   /** Ends the named retry wait; resolves false when the request didn't reach the server. */
   onRetryNow?: (waitId: string) => Promise<boolean>
   onCancelCompaction?: () => void
-  /** Background-command control shown in the same row, also while idle. */
-  backgroundControl?: ReactNode
+  /** A second line of fixed height under the status, so what comes and goes there moves nothing. */
+  backgroundLine?: boolean
+  /** What runs in the background, in that line; also shown while idle. */
+  background?: ReactNode
   /** When the current busy period began; plain presentation notes long work. */
   busyStartedAt?: number | null
   /** Plain presentation: after an interruption, asks for what is done so far. */
@@ -45,7 +47,7 @@ const controlButtonClass = 'inline-flex shrink-0 items-center rounded-md px-2 te
 const toneClasses = { accent: 'text-fw-accent', special: 'text-fw-special', warning: 'text-fw-warning', danger: 'text-fw-danger', muted: 'text-fw-text-muted' }
 const useBrowserLayoutEffect = typeof window === 'undefined' ? useEffect : useLayoutEffect
 
-const ProcessingStatus = memo(function ProcessingStatus({ sessionBusy, runtimeState, sessionQueueLength, turnIncomplete, loading, pendingSend = false, isMobile, pendingControl, controlFeedback, failure, failureShown = false, onContinue, onRetryNow, onCancelCompaction, backgroundControl, busyStartedAt, onAskForResults }: ProcessingStatusProps) {
+const ProcessingStatus = memo(function ProcessingStatus({ sessionBusy, runtimeState, sessionQueueLength, turnIncomplete, loading, pendingSend = false, isMobile, pendingControl, controlFeedback, failure, failureShown = false, onContinue, onRetryNow, onCancelCompaction, backgroundLine = false, background, busyStartedAt, onAskForResults }: ProcessingStatusProps) {
   const { t } = useI18n()
   const plain = usePlainPresentation()
   const [now, setNow] = useState(Date.now)
@@ -137,16 +139,25 @@ const ProcessingStatus = memo(function ProcessingStatus({ sessionBusy, runtimeSt
   const moreRunning = view?.kind === 'tool' && (liveCaption || !plain) ? runtimeState?.moreRunning : undefined
   // Assistive technology reads the wait kind, then the reason shown.
   const accessibleLabel = view?.reason ? t('runtimeStatus.wait.withReason', { kind: view.label, reason: view.reason }) : view?.label
+  // One line for every kind of text, so that any change between them is the same wipe.
+  const reason = liveCaption ? undefined : view?.reason
+  const playful = !!view?.playful && !liveCaption && !reason && !plain
+  const phrase = useFoxPhrase(playful)
+  const wipe = useCopyWipe(view && {
+    text: liveCaption ?? reason ?? (plain ? plainRuntimeLabel(view, runtimeState) : playful ? phrase : view.label),
+    decorative: playful, counts: !liveCaption && !reason && !playful, still: loading,
+  })
   const caption = view && <>
     <RuntimeFox kind={view.kind} />
-    {liveCaption ? <span className="min-w-0 truncate" title={liveCaption}>{liveCaption}</span>
-      : view.reason ? <WaitReasonText kind={view.label} reason={view.reason} data-runtime-wait-reason="" className="min-w-0 truncate" title={`${view.label} · ${view.reason}`} />
-      : plain ? <span className="min-w-0 truncate" data-plain-caption="">{plainRuntimeLabel(view, runtimeState)}</span>
-      : view.playful ? <FoxThinkingText label={view.label} title={view.label} /> : <span className="min-w-0 truncate" title={view.label}>{view.label}</span>}
+    {(reason || playful) && <span className="sr-only">{accessibleLabel}</span>}
+    <CopyWipe wipe={wipe} aria-hidden={reason || playful ? 'true' : undefined} data-runtime-wait-reason={reason ? '' : undefined} data-plain-caption={plain && !liveCaption && !reason ? '' : undefined}
+      title={liveCaption ?? (reason ? `${view.label} · ${reason}` : plain ? undefined : view.label)} />
     {moreRunning ? <span data-more-running={moreRunning} className="-ml-1 shrink-0 text-fw-small">· {t('runtimeStatus.moreRunning', { count: moreRunning })}</span> : null}
   </>
-  return <div data-processing-status-slot className={sessionQueueLength > 0 ? 'flex min-h-14 items-end pt-4' : 'flex min-h-14 items-end'}>
-    {(view || backgroundControl || controlFeedback && controlFeedback.status !== 'accepted') && <div className={`flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1 ${isMobile ? 'w-full' : 'w-full max-w-[80%]'}`}>
+  const feedback = controlFeedback && controlFeedback.status !== 'accepted' ? controlFeedback : null
+  return <div data-processing-status-slot className={`flex min-h-14 ${backgroundLine ? 'items-start' : 'items-end'} ${sessionQueueLength > 0 ? backgroundLine ? 'box-content pt-4' : 'pt-4' : ''}`}>
+    {(view || backgroundLine || feedback) && <div className={`flex min-w-0 flex-wrap items-center gap-x-3 ${backgroundLine ? '' : 'gap-y-1'} ${isMobile ? 'w-full' : 'w-full max-w-[80%]'}`}>
+      {backgroundLine && !view && <div className="h-8 w-full" />}
       {view && <div role="status" aria-label={accessibleLabel} aria-atomic="true" className="fw-processing-main flex min-w-0 max-w-full items-center gap-3" data-processing-runtime-state={interrupted ? 'interrupted' : runtimeState?.state || (sessionBusy ? 'requesting-model' : 'idle')} data-runtime-presentation={view.kind}>
         {hasDetails ? <button data-runtime-caption ref={trigger} type="button" aria-label={t('status.detailsFor', { label: accessibleLabel ?? view.label })} aria-expanded={open} aria-haspopup="dialog" onClick={() => setOpen(previous => !previous)} className={`inline-flex min-h-8 min-w-0 max-w-full items-center gap-2.5 text-left ${view.secondary ? 'text-sm' : 'text-fw-ui'} leading-7 ${toneClasses[view.tone]} hover:opacity-80 focus-visible:underline`}>
           {caption}
@@ -155,9 +166,10 @@ const ProcessingStatus = memo(function ProcessingStatus({ sessionBusy, runtimeSt
         {plain && interrupted && onAskForResults && <button type="button" data-ask-for-results disabled={!!pendingControl} onClick={onAskForResults} className={`${controlButtonClass} h-8 text-sm`}>{t('status.plain.askForResults')}</button>}
         {view.retryWaitId && onRetryNow && <button type="button" data-retry-now disabled={retryRequestedFor === view.retryWaitId} onClick={() => { void retryNow(view!.retryWaitId!) }} className={`${controlButtonClass} h-8 text-sm`}>{t('status.retryNow')}</button>}
       </div>}
-      {longRunningMinutes > 0 && <div data-long-running-hint className={`w-full text-sm text-fw-text-muted ${isMobile ? '' : 'pl-[2.125rem]'}`}>{t('status.plain.longRunning', { count: longRunningMinutes })}</div>}
-      {backgroundControl}
-      {controlFeedback && controlFeedback.status !== 'accepted' && <div role={controlFeedback.status === 'error' ? 'alert' : 'status'} data-control-feedback className={`w-full text-xs ${controlFeedback.status === 'error' ? 'text-fw-danger' : 'text-fw-text-muted'}`}>{controlFeedback.message}{controlFeedback.details && <details className="mt-1 text-fw-text-muted"><summary className="w-fit cursor-pointer">{t('timeline.notice.details')}</summary><p className="mt-1 whitespace-pre-wrap break-words">{controlFeedback.details}</p></details>}</div>}
+      {longRunningMinutes > 0 && <div data-long-running-hint className="w-full pl-2 text-sm text-fw-text-muted">{t('status.plain.longRunning', { count: longRunningMinutes })}</div>}
+      {/* In line with the text of the messages above. A control's outcome takes the line while it is free. */}
+      {backgroundLine && (background || !feedback) && <div data-background-line className="flex h-6 w-full min-w-0 items-center pl-2 text-fw-small tabular-nums text-fw-text-muted">{background}</div>}
+      {feedback && <div role={feedback.status === 'error' ? 'alert' : 'status'} data-control-feedback className={`w-full pl-2 text-xs ${feedback.status === 'error' ? 'text-fw-danger' : 'text-fw-text-muted'}`}>{feedback.message}{feedback.details && <details className="mt-1 text-fw-text-muted"><summary className="w-fit cursor-pointer">{t('timeline.notice.details')}</summary><p className="mt-1 whitespace-pre-wrap break-words">{feedback.details}</p></details>}</div>}
     </div>}
     {open && view && createPortal(<div ref={panel} role="dialog" aria-label={t('status.details')} tabIndex={-1} data-runtime-details className="fixed z-[100] max-h-[min(28rem,calc(100dvh-2rem))] overflow-y-auto rounded-lg border border-fw-border bg-fw-surface p-4 text-sm text-fw-text shadow-xl" style={{ ...position, visibility: position ? 'visible' : 'hidden' }}>
       <h3 className="mb-3 font-medium text-fw-text-strong">{view.label}</h3>

@@ -384,7 +384,6 @@ html[data-foxwarm-component-treatment="console"] {
     height: calc(var(--foxwarm-app-height) - var(--foxwarm-notice-space, 0px));
     min-height: calc(var(--foxwarm-app-height) - var(--foxwarm-notice-space, 0px));
   }
-  [data-simple-setup] { margin-top: var(--foxwarm-notice-space, 0px); }
 }
 
 html, body {
@@ -486,6 +485,84 @@ html.dark {
   padding-bottom: max(1rem, var(--foxwarm-chat-composer-safe-area-bottom));
 }
 
+/* The composer ends below the Chat header, also with a keyboard up. The 2.5rem are its own empty top
+   padding. What doesn't fit is taken from its scrolling parts in proportion: the question dock's body,
+   the pending messages, the attachments and the editor. Each keeps a minimum, the dock's being its
+   buttons (DockActions measures them) and the field being filled in. */
+.foxwarm-chat-composer {
+  display: flex;
+  flex-direction: column;
+  max-height: calc(100% - var(--chat-mobile-header-height, 0px) + 2.5rem);
+}
+.foxwarm-chat-composer-inner {
+  display: flex;
+  flex-direction: column;
+  justify-content: flex-end;
+  min-height: 0;
+}
+.foxwarm-chat-composer-inner > * { flex-shrink: 0; }
+.foxwarm-chat-composer-inner > [data-question-dock] {
+  display: flex;
+  flex-direction: column;
+  flex-shrink: 1;
+}
+.foxwarm-chat-composer-inner > [data-question-dock-expanded="true"] { min-height: calc(var(--dock-actions-height, 57px) + 5.375rem); }
+.foxwarm-chat-composer-inner > [data-question-dock] > button { flex-shrink: 0; }
+.foxwarm-chat-composer-inner > [data-question-dock] > [data-question-dock-body] { min-height: 0; }
+.foxwarm-chat-composer-inner > :is([data-pending-messages], [data-composer-send-failure]) { flex-shrink: 1; min-height: 2rem; overflow-y: auto; }
+.foxwarm-chat-composer-form-anchor {
+  --composer-attachments-min: 0px;
+  --composer-notes-min: 0px;
+  --composer-hint-min: 0px;
+  display: flex;
+  flex-direction: column;
+  min-height: calc(5.375rem + var(--composer-attachments-min) + var(--composer-notes-min) + var(--composer-hint-min));
+}
+.foxwarm-chat-composer-inner > .foxwarm-chat-composer-form-anchor { flex-shrink: 1; }
+.foxwarm-chat-composer-form-anchor:has(.composer-attachment-grid) { --composer-attachments-min: 2.75rem; }
+.foxwarm-chat-composer-form-anchor:has([data-composer-notes]) { --composer-notes-min: 2.75rem; }
+.foxwarm-chat-composer-form-anchor:has(> form > :is([role="alert"], [role="status"])) { --composer-hint-min: 1.5rem; }
+.foxwarm-chat-composer-form { display: flex; flex-direction: column; min-height: 0; }
+.foxwarm-chat-composer-form > * { flex-shrink: 0; }
+.foxwarm-chat-composer-form > .composer-attachment-grid { flex-shrink: 1; min-height: 2.75rem; }
+.foxwarm-chat-composer-form > [data-composer-editor],
+.foxwarm-chat-composer-form > [data-composer-editor] > :first-child { display: flex; flex-direction: column; flex-shrink: 1; min-height: 0; }
+.foxwarm-chat-composer-form > [data-composer-editor] { min-height: 35px; }
+.foxwarm-chat-composer-form .foxwarm-inline-composer-editor { min-height: 0; }
+
+/* A low Chat with an expanded dock: small attachment tiles and one row of request tabs. */
+[data-compact-composer="true"] .foxwarm-chat-composer-inner:has(> [data-question-dock-expanded="true"]) .composer-attachment-grid { padding-top: 8px; }
+[data-compact-composer="true"] .foxwarm-chat-composer-inner:has(> [data-question-dock-expanded="true"]) .composer-attachment-tile { height: 56px; }
+[data-compact-composer="true"] .foxwarm-chat-composer-inner:has(> [data-question-dock-expanded="true"]) .composer-attachment-filename { display: none; }
+[data-compact-composer="true"] .foxwarm-chat-composer-inner > [data-question-dock] [role="tablist"] { flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; }
+[data-compact-composer="true"] .foxwarm-chat-composer-inner > [data-question-dock] [role="tablist"] > * { flex-shrink: 0; }
+/* The tabs already name the owner. */
+[data-compact-composer="true"] .foxwarm-chat-composer-inner > [data-question-dock] [role="tablist"] ~ [data-dock-item-owner] { display: none; }
+
+/* Hardly any room (ChatComposer sets data-composer-line): the input becomes one row. */
+.foxwarm-chat-composer[data-composer-line] .foxwarm-chat-composer-inner:has(> [data-question-dock-expanded="true"]) > [data-progress-cards] { display: none; }
+.foxwarm-chat-composer[data-composer-line] [data-question-dock-expanded="true"] ~ .foxwarm-chat-composer-form-anchor { min-height: 3rem; }
+.foxwarm-chat-composer[data-composer-line] [data-question-dock-expanded="true"] ~ * > .foxwarm-chat-composer-form { flex-direction: row; align-items: flex-end; }
+.foxwarm-chat-composer[data-composer-line] [data-question-dock-expanded="true"] ~ * > form > [data-composer-editor] { flex: 1 1 0; min-width: 6rem; align-self: stretch; justify-content: center; }
+.foxwarm-chat-composer[data-composer-line] [data-question-dock-expanded="true"] ~ * > form > [data-composer-toolbar] { flex-shrink: 0; }
+.foxwarm-chat-composer[data-composer-line] [data-question-dock-expanded="true"] ~ * > form > [role="status"] { display: none; }
+.foxwarm-chat-composer[data-composer-line] [data-question-dock-expanded="true"] ~ * > form > [data-composer-notes] { flex-shrink: 1; min-width: 2.75rem; overflow: hidden; }
+.foxwarm-chat-composer[data-composer-line] [data-question-dock-expanded="true"] ~ * > form > .composer-attachment-grid { display: flex; gap: 4px; min-height: 0; max-width: 88px; padding: 5px 0 5px 10px; overflow-x: auto; scrollbar-width: none; }
+.foxwarm-chat-composer[data-composer-line] [data-question-dock-expanded="true"] ~ * > form > .composer-attachment-grid > * { flex: 0 0 36px; height: 36px; }
+.foxwarm-chat-composer[data-composer-line] [data-question-dock-expanded="true"] ~ * > form .composer-attachment-remove { display: none; }
+
+/* Over a phone's keyboard an open request needs the room of simple mode's background work cards. */
+@media (max-width: 767px) {
+  html[data-foxwarm-viewport-pinned] .foxwarm-chat-composer-inner:has(> [data-question-dock-expanded="true"]) > [data-progress-cards] { display: none; }
+}
+@container foxwarm-chat (max-width: 639px) {
+  /* Pressing Send for long opens the delivery choices too. */
+  .foxwarm-chat-composer[data-composer-line] [data-question-dock-expanded="true"] ~ * > form > [data-composer-toolbar] > :first-child > :not(:first-child),
+  .foxwarm-chat-composer[data-composer-line] [data-question-dock-expanded="true"] ~ * > form > [data-composer-toolbar] > .foxwarm-composer-send-options { display: none; }
+  .foxwarm-chat-composer[data-composer-line] [data-question-dock-expanded="true"] ~ * > form > [data-composer-toolbar] { padding-left: 0; }
+  .foxwarm-chat-composer[data-composer-line] [data-question-dock-expanded="true"] ~ * > form .cm-content { padding-inline: 10px 4px; }
+}
+
 /* Hide scrolled Timeline text below the floating composer and behind its lower edge.
    The fade starts near the form's middle so its upper part keeps the translucent look;
    the native scrollbar gutter stays uncovered. */
@@ -498,6 +575,13 @@ html.dark {
   height: 5rem;
   background: linear-gradient(to bottom, transparent, var(--foxwarm-color-canvas) 1.5rem);
   pointer-events: none;
+}
+
+/* While messages are chosen each row's own padding spaces it, and the bar's buttons share a phone's width. */
+.foxwarm-select-row [data-search-row] { margin-top: 0; margin-bottom: 0; }
+@container foxwarm-chat (max-width: 639px) {
+  .foxwarm-deletion-actions { width: 100%; }
+  .foxwarm-deletion-actions > button { height: 2.75rem; flex: 1 1 auto; }
 }
 
 /* Keep scrolled text out of the gap between pending messages and the editor. */
@@ -1582,6 +1666,7 @@ html[data-foxwarm-component-treatment="console"] .foxwarm-tool-header[data-tool-
 
 @media (pointer: coarse) {
   [data-timeline-activity] [data-activity-toggle],
+  [data-timeline-activity] [data-turn-files-toggle],
   [data-timeline-activity] [data-conversation-statistics] > :first-child,
   [data-timeline-activity] [data-conversation-usage-toggle] { padding-block: 14px; }
   [data-activity-timer] { min-height: 44px; }
@@ -1630,6 +1715,8 @@ html[data-foxwarm-component-treatment="console"] .foxwarm-tool-header[data-tool-
   opacity: 1;
 }
 
+/* iOS builds its long-press menu without an event that could put the original in place first. */
+.foxwarm-image-item { -webkit-touch-callout: none; }
 .foxwarm-image-item:is(:hover, :focus-visible) > .foxwarm-image-hover-overlay {
   background-color: color-mix(in srgb, var(--foxwarm-color-overlay) 10%, transparent);
 }
@@ -2862,6 +2949,8 @@ html .foxwarm-composer-attachment-chip[data-composer-block-selected] {
   .foxwarm-terminal-list-open { min-height: 44px; }
   .foxwarm-terminal-list-kill { width: 44px; height: 44px; }
   .foxwarm-running-command-toggle { min-height: 40px; }
+  /* Taller to the finger than the line it stands in, mostly downward, away from the status. */
+  .fw-activity-button::after { content: ''; position: absolute; inset: -4px -4px -16px; }
   .foxwarm-running-command-stop { height: 40px; }
 }
 
@@ -3395,11 +3484,40 @@ html .foxwarm-inline-file-ref:focus-visible { outline: 2px solid currentColor; o
 .reply-file-download { position: absolute; right: 3px; top: 3px; background: var(--foxwarm-color-surface-raised); }
 .reply-file-main:focus-visible, .reply-file-icon-button:focus-visible { outline: 2px solid var(--foxwarm-color-focus-ring); outline-offset: -2px; }
 @media (pointer: coarse) { .reply-file-icon-button { width: 40px; height: 40px; } }
+/* A file with a caption has a line of its own: the picture on the left, what was written beside it. */
+.reply-file-tile[data-captioned] { display: flex; width: 100%; max-width: 640px; margin-right: max(0px, 100% - 640px); }
+.reply-file-tile[data-captioned] > .reply-file-main { position: relative; flex: none; width: 144px; min-height: 96px; background: var(--foxwarm-color-surface-sunken); }
+/* Out of the flow, so that neither a tall picture nor a long caption changes the other. */
+.reply-file-tile[data-captioned] .reply-file-thumbnail { position: absolute; inset: 0; height: auto; max-height: 144px; background: none; }
+.reply-file-text { display: flex; flex: 1; min-width: 0; flex-direction: column; justify-content: space-between; gap: 4px; padding: 8px 4px 2px 12px; }
+.reply-file-text > .file-caption { padding-right: 8px; }
+.reply-file-details { display: flex; min-width: 0; align-items: center; gap: 4px; color: var(--foxwarm-color-text-muted); font-size: var(--foxwarm-small-font-size-px); }
+.reply-file-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; text-align: left; }
+.reply-file-name:hover { color: var(--foxwarm-color-text-strong); text-decoration: underline; }
+.reply-file-details > .reply-file-download { position: static; margin-left: auto; background: none; }
+.reply-file-details > .reply-file-download:hover { background: var(--foxwarm-color-hover); }
+@container foxwarm-chat (max-width: 479px) {
+  .reply-file-tile[data-captioned] > .reply-file-main { width: 96px; }
+  .reply-file-tile[data-captioned] .reply-file-thumbnail { max-height: 112px; }
+  .reply-file-text { padding-left: 10px; }
+}
+.file-caption-text { margin: 0; overflow: hidden; display: -webkit-box; -webkit-box-orient: vertical; white-space: pre-wrap; overflow-wrap: anywhere; color: var(--foxwarm-color-text); font-size: var(--foxwarm-ui-font-size-px); line-height: 1.45; }
+.file-caption[data-expanded] > .file-caption-text { display: block; }
+.file-caption-more { display: inline-flex; align-items: center; gap: 4px; margin-top: 2px; padding: 2px 0; border-radius: 4px; color: var(--foxwarm-color-text-muted); font-size: var(--foxwarm-small-font-size-px); font-weight: 500; }
+.file-caption-more:hover { color: var(--foxwarm-color-text-strong); }
+.file-caption-more:focus-visible, .file-caption-text:focus-visible { outline: 2px solid var(--foxwarm-color-focus-ring); outline-offset: 1px; }
+@media (pointer: coarse) { .file-caption-more { min-height: 36px; } }
+/* Under a viewer's title. Expanded, it scrolls and leaves the file most of the screen. */
+.viewer-caption { flex: none; padding: 0 max(16px, env(safe-area-inset-right)) 10px max(12px, env(safe-area-inset-left)); border-bottom: 1px solid var(--foxwarm-color-border); }
+.viewer-caption .file-caption { max-width: 880px; }
+.viewer-caption .file-caption[data-expanded] > .file-caption-text { max-height: min(35dvh, 320px); overflow-y: auto; overscroll-behavior: contain; }
 
 /* A shared full-viewport viewer for composer, history/tool images and reply files. */
 .image-preview-dialog { position: fixed; inset: 0; width: 100%; height: 100dvh; max-width: none; max-height: none; margin: 0; padding: 0; border: 0; border-radius: 0; overflow: hidden; overscroll-behavior: none; background: var(--foxwarm-color-canvas); color: var(--foxwarm-color-text); }
 .image-preview-dialog[open] { display: flex; flex-direction: column; }
 .image-preview-dialog, .image-preview-dialog * { -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; }
+/* At fit, holding the original on an iPhone or iPad offers to save it. Enlarged, a finger that rests before it pans must not. */
+.image-preview-dialog img[data-hold-to-save] { -webkit-touch-callout: default; }
 .image-preview-dialog::backdrop { background: var(--foxwarm-color-overlay); }
 .image-preview-header { display: flex; flex: none; align-items: center; gap: 4px; min-height: 60px; padding: max(8px, env(safe-area-inset-top)) max(12px, env(safe-area-inset-right)) 8px max(12px, env(safe-area-inset-left)); border-bottom: 1px solid var(--foxwarm-color-border); background: var(--foxwarm-color-surface); }
 .image-preview-header h2 { min-width: 0; flex: 1; margin: 0 8px 0 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 14px; font-weight: 500; }
@@ -3432,6 +3550,14 @@ html .foxwarm-inline-file-ref:focus-visible { outline: 2px solid currentColor; o
 @media (prefers-reduced-motion: reduce) { .image-preview-nav { transition: none; } }
 .image-preview-stage > [role="status"] { position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%); }
 .image-preview-loading { position: absolute; color: var(--foxwarm-color-text-muted); font-size: 14px; }
+/* The caption continues the header; its text can be selected, unlike the image's surroundings. */
+.image-preview-header:has(+ .viewer-caption) { border-bottom-color: transparent; }
+.image-preview-dialog > .viewer-caption { background: var(--foxwarm-color-surface); }
+.image-preview-dialog .file-caption-text { -webkit-user-select: text; user-select: text; -webkit-touch-callout: default; }
+html[data-foxwarm-frame] .image-preview-dialog > .viewer-caption { padding-left: var(--foxwarm-frame-layer-start); border-bottom: 0; background: transparent; }
+/* Over the thumbnail, and only when the original takes a while. */
+.image-preview-stage > .image-preview-loading-original { top: auto; bottom: 24px; z-index: 1; transform: translateX(-50%); padding: 4px 12px; border: 1px solid var(--foxwarm-color-border); border-radius: 999px; background: var(--foxwarm-color-surface); font-size: 12px; pointer-events: none; animation: image-preview-loading-in 1ms 500ms both; }
+@keyframes image-preview-loading-in { from { opacity: 0; } to { opacity: 1; } }
 .image-preview-error { flex: none; padding: 8px max(16px, env(safe-area-inset-right)) max(12px, env(safe-area-inset-bottom)) max(16px, env(safe-area-inset-left)); color: var(--foxwarm-color-warning); font-size: 12px; }
 @media (forced-colors: active) { .image-preview-dialog, .image-preview-header { background: Canvas; color: CanvasText; } .image-preview-action, .image-preview-nav { border: 1px solid ButtonText; } .image-preview-nav { background: Canvas; } }
 /* Under a window frame the viewer is a full-window layer ([D-window-frame]): its header is the
@@ -3505,12 +3631,13 @@ html[data-foxwarm-frame-layer] .foxwarm-frame-strip { display: none; }
 @media (forced-colors: active) { .foxwarm-frame-strip { background: Canvas; } }
 
 /* While a dnd-kit drag is active (tab, pane or session) the cursor stays `grabbing` over every
- * element, including the overlay and drop targets, and the drag never selects page text. Only the
- * cursor and user-select properties are set, so window-frame app-region surfaces are unaffected,
- * and iframe contents keep their own cursor because the rule cannot cross the frame boundary. */
+ * element, including the overlay and drop targets, and the drag never selects page text. Frames
+ * ignore the pointer, or the release over one would never reach the page. No app-region is set, so
+ * window-frame surfaces are unaffected. */
 html[data-fw-dragging], html[data-fw-dragging] * {
   cursor: grabbing !important; user-select: none !important; -webkit-user-select: none !important;
 }
+html[data-fw-dragging] iframe { pointer-events: none !important; }
 
 /* Framed desktop layout ([D-window-frame], direction C): the window background is chrome;
  * the title row, the sidebar and the status row sit on it, and only the panes are cards

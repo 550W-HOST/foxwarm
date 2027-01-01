@@ -45,6 +45,8 @@ const zh: Translation<typeof en> = {
   'chat.history.loading': '正在加载消息…',
   'chat.empty.desktop': '说说要做什么。也可以把文件拖到这里，或直接粘贴图片。',
   'chat.empty.mobile': '说说要做什么。',
+  'chat.prepared.title': '第一条消息已经写好了',
+  'chat.prepared.body': '可以先改一改。点右下角的发送按钮，它就开始工作。',
   'chat.history.failed': '无法加载消息。',
   'chat.history.scrollUp': '向上滚动查看更早的消息。',
   'chat.history.loadEarlier': '加载更早的消息',
@@ -106,6 +108,18 @@ const zh: Translation<typeof en> = {
   'chat.codeLaunch.chooseNode': '选择要在 Code 中打开的节点。',
   'chat.codeLaunch.noNodes': '没有可用的节点。',
   'chat.archived': '此会话已归档。',
+  'chat.deleteMessages.title': '删除消息',
+  'chat.deleteMessages.choose': '选择要删除的消息',
+  'chat.deleteMessages.select': '选择 {reference}',
+  'chat.deleteMessages.selected': '已选 {count} 条',
+  'chat.deleteMessages.tokens': '约 {count} token',
+  'chat.deleteMessages.rest': '选中之后的全部',
+  'chat.deleteMessages.delete': '删除…',
+  'chat.deleteMessages.running': '会话正在运行，停下后才能删除。',
+  'chat.deleteMessages.changed': '对话内容有变化，请重新选择。',
+  'chat.deleteMessages.failed': '无法删除消息',
+  'chat.deleteMessages.confirm': '删除 {count} 条消息？',
+  'chat.deleteMessages.consequence': '模型之后看不到这些内容。归档里还有原文，但不能在这里恢复。',
 }
 
 export default zh

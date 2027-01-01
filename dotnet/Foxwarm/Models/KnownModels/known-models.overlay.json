@@ -19,6 +19,7 @@
       "requiresKey": true,
       "keyPrefix": [
         "sk-proj-",
+        "sk-svcacct-",
         "sk-"
       ],
       "keyUrl": "https://platform.openai.com/api-keys",
@@ -89,7 +90,9 @@
         "anthropic"
       ],
       "requiresKey": true,
-      "keyPrefix": [],
+      "keyPrefix": [
+        "sk-"
+      ],
       "keyUrl": "https://platform.deepseek.com/api_keys",
       "listModels": true,
       "supports": [],
@@ -108,6 +111,7 @@
         "sk-or-"
       ],
       "keyUrl": "https://openrouter.ai/keys",
+      "keyCheckPath": "/key",
       "listModels": true,
       "supports": []
     },
@@ -132,28 +136,41 @@
     "kimi": {
       "name": "Kimi",
       "group": "more",
+      "region": "global",
       "baseUrl": "https://api.moonshot.ai/v1",
-      "extraHosts": [
-        "api.moonshot.cn"
-      ],
       "providerType": "openai-completions",
       "protocols": [
         "openai-completions"
       ],
       "requiresKey": true,
-      "keyPrefix": [],
-      "keyUrl": "https://platform.moonshot.ai/console/api-keys",
+      "keyPrefix": [
+        "sk-"
+      ],
+      "keyUrl": "https://platform.kimi.ai/console/api-keys",
       "listModels": true,
       "supports": [],
       "sourceProvider": "moonshotai"
     },
+    "kimi-cn": {
+      "name": "Kimi",
+      "group": "more",
+      "region": "china",
+      "regionOf": "kimi",
+      "baseUrl": "https://api.moonshot.cn/v1",
+      "providerType": "openai-completions",
+      "protocols": [
+        "openai-completions"
+      ],
+      "requiresKey": true,
+      "keyUrl": "https://platform.kimi.com/console/api-keys",
+      "listModels": true,
+      "supports": []
+    },
     "zhipu": {
       "name": "Zhipu GLM",
       "group": "more",
+      "region": "china",
       "baseUrl": "https://open.bigmodel.cn/api/paas/v4",
-      "extraHosts": [
-        "api.z.ai"
-      ],
       "providerType": "openai-completions",
       "protocols": [
         "openai-completions"
@@ -165,19 +182,34 @@
       "supports": [],
       "sourceProvider": "zhipuai"
     },
-    "qwen": {
-      "name": "Qwen",
+    "zai": {
+      "name": "Z.ai GLM",
       "group": "more",
-      "baseUrl": "https://dashscope-intl.aliyuncs.com/compatible-mode/v1",
-      "extraHosts": [
-        "dashscope.aliyuncs.com"
-      ],
+      "region": "global",
+      "regionOf": "zhipu",
+      "baseUrl": "https://api.z.ai/api/paas/v4",
       "providerType": "openai-completions",
       "protocols": [
         "openai-completions"
       ],
       "requiresKey": true,
-      "keyPrefix": [],
+      "keyUrl": "https://z.ai/manage-apikey/apikey-list",
+      "listModels": true,
+      "supports": []
+    },
+    "qwen": {
+      "name": "Qwen",
+      "group": "more",
+      "region": "global",
+      "baseUrl": "https://dashscope-intl.aliyuncs.com/compatible-mode/v1",
+      "providerType": "openai-completions",
+      "protocols": [
+        "openai-completions"
+      ],
+      "requiresKey": true,
+      "keyPrefix": [
+        "sk-"
+      ],
       "keyUrl": "https://modelstudio.console.alibabacloud.com/",
       "listModels": true,
       "supports": [],
@@ -187,26 +219,59 @@
         "qwq"
       ]
     },
+    "qwen-cn": {
+      "name": "Qwen",
+      "group": "more",
+      "region": "china",
+      "regionOf": "qwen",
+      "baseUrl": "https://dashscope.aliyuncs.com/compatible-mode/v1",
+      "providerType": "openai-completions",
+      "protocols": [
+        "openai-completions"
+      ],
+      "requiresKey": true,
+      "keyUrl": "https://bailian.console.aliyun.com/?tab=model#/api-key",
+      "listModels": true,
+      "supports": []
+    },
     "minimax": {
       "name": "MiniMax",
       "group": "more",
+      "region": "global",
       "baseUrl": "https://api.minimax.io/anthropic",
+      "providerType": "anthropic",
+      "protocols": [
+        "anthropic"
+      ],
+      "requiresKey": true,
+      "keyPrefix": [
+        "sk-"
+      ],
+      "keyUrl": "https://platform.minimax.io/user-center/basic-information/interface-key",
+      "listModels": true,
+      "supports": [],
+      "sourceProvider": "minimax",
+      "modelPrefix": [
+        "minimax"
+      ]
+    },
+    "minimax-cn": {
+      "name": "MiniMax",
+      "group": "more",
+      "region": "china",
+      "regionOf": "minimax",
+      "baseUrl": "https://api.minimax.cn/anthropic",
       "extraHosts": [
-        "api.minimax.cn"
+        "api.minimaxi.com"
       ],
       "providerType": "anthropic",
       "protocols": [
         "anthropic"
       ],
       "requiresKey": true,
-      "keyPrefix": [],
-      "keyUrl": "https://platform.minimax.io/user-center/basic-information/interface-key",
-      "listModels": false,
-      "supports": [],
-      "sourceProvider": "minimax",
-      "modelPrefix": [
-        "minimax"
-      ]
+      "keyUrl": "https://platform.minimax.cn/user-center/basic-information/interface-key",
+      "listModels": true,
+      "supports": []
     },
     "mistral": {
       "name": "Mistral",

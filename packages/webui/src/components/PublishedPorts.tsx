@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react'
 import { Check, Copy, RefreshCw, Unplug } from 'lucide-react'
 import { API_BASE_PATH } from '../config'
 import { useI18n } from '../i18n/react'
-import { copyTextToClipboard } from './chatShared'
+import { copyTextToClipboard } from '../clipboard'
 import { useConfirm } from './ConfirmDialog'
 import SectionHeading from './SectionHeading'
 

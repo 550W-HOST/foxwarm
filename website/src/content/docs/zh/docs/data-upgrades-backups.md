@@ -68,7 +68,22 @@ foxwarm-data/      配置、Agent、会话、令牌、日志和数据库
 
 自带运行时的 Linux 安装包在 0.9.4 被原生安装包取代。用 `update 0.9.4` 升级到 0.9.4 时，这类安装会切换到原生安装包并保留数据；一旦有更新的版本发布，直接 `update` 会失败。要直接升级到之后的版本，请重新运行一次安装脚本（如果当初用过 `--dir`，请带上同样的参数）。见[从自带运行时的 Linux 安装包迁移](/zh/docs/installing/#从自带运行时的-linux-安装包迁移)。macOS 和 Windows 的自带运行时安装包在 0.9.6 以同样方式被原生安装包取代：`update` 到 0.9.6 会把这类安装切换为原生安装包，0.9.6 之后则需要重新运行安装脚本。重新运行安装脚本并加上 `--native` 或 `--framework-dependent`（Windows 上是 `-Native` 或 `-FrameworkDependent`），或者使用另一种类型的已下载安装包，可以在这两种安装包之间切换任意安装。
 
-要退回 0.13，先趁 0.14 还在运行时做这几件事：
+要退回 0.14，先趁 0.15 还在运行时做这几件事：
+
+- 如果 `models.yaml` 里有 Provider 用了下表中的服务名，在**管理 › 模型**的 **YAML** 标签页里，把它的 `service` 一行换成对应的 `baseUrl` 和 `providerType`，密钥和模型保持不变。0.14 不认识这些服务名，会无法读取模型配置。
+
+  | 0.15 的 `service` | `baseUrl` | `providerType` |
+  | --- | --- | --- |
+  | `kimi-cn` | `https://api.moonshot.cn/v1` | `openai-completions` |
+  | `qwen-cn` | `https://dashscope.aliyuncs.com/compatible-mode/v1` | `openai-completions` |
+  | `minimax-cn` | `https://api.minimax.cn/anthropic` | `anthropic` |
+  | `zai` | `https://api.z.ai/api/paas/v4` | `openai-completions` |
+
+  `providerType` 不能省略，否则 Foxwarm 会使用 Responses 格式。
+
+- 如果有节点 Provider 会在其他节点下面创建节点（`dynamicParent`），例如[容器示例](https://github.com/550W-HOST/foxwarm/blob/main/skills/node-setup/examples/container/README.md#delegated-trees)（英文）的 `tree` 配置，先把需要的文件复制出来，再从下级开始销毁这些节点。然后从 `config.yaml` 的 `nodeProviders` 里删掉这个 Provider，或者改成不带 `tree` 的配置。0.14 用不了这样的 Provider，还可能把它的节点挂到别的父节点下，节点继承的权限会随之改变。
+
+要从 0.14 退回 0.13，先趁 0.14 还在运行时做这几件事：
 
 - 切换过[运行方式](/zh/docs/webui/#切换会话的运行方式)、之后还没有回复过的会话，先切换回去。切换没有完成的会话，0.13 打不开。
 - 权限是**只读**的 Agent，换成别的权限。0.13 读不懂这些规则，会拒绝它们的所有工具调用。

@@ -26,7 +26,10 @@ internal sealed record CtlParameter(
     JsonNode? Const = null,
     // Hidden flag spellings that parse to this parameter without appearing in help, usage or
     // generated command text.
-    IReadOnlyList<string>? Aliases = null
+    IReadOnlyList<string>? Aliases = null,
+    // A Node argument that also takes the Agent folder: an `@agent` without a value of that name
+    // is the endpoint itself, as `@@agent` is.
+    bool AgentFolder = false
 )
 {
     internal bool AvailableTo(string ingress) =>
@@ -364,7 +367,8 @@ internal static class CtlRegistry
                         IngressList(item?["ingress"], path),
                         item?["required"] is JsonArray ? IngressList(item["required"], path) : null,
                         constant,
-                        parameterAliases
+                        parameterAliases,
+                        item?["agentFolder"]?.GetValue<bool>() == true
                     )
                 );
             }

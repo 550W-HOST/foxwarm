@@ -401,19 +401,23 @@ internal sealed class ToolRegistry(
             : resolved is { Source: "node", AgentFolder: true }
                 ? await owner.ExecuteAgentFolderAsync(resolved.Name, resolved.Args, cancellationToken)
             : resolved.Source == "node" && resolved.ExecutionNode != "master"
-                ? await ExecuteNodeAsync(
-                    resolved.ExecutionNode,
-                    resolved.Name,
-                    resolved.Args,
-                    owner.Hosted.Id,
-                    owner.Hosted.Agent,
+                ? await WithAgentFolderHintAsync(
+                    resolved,
                     owner.ExecutionNode,
-                    owner.ExecutionCwd,
-                    owner.Programmatic,
-                    cancellationToken,
-                    owner.Hosted,
-                    owner.RemoteResultMetadata(resolved),
-                    owner.ScriptBudget
+                    ExecuteNodeAsync(
+                        resolved.ExecutionNode,
+                        resolved.Name,
+                        resolved.Args,
+                        owner.Hosted.Id,
+                        owner.Hosted.Agent,
+                        owner.ExecutionNode,
+                        owner.ExecutionCwd,
+                        owner.Programmatic,
+                        cancellationToken,
+                        owner.Hosted,
+                        owner.RemoteResultMetadata(resolved),
+                        owner.ScriptBudget
+                    )
                 )
             : await entries[resolved.Name].Execute(owner, resolved.Args, cancellationToken);
         if (resolved.Source == "mcp")
@@ -636,7 +640,9 @@ internal sealed class ToolRegistry(
         if (TargetsMaster(resolved))
             throw currentNode == "master" && !NamesMaster(invocation, args, expanded, expandedArgs, resolved)
                 ? RuntimeCapabilities.NoCurrentNode()
-                : RuntimeCapabilities.MasterUnavailable();
+                : resolved is { Source: "builtin", Name: "node_bootstrap_info" or "node_create_auth_token" }
+                    ? RuntimeCapabilities.NodeTokenFileUnavailable()
+                : RuntimeCapabilities.MasterUnavailable(agentFolder: TargetsMasterNode(resolved));
         // A move from configuration needs what reading the value directly would: a master read
         // of the file holding it. Without master no tool reads the tenant documents.
         if (resolved is { Source: "builtin", Name: "add_secret" } && resolved.Args.ContainsKey("fromConfig"))
@@ -702,35 +708,74 @@ internal sealed class ToolRegistry(
         }
     }
 
-    // Whether a resolved call reads, writes or runs anything on master: a Node tool there, a
-    // builtin whose Node endpoints include it, a ToolScript file there, or a builtin that reads
-    // or writes a Main-local file it is given.
+    // Whether a resolved call reads, writes or runs anything on master: its Node is master, or it
+    // is a builtin that reads or writes a Main-local file it is given.
     internal static bool TargetsMaster(ResolvedTool resolved)
+    {
+        if (TargetsMasterNode(resolved))
+            return true;
+        if (resolved.Source != "builtin")
+            return false;
+        var args = resolved.Args;
+        return resolved.Name switch
+        {
+            // Main-local files: the candidate of set_config and explain, and the new owner-only
+            // token files of node_bootstrap_info and, without another Node to write to,
+            // node_create_auth_token.
+            "set_config" => !resolved.AgentFolder && args.ContainsKey("filePath"),
+            "node_bootstrap_info" => args.ContainsKey("filePath"),
+            "node_create_auth_token" => args.ContainsKey("filePath")
+                && (!args.ContainsKey("destinationNode") || Text(args, "destinationNode") == "master"),
+            "explain_tool_authorization" => !resolved.AgentFolder && args.ContainsKey("policyFilePath"),
+            _ => false,
+        };
+    }
+
+    // Whether a resolved call's Node is master: a Node tool there, a builtin whose Node endpoints
+    // include it, or a ToolScript file there.
+    private static bool TargetsMasterNode(ResolvedTool resolved)
     {
         if (resolved.Source == "node")
             return resolved.ExecutionNode == "master";
         if (resolved.Source != "builtin")
             return false;
-        var args = resolved.Args;
-        if (
-            ToolAuthorizationNodeEffects.Resolve("builtin", resolved.Name, resolved.ExecutionNode, args)
-            is { } endpoints
+        return ToolAuthorizationNodeEffects.Resolve("builtin", resolved.Name, resolved.ExecutionNode, resolved.Args)
+                is { } endpoints
             && endpoints.Contains("master")
+            || resolved.Name is "run_script" or "start_toolscript_run"
+                && ToolScriptSourceNode(resolved.Args, resolved.ExecutionNode) == "master";
+    }
+
+    // Without master, `$fw_agentdir` in a read on the current Node is that Node's directory, not
+    // the Agent's folder; a missing file there says where the folder is. A Provider Node has no such
+    // directory and refuses the variable, which a direct read reports only as an invalid path.
+    private async Task<JsonNode?> WithAgentFolderHintAsync(ResolvedTool resolved, string currentNode, Task<JsonNode?> call)
+    {
+        if (
+            MasterNode
+            || resolved.Name != "read"
+            || resolved.ExecutionNode != currentNode
+            || !AgentFolderPaths.NamesFolder(Text(resolved.Args, "filePath"))
         )
-            return true;
-        return resolved.Name switch
+            return await call;
+        var hint = RuntimeCapabilities.AgentFolderReadHint(resolved.ExecutionNode);
+        var refused = TargetFileContent.FolderVariablesUnavailable + " " + hint;
+        var provider = providers?.IsProviderNode(resolved.ExecutionNode) == true;
+        try
         {
-            "run_script" or "start_toolscript_run" => ToolScriptSourceNode(
-                args,
-                resolved.ExecutionNode
-            ) == "master",
-            // Main-local files: the candidate of set_config and explain, and the new owner-only
-            // token files of node_bootstrap_info and node_create_auth_token.
-            "set_config" => !resolved.AgentFolder && args.ContainsKey("filePath"),
-            "node_bootstrap_info" or "node_create_auth_token" => args.ContainsKey("filePath"),
-            "explain_tool_authorization" => !resolved.AgentFolder && args.ContainsKey("policyFilePath"),
-            _ => false,
-        };
+            var result = await call;
+            return provider && SessionWait.Text((result as JsonObject)?["error"]) == "Invalid path."
+                ? ToolFailure.Result(refused)
+                : result;
+        }
+        catch (ArgumentException) when (provider)
+        {
+            throw new ArgumentException(refused);
+        }
+        catch (Exception error) when (NodeConnectionHub.MissingFileWithHint(error, hint) is { } hinted)
+        {
+            throw hinted;
+        }
     }
 
     private Task<JsonNode?> ExecuteNodeAsync(

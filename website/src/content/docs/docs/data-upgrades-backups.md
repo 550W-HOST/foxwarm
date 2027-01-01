@@ -68,7 +68,22 @@ Make a consistent backup before updating an important instance, then run from th
 
 The self-contained Linux package was replaced by the native package in 0.9.4. An installation of it switches to the native package and keeps its data when it updates to 0.9.4 with `update 0.9.4`; a plain `update` fails once a later release is the newest. To go directly to a later release, rerun the installer once instead (with the same `--dir`, if you used one). See [moving from the self-contained Linux package](/docs/installing/#moving-from-the-self-contained-linux-package). The self-contained macOS and Windows packages were replaced by the native packages in 0.9.6 the same way: `update` to 0.9.6 switches such an installation to native, and after 0.9.6 rerunning the installer does. Rerunning the installer with `--native` or `--framework-dependent` (`-Native` or `-FrameworkDependent` on Windows), or with a downloaded package of the other type, switches any installation between those two packages.
 
-To go back to 0.13, first do the following while 0.14 is still running:
+To go back to 0.14, first do the following while 0.15 is still running:
+
+- If `models.yaml` has a provider with one of the service names in this table, replace its `service` line with the `baseUrl` and `providerType` shown, in the **YAML** tab of **Management › Models**. Keep its key and models. 0.14 doesn't know these names and can't read the model configuration with them.
+
+  | `service` in 0.15 | `baseUrl` | `providerType` |
+  | --- | --- | --- |
+  | `kimi-cn` | `https://api.moonshot.cn/v1` | `openai-completions` |
+  | `qwen-cn` | `https://dashscope.aliyuncs.com/compatible-mode/v1` | `openai-completions` |
+  | `minimax-cn` | `https://api.minimax.cn/anthropic` | `anthropic` |
+  | `zai` | `https://api.z.ai/api/paas/v4` | `openai-completions` |
+
+  Don't leave out `providerType`: without it, Foxwarm uses the Responses format.
+
+- If a Node provider creates Nodes under other Nodes (`dynamicParent`), as the [container example](https://github.com/550W-HOST/foxwarm/blob/main/skills/node-setup/examples/container/README.md#delegated-trees) does with `tree`, copy out the files you need and destroy those Nodes, children first. Then remove the provider from `nodeProviders` in `config.yaml`, or set it up without `tree`. 0.14 can't use such a provider, and it can put its Nodes under a different parent, which changes the permissions they inherit.
+
+To go back from 0.14 to 0.13, first do the following while 0.14 is still running:
 
 - If you switched a Session's [runtime](/docs/webui/#switch-a-sessions-runtime) and it hasn't replied since, switch it back. 0.13 can't open a Session whose switch isn't finished.
 - Change the permissions of Agents that use **Read-only**. 0.13 can't read those rules, so it refuses all of their tool calls.

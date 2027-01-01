@@ -93,6 +93,17 @@ test('a fork notice after a finished answer leaves the Session complete', () => 
   assert.equal(isSessionTurnIncomplete([forkNotice]), false);
 });
 
+test('a recorded quiet end completes the turn, and only that record does', () => {
+  const event: ContinuationMessage = { role: 'user', parts: [{ system: '<foxwarm-system kind="event" type="background-process-finished">\nDone\n</foxwarm-system>' }] };
+  const reasoning: ContinuationMessage = { role: 'model', parts: [{ thinking: 'Nothing to add.' }], __meta: { quietEnd: true } };
+  const empty: ContinuationMessage = { role: 'model', modelVisible: false, parts: [], __meta: { quietEnd: true } };
+  for (const row of [reasoning, empty]) {
+    assert.equal(isSessionTurnIncomplete([event, row]), false);
+    assert.equal(isSessionTurnIncomplete([event, row, event]), true);
+    assert.equal(isSessionTurnIncomplete([event, { ...row, __meta: {} }]), true);
+  }
+});
+
 test('a fork notice does not hide an interrupted turn or later input', () => {
   assert.equal(isSessionTurnIncomplete([{ role: 'user', parts: [{ text: 'go' }] }, forkNotice]), true);
   assert.equal(isSessionTurnIncomplete([{ role: 'user', parts: [{ text: 'go' }] }, reply, forkNotice, { role: 'user', parts: [{ text: 'next' }] }]), true);

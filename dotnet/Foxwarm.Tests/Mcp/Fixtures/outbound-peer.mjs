@@ -19,7 +19,7 @@ const record = event => {
   return appendFile(join(root, 'events.ndjson'), JSON.stringify(event) + '\n');
 };
 await record({ kind: 'process' });
-const png = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAusB9Wl2nS0AAAAASUVORK5CYII=';
+const png = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=';
 const text = value => ({ type: 'text', text: typeof value === 'string' ? value : JSON.stringify(value) });
 // A 0.1 s, 8 kHz, 8-bit mono PCM WAV of silence.
 function wav() {

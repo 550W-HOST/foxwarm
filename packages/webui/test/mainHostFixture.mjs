@@ -21,6 +21,22 @@ export async function until(check, label, timeout = 22000) {
   while (Date.now() < end) { const result = await check(); if (result) return result; await sleep(25) }
   throw new Error('Timed out: ' + label)
 }
+/** An element's box once nothing is dragged and the box has stayed the same for ten frames. */
+export const restingBox = (page, selector, timeout = 10000) => page.evaluate(async (selector, timeout) => {
+  const end = performance.now() + timeout
+  let last = '', same = 0
+  while (performance.now() < end) {
+    await new Promise(requestAnimationFrame)
+    const element = document.querySelector(selector)
+    const dragged = document.documentElement.hasAttribute('data-fw-dragging') || document.querySelector('[data-session-drag-overlay], [data-workbench-tab-overlay]')
+    if (!element || dragged) { same = 0; last = ''; continue }
+    const { left, top, width, height, right, bottom } = element.getBoundingClientRect(), next = [left, top, width, height].join()
+    same = next === last ? same + 1 : 0
+    last = next
+    if (same === 10) return { left, top, width, height, right, bottom }
+  }
+  throw new Error(`${selector} doesn't come to rest: ${last}`)
+}, selector, timeout)
 // With only `main` and no alternative runtime, `+` creates directly and a split options control opens the dialog.
 // The planner prompt lists the operations the retention schedule requires; scripted planners
 // submit exactly those, with a fixture summary.
@@ -219,7 +235,7 @@ export async function createHostFixture(name, options = {}) {
     await afterAdmission?.()
     assert.deepEqual(await waitForExit(), { code: 0, signal: null }, host.output)
   }
-  const sql = (statement, parameters = []) => JSON.parse(execFileSync(process.platform === 'win32' ? 'python' : 'python3', ['-c', 'import sqlite3,json,sys; c=sqlite3.connect("file:"+sys.argv[1]+"?mode=ro",uri=True); print(json.dumps(c.execute(sys.argv[2],json.loads(sys.argv[3])).fetchall()))', join(data, 'state/archive-store.sqlite'), statement, JSON.stringify(parameters)], { encoding: 'utf8' }))
+  const sql = (statement, parameters = [], file = 'archive-store.sqlite') => JSON.parse(execFileSync(process.platform === 'win32' ? 'python' : 'python3', ['-c', 'import sqlite3,json,sys; c=sqlite3.connect("file:"+sys.argv[1]+"?mode=ro",uri=True); print(json.dumps(c.execute(sys.argv[2],json.loads(sys.argv[3])).fetchall()))', join(data, 'state', file), statement, JSON.stringify(parameters)], { encoding: 'utf8' }))
   async function crash() {
     if (host && host.child.exitCode === null && host.child.signalCode === null) { const exited = once(host.child, 'exit').catch(() => {}); host.child.kill('SIGKILL'); await exited }
   }

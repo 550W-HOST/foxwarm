@@ -43,3 +43,17 @@ test('version 2 receipts carry exactly one of a physical path or an Agent-store 
  const invalid=[{downloadPath:'/cache/report.pdf',downloadNodeId:'master'},{downloadNodeId:'master'},{downloadPath:'/cache/report.pdf'},{location:{...location,kind:'node'}},{location:{...location,agent:'a/b'}},{location:{...location,agent:''}},{location:{...location,path:'/abs'}},{location:{...location,path:'../x'}},{location:{...location,path:'a//b'}},{location:{...location,path:'./a'}},{location:{...location,path:'a\\b'}},{location:{...location,path:'a\u0001b'}},{location:{...location,path:''}},{location:'main/.temp/x'},{version:1}]
  for(const patch of invalid)assert.deepEqual(buildReplyFileGroups([sent('bad',store('invalid',patch))],'demo/main'),[],JSON.stringify(patch))
 })
+test('a caption comes from the call that sent the file, or from the script record that names its delivery',()=>{
+ const call=(id,name,args)=>({role:'model',parts:[{functionCall:{id,name,args}}]})
+ const caption=(...messages)=>buildReplyFileGroups(messages,'demo/main')[0].files.map(f=>f.caption)
+ assert.deepEqual(caption(call('a','send_file',{filePath:'report.png',caption:'  Two lines\nof text  '}),sent('a',file('a'))),['Two lines\nof text'])
+ assert.deepEqual(caption(call('a','ctl',{command:'file send report.png --caption "In quotes"'}),sent('a',file('a'))),['In quotes'])
+ assert.deepEqual(caption(call('a','ctl',{command:'file send report.png --caption @note',values:{note:'From a value'}}),sent('a',file('a'))),['From a value'])
+ assert.deepEqual(caption(call('a','call_tool',{toolId:'builtin:send_file',args:{filePath:'report.png',caption:'Unified'}}),sent('a',file('a'))),['Unified'])
+ assert.deepEqual(caption(call('a','send_file',{filePath:'report.png',caption:' '}),sent('a',file('a'))),[undefined])
+ // Older records name only the path of the file.
+ assert.deepEqual(caption(call('a','send_file',{filePath:'chart.png',caption:'Old'}),{role:'tool',parts:[{functionResponse:{name:'send_file',tool_use_id:'a',response:{fullPath:'/files/chart.png'}}}]}),['Old'])
+ // A script's captions go by delivery, also when a later result of a paused run returns the file.
+ const script=(name,subCalls,result)=>({role:'tool',parts:[{functionResponse:{name,tool_use_id:name,__meta:{toolScriptSubCalls:subCalls},response:{result}}}]})
+ assert.deepEqual(caption(script('run_script',[{name:'send_file'},{fileCaption:{deliveryId:'b',text:'Second'}}],{}),script('continue_script',[],[{fileDelivery:file('a')},{fileDelivery:file('b')}])),[undefined,'Second'])
+})

@@ -169,6 +169,7 @@ internal sealed partial class ImportRun
             ("migration-backup", "File-mode migration backups."),
             ("logs", "Main logs; hosted replicas log to stdout."),
             ("provider-image-cache", "A disposable cache, rebuilt per replica."),
+            ("image-thumbnail-cache", "A disposable cache, rebuilt per replica."),
             ("agents", "No current Foxwarm code reads it."),
             ("claude-runtime", "Claude Code runtime state; hosted P1 has no Claude runtime."),
             ("runtime-runs", "Claude Code runtime state; hosted P1 has no Claude runtime."),
@@ -208,7 +209,7 @@ internal sealed partial class ImportRun
             var name = Path.GetFileName(path);
             if (name is "sessions" or "image-blobs" or "artifacts" or "toolscript-runs" or "db"
                 or "sessions-blob" or "session-workers" or "vscode-web" or ".temp" or "migration-backup" or "logs"
-                or "provider-image-cache" or "agents" or "claude-runtime" or "runtime-runs")
+                or "provider-image-cache" or "image-thumbnail-cache" or "agents" or "claude-runtime" or "runtime-runs")
                 continue;
             report.NotImported("state/" + name, CountInventoryFiles(path), "No hosted owner.");
         }

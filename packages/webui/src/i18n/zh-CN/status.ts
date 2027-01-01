@@ -67,6 +67,8 @@ const zh: Translation<typeof en> = {
   'status.commands.stop': '停止',
   'status.commands.loadFailed': '无法加载运行中的命令。',
   'status.commands.count': '{count} 个命令正在运行',
+  'status.commands.short': '{count} 个命令',
+  'status.children.count': '{count} 个子会话正在运行',
   'status.commands.title': '运行中的命令',
   'status.commands.empty': '没有正在运行的命令。',
   'status.fox.thinking1': '正在和松鼠谈判…',

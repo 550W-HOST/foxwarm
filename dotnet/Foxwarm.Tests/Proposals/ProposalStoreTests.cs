@@ -162,7 +162,7 @@ public sealed class ProposalStoreTests
         Assert.Throws<InvalidDataException>(() =>
             f.Manager.Proposals.Targets.Resolve(
                 "memory",
-                new ProposalTarget("shared", File: "notes/deep.md")
+                new ProposalTarget("shared", File: "notes/../MEMORY.md")
             )
         );
     }
@@ -340,6 +340,7 @@ public sealed class ProposalStoreTests
                 ["target"] = new JsonObject { ["agent"] = agent, ["file"] = "MEMORY.md" },
                 ["rule"] = "A rule.",
                 ["reason"] = "Why.",
+                ["basis"] = "repeated",
                 ["edits"] = new JsonArray(
                     new JsonObject { ["oldText"] = oldText, ["newText"] = newText }
                 ),
@@ -387,13 +388,10 @@ public sealed class ProposalStoreTests
                 new JsonObject
                 {
                     ["kind"] = "note",
-                    ["target"] = new JsonObject
-                    {
-                        ["agent"] = "nobody",
-                        ["about"] = "Foxwarm exec tool",
-                    },
+                    ["target"] = new JsonObject { ["agent"] = "nobody", ["component"] = "exec" },
                     ["rule"] = "The exec tool loses the cwd after a timeout.",
                     ["reason"] = "Workaround seen twice.",
+                    ["basis"] = "repeated",
                     ["evidence"] = new JsonArray("B#2"),
                 }
             ),
@@ -405,13 +403,10 @@ public sealed class ProposalStoreTests
                 new JsonObject
                 {
                     ["kind"] = "note",
-                    ["target"] = new JsonObject
-                    {
-                        ["agent"] = "nobody",
-                        ["about"] = "Foxwarm exec tool",
-                    },
+                    ["target"] = new JsonObject { ["agent"] = "nobody", ["component"] = "exec" },
                     ["rule"] = "The exec tool loses the cwd after a timeout.",
                     ["reason"] = "Workaround seen twice.",
+                    ["basis"] = "repeated",
                     ["evidence"] = new JsonArray("msg#2"),
                 }
             ),

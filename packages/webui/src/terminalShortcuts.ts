@@ -2,6 +2,7 @@
  * Physical-keyboard shortcuts of the browser Terminal beyond what xterm itself encodes, and
  * the page-close guard for the one browser shortcut a page cannot cancel (Ctrl+W).
  */
+import { copyThroughEvent } from './clipboard'
 import { readHostFrame } from './windowFrame'
 
 export type TerminalShortcutAction =
@@ -92,15 +93,5 @@ export function attachTerminalUnloadGuard(textarea: HTMLTextAreaElement, isAttac
  */
 export function copyTerminalText(text: string, doc: Document = document): void {
   if (!text) return
-  let copied = false
-  const onCopy = (event: ClipboardEvent) => {
-    if (!event.clipboardData) return
-    event.clipboardData.setData('text/plain', text)
-    event.preventDefault()
-    event.stopImmediatePropagation()
-    copied = true
-  }
-  doc.addEventListener('copy', onCopy, true)
-  try { doc.execCommand('copy') } catch {} finally { doc.removeEventListener('copy', onCopy, true) }
-  if (!copied) void navigator.clipboard?.writeText(text).catch(() => {})
+  if (!copyThroughEvent(text, doc)) void navigator.clipboard?.writeText(text).catch(() => {})
 }

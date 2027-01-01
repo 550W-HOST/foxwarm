@@ -1,7 +1,8 @@
 // An agent's request to share windows (`desktop_request_access`), answered in the question dock.
 import { useEffect, useRef, useState } from 'react'
 import { sharedCount, useDesktopSharing } from '../desktopSharing'
-import { QuestionAnswerError, type QuestionAnswerBody, type QuestionRecord } from '../sessionQuestions'
+import { answerFailureText, type QuestionAnswerBody, type QuestionRecord } from '../sessionQuestions'
+import type { RequestSubmission } from '../requestSubmissions'
 import { useNodeDirectoryState } from '../useNodeDirectory'
 import { useI18n } from '../i18n/react'
 import { DesktopWindowPicker } from './DesktopSharing'
@@ -33,7 +34,13 @@ function RequestReason({ node, reason }: { node: string; reason: string }) {
  * the agent that something is shared, or skips when nothing is, as the computer says at that
  * moment. The agent never learns titles.
  */
-export default function DesktopAccessRequest({ record, onSubmit, focusToken = 0 }: { record: QuestionRecord; onSubmit: (body: QuestionAnswerBody) => Promise<void>; focusToken?: number }) {
+export default function DesktopAccessRequest({ record, onSubmit, submission, focusToken = 0 }: {
+  record: QuestionRecord
+  onSubmit: (body: QuestionAnswerBody) => Promise<void>
+  /** The answer last sent, also before this form was mounted. */
+  submission?: RequestSubmission
+  focusToken?: number
+}) {
   const { question: reason, desktopAccess } = record.questions[0]
   const node = desktopAccess!.node
   const rootRef = useRef<HTMLDivElement>(null)
@@ -48,21 +55,22 @@ export default function DesktopAccessRequest({ record, onSubmit, focusToken = 0 
       <RequestReason node={node} reason={reason} />
       {record.canDecide === false
         ? <p data-desktop-waiting className="mt-3 text-fw-small text-fw-text-muted">{t('desktopSharing.request.waitingAdmin')}</p>
-        : <RequestChoice node={node} onSubmit={onSubmit} />}
+        : <RequestChoice node={node} submission={submission} onSubmit={onSubmit} />}
     </div>
   )
 }
 
-function RequestChoice({ node, onSubmit }: { node: string; onSubmit: (body: QuestionAnswerBody) => Promise<void> }) {
+function RequestChoice({ node, submission, onSubmit }: { node: string; submission?: RequestSubmission; onSubmit: (body: QuestionAnswerBody) => Promise<void> }) {
   const { t } = useI18n()
   const sharing = useDesktopSharing(node, { listWindows: true })
-  const [sending, setSending] = useState(false)
-  const [error, setError] = useState<string | null>(null)
+  // Done asks the computer first.
+  const [checking, setChecking] = useState(false)
+  const sending = checking || submission?.state === 'sending'
+  const error = !checking && submission?.state === 'failed' ? answerFailureText(submission.error) : null
   const { status } = sharing
   const mode = sharing.failure ? undefined : status?.mode
   const send = async (skip: boolean) => {
-    setSending(true)
-    setError(null)
+    setChecking(true)
     try {
       if (!skip) {
         const now = await sharing.check()
@@ -71,9 +79,8 @@ function RequestChoice({ node, onSubmit }: { node: string; onSubmit: (body: Ques
         skip = now.mode === 'selected' && !sharedCount(now)
       }
       await onSubmit(skip ? { skip: true } : { answers: [{ shared: true }] })
-    } catch (cause) {
-      setError(cause instanceof QuestionAnswerError && cause.notOpen ? t('questions.alreadyResolved') : cause instanceof Error ? cause.message : t('questions.sendFailed'))
-    } finally { setSending(false) }
+    } catch { /* `submission` has the failure. */ }
+    finally { setChecking(false) }
   }
   const disabled = sending || sharing.pending !== null
   return (

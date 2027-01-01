@@ -49,6 +49,12 @@ Agents can create these helper Agents themselves, including temporary ones that 
 
 Sessions that are not parent and child can still exchange messages with `send_to_session` when their rules allow it.
 
+### A temporary team with limited access
+
+For work you don't want to run with the lead Agent's own access, such as trying out unfamiliar code, a lead Agent can set up a temporary team: a coordinator and several workers, each in its own container. A worker can use only its own container, and each team has a fixed share of CPU, memory and disk.
+
+An administrator needs to prepare this first, on a Linux server with Docker and a disk that supports project quotas, by adding a [Node provider](/docs/nodes/#provider-created-nodes) for the containers. The [container example](https://github.com/550W-HOST/foxwarm/blob/main/skills/node-setup/examples/container/README.md#delegated-trees) has the requirements and the configuration. Then ask the lead Agent to load the `agent-management` Skill and run a temporary team. Save the results before the containers are destroyed: the files in them are deleted too.
+
 ## Track open work with Tasks
 
 A **Task** is a shared, lightweight record of something that needs doing: a title, a description, an owner Session and notes. Agents use Tasks to assign work to a child and to keep track of what is still open across Sessions. When a Task is completed, the Session that created it is notified with the result.

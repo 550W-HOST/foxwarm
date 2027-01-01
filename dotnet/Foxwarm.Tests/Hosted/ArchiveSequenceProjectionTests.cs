@@ -1,6 +1,7 @@
 using System.Globalization;
 using System.Text.Json;
 using System.Text.Json.Nodes;
+using Foxwarm.Channels;
 using Foxwarm.Hosted.Postgres.Archive;
 using Foxwarm.Sessions;
 using Microsoft.Data.Sqlite;
@@ -36,9 +37,23 @@ public sealed class ArchiveSequenceProjectionTests
         ("tool", """{"role":"tool","parts":[{"text":"not a response"}],"__meta":{"timestamp":10}}"""),
     ];
 
+    // Files a person sent, the hint in one stored text or across the cut of another.
+    private static IEnumerable<(string Role, string Json)> FileRows()
+    {
+        foreach (var mime in new[] { "image/png", "text/plain" })
+        {
+            var file = ChannelFileNames.Descriptor("a", "$fw_agentdir/.temp/channel-files/webui/a", mime, "@agent");
+            foreach (var before in new[] { "", new string('x', 100), new string('x', 1400) })
+            foreach (var key in new[] { "text", "system" })
+                yield return ("user", new JsonObject { ["parts"] = new JsonArray(new JsonObject { [key] = before + file }, new JsonObject { [key] = "after" }) }.ToJsonString());
+        }
+    }
+
     [Fact]
     public void Insert_time_projection_matches_the_SQLite_sequence_reader()
     {
+        var files = FileRows().ToArray();
+        var Rows = ArchiveSequenceProjectionTests.Rows.Concat(files).ToArray();
         using var temp = new TempDirectory();
         var archive = new SqliteArchiveStore(temp.Path);
         new SqliteArchiveMessageStore(archive.DatabasePath, "s").Initialize();
@@ -71,6 +86,7 @@ public sealed class ArchiveSequenceProjectionTests
             var projected = JsonNode.Parse(ArchiveSequenceProjection.Project(Rows[index].Role, Rows[index].Json))!;
             Assert.Equal(Canonical(page.Rows[index].Data), Canonical(projected));
         }
+        Assert.All(page.Rows.TakeLast(files.Length), row => Assert.DoesNotContain("hint", row.Data.ToJsonString()));
     }
 
     /// <summary>Order-preserving text of a JSON value with every number as its double value.</summary>

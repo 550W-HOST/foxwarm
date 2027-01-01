@@ -168,6 +168,13 @@ internal sealed partial class MainToolScript
                     print,
                     run.Cancel.Token
                 );
+                // The first turn parses the code, so its syntax errors arrive here.
+                if (
+                    progress.KindCase == WorkerEvent.KindOneofCase.Error
+                    && progress.Error.Exception.ExcType == "SyntaxError"
+                    && LooksLikeJavaScript(code!)
+                )
+                    throw new InvalidDataException(ErrorText(progress.Error.Exception, JavaScriptHint));
                 code = null;
                 input = null;
             }
@@ -258,7 +265,7 @@ internal sealed partial class MainToolScript
                 }
                 if (progress.KindCase == WorkerEvent.KindOneofCase.Error)
                     throw new InvalidDataException(
-                        progress.Error.Exception.ExcType + ": " + progress.Error.Exception.Message
+                        ErrorText(progress.Error.Exception, IsListIteration(progress.Error.Exception) ? ListIterationHint : null)
                     );
                 if (progress.KindCase == WorkerEvent.KindOneofCase.NameLookup)
                 {
