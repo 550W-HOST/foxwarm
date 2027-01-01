@@ -1,3 +1,4 @@
+import { isPrimaryPointerCoarse } from './pointerQueries'
 import { DocNotesContext } from './docNotesContext'
 import { isMember, canWork, workAgents } from './memberAccess'
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react'
@@ -263,7 +264,8 @@ export default function SimpleApp() {
   }, [showTopic])
 
   // Not under an open Settings, where a conversation can start by itself.
-  const focusComposer = () => window.setTimeout(() => !setupOpen.current && document.querySelector<HTMLElement>('[data-simple-app] .foxwarm-chat-root .cm-content')?.focus(), 0)
+  // A phone's message box opens, with its keyboard, when the user touches it.
+  const focusComposer = () => window.setTimeout(() => !setupOpen.current && !isPrimaryPointerCoarse() && document.querySelector<HTMLElement>('[data-simple-app] .foxwarm-chat-root .cm-content')?.focus(), 0)
 
   const canCreate = !isMember() || workAgents().length > 0
   const newTopic = useCallback(async () => {

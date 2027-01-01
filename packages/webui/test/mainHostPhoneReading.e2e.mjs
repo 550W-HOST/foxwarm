@@ -182,7 +182,13 @@ for (const [engine, phone, skip] of [['Chromium', phoneInChromium, false], ['Web
 }
 
 const BACK = { full: '[data-mobile-chat-header] .mobile-header-back', simple: '[data-simple-back]' }
-const DRAFT = '.foxwarm-chat-composer-form .cm-content'
+const DRAFT = '.foxwarm-chat-composer-form .cm-content', SUMMARY = '[data-composer-summary]', FORM = '.foxwarm-chat-composer-form', SEND = '.foxwarm-composer-send-button'
+/** Opens the message box as a finger does, and waits until it takes text. */
+const write = async (page, text) => {
+  await page.tap(SUMMARY)
+  await page.waitForFunction(selector => document.activeElement === document.querySelector(selector) && !document.querySelector('[data-composer-summary]'), {}, DRAFT)
+  if (text) await page.keyboard.type(text)
+}
 /** A tap on a notification about \`session\`, as the push worker passes it on. The server part is given. */
 const notification = (page, arrival) => page.evaluate(arrival => {
   const target = Array.from({ length: 32 }, () => Math.floor(Math.random() * 16).toString(16)).join('')
@@ -216,7 +222,7 @@ for (const [engine, phone, skip] of [['Chromium', phoneInChromium, false], ['Web
     }
     await go('refunds')
     await page.waitForSelector('[data-chat-session-id="refunds"] [data-conversation-body]', { visible: true })
-    if (!await page.$eval(DRAFT, element => element.textContent)) { await page.tap(DRAFT); await page.keyboard.type('half a thought') }
+    if (!await page.$eval(DRAFT, element => element.textContent)) await write(page, 'half a thought')
     await page.evaluate(() => document.activeElement.blur())
     await scroll(page, -1500)
     const text = await reading(page), before = await below(page, text)
@@ -272,3 +278,92 @@ for (const [engine, phone, skip] of [['Chromium', phoneInChromium, false], ['Web
       assert.equal(await page.$eval('[data-chat-session-id]', element => element.dataset.chatSessionId), topic)
     }
   }))
+
+/** What one row of the message box holds, left to right, and how high it is. */
+const row = page => page.evaluate(([form, summary]) => {
+  const box = document.querySelector(form).getBoundingClientRect()
+  const shown = [...document.querySelectorAll(`${form} button, ${summary}`)].filter(element => element.getClientRects().length && element.getBoundingClientRect().width > 1)
+  return { height: Math.round(box.height), text: document.querySelector(summary)?.textContent,
+    parts: shown.sort((a, b) => a.getBoundingClientRect().left - b.getBoundingClientRect().left).map(element => element.matches(summary) ? 'text' : element.dataset.composerAction ?? (element.hasAttribute('data-composer-side-stop') ? 'stop' : element.hasAttribute('data-composer-voice') ? 'voice' : element.getAttribute('aria-label'))) }
+}, [FORM, SUMMARY])
+const typing = page => page.evaluate(selector => document.activeElement === document.querySelector(selector), DRAFT)
+const content = page => page.$eval(DRAFT, element => element.textContent)
+
+for (const [engine, phone, skip] of [['Chromium', phoneInChromium, false], ['WebKit', phoneInWebKit, !process.env.FOXWARM_WEBKIT && 'FOXWARM_WEBKIT is not set']]) {
+  test(`${engine}: the message box is one row until it is written in, and stays the same editor`, { skip }, () => phone(async page => {
+    await start(page); await open(page, 'deploy')
+    assert.deepEqual(await row(page), { height: 56, text: 'Message', parts: ['Attach files', 'text', 'send'] })
+    assert.equal(await typing(page), false)
+    await page.evaluate(selector => { window.editorThen = document.querySelector(selector) }, DRAFT)
+
+    await write(page, 'hold the release')
+    await restingBox(page, FORM)
+    assert((await restingBox(page, FORM)).height > 80, 'open')
+    await scroll(page, -200)
+    assert.equal(await typing(page), true, 'scrolling the conversation keeps it open')
+    await page.tap('[data-conversation-body]')
+    await page.waitForSelector(SUMMARY)
+    await restingBox(page, FORM)
+    assert.deepEqual(await row(page), { height: 56, text: 'Drafthold the release', parts: ['Attach files', 'text', 'send'] })
+    assert.equal(await typing(page), false)
+
+    // iOS makes no click of a tap on plain text.
+    await write(page)
+    await page.evaluate(() => { for (const type of ['pointerdown', 'pointerup']) document.querySelector('[data-conversation-body] p').dispatchEvent(new PointerEvent(type, { bubbles: true, clientX: 90, clientY: 200 })) })
+    await page.waitForSelector(SUMMARY); await restingBox(page, FORM)
+
+    // The same editor: its undo history is still there.
+    await write(page)
+    assert.equal(await page.evaluate(selector => window.editorThen === document.querySelector(selector), DRAFT), true)
+    await page.keyboard.down('Control'); await page.keyboard.press('z'); await page.keyboard.up('Control')
+    await until(async () => await content(page) === '', 'the typing to be undone')
+    await page.keyboard.type('ship it')
+    await page.evaluate(() => document.activeElement.blur()); await page.waitForSelector(SUMMARY)
+
+    // Sent from the row, it stays a row, with no keyboard. Meanwhile Stop is there.
+    let answer
+    answers.push(() => new Promise(done => { answer = done }))
+    await restingBox(page, SEND); await page.tap(SEND)
+    await page.waitForSelector('[data-composer-action="stop"]')
+    await until(async () => JSON.stringify(await row(page)) === JSON.stringify({ height: 56, text: 'Message', parts: ['Attach files', 'text', 'stop'] }), 'an empty row with Stop')
+    assert.equal(await typing(page), false)
+    await write(page, 'and tell me'); await page.evaluate(() => document.activeElement.blur()); await page.waitForSelector(SUMMARY)
+    assert.deepEqual((await row(page)).parts, ['Attach files', 'text', 'stop', 'send'])
+    await until(() => answer, 'the request'); answer('Shipped.')
+    await page.waitForSelector('[data-composer-side-stop]', { hidden: true }); await idle('deploy')
+    // Sent while typing, it stays open for the next one.
+    await write(page, ' more'); await page.waitForSelector(`${SEND}[data-composer-action="send"]:not(:disabled)`); await page.tap(SEND)
+    await until(async () => await content(page) === '', 'the draft to leave')
+    await sleep(600)
+    assert.deepEqual([await typing(page), await shown(page, SUMMARY)], [true, 0])
+    await idle('deploy')
+  }))
+
+  test(`${engine}: the header names the Agent and model, changes the model and counts who waits elsewhere`, { skip }, () => phone(async page => {
+    for (const [sessionId, parentSessionId] of [['plan'], ['plan-check', 'plan'], ['release']]) {
+      if ((await host.api('GET', `/api/sessions/${sessionId}/history?tail=1`)).body?.session) continue
+      assert.equal((await host.api('POST', '/api/sessions', { agentId: 'main', sessionId, ...(parentSessionId ? { parentSessionId } : {}) })).status, 200)
+      if (sessionId === 'plan') { await say('plan', 'Plan the move.', 'Three steps.'); await sleep(50); await idle('plan') }
+      else await say(sessionId, 'Ask me.', { call: ['ask_user', { questions: [{ question: 'Go on?', options: [{ label: 'Yes', description: '' }, { label: 'No', description: '' }] }] }] })
+    }
+    await start(page); await open(page, 'plan')
+    const trigger = '[data-mobile-chat-header] .foxwarm-model-selector-trigger'
+    await until(async () => /^main\s*·\s*(wire|other)/.test(await page.$eval(trigger, element => element.textContent).catch(() => '')), 'the Agent and model')
+    assert.equal(await shown(page, '[data-composer-toolbar] .foxwarm-model-selector-trigger'), 0, 'the model is named once')
+    assert.equal(await shown(page, '[data-mobile-chat-header] [aria-label="Start a new session"]'), 0)
+    const model = await page.$eval(trigger, element => element.querySelector('[data-model-trigger-name]').textContent), other = model === 'wire' ? 'other' : 'wire'
+    await page.tap(trigger)
+    await page.waitForSelector(`[data-bottom-sheet] [data-model-option-key="local/${other}"]`, { visible: true })
+    assert.equal(await page.evaluate(() => document.activeElement.matches('input')), false, 'no keyboard for the filter')
+    await restingBox(page, `[data-bottom-sheet] [data-model-option-key="local/${other}"]`)
+    await page.tap(`[data-bottom-sheet] [data-model-option-key="local/${other}"]`)
+    await page.waitForSelector('[data-bottom-sheet]', { hidden: true })
+    await until(async () => await page.$eval(trigger, element => element.querySelector('[data-model-trigger-name]').textContent) === other, 'the chosen model')
+
+    const count = selector => page.evaluate(selector => document.querySelector(selector)?.querySelector('[data-header-count]')?.textContent ?? '', selector)
+    await until(async () => await count(BACK.full) === '1', 'Back to count the other Session only')
+    assert.equal(await page.$eval(BACK.full, element => element.getAttribute('aria-label')), 'Back, 1 other session waits for you')
+    await open(page, 'deploy').catch(() => {})
+    await until(async () => await count(BACK.full) === '2', 'both from a third Session')
+  }))
+}

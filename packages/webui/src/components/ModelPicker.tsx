@@ -4,13 +4,13 @@ import { createPortal } from 'react-dom'
 import { Check, ChevronDown, GitBranch, Globe, Link2, RefreshCw, Settings, SlidersHorizontal } from 'lucide-react'
 import { t } from '../i18n/core'
 import { useI18n } from '../i18n/react'
-import { useMobileChatViewport } from '../chatPreferences'
 import { isPrimaryPointerCoarse } from '../pointerQueries'
 import { useAnchorBox, useMenuDismissal } from './menuPositioning'
 import { filterModelOptions, formatVirtualModelDetail, groupModelOptionsByProvider, resolveModelDisplayName, resolveModelTriggerDisplayName } from './modelFilter'
 import { buildChildModelComposerState, type ChildPolicyChainEntry } from './childModelState'
 import { CHATGPT_SERVICE } from '../chatGptAccount'
 import { ModelFamilyMark, ServiceMark } from './BrandMarks'
+import BottomSheet from './BottomSheet'
 import { ManageUsageLink } from './ChatGptConnect'
 import { RuntimeSwitchEntry } from './RuntimeSwitch'
 
@@ -219,19 +219,7 @@ type PickerColumn = {
 }
 
 /** Shared trigger and popup. Chat can expand a second column; Setup edits one draft choice. */
-/**
- * The trigger's content. On a phone the effort and arrow leave together when the whole label
- * doesn't fit, so the name gets their room; they stay in the accessible name.
- */
-export function ModelTriggerContent({ phone, name, error, children }: { phone: boolean; name: ReactNode; error?: ReactNode; children: ReactNode }) {
-  if (!phone) return <>{name}{error}{children}</>
-  return <span className="foxwarm-model-trigger-fit">
-    <span className="min-w-0 max-w-full">{name}{error}</span>
-    <span className="shrink-0">{children}</span>
-  </span>
-}
-
-export function ModelPicker({ options, current, child, childConfigured, compact, busy = false, disabled,
+export function ModelPicker({ options, current, child, childConfigured, compact, subject, busy = false, disabled,
   triggerName, triggerEffort, triggerChild, triggerAttributes, error, actions,
 }: {
   options: ModelOption[]
@@ -239,6 +227,8 @@ export function ModelPicker({ options, current, child, childConfigured, compact,
   child?: PickerColumn
   childConfigured?: boolean
   compact?: boolean
+  /** In the phone's Chat header the picker is the line below the title: this, then the model. Its choices open as a sheet. */
+  subject?: string
   busy?: boolean
   disabled?: boolean
   triggerName: string
@@ -250,7 +240,6 @@ export function ModelPicker({ options, current, child, childConfigured, compact,
 }) {
   const { t } = useI18n()
   const [open, setOpen] = useState(false)
-  const phone = useMobileChatViewport() && compact !== undefined
   const [activeScope, setActiveScope] = useState<ModelSelectorScope>('current')
   const [childColumnRequested, setChildColumnRequested] = useState(false)
   const [filterQuery, setFilterQuery] = useState('')
@@ -262,6 +251,8 @@ export function ModelPicker({ options, current, child, childConfigured, compact,
   const rootRef = useRef<HTMLDivElement | null>(null)
   const buttonRef = useRef<HTMLButtonElement | null>(null)
   const popupRef = useRef<HTMLDivElement | null>(null)
+  const backdropRef = useRef<HTMLDivElement | null>(null)
+  const sheet = subject !== undefined
   const filterInputRef = useRef<HTMLInputElement | null>(null)
   const childFilterInputRef = useRef<HTMLInputElement | null>(null)
   const centeredListsRef = useRef<Partial<Record<ModelSelectorScope, HTMLElement>>>({})
@@ -347,7 +338,7 @@ export function ModelPicker({ options, current, child, childConfigured, compact,
 
   useLayoutEffect(() => {
     if (!open) { if (fitHeight !== null) setFitHeight(null); return }
-    if (filterQuery || childFilterQuery) return
+    if (filterQuery || childFilterQuery || sheet) return
     const popup = popupRef.current
     const lists = popup ? [...popup.querySelectorAll<HTMLElement>('[data-model-selector-scroll]')] : []
     if (!popup || !lists.length) return
@@ -363,7 +354,7 @@ export function ModelPicker({ options, current, child, childConfigured, compact,
   })
 
   useMenuDismissal({
-    open, menuRef: popupRef, insideRefs: [rootRef], returnFocusRef: buttonRef,
+    open, menuRef: popupRef, insideRefs: [rootRef, backdropRef], returnFocusRef: buttonRef,
     onDismiss: () => setOpen(false), resize: false,
   })
   const closeFromKeyboard = () => {
@@ -382,6 +373,7 @@ export function ModelPicker({ options, current, child, childConfigured, compact,
 
   const select = (column: PickerColumn, key: string | null) => {
     if (!busy && !disabled) void column.onSelect(key)?.catch(() => {})
+    if (sheet && column === current) setOpen(false)
   }
 
   const handleFilterKeyDown = (event: React.KeyboardEvent<HTMLInputElement>, scope: ModelSelectorScope) => {
@@ -478,49 +470,14 @@ export function ModelPicker({ options, current, child, childConfigured, compact,
     )
   }
 
-  return (
-    <div ref={rootRef} data-chat-layout={compact === undefined ? undefined : "true"} className="foxwarm-model-selector-root relative flex min-w-0 max-w-[30rem] shrink" title={error || undefined}>
-      <button
-        {...triggerAttributes}
-        value={current.selected || ''}
-        disabled={disabled}
-        ref={buttonRef}
-        type="button"
-        onClick={toggleOpen}
-        className="foxwarm-model-selector-trigger foxwarm-touch-target inline-flex h-8 min-w-0 max-w-full shrink items-center gap-1.5 rounded-fw-control px-2.5 text-fw-control text-fw-text-muted transition hover:bg-fw-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-fw-focus-ring dark:hover:bg-fw-hover"
-        aria-haspopup="dialog"
-        aria-expanded={open}
-      >
-        <ModelTriggerContent phone={phone} name={<span className={`min-w-0 truncate font-medium text-fw-text-strong ${phone ? 'foxwarm-truncate-start' : ''}`} title={current.resolved || triggerName} data-model-trigger-name="true"><bdi>{triggerName}</bdi></span>}
-          error={error && <span className="shrink-0 text-fw-danger" aria-hidden="true">!</span>}>
-        {triggerEffort && <>
-          <span className="h-3.5 w-px shrink-0 bg-fw-border" aria-hidden="true" />
-          <span className="shrink-0 text-fw-text-muted" data-model-trigger-effort="true">{triggerEffort}</span>
-        </>}
-        {triggerChild}
-        <ChevronDown aria-hidden="true" className={`h-3.5 w-3.5 shrink-0 transition-transform ${open ? 'rotate-180' : ''}`} />
-        </ModelTriggerContent>
-      </button>
-
-      {open && createPortal(
-        <div
-          ref={popupRef}
-          className="foxwarm-model-selector-popup fw-popover z-[1000] flex flex-col overflow-hidden"
-          style={{ ...popupStyle, height: fitHeight !== null && typeof popupStyle.maxHeight === 'number' ? Math.min(fitHeight, popupStyle.maxHeight) : popupStyle.maxHeight }}
-          role="dialog"
-          aria-modal="false"
-          aria-label={t('composer.model.selection')}
-          data-model-selector-popup="true"
-          data-model-layout={compact === undefined ? undefined : compact ? "compact" : "wide"}
-          data-model-saving={busy ? "true" : undefined}
-        >
-          <div className="foxwarm-model-columns min-h-0 flex-1" data-model-columns={childColumnVisible ? '2' : '1'}>
+  const choices = (<>
+          <div className={`foxwarm-model-columns min-h-0 ${sheet ? 'flex-initial' : 'flex-1'}`} data-model-columns={childColumnVisible ? '2' : '1'}>
             {(['current', ...(childColumnVisible ? ['child'] : [])] as ModelSelectorScope[]).map(scope => {
               const isCurrent = scope === 'current'
               const column = isCurrent ? current : child!
               return (
                 <section key={scope} className="foxwarm-model-column flex min-h-0 min-w-0 flex-col" data-model-column={scope} aria-label={column.title}>
-                  <div className="flex h-10 shrink-0 items-center justify-between gap-2 border-b border-fw-border bg-fw-surface-sunken px-3">
+                  <div className={`flex h-10 shrink-0 items-center justify-between gap-2 border-b border-fw-border px-3 ${sheet ? '' : 'bg-fw-surface-sunken'}`}>
                     <span className="text-fw-control font-semibold text-fw-text-strong">{column.title}</span>
                     {isCurrent && child && !childColumnVisible && (
                       <button type="button" data-model-child-mode="specific" onClick={() => {
@@ -567,6 +524,62 @@ export function ModelPicker({ options, current, child, childConfigured, compact,
           </div>
           {error && <div className="border-t border-fw-danger-border px-3 py-2 text-fw-control text-fw-danger dark:border-fw-danger-border/50 dark:text-fw-danger">{error}</div>}
           {actions?.(() => setOpen(false), buttonRef.current)}
+  </>)
+
+  if (sheet) return (
+    <div ref={rootRef} className="flex min-w-0 max-w-full">
+      <button {...triggerAttributes} value={current.selected || ''} disabled={disabled} ref={buttonRef} type="button" onClick={toggleOpen}
+        aria-haspopup="dialog" aria-expanded={open} title={error || undefined}
+        className="foxwarm-model-selector-trigger foxwarm-header-model-trigger">
+        <span className="foxwarm-header-model-subject">{subject}</span><span aria-hidden="true" className="shrink-0 px-1">·</span>
+        <span className="foxwarm-truncate-start min-w-0 truncate" title={current.resolved || triggerName} data-model-trigger-name="true"><bdi>{triggerName}</bdi></span>
+        {triggerEffort && <span className="sr-only"> {triggerEffort}</span>}
+        {error && <span className="shrink-0 pl-0.5 text-fw-danger" aria-hidden="true">!</span>}
+        <ChevronDown aria-hidden="true" className="ml-0.5 h-3.5 w-3.5 shrink-0" />
+      </button>
+      {open && <BottomSheet panelRef={popupRef} backdropRef={backdropRef} focusPanel onClose={() => setOpen(false)} aria-label={t('composer.model.selection')}
+        className="foxwarm-model-selector-popup" data-model-selector-popup="true" data-model-layout="compact" data-model-saving={busy ? 'true' : undefined}>
+        <div className="foxwarm-model-sheet flex flex-col">{choices}</div>
+      </BottomSheet>}
+    </div>
+  )
+
+  return (
+    <div ref={rootRef} data-chat-layout={compact === undefined ? undefined : "true"} className="foxwarm-model-selector-root relative flex min-w-0 max-w-[30rem] shrink" title={error || undefined}>
+      <button
+        {...triggerAttributes}
+        value={current.selected || ''}
+        disabled={disabled}
+        ref={buttonRef}
+        type="button"
+        onClick={toggleOpen}
+        className="foxwarm-model-selector-trigger foxwarm-touch-target inline-flex h-8 min-w-0 max-w-full shrink items-center gap-1.5 rounded-fw-control px-2.5 text-fw-control text-fw-text-muted transition hover:bg-fw-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-fw-focus-ring dark:hover:bg-fw-hover"
+        aria-haspopup="dialog"
+        aria-expanded={open}
+      >
+        <span className="min-w-0 truncate font-medium text-fw-text-strong" title={current.resolved || triggerName} data-model-trigger-name="true"><bdi>{triggerName}</bdi></span>
+        {error && <span className="shrink-0 text-fw-danger" aria-hidden="true">!</span>}
+        {triggerEffort && <>
+          <span className="h-3.5 w-px shrink-0 bg-fw-border" aria-hidden="true" />
+          <span className="shrink-0 text-fw-text-muted" data-model-trigger-effort="true">{triggerEffort}</span>
+        </>}
+        {triggerChild}
+        <ChevronDown aria-hidden="true" className={`h-3.5 w-3.5 shrink-0 transition-transform ${open ? 'rotate-180' : ''}`} />
+      </button>
+
+      {open && createPortal(
+        <div
+          ref={popupRef}
+          className="foxwarm-model-selector-popup fw-popover z-[1000] flex flex-col overflow-hidden"
+          style={{ ...popupStyle, height: fitHeight !== null && typeof popupStyle.maxHeight === 'number' ? Math.min(fitHeight, popupStyle.maxHeight) : popupStyle.maxHeight }}
+          role="dialog"
+          aria-modal="false"
+          aria-label={t('composer.model.selection')}
+          data-model-selector-popup="true"
+          data-model-layout={compact === undefined ? undefined : compact ? "compact" : "wide"}
+          data-model-saving={busy ? "true" : undefined}
+        >
+          {choices}
         </div>,
         document.body,
       )}
@@ -578,37 +591,10 @@ export function allowedOr(value: string | null | undefined, allowed: string[], f
   return value && allowed.includes(value) ? value : fallback
 }
 
-export function ModelSelector({
-  defaults,
-  compact,
-  options,
-  currentModelKey,
-  sessionModel,
-  defaultModelKey,
-  childModelDefault,
-  childModelPolicySource,
-  childPolicyChain,
-  effectiveChildModelKey,
-  effort,
-  effectiveEffort,
-  effortAllowed = [],
-  effortDefault,
-  childEffortDefault,
-  effectiveChildEffort,
-  childEffortAllowed = [],
-  childModelEffortDefault,
-  busy,
-  refreshing,
-  error,
-  onChangeModel,
-  onChangeChildModel,
-  onChangeEffort,
-  onChangeChildEffort,
-  onRefreshModels,
-  onOpenModelSettings,
-}: {
+export interface ModelSelectorProps {
   defaults?: ModelDefaults
   compact?: boolean
+  subject?: string
   options: ModelOption[]
   currentModelKey?: string
   sessionModel?: string | null
@@ -634,7 +620,38 @@ export function ModelSelector({
   onChangeChildEffort: (effort: string | null) => Promise<void>
   onRefreshModels: () => void
   onOpenModelSettings: () => void
-}) {
+}
+
+export function ModelSelector({
+  defaults,
+  compact,
+  subject,
+  options,
+  currentModelKey,
+  sessionModel,
+  defaultModelKey,
+  childModelDefault,
+  childModelPolicySource,
+  childPolicyChain,
+  effectiveChildModelKey,
+  effort,
+  effectiveEffort,
+  effortAllowed = [],
+  effortDefault,
+  childEffortDefault,
+  effectiveChildEffort,
+  childEffortAllowed = [],
+  childModelEffortDefault,
+  busy,
+  refreshing,
+  error,
+  onChangeModel,
+  onChangeChildModel,
+  onChangeEffort,
+  onChangeChildEffort,
+  onRefreshModels,
+  onOpenModelSettings,
+}: ModelSelectorProps) {
   const { t } = useI18n()
   const globalKey = defaults?.defaultKey ?? defaultModelKey
   const currentKey = defaults
@@ -683,6 +700,7 @@ export function ModelSelector({
     <ModelPicker
       options={options}
       compact={compact}
+      subject={subject}
       busy={busy}
       error={error}
       triggerName={name(currentKey)}

@@ -93,7 +93,7 @@ test('Chat groups by connection and shows each model family across filters and c
     // layout sends a request that the reload can cut off, and Chrome reports no end for it, so
     // Puppeteer would count it as in flight forever.
     await waitForWebUiReady(page)
-    await page.waitForSelector('[data-mobile-chat-ui] [data-model-trigger-child][title*="quick"]')
+    await page.waitForSelector('[data-mobile-chat-header] [data-model-trigger-name]')
     await page.waitForSelector(`${trigger}:not(:disabled)`, { visible: true })
     await page.tap(trigger)
     await page.waitForSelector(`[data-model-layout="compact"] ${row('quick', child)}[aria-pressed=true]`)
@@ -106,7 +106,8 @@ test('Chat groups by connection and shows each model family across filters and c
     await page.tap(row('__default__', child))
     await page.waitForSelector('[data-model-columns="1"]')
     await page.tap(row('__default__'))
-    await page.waitForSelector(`${row('__default__')}[aria-pressed=true]`)
+    // The phone's sheet closes with the choice.
+    await page.waitForSelector('[data-model-selector-popup]', { hidden: true })
   } finally {
     await fixture.cleanup()
   }

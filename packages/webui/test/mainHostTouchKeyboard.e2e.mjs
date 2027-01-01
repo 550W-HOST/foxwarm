@@ -8,7 +8,7 @@ import { once } from 'node:events'
 import { createServer } from 'node:http'
 import { writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
-import { createHostFixture, until } from './mainHostFixture.mjs'
+import { createHostFixture, restingBox, until } from './mainHostFixture.mjs'
 import { waitForWebUiReady } from './webuiReadiness.mjs'
 
 const host = await createHostFixture('touch-keyboard')
@@ -56,7 +56,8 @@ test('desktop: a click on Send during a composition sends what shows, and typing
   await page.waitForSelector(EDITOR, { visible: true })
   const cdp = await page.createCDPSession()
   const text = () => page.$eval(EDITOR, element => element.textContent)
-  await page.click(EDITOR)
+  await restingBox(page, EDITOR); await page.click(EDITOR)
+  let sent = 0
   for (const words of ['zai shi', 'ming tian']) {
     await cdp.send('Input.imeSetComposition', { text: words, selectionStart: words.length, selectionEnd: words.length })
     assert.equal(await text(), words)
@@ -65,6 +66,8 @@ test('desktop: a click on Send during a composition sends what shows, and typing
     await page.click(SEND)
     assert.equal(JSON.parse((await posted).postData()).parts[0].text, words)
     await until(async () => await text() === '' && await page.evaluate(selector => document.activeElement === document.querySelector(selector), EDITOR), 'an empty, focused message box')
+    // The first turns bring the turn scrollbar, which moves Send.
+    sent += 1; await page.waitForFunction(sent => document.body.innerText.split('Noted.').length > sent, {}, sent); await restingBox(page, SEND)
   }
   await cdp.send('Input.imeSetComposition', { text: 'ni', selectionStart: 2, selectionEnd: 2 })
   await cdp.send('Input.insertText', { text: '你' })
@@ -91,12 +94,18 @@ function fakeDictation() {
   window.WebSocket = new Proxy(Native, { construct: (target, args) => String(args[0]).includes('/asr/stream') ? new Speech() : new target(...args) })
 }
 
+/** A notice leaves after 4 seconds, which a slow machine can spend on loading the page. */
+function lastingNotices() {
+  const timeout = window.setTimeout
+  window.setTimeout = (run, delay, ...args) => timeout(run, delay === 4000 ? 60_000 : delay, ...args)
+}
+
 async function phoneInChromium(run) {
   const page = await chromium.browser().newPage()
   try {
     page.on('pageerror', error => errors.push(error.message))
     await page.setViewport(PHONE)
-    await page.evaluateOnNewDocument(fakeDictation)
+    await page.evaluateOnNewDocument(fakeDictation); await page.evaluateOnNewDocument(lastingNotices)
     await run(page, { visible: selector => page.waitForSelector(selector, { visible: true }), resize: (width, height) => page.setViewport({ ...PHONE, width, height }), attach: async () => (await page.$(FILES)).uploadFile(picture) })
   } finally { await page.close() }
 }
@@ -105,9 +114,10 @@ async function phoneInWebKit(run) {
   const browser = await webkit.launch()
   try {
     const context = await browser.newContext(devices['iPhone 15'])
-    await context.addInitScript(fakeDictation)
+    await context.addInitScript(fakeDictation); await context.addInitScript(lastingNotices)
     const page = await context.newPage()
-    page.on('pageerror', error => errors.push(error.message))
+    // WebKit also reports the requests that a navigation ends.
+    page.on('pageerror', error => { if (!error.message.endsWith('due to access control checks.')) errors.push(error.message) })
     // The two differences between Playwright's page and Puppeteer's that the shared steps meet.
     const waitForSelector = page.waitForSelector.bind(page)
     page.waitForSelector = (selector, { hidden, ...options } = {}) => waitForSelector(selector, { ...options, state: hidden ? 'hidden' : 'attached' })
@@ -120,6 +130,11 @@ async function phoneInWebKit(run) {
 
 for (const [engine, phone, skip] of [['Chromium', phoneInChromium, false], ['WebKit', phoneInWebKit, !process.env.FOXWARM_WEBKIT && 'FOXWARM_WEBKIT is not set']]) {
   const typing = page => page.evaluate(selector => document.activeElement === document.querySelector(selector), EDITOR)
+  // While it isn't written in, the box shows its draft in a row over the editor.
+  const tapEditor = async page => {
+    if (await page.evaluate(() => !!document.activeElement?.closest('[data-composer-editor]'))) { await page.tap(EDITOR); return }
+    await page.waitForSelector('[data-composer-summary]'); await page.tap('[data-composer-summary]')
+  }
   const text = page => page.$eval(EDITOR, element => element.textContent)
   const settle = page => page.evaluate(() => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(() => setTimeout(done, 100)))))
   const editable = page => page.evaluate(() => !!document.activeElement?.matches('input, textarea, [contenteditable="true"]'))
@@ -139,7 +154,7 @@ for (const [engine, phone, skip] of [['Chromium', phoneInChromium, false], ['Web
     await settle(page)
     assert.equal(await editable(page), false, 'opening a Session')
 
-    await page.tap(EDITOR); await page.keyboard.type('first')
+    await tapEditor(page); await page.keyboard.type('first')
     await send(page)
     assert.equal(await typing(page), true, 'sending while typing')
     await page.keyboard.type('second')
@@ -186,7 +201,7 @@ for (const [engine, phone, skip] of [['Chromium', phoneInChromium, false], ['Web
   // `ended` plays that part; `ends: false` leaves it out. Keys pressed before the end still join the
   // composition (`late`).
   const compose = async (page, letters, { ends = true, late = '' } = {}) => {
-    await page.tap(EDITOR)
+    await tapEditor(page)
     await page.evaluate(([selector, letters, ends, late]) => {
       const editor = document.querySelector(selector), line = editor.querySelector('.cm-line')
       // Typed keys would tell the editor that nothing is being composed; an IME writes the text itself.
@@ -283,7 +298,7 @@ for (const [engine, phone, skip] of [['Chromium', phoneInChromium, false], ['Web
     // A hardware keyboard's Tab doesn't stop at the editor that is on its way out.
     await page.keyboard.press('Tab')
     assert.equal(await page.evaluate(() => !!document.activeElement.closest('.cm-editor[aria-hidden]')), false)
-    await page.tap(EDITOR); await page.keyboard.type(`ai ${engine} second`)
+    await tapEditor(page); await page.keyboard.type(`ai ${engine} second`)
     await page.tap(SEND)
     await received(`zai ${engine} second`); await received(`first ${engine} ni\u2006hao`)
     await settle(page); assert.equal(await text(page), '')
@@ -306,7 +321,7 @@ for (const [engine, phone, skip] of [['Chromium', phoneInChromium, false], ['Web
 
   test(`${engine}: leaving right after a send during a composition sends all of it`, { skip }, () => phone(async (page, { visible }) => {
     await openLedger(page, visible)
-    await page.tap(EDITOR); await page.keyboard.type(`prefix ${engine}:`)
+    await tapEditor(page); await page.keyboard.type(`prefix ${engine}:`)
     await compose(page, 'back nihao')
     await sendAndTouch(page, '.mobile-header-back'); await ended(page)
     await received(`prefix ${engine}:back nihao`)
@@ -481,7 +496,7 @@ for (const [engine, phone, skip] of [['Chromium', phoneInChromium, false], ['Web
 
     test(`${engine}: a notice stays in its strip above the page over a keyboard (${mode} mode)`, { skip }, () => phone(async page => {
       assert.equal((await host.api('POST', '/api/webui/settings', { mode })).status, 200)
-      // A push target that no longer exists says so in a notice, in both modes, for 4.5 seconds.
+      // A push target that no longer exists says so in a notice, in both modes.
       await page.goto(`${host.origin}/?notice#push=${'0'.repeat(32)}`)
       if (mode === 'full') { await page.waitForFunction(() => window.foxwarmTest?.switchToSession); await page.evaluate(() => window.foxwarmTest.switchToSession('ledger')) }
       const strip = () => page.evaluate(header => {

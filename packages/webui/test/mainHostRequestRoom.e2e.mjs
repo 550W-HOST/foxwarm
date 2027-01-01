@@ -70,7 +70,7 @@ async function inWebKit({ width, height, isMobile }, run) {
     // WebKit also reports the requests that a navigation ends.
     page.on('pageerror', error => { if (!error.message.endsWith('due to access control checks.')) errors.push(error.message) })
     const waitForSelector = page.waitForSelector.bind(page)
-    page.waitForSelector = selector => waitForSelector(selector, { state: 'attached' })
+    page.waitForSelector = (selector, { hidden } = {}) => waitForSelector(selector, { state: hidden ? 'hidden' : 'attached' })
     await page.goto(host.origin)
     await page.fill('input[type="password"]', host.token); await page.click('button[type="submit"]')
     await waitForWebUiReady(page)
@@ -238,13 +238,15 @@ for (const [engine, open, skip] of [['Chromium', inChromium, false], ['WebKit', 
     }
     // The message box takes its usual size again, with all it held.
     await page.waitForFunction(...args(engine, root => !document.querySelector(root + ' [data-question-dock-body]'), root))
+    // On a phone it is one row after another button was pressed, until it is written in again.
+    if (view.isMobile) { await page.waitForSelector(at('[data-composer-summary="draft"]')); await settle(page); await page.tap(at('[data-composer-summary]')) }
     await settle(page)
     const after = await page.evaluate(root => {
       const chat = document.querySelector(root), height = selector => Math.round(chat.querySelector(selector)?.getBoundingClientRect().height ?? 0)
       return { text: [...chat.querySelectorAll('.foxwarm-chat-composer-form .cm-line')].map(line => line.textContent).join('\n'), editor: height('.foxwarm-chat-composer-form .cm-scroller'), tile: height('.composer-attachment-tile'), notes: height('[data-composer-notes]'), unsent: height('[data-pending-messages]') }
     }, root)
     if (holds.includes('draft')) { assert(after.text.includes(LONG), after.text); assert(after.editor >= Math.min(crowded.editor, 35), `${after.editor}`) }
-    if (holds.join() === 'draft' && keyboard === KEYBOARD) assert.equal(after.editor, 200)
+    if (holds.join() === 'draft' && keyboard === KEYBOARD) assert.equal(after.editor, 136)
     if (holds.includes('picture')) assert.equal(after.tile, 96)
     if (holds.includes('comments')) assert(after.notes > 30)
     if (holds.includes('unsent')) assert(after.unsent >= 32)

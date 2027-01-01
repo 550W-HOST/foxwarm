@@ -10,6 +10,8 @@ import type { ReactNode, Ref } from 'react'
 import type { QuoteReference } from '../messageQuote'
 import { noteText, readNotes, removeNotes, serializeNotes, useNotes } from '../docNotes'
 import ComposerNotes from './ComposerNotes'
+import ComposerSummary, { useComposerEditing } from './ComposerSummary'
+import { useLongPress } from '../useLongPress'
 import { ArrowUp, BellOff, ChevronUp, Hourglass, Paperclip, Plus, Square } from 'lucide-react'
 import { API_BASE_PATH } from '../config'
 import { loadPageOnce } from '../modelOptionsLoader'
@@ -34,8 +36,7 @@ import {
   type SlashCommandOption,
   type SlashCommandSuggestion,
 } from './chatShared'
-import { ModelSelector, type ModelOption, type ModelDefaults } from './ModelPicker'
-import type { ChildPolicyChainEntry } from './childModelState'
+import { ModelSelector, type ModelSelectorProps } from './ModelPicker'
 import ComposerMentionMenu, { MENTION_LIST_ID, mentionRowId } from './ComposerMentionMenu'
 import ComposerMenu from './ComposerMenu'
 import { useComposerMentions, type MentionFiles } from './useComposerMentions'
@@ -93,32 +94,8 @@ interface ChatComposerProps {
   sessionRunning?: boolean
   onStop?: () => void
   asrAvailable: boolean
-  modelOptions: ModelOption[]
-  modelDefaults?: ModelDefaults
-  currentModelKey?: string
-  sessionModel?: string | null
-  defaultModelKey?: string
-  childModelDefault?: string | null
-  childModelPolicySource?: 'explicit' | 'global' | 'follow-parent'
-  childPolicyChain?: ChildPolicyChainEntry[]
-  effectiveChildModelKey?: string
-  effort?: string | null
-  effectiveEffort?: string
-  effortAllowed?: string[]
-  effortDefault?: string | null
-  childEffortDefault?: string | null
-  effectiveChildEffort?: string
-  childEffortAllowed?: string[]
-  childModelEffortDefault?: string | null
-  modelBusy?: boolean
-  modelsRefreshing?: boolean
-  modelError?: string | null
-  onChangeModel: (model: string | null) => Promise<void>
-  onChangeChildModel: (model: string | null) => Promise<void>
-  onChangeEffort: (effort: string | null) => Promise<void>
-  onChangeChildEffort: (effort: string | null) => Promise<void>
-  onRefreshModels: () => void
-  onOpenModelSettings: () => void
+  /** The model choices and settings, and how to change them. */
+  modelPicker: Omit<ModelSelectorProps, 'compact' | 'subject'>
   sendKeyMode?: 'modEnter' | 'enter'
   onHeightChange?: (height: number) => void
   /** Pinned content above the input, such as the open-question dock. */
@@ -174,32 +151,7 @@ const ChatComposer = memo(function ChatComposer({
   sessionRunning = false,
   onStop,
   asrAvailable,
-  modelOptions,
-  modelDefaults,
-  currentModelKey,
-  sessionModel,
-  defaultModelKey,
-  childModelDefault,
-  childModelPolicySource,
-  childPolicyChain,
-  effectiveChildModelKey,
-  effort,
-  effectiveEffort,
-  effortAllowed,
-  effortDefault,
-  childEffortDefault,
-  effectiveChildEffort,
-  childEffortAllowed,
-  childModelEffortDefault,
-  modelBusy = false,
-  modelsRefreshing = false,
-  modelError,
-  onChangeModel,
-  onChangeChildModel,
-  onChangeEffort,
-  onChangeChildEffort,
-  onRefreshModels,
-  onOpenModelSettings,
+  modelPicker,
   sendKeyMode = 'modEnter',
   onHeightChange,
   aboveInput,
@@ -555,7 +507,7 @@ const ChatComposer = memo(function ChatComposer({
   // The @ menu; a draft that is a slash command keeps its own.
   const [mention, setMention] = useState<MentionTrigger | null>(null)
   const mentionMenu = useComposerMentions({
-    mention, sessionId, simple, models: modelOptions, files: mentionFiles,
+    mention, sessionId, simple, models: modelPicker.options, files: mentionFiles,
     enabled: !webUiIdentityMode && slashCompletion === null,
     onQuery: useCallback(query => editorRef.current?.replaceMentionQuery(query), []),
     onPick: useCallback((reference, shown) => editorRef.current?.insertReference(reference, shown), []),
@@ -575,8 +527,12 @@ const ChatComposer = memo(function ChatComposer({
   )
   const mobileUi = useMobileChatViewport()
   const [pendingCompositionText, setPendingCompositionText] = useState(false)
+  // On a phone the message box is one row until it is written in. Only its looks change: the
+  // editor below the summary stays mounted, with its caret, undo history and input method state.
+  const collapsed = !useComposerEditing(rootRef, mobileUi) && mobileUi
   const showStop = !pendingCompositionText && !!onStop && (sessionRunning || stopPending) && !input.trim() && attachmentSegments.length === 0 && !notes.length
   // With a draft the send position holds Send; Stop stays reachable as a small button beside it.
+  const missingFiles = attachmentSegments.some(attachment => !getMessageAttachmentFile(sessionId, attachment.ref))
   const showSideStop = !showStop && !!onStop && (sessionRunning || stopPending)
 
   // Reattaching the same name, type and size leaves the draft unchanged; the count renders the
@@ -587,9 +543,9 @@ const ChatComposer = memo(function ChatComposer({
     setAttachmentFileRevision(revision => revision + 1)
   }, [sessionId])
   const showImageInputHint = !isExternalRuntime(sessionRuntime)
-    && shouldShowImageInputHint(modelOptions, currentModelKey || defaultModelKey, attachmentSegments)
+    && shouldShowImageInputHint(modelPicker.options, modelPicker.currentModelKey || modelPicker.defaultModelKey, attachmentSegments)
   const showAudioInputHint = !isExternalRuntime(sessionRuntime)
-    && shouldShowAudioInputHint(modelOptions, currentModelKey || defaultModelKey, attachmentSegments)
+    && shouldShowAudioInputHint(modelPicker.options, modelPicker.currentModelKey || modelPicker.defaultModelKey, attachmentSegments)
 
   // Commands and recovery of messages from older pages still use the draft restoration path.
   const visibleSendFailure = sendState.failure
@@ -692,6 +648,9 @@ const ChatComposer = memo(function ChatComposer({
   }, [commitDraft, loading, notes, onSend, queue, sessionId, unavailable])
 
   const [sendMenuAnchor, setSendMenuAnchor] = useState<HTMLElement | null>(null)
+  const sendButtonRef = useRef<HTMLButtonElement>(null)
+  // A touch gets no context menu from Safari.
+  const sendLongPress = useLongPress(sendDeliveryChoices && !showStop ? () => setSendMenuAnchor(sendButtonRef.current) : undefined, mobileUi)
   const sendMenuEntries = useMemo((): ContextMenuEntry[] => {
     const choice = (delivery: SendDelivery, icon: ReactNode, label: string, description: string) => ({
       key: delivery,
@@ -1088,6 +1047,7 @@ const ChatComposer = memo(function ChatComposer({
   return (
     <div
       ref={rootRef}
+      data-composer-collapsed={collapsed || undefined}
       className={`foxwarm-chat-composer foxwarm-content-gutter pointer-events-none absolute inset-x-0 bottom-0 z-20 pt-10 ${hidden ? '!hidden' : ''}`}
     >
       {isDragging && (
@@ -1220,6 +1180,9 @@ const ChatComposer = memo(function ChatComposer({
           onRemove={ref => editorRef.current?.removeAttachment(ref)}
         />
         <ComposerNotes session={sessionId} notes={notes} />
+        {collapsed && <ComposerSummary draft={draft} notes={notes.length} recording={isRecordingAudio || transcribingAudio} disabled={unavailable || recordingLocked}
+          placeholder={sessionMissing ? t('composer.placeholder.missing') : agentFrozen ? simple ? '' : t('composer.placeholder.frozen') : t(answersQuestion ? 'composer.placeholder.answer' : 'composer.placeholder.phone')}
+          resolveFile={ref => getMessageAttachmentFile(sessionId, ref)} onOpen={() => editorRef.current?.focus()} />}
         <InlineComposerEditor
           ref={editorRef}
           draftId={sessionId}
@@ -1278,7 +1241,7 @@ const ChatComposer = memo(function ChatComposer({
                 disabled={unavailable}
               />
             </div>
-            {!webUiIdentityMode && !simple && isExternalRuntime(sessionRuntime) && <AcpModelPicker
+            {!webUiIdentityMode && !simple && !mobileUi && isExternalRuntime(sessionRuntime) && <AcpModelPicker
               // Not the bare ID: NodePicker beside it has that key, and a duplicate leaves this one behind when the runtime changes.
               key={`acp:${sessionId}`}
               name={externalRuntimeLabel || 'ACP'}
@@ -1286,34 +1249,10 @@ const ChatComposer = memo(function ChatComposer({
               disabled={unavailable}
               onChange={onChangeAcpSelection}
             />}
-            {!webUiIdentityMode && !simple && !isExternalRuntime(sessionRuntime) && <ModelSelector
+            {/* A phone's header has the model. */}
+            {!webUiIdentityMode && !simple && !mobileUi && !isExternalRuntime(sessionRuntime) && <ModelSelector
               compact={compactModelSelector}
-              options={modelOptions}
-              defaults={modelDefaults}
-              currentModelKey={currentModelKey}
-              sessionModel={sessionModel}
-              defaultModelKey={defaultModelKey}
-              childModelDefault={childModelDefault}
-              childModelPolicySource={childModelPolicySource}
-              childPolicyChain={childPolicyChain}
-              effectiveChildModelKey={effectiveChildModelKey}
-              effort={effort}
-              effectiveEffort={effectiveEffort}
-              effortAllowed={effortAllowed}
-              effortDefault={effortDefault}
-              childEffortDefault={childEffortDefault}
-              effectiveChildEffort={effectiveChildEffort}
-              childEffortAllowed={childEffortAllowed}
-              childModelEffortDefault={childModelEffortDefault}
-              busy={modelBusy}
-              refreshing={modelsRefreshing}
-              error={modelError}
-              onChangeModel={onChangeModel}
-              onChangeChildModel={onChangeChildModel}
-              onChangeEffort={onChangeEffort}
-              onChangeChildEffort={onChangeChildEffort}
-              onRefreshModels={onRefreshModels}
-              onOpenModelSettings={onOpenModelSettings}
+              {...modelPicker}
             />}
             {!webUiIdentityMode && !simple && onChangeNode && <NodePicker
               key={sessionId}
@@ -1357,6 +1296,8 @@ const ChatComposer = memo(function ChatComposer({
             entries={sendMenuEntries}
           />
           <button
+            ref={sendButtonRef}
+            {...sendLongPress('send')}
             type={showStop ? 'button' : 'submit'}
             onClick={showStop ? () => {
               // A just-committed IME/paste transaction must never turn a send into cancellation.
@@ -1364,7 +1305,7 @@ const ChatComposer = memo(function ChatComposer({
               if (serializeComposerDraft(current).trim() || notes.length || current.segments.some(segment => segment.type === 'attachment')) { void handleSubmit(); return }
               if (!recordingLockRef.current && !sessionMissing) onStop?.()
             } : undefined}
-            disabled={sessionMissing || recordingLocked || (showStop && stopPending) || (!showStop && (unavailable || loading || (!input.trim() && attachmentSegments.length === 0 && !notes.length && !pendingCompositionText)))}
+            disabled={sessionMissing || recordingLocked || (showStop && stopPending) || collapsed && missingFiles || (!showStop && (unavailable || loading || (!input.trim() && attachmentSegments.length === 0 && !notes.length && !pendingCompositionText)))}
             className="foxwarm-composer-send-button foxwarm-touch-target foxwarm-touch-target-40 inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-fw-text-strong text-fw-surface transition hover:bg-fw-text disabled:bg-fw-border-strong disabled:text-fw-text-muted disabled:cursor-not-allowed"
             onContextMenu={sendDeliveryChoices && !showStop ? (event) => {
               event.preventDefault()

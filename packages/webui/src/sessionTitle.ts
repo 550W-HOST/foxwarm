@@ -20,6 +20,9 @@ export function useAgentNameChanges(): void {
   useSyncExternalStore(listener => { listeners.add(listener); return () => { listeners.delete(listener) } }, () => agentNames)
 }
 
+/** An Agent by its display name, as far as the page knows it. */
+export const agentTitle = (agentId: string): string => agentNames.get(agentId) ?? agentId
+
 /** The display name of the Agent whose main Session this is. */
 const mainSessionAgentName = (sessionId: string) => agentNames.get(sessionId === 'main' ? 'main' : /^([^/]+)\/main$/.exec(sessionId)?.[1] ?? '')
 

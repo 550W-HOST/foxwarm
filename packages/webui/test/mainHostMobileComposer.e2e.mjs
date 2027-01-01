@@ -18,7 +18,7 @@ const shots = screenshotDir(import.meta.url)
 const host = await createHostFixture('mobile-composer', {})
 const errors = []
 const MODEL = 'claude-opus-5-6'
-const composer = '.foxwarm-chat-composer-form', voice = '[data-composer-voice]', menuButton = '[data-mobile-chat-header] button[aria-haspopup="dialog"]'
+const composer = '.foxwarm-chat-composer-form', voice = '[data-composer-voice]', menuButton = '[data-mobile-chat-header] [data-session-options]'
 let page, sessionId, held
 let services = { asr: true, live: true }
 // Real Node connections without tools behind them.
@@ -63,15 +63,6 @@ async function hold(selector) {
   const touch = await page.touchscreen.touchStart(box.x + box.width / 2, box.y + box.height / 2)
   await visible('[data-context-menu-sheet] [data-context-menu-key="call"]'); await touch.end()
 }
-/** The toolbar's controls left to right, and how much of the model name shows. */
-const toolbar = () => page.$eval(composer, form => {
-  const rect = node => node.getBoundingClientRect()
-  const name = form.querySelector('[data-model-trigger-name]'), effort = form.querySelector('[data-model-trigger-effort]')
-  const trigger = rect(form.querySelector('.foxwarm-model-selector-trigger'))
-  const controls = [...form.querySelectorAll('button')].filter(node => rect(node).width).map(rect)
-  return { name: rect(name).width, full: name.scrollWidth, effort: rect(effort).top < trigger.bottom && rect(effort).right <= trigger.right + 1,
-    overlap: controls.some((box, index) => index && box.left < controls[index - 1].right - 1) }
-})
 const order = selector => page.$$eval(selector, rows => rows.map(row => row.dataset.nodeOption ?? row.dataset.nodesRow))
 
 before(async () => {
@@ -273,23 +264,23 @@ test('a call keeps the microphone from Sessions that cannot place one, until it 
   await page.click('[data-live-hangup]'); await page.waitForSelector(peer + ':not([disabled])')
 })
 
-test('a crowded phone toolbar drops the effort before the model name', async () => {
-  services = { asr: false, live: false }; await load({ locale: 'zh-CN' })
-  await visible('[data-model-trigger-effort]')
-  const roomy = await toolbar()
-  assert(roomy.effort && roomy.name >= roomy.full - 1 && !roomy.overlap, JSON.stringify(roomy))
-  services = { asr: true, live: true }; await load(); await visible('[data-composer-voice-mark]')
+test('a narrow phone keeps Stop and Send in the row, and the header has the model', async () => {
+  const trigger = '[data-mobile-chat-header] .foxwarm-model-selector-trigger', shown = selector => page.$eval(selector, node => node.checkVisibility())
   await host.api('POST', route('/message'), { text: '持续核对 12 月的流水。' })
   await visible('[data-composer-action="stop"]')
-  await page.tap('.cm-content'); await page.waitForFunction(() => document.activeElement?.matches('.cm-content')); await page.keyboard.type('把上线时间改到周四，')
+  await page.tap('[data-composer-summary]'); await page.waitForFunction(() => document.activeElement?.matches('.cm-content')); await page.keyboard.type('把上线时间改到周四，')
   await page.waitForFunction(() => Object.values(localStorage).some(value => value.includes('把上线时间改到周四'))) // The reloads below bring it back.
-  await phone(508)
+  assert.equal(await shown(voice), true, 'the open box has every control')
+  await page.evaluate(() => document.activeElement.blur()); await visible('[data-composer-summary="draft"]')
   await visible('[data-composer-side-stop]')
-  const crowded = await toolbar()
-  assert(!crowded.effort && crowded.name >= 60 && crowded.name < crowded.full && !crowded.overlap, JSON.stringify(crowded))
-  assert.match(await page.$eval('.foxwarm-model-selector-trigger', node => node.textContent), /opus-5-6.*Medium/, 'the effort stays in the accessible name')
+  assert.equal(await shown(voice), true)
+  await page.setViewport({ width: 360, height: 780, deviceScaleFactor: 2, isMobile: true, hasTouch: true })
+  await page.waitForFunction(selector => !document.querySelector(selector).checkVisibility(), {}, voice)
+  assert.deepEqual(await Promise.all(['[data-composer-side-stop]', '[data-composer-action="send"]'].map(shown)), [true, true])
+  await phone()
+  assert.match(await page.$eval(trigger, node => node.textContent), /^main.*opus-5-6.*Medium/, 'the effort is in the accessible name')
   await shot('crowded-en')
-  await page.tap('.foxwarm-model-selector-trigger'); await visible('[data-model-selector-popup] input[type="range"], [data-model-selector-popup] [role="slider"]')
+  await page.tap(trigger); await visible('[data-model-selector-popup] input[type="range"], [data-model-selector-popup] [role="slider"]')
   await page.keyboard.press('Escape'); await gone('[data-model-selector-popup]')
   for (const [locale, theme] of [['zh-CN', 'light'], ['zh-CN', 'dark']]) {
     await load({ locale, theme }); await visible('[data-composer-side-stop]'); await shot(`crowded-${locale}-${theme}`)

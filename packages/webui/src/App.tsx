@@ -2090,7 +2090,7 @@ function App({ initialSetupPending }: { initialSetupPending: boolean }) {
           sessionDisplayName={sessionRecord?.displayName}
           sessionAliases={sessionRecord?.aliases?.join('\n')}
           onBack={onBack}
-          onNewSession={async () => { try { await handleCreateSession(sessionRecord?.agent || 'main') } catch (error) { window.alert(t('workbench.createSessionFailed', { reason: error instanceof Error ? error.message : String(error) })) } }}
+          waitingSessions={isMobile ? waitingSessions : undefined}
           onOpenTerminal={isMobile && nodeTargets.some(node => node.id === sessionTargetNode(sessionRecord?.currentNode) && getNodeTargetAvailability(node, 'vscode-pty').available) ? () => openTerminalTab({ nodeId: sessionTargetNode(sessionRecord?.currentNode) ?? undefined, path: sessionRecord?.cwd || '/', sourcePaneId }) : undefined}
           onOpenCode={!isMember() && (masterOffered || sessionRecord?.currentNode && sessionRecord.currentNode !== 'master') ? () => openCode(resolveSessionCodeTarget(sessionRecord?.currentNode, sessionRecord?.cwd)) : undefined}
           onOpenCodeFile={isMember() ? undefined : (filePath, lines, target) => {

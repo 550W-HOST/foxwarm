@@ -20,8 +20,8 @@ import { historyModeForTimelineView, useMobileChatViewport, type TimelineView } 
 import { useMessageDeletion } from '../useMessageDeletion'
 import { MessageDeletionBar, MessageSelectionContext, SelectingMessagesContext } from './MessageSelection'
 import { flushSync } from 'react-dom'
-import { Component, memo, type ReactNode, useCallback, useContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react'
-import { ArrowDown, SquarePen, ChevronDown, ChevronUp, MessageSquareText, NotebookText, PanelRight, SquareTerminal, X } from 'lucide-react'
+import { Component, memo, type ComponentProps, type ReactNode, useCallback, useContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { ArrowDown, ChevronDown, ChevronUp, MessageSquareText, NotebookText, PanelRight, SquareTerminal, X } from 'lucide-react'
 import { API_BASE_PATH } from '../config'
 import ChatComposer, { type InsertQuote } from './ChatComposer'
 import { NotifyDeliveryContext, notifyKey } from './MessageReferenceChip'
@@ -70,6 +70,8 @@ import type { ToolCallOutcome } from '../toolCallActivity'
 import { ToolScriptProgressContext } from './ToolScriptProgressContext'
 import { SentVersionContext } from './SentVersionDialog'
 import { RuntimeSwitchProvider } from './RuntimeSwitch'
+import AcpModelPicker from './AcpModelPicker'
+import { ModelSelector } from './ModelPicker'
 import { FailureRetryContext, OpenModelSettingsContext, type FailureRetry } from './SystemEventCard'
 import { ConnectionCardContext, type ConnectionCardHost } from '../connectionNeed'
 import { getTurnKind } from '../conversationTurns'
@@ -77,7 +79,7 @@ import { ThreadCardHeightContext } from './useThreadCardHeightTransition'
 import { isSessionTurnIncomplete } from '../../../shared/src/sessionContinuation'
 import ChatHeaderSubtitle, { type ChatHeaderNodeLaunch } from './ChatHeaderSubtitle'
 import { useI18n } from '../i18n/react'
-import { sessionDisplayTitle, useAgentNameChanges } from '../sessionTitle'
+import { agentTitle, sessionDisplayTitle, useAgentNameChanges } from '../sessionTitle'
 import { useChildView, usePlainPresentation } from '../plainPresentation'
 import { createLatestRequestGate, loadPageOnce, MODEL_OPTIONS_CHANGED_EVENT, refreshModelOptions, runLatestModelOptionsRequest } from '../modelOptionsLoader'
 import { hasBrief, useBriefDocument, useBriefUnread } from '../sessionBrief'
@@ -85,6 +87,8 @@ import { BriefReader, type BriefActions } from './SessionBrief'
 import SessionUiSettingsMenu from './SessionUiSettingsMenu'
 import SessionPanel, { type SessionPanelProps } from './SessionPanel'
 import SessionPanelLayout from './SessionPanelLayout'
+import { useSessionSubtree } from '../useSessionSubtree'
+import { sessionPanelMemory } from '../sessionPanelMemory'
 import { updateSessionPanelPreference, useSessionPanelOpen } from '../sessionPanel'
 import { modalUiActive, shortcutPlatform, workbenchShortcut, workbenchShortcutLabel } from '../workbenchShortcuts'
 import SessionReviewBar, { ReviewBlockContext } from './SessionReviewBar'
@@ -324,7 +328,8 @@ interface ChatProps {
   /** Receives the time of the latest message the user wrote among the loaded history. */
   onLatestUserInput?: (timestamp: number) => void
   onBack?: () => void
-  onNewSession?: () => Promise<void>
+  /** IDs, one per line, of the Sessions that wait for the user's answer or approval. */
+  waitingSessions?: string
   onOpenTerminal?: () => void
   onOpenCode?: () => void
   onOpenCodeFile?: (filePath: string, lines?: { startLine?: number; endLine?: number }, target?: { nodeId: string; resolvedPath: string }) => void
@@ -370,7 +375,7 @@ type StreamingAsrSession = {
   cancel: () => void
 }
 
-const Chat = memo(function Chat({ sessionId, searchShortcutActive = true, canonicalSessionId, sessionDisplayName, sessionAliases = '', webUiIdentityMode = false, surface = 'workbench', aboveInput, onLatestUserInput, onBack, onNewSession, onOpenTerminal, onOpenCode, onOpenCodeFile, onOpenCodeCommit, onOpenModelSettings, onOpenConnections, onOpenSession, onOpenCommandSession, onOpenHistoryReference, resolveSessionName, nodeLaunch, briefActions, runningChildren = 0, sessionPanel, sendKeyMode = 'modEnter', timelineView: chosenView = 'conversation', historyMode: chosenSource, showUsageBadge = true, showUserMessageMetadata = false, showInterAgentMessages = true, onShowInterAgentMessagesChange = () => {}, showCommentary = true, onShowCommentaryChange = () => {}, fullWidth = true, onFullWidthChange = () => {}, onSendKeyModeChange = () => {}, onTimelineViewChange = () => {}, onShowUsageBadgeChange = () => {}, onShowUserMessageMetadataChange = () => {} }: ChatProps) {
+const Chat = memo(function Chat({ sessionId, searchShortcutActive = true, canonicalSessionId, sessionDisplayName, sessionAliases = '', webUiIdentityMode = false, surface = 'workbench', aboveInput, onLatestUserInput, onBack, waitingSessions = '', onOpenTerminal, onOpenCode, onOpenCodeFile, onOpenCodeCommit, onOpenModelSettings, onOpenConnections, onOpenSession, onOpenCommandSession, onOpenHistoryReference, resolveSessionName, nodeLaunch, briefActions, runningChildren = 0, sessionPanel, sendKeyMode = 'modEnter', timelineView: chosenView = 'conversation', historyMode: chosenSource, showUsageBadge = true, showUserMessageMetadata = false, showInterAgentMessages = true, onShowInterAgentMessagesChange = () => {}, showCommentary = true, onShowCommentaryChange = () => {}, fullWidth = true, onFullWidthChange = () => {}, onSendKeyModeChange = () => {}, onTimelineViewChange = () => {}, onShowUsageBadgeChange = () => {}, onShowUserMessageMetadataChange = () => {} }: ChatProps) {
   const { t } = useI18n()
   useAgentNameChanges()
   const viewportSessionId = canonicalSessionId || sessionId
@@ -509,6 +514,9 @@ const Chat = memo(function Chat({ sessionId, searchShortcutActive = true, canoni
   const [panelDocks, setPanelDocks] = useState<boolean | null>(null)
   const [panelFloating, setPanelFloating] = useState(false)
   const panelOpen = useSessionPanelOpen()
+  // On a phone the header's numbers tell the Sessions below this one from the others.
+  const countsSubtree = mobileUi && workbench && !readOnly && !webUiIdentityMode && !isMember()
+  const { subtree: phoneSubtree } = useSessionSubtree(countsSubtree ? viewportSessionId : null, sessionPanelMemory(viewportSessionId))
   const panelMode = !panelEnabled || panelDocks === null ? null : panelDocks ? panelOpen ? 'docked' : null : panelFloating ? 'floating' : null
   const panelToggleRef = useRef<HTMLButtonElement>(null)
   const changePanelDocks = useCallback((docks: boolean) => {
@@ -544,7 +552,6 @@ const Chat = memo(function Chat({ sessionId, searchShortcutActive = true, canoni
   const showBrief = hasBrief(sessionRecord?.brief)
     ? mobileUi || webUiIdentityMode || !briefActions ? () => setBriefOpen(true) : briefActions.openPane
     : undefined
-  const [creatingSession, setCreatingSession] = useState(false)
   const [followingBottom, setFollowingBottom] = useState(true)
   const [showScrollTopButton, setShowScrollTopButton] = useState(false)
   // Whether there is anything to scroll. A reader can be detached in a chat shorter than the view:
@@ -2991,6 +2998,47 @@ const Chat = memo(function Chat({ sessionId, searchShortcutActive = true, canoni
   />
   const insideQueue = conversation && queuedRows.length > 0
 
+  const modelPicker: ComponentProps<typeof ChatComposer>['modelPicker'] = {
+    options: modelOptions,
+    defaults: modelCatalog ?? undefined,
+    currentModelKey: sessionRecord?.modelKey,
+    sessionModel: sessionRecord?.model || null,
+    defaultModelKey: sessionRecord?.defaultModelKey,
+    childModelDefault: sessionRecord?.childModelDefault || null,
+    childModelPolicySource: sessionRecord?.childModelPolicySource,
+    childPolicyChain: sessionRecord?.childPolicyChain,
+    effectiveChildModelKey: sessionRecord?.effectiveChildModelKey,
+    effort: sessionRecord?.effort || null,
+    effectiveEffort: sessionRecord?.effectiveEffort,
+    effortAllowed: sessionRecord?.effortAllowed || [],
+    effortDefault: sessionRecord?.effortDefault || null,
+    childEffortDefault: sessionRecord?.childEffortDefault || null,
+    effectiveChildEffort: sessionRecord?.effectiveChildEffort,
+    childEffortAllowed: sessionRecord?.childEffortAllowed || [],
+    childModelEffortDefault: sessionRecord?.childModelEffortDefault || null,
+    busy: modelBusy,
+    error: modelError,
+    onChangeModel: updateSessionModel,
+    onChangeChildModel: updateChildModel,
+    onChangeEffort: updateSessionEffort,
+    onChangeChildEffort: updateChildEffort,
+    onRefreshModels: refreshModelOptions,
+    refreshing: modelsRefreshing,
+    onOpenModelSettings: onOpenModelSettings || (() => {}),
+  }
+  // Back counts the Sessions that wait elsewhere: not this one, whose request is in view, nor those below it.
+  const waitingElsewhere = useMemo(() => {
+    if (!phoneSubtree && countsSubtree) return 0
+    const here = new Set([viewportSessionId, sessionId, ...(phoneSubtree?.sessions ?? []).map(session => session.id)])
+    return waitingSessions.split('\n').filter(id => id && !here.has(id)).length
+  }, [countsSubtree, phoneSubtree, sessionId, viewportSessionId, waitingSessions])
+  // A phone's line below the title: the Agent and the model, which opens the choice of model.
+  const agentName = agentTitle(ownerAgent || sessionAgent(viewportSessionId))
+  const phoneSubtitle = !mobileUi || webUiIdentityMode || readOnly || sessionMissing ? null
+    : !sessionRecord ? agentName
+    : isExternalRuntime(sessionRecord.runtime) ? <AcpModelPicker key={sessionId} subject={agentName} name={externalRuntimeLabel(sessionRecord) || 'ACP'} runtime={sessionRecord.externalRuntime} disabled={noControls} onChange={changeAcpSelection} />
+    : <ModelSelector key={sessionId} subject={agentName} compact {...modelPicker} />
+
   const renderQueuedFooter = (alignment: 'left' | 'right') => <QueuedMessageStatus
     count={queueFooterCount}
     disabled={!!pendingControl || !!sessionRecord?.runtimeState?.stopping}
@@ -3008,18 +3056,20 @@ const Chat = memo(function Chat({ sessionId, searchShortcutActive = true, canoni
     <MessageQuoteContext.Provider value={quoteController}>
     <NotifyDeliveryContext.Provider value={notifyDeliveries}>
     <ReferenceLinksContext.Provider value={referenceLinks}>
+    <RuntimeSwitchProvider sessionId={sessionId} session={sessionMissing || readOnly ? null : sessionRecord}>
     <div ref={chatRootRef} data-chat-session-id={sessionId} data-chat-surface={workbench ? undefined : surface} style={readOnly ? { ['--chat-composer-offset' as string]: '3rem' } : undefined} data-mobile-chat-ui={mobileUi || undefined} data-chat-connection-state={connectionState} data-compact-composer={compactComposer ? "true" : undefined} className="foxwarm-chat-root relative flex h-full flex-col overflow-hidden">
       {searchOpen && <style>{`::highlight(${searchHighlightName}) { background-color: #facc15; color: #171717; }`}</style>}
       {workbench && <ContentHeader
         icon={<MessageSquareText className="h-5 w-5" />}
         title={sessionDisplayName || sessionDisplayTitle(sessionRecord ?? { id: sessionId })}
         compact={mobileUi}
-        subtitle={webUiIdentityMode || mobileUi ? null : (
+        subtitle={mobileUi ? phoneSubtitle : webUiIdentityMode ? null : (
           <ChatHeaderSubtitle sessionId={sessionId} cwd={sessionRecord?.cwd || memberNode?.cwd} nodeId={sessionRecord?.currentNode} parent={headerParent} nodeLaunch={headerLaunch}
             // Editor workspaces and external runtimes keep the directory their runtime was given.
             onChangeCwd={isMember() || noControls || !sessionRecord || isExternalRuntime(sessionRecord.runtime) || sessionRecord.currentNode?.startsWith('acp-workspace/') ? undefined : updateSessionCwd} />
         )}
         onBack={isMobile ? onBack : undefined}
+        backCount={waitingElsewhere}
         sticky
         below={searchOpen ? (
           <div role="search" className="min-w-0" data-chat-search>
@@ -3073,9 +3123,6 @@ const Chat = memo(function Chat({ sessionId, searchShortcutActive = true, canoni
           <NotebookText size={15} />{t('sessionPanel.brief')}{briefUnread && <span className="h-2 w-2 rounded-full bg-fw-accent"><span className="sr-only">{t('sessionPanel.brief.unread')}</span></span>}
         </button> : (
           <>
-            {mobileUi && onNewSession && <button type="button" aria-label={t('chat.header.newSessionLabel')} data-tooltip={t('chat.header.newSession')} disabled={creatingSession}
-              onClick={async () => { if (creatingSession) return; setCreatingSession(true); try { await onNewSession() } finally { setCreatingSession(false) } }}
-              className="inline-flex h-10 w-10 items-center justify-center rounded-full text-fw-text-strong hover:bg-fw-hover disabled:opacity-50"><SquarePen size={20} /></button>}
             {/* Code opens from the working directory's menu in the subtitle; the header switches the timeline view,
                 and below the sm band the Session options panel does instead. */}
             {!mobileUi && <div className="foxwarm-chat-sm-up"><TimelineViewSwitch view={timelineView} onChange={changeTimelineView} size={belowTabStrip ? 'compact' : 'default'} /></div>}
@@ -3091,6 +3138,7 @@ const Chat = memo(function Chat({ sessionId, searchShortcutActive = true, canoni
             )}
             <SessionUiSettingsMenu
               mobile={mobileUi}
+              title={sessionDisplayName || sessionDisplayTitle(sessionRecord ?? { id: sessionId })}
               prewarm={!noControls && sessionRecord?.effectiveCompactPrewarm && !isExternalRuntime(sessionRecord.runtime) ? {
                 value: sessionRecord.compactPrewarm ?? null, effective: sessionRecord.effectiveCompactPrewarm,
                 background: sessionRecord.asyncCompact !== false, change: updateCompactPrewarm,
@@ -3365,7 +3413,7 @@ const Chat = memo(function Chat({ sessionId, searchShortcutActive = true, canoni
       </div>
 
       {selecting && <MessageDeletionBar deletion={deletion} running={composerBusy} shortcuts={searchShortcutActive} onClose={stopSelecting} onHeightChange={handleBottomBarHeight} />}
-      {!readOnly && <RuntimeSwitchProvider sessionId={sessionId} session={sessionMissing ? null : sessionRecord}><ChatComposer
+      {!readOnly && <ChatComposer
         hidden={selecting}
         ownerAgent={ownerAgent}
         simple={surface === 'simple'}
@@ -3385,32 +3433,7 @@ const Chat = memo(function Chat({ sessionId, searchShortcutActive = true, canoni
         sessionRunning={composerBusy}
         onStop={webUiIdentityMode ? undefined : handleStop}
         asrAvailable={asrAvailable}
-        modelOptions={modelOptions}
-        modelDefaults={modelCatalog ?? undefined}
-        currentModelKey={sessionRecord?.modelKey}
-        sessionModel={sessionRecord?.model || null}
-        defaultModelKey={sessionRecord?.defaultModelKey}
-        childModelDefault={sessionRecord?.childModelDefault || null}
-        childModelPolicySource={sessionRecord?.childModelPolicySource}
-        childPolicyChain={sessionRecord?.childPolicyChain}
-        effectiveChildModelKey={sessionRecord?.effectiveChildModelKey}
-        effort={sessionRecord?.effort || null}
-        effectiveEffort={sessionRecord?.effectiveEffort}
-        effortAllowed={sessionRecord?.effortAllowed || []}
-        effortDefault={sessionRecord?.effortDefault || null}
-        childEffortDefault={sessionRecord?.childEffortDefault || null}
-        effectiveChildEffort={sessionRecord?.effectiveChildEffort}
-        childEffortAllowed={sessionRecord?.childEffortAllowed || []}
-        childModelEffortDefault={sessionRecord?.childModelEffortDefault || null}
-        modelBusy={modelBusy}
-        modelError={modelError}
-        onChangeModel={updateSessionModel}
-        onChangeChildModel={updateChildModel}
-        onChangeEffort={updateSessionEffort}
-        onChangeChildEffort={updateChildEffort}
-        onRefreshModels={refreshModelOptions}
-        modelsRefreshing={modelsRefreshing}
-        onOpenModelSettings={onOpenModelSettings || (() => {})}
+        modelPicker={modelPicker}
         sendKeyMode={sendKeyMode}
         onHeightChange={handleComposerHeightChange}
         onSend={sendFromComposer}
@@ -3422,7 +3445,7 @@ const Chat = memo(function Chat({ sessionId, searchShortcutActive = true, canoni
         onCreateStreamingTranscriber={handleCreateStreamingTranscriber}
         aboveInput={aboveInput ?? <QuestionDock isMobile={isMobile} sendKeyMode={sendKeyMode} />}
         answersQuestion={waitingOnQuestion}
-      /></RuntimeSwitchProvider>}
+      />}
       </SessionPanelLayout>
 
       {!webUiIdentityMode && showDebugInfo && (
@@ -3452,6 +3475,7 @@ const Chat = memo(function Chat({ sessionId, searchShortcutActive = true, canoni
       )}
       {canQuote && <TimelineSelectionBar containerRef={messagesContainerRef} composerRootRef={chatRootRef} resetKey={sessionId} onQuote={insertQuote} />}
     </div>
+    </RuntimeSwitchProvider>
     </ReferenceLinksContext.Provider>
     {quotedFile && <NodeFileViewer file={quotedFile.file} reveal={quotedFile.reveal} returnFocus={quotedFile.from} onOpenCodeFile={onOpenCodeFile} onClose={() => setQuotedFile(null)} />}
     </NotifyDeliveryContext.Provider>

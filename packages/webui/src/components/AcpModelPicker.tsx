@@ -20,8 +20,10 @@ const usageLabels = {
   totalTokens: 'composer.externalRuntime.total',
 } as const
 
-export default function AcpModelPicker({ name, runtime, disabled, onChange }: {
+export default function AcpModelPicker({ name, subject, runtime, disabled, onChange }: {
   name: string
+  /** In the phone's Chat header the picker is the line below the title: this, then the runtime. */
+  subject?: string
   runtime?: ExternalRuntime
   disabled: boolean
   onChange?: ChangeAcpSelection
@@ -71,11 +73,13 @@ export default function AcpModelPicker({ name, runtime, disabled, onChange }: {
   if (!available) {
     const label = <>{name} · {observed || t('composer.externalRuntime.configuredModel')}</>
     const managed = t('composer.externalRuntime.title', { name })
+    if (subject && !runtimeSwitch?.menu) return <span className="min-w-0 truncate" title={managed}>{subject} · {label}</span>
     if (!runtimeSwitch?.menu) return <span className="min-w-0 truncate px-2 text-xs text-fw-text-muted" title={managed}>{label}</span>
     // Nothing to show in a panel yet, so the label opens the runtime menu itself.
     return <button type="button" data-runtime-switch-trigger aria-haspopup="menu" title={managed}
-      className="foxwarm-touch-target inline-flex h-8 min-w-0 max-w-[30rem] shrink items-center gap-1.5 rounded-fw-control px-2.5 text-fw-control text-fw-text-muted hover:bg-fw-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-fw-focus-ring"
+      className={subject ? 'foxwarm-header-model-trigger' : 'foxwarm-touch-target inline-flex h-8 min-w-0 max-w-[30rem] shrink items-center gap-1.5 rounded-fw-control px-2.5 text-fw-control text-fw-text-muted hover:bg-fw-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-fw-focus-ring'}
       onClick={event => { runtimeSwitch.refresh(); runtimeSwitch.openMenu(event.currentTarget, true) }}>
+      {subject && <><span className="foxwarm-header-model-subject">{subject}</span><span aria-hidden="true" className="shrink-0 px-1">·</span></>}
       <span className="truncate">{label}</span>
       <ChevronDown size={14} className="shrink-0" aria-hidden="true" />
     </button>
@@ -124,10 +128,12 @@ export default function AcpModelPicker({ name, runtime, disabled, onChange }: {
   const displayEffort = pendingModel ? null : pendingThoughtLevel ? effortName(selection?.thoughtLevel) || follow : effortName(runtime?.thoughtLevel)
   return <>
     <button type="button" ref={trigger} data-acp-trigger aria-expanded={open} aria-controls={open ? id : undefined} aria-haspopup="dialog"
-      className="foxwarm-model-selector-trigger inline-flex h-8 min-w-0 max-w-[30rem] shrink items-center gap-1.5 rounded-lg px-2.5 text-[13px] text-fw-text-muted hover:bg-fw-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-fw-focus-ring"
+      className={`foxwarm-model-selector-trigger ${subject ? 'foxwarm-header-model-trigger' : 'inline-flex h-8 min-w-0 max-w-[30rem] shrink items-center gap-1.5 rounded-lg px-2.5 text-[13px] text-fw-text-muted hover:bg-fw-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-fw-focus-ring'}`}
       onClick={() => setOpen(!open)} title={observed ? `${title} · ${observed}` : title}>
       {pending && <Clock3 size={14} className={`shrink-0 ${needsChoice ? 'text-fw-warning' : 'text-fw-accent'}`} aria-label={t(needsChoice ? 'composer.externalRuntime.reselect' : 'composer.externalRuntime.pending')} />}
-      <span className="truncate"><span className="font-medium text-fw-text-strong">{display}</span>{displayEffort && ` · ${displayEffort}`}{display !== name && ` · ${name}`}{estimate && ` · ${estimate}`}</span>
+      {subject ? <><span className="foxwarm-header-model-subject">{subject}</span><span aria-hidden="true" className="shrink-0 px-1">·</span>
+        <span className="min-w-0 truncate">{name}{display !== name && ` · ${display}`}</span></>
+      : <span className="truncate"><span className="font-medium text-fw-text-strong">{display}</span>{displayEffort && ` · ${displayEffort}`}{display !== name && ` · ${name}`}{estimate && ` · ${estimate}`}</span>}
       <ChevronDown size={14} className="shrink-0" aria-hidden="true" />
     </button>
     {anchor && horizontal && createPortal(

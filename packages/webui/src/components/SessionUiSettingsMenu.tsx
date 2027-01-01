@@ -32,6 +32,8 @@ interface PrewarmSetting {
 }
 
 interface SessionUiSettingsMenuProps {
+  /** The whole title, which a phone's header may cut. */
+  title?: string
   mobile?: boolean
   session?: SharedSession
   prewarm?: PrewarmSetting
@@ -119,6 +121,7 @@ const TIMELINE_VIEW_LABELS = {
 
 export default function SessionUiSettingsMenu({
   mobile = false,
+  title,
   session,
   prewarm,
   onFind,
@@ -418,6 +421,7 @@ export default function SessionUiSettingsMenu({
       <button
         type="button"
         ref={triggerRef}
+        data-session-options
         onClick={() => setOpen(current => !current)}
         className={`${mobile ? 'inline-flex h-11 w-11 items-center justify-center' : belowTabStrip ? 'p-1.5' : 'p-2'} rounded-lg text-fw-text hover:bg-fw-hover hover:text-fw-text-strong dark:text-fw-text-muted dark:hover:bg-fw-hover dark:hover:text-fw-text-inverse`}
         data-tooltip={t('sessionMenu.title')}
@@ -434,7 +438,8 @@ export default function SessionUiSettingsMenu({
         {shared.kind === 'sent' ? t('members.invite.sent', { name: shared.name }) : t('members.share.done', { name: shared.name })}
       </p>}
       {open && (mobile ? (
-        <BottomSheet panelRef={menuRef} onClose={() => setOpen(false)} data-session-ui-settings-menu="" aria-label={t('sessionMenu.title')}>
+        <BottomSheet panelRef={menuRef} onClose={() => setOpen(false)} data-session-ui-settings-menu="" aria-label={t('sessionMenu.title')}
+          heading={title && <div data-session-menu-title className="shrink-0 break-words border-b border-fw-border px-5 pb-3 pt-1 text-fw-ui font-semibold text-fw-text-strong">{title}</div>}>
           {body}
         </BottomSheet>
       ) : (
