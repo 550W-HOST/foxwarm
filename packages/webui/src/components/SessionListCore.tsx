@@ -1393,7 +1393,8 @@ export default function SessionListCore({ sessions, currentSession, onSelectSess
         {parentSession && !lastInBranch && trunk(level - 1, parentSession.id)}
         <DraggableSessionRow
           session={session}
-          className={`group session-row relative flex items-center rounded cursor-pointer mt-0.5 ${compact ? 'session-row-compact' : ''} ${
+          // `before` covers the gap above the row, so a pointer at rest stays on a row when the rows move.
+          className={`group session-row relative flex items-center rounded cursor-pointer mt-0.5 before:absolute before:inset-x-0 before:-top-0.5 before:h-0.5 before:content-[''] ${compact ? 'session-row-compact' : ''} ${
             isCurrentSession
               ? 'bg-fw-accent-surface dark:bg-fw-accent-surface-strong/30'
               : isMenuTarget ? 'bg-fw-hover' : 'hover:bg-fw-hover dark:hover:bg-fw-hover'

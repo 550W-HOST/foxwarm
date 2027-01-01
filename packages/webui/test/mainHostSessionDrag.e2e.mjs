@@ -98,6 +98,15 @@ test('dragging a Session leaves the list where it is', { timeout: 180_000 }, asy
       return { x: box.x + box.width / 2, y: box.y + box.height / 2 }
     }
 
+    // No gap between rows: one that grows above a resting pointer would leave it there with an arrow.
+    await place(children[2], 0.5)
+    check('between rows', await page.evaluate(list => {
+      const view = document.querySelector(list).getBoundingClientRect()
+      const rows = [...document.querySelectorAll(`${list} [data-session-id]`)].map(item => item.getBoundingClientRect()).filter(box => box.top > view.top + 10 && box.bottom < view.bottom - 60)
+      const under = rows.map(box => document.elementFromPoint(box.left + box.width / 2, box.top - 1))
+      return [rows.length > 5, under.filter(element => !element.closest('[data-session-id]') || getComputedStyle(element).cursor !== 'pointer').length]
+    }, LIST), [true, 0])
+
     // A press alone keeps the pointer cursor; the drag takes the grabbing one.
     let at = await place(children[2], 0.5)
     await page.mouse.move(at.x, at.y)
