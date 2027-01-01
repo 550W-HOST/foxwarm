@@ -10,7 +10,7 @@ import { once } from 'node:events'
 import { writeFile } from 'node:fs/promises'
 import { createServer } from 'node:http'
 import { resolve } from 'node:path'
-import { createHostFixture, sleep, until } from './mainHostFixture.mjs'
+import { createHostFixture, restingBox, sleep, until } from './mainHostFixture.mjs'
 
 const LIST = '[data-session-list-scroll-container]'
 const row = id => `${LIST} [data-session-id="${id}"]`
@@ -101,6 +101,7 @@ test('dragging a Session leaves the list where it is', { timeout: 180_000 }, asy
 
     // No gap between rows: one that grows above a resting pointer would leave it there with an arrow.
     await place(children[2], 0.5)
+    await restingBox(page, row(children[2]))
     check('between rows', await page.evaluate(list => {
       const view = document.querySelector(list).getBoundingClientRect()
       const rows = [...document.querySelectorAll(`${list} [data-session-id]`)].map(item => item.getBoundingClientRect()).filter(box => box.top > view.top + 10 && box.bottom < view.bottom - 60)
@@ -558,7 +559,7 @@ test('a click whose pointer slips opens the row it began on', { timeout: 180_000
     const page = await fixture.openApp()
     await page.setViewport({ width: 1280, height: 800 })
     await page.waitForSelector(row(names[0]))
-    const { box, settled } = dragging(page)
+    const rest = id => restingBox(page, row(id))
     const moves = []
     page.on('request', request => { if (/\/move$/.test(request.url())) moves.push(request.url()) })
     const current = () => page.evaluate(() => document.querySelector('[data-session-current]')?.dataset.sessionId ?? null)
@@ -568,8 +569,9 @@ test('a click whose pointer slips opens the row it began on', { timeout: 180_000
     const overlay = () => page.waitForSelector('[data-session-drag-overlay]', { timeout: 5000 })
     // Presses at a share of the row's width and some pixels above its bottom, then follows a path from there.
     const press = async (id, { above, clickCount = 1 } = {}) => {
-      const at = await box(id), x = at.x + at.width * 0.4, y = at.y + (above ? at.height - above : at.height / 2)
+      const at = await rest(id), x = at.left + at.width * 0.4, y = above ? at.bottom - above : at.top + at.height / 2
       await page.mouse.move(x, y)
+      assert.deepEqual(await rest(id), at, 'the row stays under the pointer')
       await page.mouse.down({ clickCount })
       return { ...at, move: (dx, dy, steps = 3) => page.mouse.move(x + dx, y + dy, { steps }) }
     }
@@ -632,7 +634,7 @@ test('a click whose pointer slips opens the row it began on', { timeout: 180_000
       await at.move(0, dy)
       await page.mouse.up()
       await opens(id)
-      await sleep(200)
+      await rest(id)
       assert.deepEqual([await clicks(), await tabs(), moves], [0, [`${id} preview`], []], `across the edge by ${dy} px`)
     }
     // Across it and back is a plain click, once.
@@ -651,17 +653,17 @@ test('a click whose pointer slips opens the row it began on', { timeout: 180_000
     await overlay()
     await at.move(0, 0)
     await release()
-    await settled()
+    await rest(names[5])
     assert.equal(await current(), names[4], 'left its row')
-    for (const late of [0, 300]) {
+    // Released at once, and after the card has gone.
+    for (const late of [false, true]) {
       at = await press(names[5])
       await at.move(9, 0)
       await overlay()
       await page.keyboard.press('Escape')
-      await sleep(late)
+      if (late) await rest(names[5])
       await page.mouse.up()
-      await settled()
-      await sleep(200)
+      await rest(names[5])
       assert.equal(await current(), names[4], 'cancelled')
     }
     assert.deepEqual(await tabs(), [`${names[4]} preview`])
@@ -730,12 +732,13 @@ test('a drag ends where the button is released, also over a running preview', { 
 
     const page = await fixture.openApp()
     await page.setViewport({ width: 1280, height: 800 })
-    const { lift, settled } = dragging(page)
+    const { lift } = dragging(page)
+    const rest = id => restingBox(page, row(id))
     const moves = []
     page.on('request', request => { if (/\/move$/.test(request.url())) moves.push(request.postData()) })
     const FRAME = 'iframe.artifact-sandbox'
     const current = () => page.evaluate(() => document.querySelector('[data-session-current]')?.dataset.sessionId ?? null)
-    const open = async id => { await page.click(row(id)); await until(async () => await current() === id, `${id} open`) }
+    const open = async id => { await rest(id); await page.click(row(id)); await until(async () => await current() === id, `${id} open`) }
     const dragged = () => page.evaluate(() => document.documentElement.hasAttribute('data-fw-dragging'))
     const unmoved = async label => assert.deepEqual([moves, await parentOf(second), await parentOf(third), await parentOf(viewer)], [[], null, null, null], label)
     // Whether the page or the preview has the pointer can take a moment to change. Both count what they
@@ -769,9 +772,7 @@ test('a drag ends where the button is released, also over a running preview', { 
         await run.click()
       }
       const frame = await page.waitForSelector(FRAME + '[data-ready="true"]', { timeout: 30_000 })
-      await sleep(300)
-      const box = await frame.boundingBox()
-      const at = { x: box.x + box.width / 2, y: Math.min(box.y + box.height / 2, 600) }
+      const box = await restingBox(page, FRAME), at = { x: box.left + box.width / 2, y: Math.min(box.top + box.height / 2, 600) }
       assert.equal(await page.evaluate(({ x, y }, selector) => document.elementFromPoint(x, y)?.matches(selector), at, FRAME), true, 'the preview is in view')
       const outer = await frame.contentFrame()
       inPreview = [outer, ...outer.childFrames()]
@@ -782,10 +783,11 @@ test('a drag ends where the button is released, also over a running preview', { 
     // Cancelled, then released in the preview: the next press counts, on a button too.
     await page.waitForSelector(row(viewer))
     let at = await preview()
+    await rest(third)
     await lift(third)
     await page.mouse.move(at.x, at.y, { steps: 8 })
     await page.keyboard.press('Escape')
-    await settled()
+    await rest(second)
     await releaseInPreview(at)
     await page.hover(row(second))
     await page.click(`${row(second)} .session-menu-trigger`)
@@ -797,19 +799,19 @@ test('a drag ends where the button is released, also over a running preview', { 
     // its way: the page gets what happens over the card, which is under the pointer unless it lags
     // behind. The first movement without the button ends the drag, and nothing is dropped.
     at = await preview()
+    const target = await rest(second)
     await lift(third)
     await page.$eval('[data-session-drag-overlay]', card => card.parentElement.style.setProperty('pointer-events', 'none'))
     await page.$eval(FRAME, frame => frame.style.setProperty('pointer-events', 'auto', 'important'))
     await page.mouse.move(at.x, at.y, { steps: 8 })
     await releaseInPreview(at)
     assert.equal(await dragged(), true, 'the drag goes on until the pointer moves')
-    const target = await (await page.$(row(second))).boundingBox()
-    await page.mouse.move(target.x + target.width + 60, target.y + target.height / 2)
-    await page.mouse.move(target.x + target.width / 2, target.y + target.height / 2, { steps: 5 })
+    await page.mouse.move(target.left + target.width + 60, target.top + target.height / 2)
+    await page.mouse.move(target.left + target.width / 2, target.top + target.height / 2, { steps: 5 })
     await page.waitForFunction(() => !document.querySelector('[data-session-drag-overlay]') && !document.documentElement.hasAttribute('data-fw-dragging'), { timeout: 3000 })
     assert.equal(await current(), viewer, 'nothing dropped')
     await open(second)
-    await sleep(500)
+    await rest(second)
     await unmoved('after a lost release')
 
     // Ordinarily the page gets it: the Session opens in the pane, and the next click is a click.
@@ -819,10 +821,10 @@ test('a drag ends where the button is released, also over a running preview', { 
     await reaches([page], at, 'the page has the pointer over the preview')
     await page.mouse.up()
     await until(async () => await current() === third, 'dropped into the pane')
-    await settled()
+    await rest(second)
     assert.equal(await dragged(), false)
     await open(second)
-    await sleep(500)
+    await rest(second)
     await unmoved('after a release over the preview')
   } catch (error) {
     await fixture.retainDiagnostics()

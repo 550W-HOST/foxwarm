@@ -4,7 +4,7 @@ import { createServer } from 'node:http'
 import { once } from 'node:events'
 import { mkdir, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
-import { chooseManagementSection, createHostFixture, sleep, until } from './mainHostFixture.mjs'
+import { chooseManagementSection, createHostFixture, restingBox, sleep, until } from './mainHostFixture.mjs'
 import { waitForWebUiReady } from './webuiReadiness.mjs'
 import { functionCall, responsesHistory } from './ctlModelCalls.mjs'
 import { catalog } from './i18nCatalog.mjs'
@@ -195,11 +195,15 @@ async function scenario(locale) {
       assert([11, 12].some(count => text === status.text('status.plain.longRunning', { count })), text)
       await shot(shifted, `${locale}-${device}-long-work`)
       // It starts where the text of a reply does.
-      const left = (selector, start) => shifted.evaluate((selector, start) => {
-        const element = [...document.querySelectorAll(selector)].find(element => element.textContent.startsWith(start)), range = document.createRange()
-        range.selectNodeContents(element)
-        return Math.round(range.getClientRects()[0].left)
-      }, selector, start)
+      const left = async (selector, start) => {
+        await shifted.waitForFunction((selector, start) => [...document.querySelectorAll(selector)].some(element => element.textContent.startsWith(start)), { timeout: 15000 }, selector, start)
+        await restingBox(shifted, selector)
+        return await shifted.evaluate((selector, start) => {
+          const element = [...document.querySelectorAll(selector)].find(element => element.textContent.startsWith(start)), range = document.createRange()
+          range.selectNodeContents(element)
+          return Math.round(range.getClientRects()[0].left)
+        }, selector, start)
+      }
       const hintLeft = await left('[data-long-running-hint]', '')
       await shifted.evaluate(id => localStorage.setItem('foxwarm_simple_topic_v1', id), trip)
       await shifted.reload({ waitUntil: 'networkidle0' })

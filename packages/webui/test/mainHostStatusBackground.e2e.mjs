@@ -9,6 +9,7 @@ import { createServer } from 'node:http'
 import { once } from 'node:events'
 import { mkdir, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
+import { isDeepStrictEqual } from 'node:util'
 import sharp from 'sharp'
 import { createHostFixture, sleep, until } from './mainHostFixture.mjs'
 import { screenshotDir } from './screenshots.mjs'
@@ -100,6 +101,7 @@ try {
   }
   // The line starts where the text of the messages does.
   const aligned = async (target, label) => {
+    await target.waitForFunction(() => [...document.querySelectorAll('[data-chat-timeline="committed"] p')].some(element => element.textContent.startsWith('The exports folder')), { timeout: 15000 })
     const at = await target.evaluate(() => {
       const text = [...document.querySelectorAll('[data-chat-timeline="committed"] p')].find(element => element.textContent.startsWith('The exports folder')), range = document.createRange()
       range.selectNodeContents(text)
@@ -131,8 +133,8 @@ try {
   const busyPlaces = await places(); assert.equal(busyPlaces.slotHeight, 56); assert.equal(busyPlaces.line, busyPlaces.slot + 32)
   await aligned(page, 'full width')
   await page.evaluate(() => { localStorage.setItem('foxwarm_chat_full_width_v1', 'false') }); await open(); await reads('1 command · 2 child sessions running'); await aligned(page, 'limited width')
-  await page.evaluate(() => { localStorage.removeItem('foxwarm_chat_full_width_v1') }); await open(); await reads('1 command · 2 child sessions running'); await sleep(500)
-  assert.deepEqual(await places(), busyPlaces)
+  await page.evaluate(() => { localStorage.removeItem('foxwarm_chat_full_width_v1') }); await open(); await reads('1 command · 2 child sessions running')
+  await until(async () => isDeepStrictEqual(await places(), busyPlaces), 'the same places').catch(async () => assert.deepEqual(await places(), busyPlaces))
   await shot('desktop-light-both')
   const recording = shots && await record(join(shots, 'status-changes.webp'), await page.$eval('[data-processing-status-slot]', element => { const { left, top } = element.getBoundingClientRect(); return { left: Math.round(left) - 12, top: Math.round(top) - 70, width: 640, height: 150 } }))
   const steps = [['Comparing the two exports', () => release('think')], ['Count the rows', () => release('call')], ['Check the totals', () => writeFile(join(fixture.work, 'counted'), '')], ['until the second export', () => writeFile(join(fixture.work, 'checked'), '')]]
