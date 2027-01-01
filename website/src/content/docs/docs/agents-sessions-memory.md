@@ -51,6 +51,37 @@ New Sessions, and existing Sessions at their next normal refresh, pick up memory
 /session refresh-snapshot [session-id]
 ```
 
+## Proposals
+
+A review looks through a Session's work for lessons worth keeping and turns them into proposals: suggested changes to memory or Skills. Nothing changes until an administrator accepts one. Proposals are in Full mode, under **Proposals** at the top of the sidebar.
+
+### Start a review
+
+Review is off for each Agent until you turn it on: open **Proposals**, choose **Review settings**, select the Agent and turn on **Review**. Then:
+
+- **Review a Session:** open the Session's menu in the sidebar and choose **Review recent work**. It covers what has happened since the last review. In the conversation, `/review` does the same, and `/review msg#20-60` reviews only those messages. A review makes model requests with the Session's model.
+- **Review facts across Sessions:** turn on **Weekly fact promotion** in **Review settings**, or choose **Run fact promotion now**. It looks at facts recorded when conversations were compacted, in this Agent and the Agents it shares memory with.
+
+### What a proposal is based on
+
+Each proposal from a Session review says why it was made, and links to the messages behind it:
+
+- **Happened more than once:** the same thing came up repeatedly.
+- **Stated by the user:** you said that something should hold from now on. Your words are quoted.
+- **Existing text is wrong:** memory or a Skill says something that turned out to be incorrect.
+
+### See how a review went
+
+Choose **View process** in the bar above the reviewed conversation, or under **Recent runs** in **Review settings**. You see what the model was given, what it read and its answer, also while the review is still running. For fact promotion, you can also open the Agent's `fact-review` Session and select a run.
+
+### Accept or reject
+
+Open a proposal to compare the change with the current file:
+
+- **Accept** applies it. **Edit and accept** lets you change the text first. Sessions pick up changed memory as described in [When changes take effect](#when-changes-take-effect).
+- **Reject** discards it. Later reviews see the reason if you give one.
+- **Suggested tasks** are about something a review can't change itself, such as a project file. **Hand off as a task** gives one to a Session, which decides what to do.
+
 ## Sessions
 
 A **Session** is one conversation of an Agent. It has its own history, message queue, model choice and current [Node](/docs/nodes/). One Agent can have a main Session plus separate threads for reviews, experiments or recurring jobs, all sharing the Agent's memory.
