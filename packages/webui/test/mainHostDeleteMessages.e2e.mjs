@@ -17,7 +17,9 @@ const fixture = await createHostFixture('delete-messages')
 const shots = process.env.FOXWARM_SCREENSHOT_DIR
 if (shots) await mkdir(shots, { recursive: true })
 const failures = [], requests = []
-let release = () => {}
+let release = null
+let releaseEarly = false
+const releaseModel = () => { if (release) release(); else releaseEarly = true }
 const turns = [
   ['Which regions changed in the second survey?', { summary: 'Compare the two editions', command: 'printf "north 412 418\\nsouth 390 390\\neast 275 281\\n"' }, 'North and East changed. South kept its total:\n\n| Region | First | Second |\n| --- | --- | --- |\n| North | 412 | 418 |\n| South | 390 | 390 |\n| East | 275 | 281 |'],
   ['Draft a short note about it for the team.', null, 'Here is a draft:\n\n> The second survey counts late answers. North gains 6 and East gains 6; South is unchanged. Details are in [the table](https://example.com/table).'],
@@ -39,7 +41,13 @@ const model = createServer(async (request, response) => {
     let output
     if (turn) output = turn[1] && !step ? call('exec', turn[1]) : say(turn[2])
     else if (compact) output = step ? say('Summed up.') : call('submit_compact_plan', { inContext: true, replaceAsBlocks: [{ level: 1, sourceKind: 'message', sourceStart: +compact[1], sourceEnd: +compact[2], summary: 'The survey questions were answered and the note was drafted.' }] })
-    else if (text.includes('Check the appendix')) { await new Promise(done => { release = done }); output = say('The appendix is checked.') }
+    else if (text.includes('Check the appendix')) {
+      await new Promise(done => {
+        release = () => { release = null; done() }
+        if (releaseEarly) { releaseEarly = false; release() }
+      })
+      output = say('The appendix is checked.')
+    }
     else output = say('Nothing else for now.')
     response.writeHead(200, { 'content-type': 'text/event-stream' })
     response.end('data: ' + JSON.stringify({ type: 'response.completed', response: { output, usage: { input_tokens: 40, output_tokens: 4 } } }) + '\n\n')
@@ -131,7 +139,7 @@ try {
   await page.waitForFunction(() => document.querySelector('[data-deletion-delete]').disabled && document.querySelector('[data-deletion-note]')?.textContent.includes('running'))
   assert.deepEqual(await chosen(), ['m' + wrong], 'a new message keeps the choice')
   const refused = await remove('work', [wrong]); assert.equal(refused.status, 409); assert.equal(refused.body.code, 'SESSION_RUNNING')
-  release(); await idle('work')
+  releaseModel(); await idle('work')
   await page.waitForFunction(() => !document.querySelector('[data-deletion-delete]').disabled)
 
   // A rewrite meanwhile drops the choice.
@@ -189,7 +197,7 @@ try {
       await press(`[data-select-row="b${block.id}"]`); await press(row(left)); await press(row(left + 1)); await sleep(250); await shot('2-chosen')
       await page.click('[data-deletion-delete]'); await sleep(250); await shot('3-confirm'); await page.keyboard.press('Escape'); await sleep(150)
       await fixture.api('POST', route('work') + '/message', { text: 'Check the appendix too.' }); await page.waitForSelector('[data-deletion-note]'); await sleep(250); await shot('4-running')
-      release(); await idle('work'); await sleep(200)
+      releaseModel(); await idle('work'); await sleep(200)
       const extra = (await history('work')).filter(row => row.__meta.seq > rows.at(-1).__meta.seq).map(row => row.__meta.seq)
       await remove('work', extra); await page.waitForSelector('[role="alert"][data-deletion-note]'); await sleep(200); await shot('5-changed')
     }
@@ -224,7 +232,7 @@ try {
   console.error(failures.join('\n') + '\nMain output:\n' + (fixture.output ?? ''))
   throw error
 } finally {
-  release()
+  releaseModel()
   try { await fixture.cleanup() } catch (error) { if (!failed) throw error; console.error('Cleanup also failed: ' + error.message) }
   model.closeAllConnections(); await new Promise(done => model.close(done))
 }
