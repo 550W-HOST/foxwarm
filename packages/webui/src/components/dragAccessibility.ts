@@ -42,7 +42,7 @@ export function useDragAccessibility(): { screenReaderInstructions: ScreenReader
       onDragOver: ({ active, over }) => over
         ? t('workbench.drag.over', { item: itemName(active, t), target: targetName(over, t) })
         : t('workbench.drag.notOver', { item: itemName(active, t) }),
-      onDragEnd: ({ active, over }) => slippedClick(active)
+      onDragEnd: ({ active, over }) => slippedClick()
         ? t('workbench.drag.cancelled', { item: itemName(active, t) })
         : over
           ? t('workbench.drag.droppedOver', { item: itemName(active, t), target: targetName(over, t) })

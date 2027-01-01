@@ -14,8 +14,8 @@ Dragging Session rows out of the [Session list](./webui-session-list.md) into a 
 | `shouldEnableSessionListDrag(requested, primaryPointerCoarse)` | sessionListDrag.ts | Disables row drag affordances when the list opts out or the primary pointer is coarse |
 | `useSessionListAutoScroll(dragging)` | sessionListDrag.ts | dnd-kit auto-scroll options for the workbench: when the list may scroll during a drag |
 | `sessionRowAt(point)`, `isSessionRowInView(sessionId)` | sessionListDrag.ts | The Session whose row can be seen at a point, and whether a row can be seen in the list |
-| `PressSensor` | dragPress.ts | dnd-kit's pointer sensor for the whole workbench; also follows each press from pointer-down, and drops the browser's own click and double-click once the press became a drag |
-| `slippedClick(active)` | dragPress.ts | At the end of a drag: the click to run instead when the pointer only slipped, else null |
+| `PressSensor` | dragPress.ts | dnd-kit's pointer sensor for the whole workbench; also follows each press from pointer-down: takes a click that ended just across an edge, drops the browser's own click and double-click once the press became a drag, and cancels a drag whose release got lost |
+| `slippedClick()` | dragPress.ts | At the end of a drag: the click to run instead when the pointer only slipped, else null |
 | `elementUnderDrag(point)` | dragPress.ts | The topmost element at a point, ignoring the dragged card |
 | `shouldActivateSessionListDrag(enabled, pointerType)` | sessionListDrag.ts | Lets only mouse pointer events activate the dnd-kit row sensor, preventing touch/pen swipe activation |
 
@@ -49,11 +49,18 @@ The same rule covers what else moved the list or acted unasked:
 [2027-01-01] User-reported: with a touchpad a click on a row easily became a drag, and the Session didn't open. A drag starts after 6 px, so it still counts as a click of the row or tab it began on when, until the release,
 
 - the pointer never left that row or tab, however far it moved along it; or
-- it stayed within 16 px of the press (`CLICK_SLIP_PX`), even if it ends on the next row or tab. From the middle of a Normal row (40 px, 2 px apart) the next row takes a drop only after 33 px, and tabs are at least 88 px wide, so an intended move is longer.
+- it stayed within 16 px of the press (`CLICK_SLIP_PX`), even if it ends on the next row or tab. From the middle of a Normal row (40 px, 2 px apart) the next row takes a drop only after 33 px, and tabs are at least 88 px wide, so an intended move is longer. This includes a slip of at most 6 px across an edge, which never becomes a drag: the browser gives that click to what both rows or tabs are in, so `PressSensor` runs it for the one pressed.
 
 Such a click does what a plain one does (preview tab, focus), changes no parent and no tab order, and the card goes at once instead of flying back. It also counts in a double-click: the tab is kept when the second click slips. After a slipped first click the browser decides as always, by how near the two presses are; otherwise they are two clicks and the tab stays a preview. A pointer that left the row and came back, or Escape, cancels: nothing opens, also when the button is released later.
 
 Rows don't open on press, as Firefox's and VS Code's tabs do: dragging a Session into a pane or onto another Session would first replace the Chat being read.
+
+### D-drag-release
+
+[2027-01-01] A drag ends where the button is released, and a lost release drops nothing. A frame takes the pointer events over it: a release over a running preview never reached the page, the card kept following the pointer, and the next click moved the Session under the row it hit.
+
+- While anything is dragged, every `iframe` ignores the pointer (`html[data-fw-dragging] iframe` in `index.css`), Code and previews alike, so the page gets the release and the pane takes the drop.
+- A release can still go elsewhere: to another window or browser tab, or to a frame after Escape. A pointer movement without a pressed button, or a new press anywhere, then ends the old press as `pointercancel`: a drag still running is cancelled, and nothing is left that would swallow the next click.
 
 ### D-session-drag-pinned
 
@@ -61,4 +68,4 @@ Rows don't open on press, as Firefox's and VS Code's tabs do: dragging a Session
 
 ## Tests
 
-`mainHostSessionDrag.e2e.mjs` drags with a real mouse and compares rows, list box and scroll position every frame, from the middle and both edges of the list; it also covers the cursor, scrolling at the edges, cancelled drags, drops over the toolbar, clicks, no gap between rows and dropping on a row. A second test covers drops on pinned rows, grouped and not, and the rows' hover text. A third covers two drops in turn with the number of list requests, a refused move, a late answer and a drop on the question hint. A fourth covers clicks whose pointer slips, from a focused composer with and without text, within the row and onto the next, double-clicks, leaving the row and Escape; `mainHostTabPointer.e2e.mjs` covers the same for tabs. `mainHostDragOverlay.e2e.mjs` covers how the overlay leaves.
+`mainHostSessionDrag.e2e.mjs` drags with a real mouse and compares rows, list box and scroll position every frame, from the middle and both edges of the list; it also covers the cursor, scrolling at the edges, cancelled drags, drops over the toolbar, clicks, no gap between rows and dropping on a row. A second test covers drops on pinned rows, grouped and not, and the rows' hover text. A third covers two drops in turn with the number of list requests, a refused move, a late answer and a drop on the question hint. A fourth covers clicks whose pointer slips, from a focused composer with and without text, within the row and onto the next, slips too short for a drag across an edge, double-clicks, leaving the row and Escape; `mainHostTabPointer.e2e.mjs` covers the same for tabs. A fifth releases over a running React preview: normally, after Escape, and with the release lost to the frame, comparing the parents on the server. `mainHostDragOverlay.e2e.mjs` covers how the overlay leaves.

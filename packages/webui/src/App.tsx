@@ -9,7 +9,7 @@ import { AutomationLinkContext, type AutomationTrigger } from './automationLink'
 import type { TaskFocusRequest } from './components/TasksView'
 import type { ProposalFocusRequest } from './components/ProposalsView'
 import { OPEN_PROPOSALS_EVENT, useOpenProposalCount, type OpenProposalsDetail } from './proposals'
-import { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from 'react'
+import { Suspense, lazy, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from 'react'
 import { DndContext, DragOverlay, pointerWithin, useSensor, useSensors, type DropAnimation, type DragCancelEvent, type DragEndEvent, type DragStartEvent, type Modifier } from '@dnd-kit/core'
 import { getEventCoordinates } from '@dnd-kit/utilities'
 import { Plus } from 'lucide-react'
@@ -2290,10 +2290,11 @@ function App({ initialSetupPending }: { initialSetupPending: boolean }) {
     return props ? <WorkbenchPane {...props} /> : null
   }
 
-  // One owner for the drag cursor and text selection: the attribute follows draggingItem, which
-  // drag end, cancel (Escape) and drops outside all clear. See [data-fw-dragging] in index.css.
+  // One owner for the drag cursor, text selection and frames that ignore the pointer: the attribute
+  // follows draggingItem, which drag end, cancel (Escape) and drops outside all clear. See
+  // [data-fw-dragging] in index.css.
   const dragging = draggingItem !== null
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (!dragging) return
     document.documentElement.setAttribute('data-fw-dragging', '')
     return () => document.documentElement.removeAttribute('data-fw-dragging')
@@ -2352,7 +2353,7 @@ function App({ initialSetupPending }: { initialSetupPending: boolean }) {
 
     setDraggingItem(null)
 
-    const click = slippedClick(event.active)
+    const click = slippedClick()
     if (click) {
       setDropAnimation(null)
       click()

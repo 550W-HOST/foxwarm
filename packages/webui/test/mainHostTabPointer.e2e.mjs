@@ -189,6 +189,16 @@ test('a click on a tab whose pointer slips still selects it', async () => {
     await shows(name); await gone()
     assert.deepEqual((await only()).tabIds, tabs.map(id))
   }
+  // Too short for a drag, but across the edge: into the space between the tabs, and onto the next one.
+  await page.evaluate(() => { window.__clicks = 0; window.addEventListener('click', () => { window.__clicks++ }) })
+  for (const [name, dx] of [['sdk', 3], ['weekly', 6]]) {
+    const at = await press(name, { fromRight: 1 })
+    await at.move(dx)
+    assert.notEqual((await under({ x: at.right - 1 + dx, y: at.top + at.height / 2 })).tab, id(name))
+    await page.mouse.up()
+    await shows(name); await sleep(150)
+    assert.deepEqual([(await only()).tabIds, await page.evaluate(() => window.__clicks)], [tabs.map(id), 0])
+  }
   // Out of the tab and back, or cancelled: the shown tab stays.
   let at = await press('sdk')
   await at.move(0, 200); await overlay(); await at.move(0); await page.mouse.up()

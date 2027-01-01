@@ -9,6 +9,7 @@ import assert from 'node:assert/strict'
 import { once } from 'node:events'
 import { writeFile } from 'node:fs/promises'
 import { createServer } from 'node:http'
+import { resolve } from 'node:path'
 import { createHostFixture, sleep, until } from './mainHostFixture.mjs'
 
 const LIST = '[data-session-list-scroll-container]'
@@ -623,6 +624,27 @@ test('a click whose pointer slips opens the row it began on', { timeout: 180_000
     await opens(names[4])
     assert.deepEqual([moves, await parentOf(names[4])], [[], null])
 
+    // Too short for a drag, but across the edge: the browser gives that click to neither row.
+    await page.evaluate(() => { window.__clicks = 0; window.addEventListener('click', () => { window.__clicks++ }) })
+    const clicks = () => page.evaluate(() => { const count = window.__clicks; window.__clicks = 0; return count })
+    for (const [id, dy] of [[names[5], 5], [names[4], 6]]) {
+      at = await press(id, { above: 1 })
+      await at.move(0, dy)
+      await page.mouse.up()
+      await opens(id)
+      await sleep(200)
+      assert.deepEqual([await clicks(), await tabs(), moves], [0, [`${id} preview`], []], `across the edge by ${dy} px`)
+    }
+    // Across it and back is a plain click, once.
+    at = await press(names[5], { above: 1 })
+    await at.move(0, 5)
+    await at.move(0, -2)
+    await page.mouse.up()
+    await opens(names[5])
+    assert.equal(await clicks(), 1)
+    await page.click(row(names[4]))
+    await opens(names[4])
+
     // Further away and back, or cancelled: nothing opens.
     at = await press(names[5])
     await at.move(0, at.height * 1.5)
@@ -668,11 +690,119 @@ test('a click whose pointer slips opens the row it began on', { timeout: 180_000
     await page.mouse.up({ clickCount: 2 })
     await until(async () => (await tabs()).includes(names[8]), 'kept, the first click slipped')
     await opens(names[8])
+    at = await press(names[9], { above: 1 })
+    await page.mouse.up()
+    at = await press(names[9], { above: 1, clickCount: 2 })
+    await at.move(0, 5)
+    await page.mouse.up({ clickCount: 2 })
+    await until(async () => (await tabs()).includes(names[9]), 'kept, the second click ended just across the edge')
     assert.deepEqual(moves, [])
   } catch (error) {
     await fixture.retainDiagnostics()
     throw error
   } finally {
     await fixture.cleanup()
+  }
+})
+
+// A frame takes the pointer events over it, so a release there once left the card following the
+// pointer, and the next click moved the Session. The preview is a real one, published by the model.
+test('a drag ends where the button is released, also over a running preview', { timeout: 180_000 }, async () => {
+  const example = resolve('skills/react-artifacts/examples/sorting.json')
+  const model = createServer(async (request, response) => {
+    let raw = ''
+    for await (const chunk of request) raw += chunk
+    const output = raw.includes('function_call_output')
+      ? [{ type: 'message', role: 'assistant', content: [{ type: 'output_text', text: 'The example is ready.' }] }]
+      : [{ type: 'function_call', call_id: 'publish', name: 'ctl', arguments: JSON.stringify({ command: 'artifact publish @file', values: { file: example } }) }]
+    response.writeHead(200, { 'content-type': 'text/event-stream' })
+    response.end('data: ' + JSON.stringify({ type: 'response.completed', response: { output, usage: { input_tokens: 40, output_tokens: 4 } } }) + '\n\n')
+  })
+  model.listen(0, '127.0.0.1'); await once(model, 'listening')
+  const fixture = await createHostFixture('session-drag-frame')
+  try {
+    await writeFile(fixture.modelPath, `default: local/wire\nproviders:\n  local:\n    providerType: openai-responses\n    baseUrl: http://127.0.0.1:${model.address().port}\n    models: [wire]\n`)
+    await fixture.start()
+    const { api, route, create, parentOf } = sessionsOf(fixture)
+    const [viewer, second, third] = [await create('viewer'), await create('second'), await create('third')]
+    await api('POST', route(viewer) + '/message', { text: 'Create the example.' })
+    await until(async () => { const { session, messages } = await api('GET', route(viewer) + '/history'); return !session.busy && JSON.stringify(messages).includes('The example is ready.') }, 'the preview', 60_000)
+
+    const page = await fixture.openApp()
+    await page.setViewport({ width: 1280, height: 800 })
+    const { lift, settled } = dragging(page)
+    const moves = []
+    page.on('request', request => { if (/\/move$/.test(request.url())) moves.push(request.postData()) })
+    const FRAME = 'iframe.artifact-sandbox'
+    const current = () => page.evaluate(() => document.querySelector('[data-session-current]')?.dataset.sessionId ?? null)
+    const open = async id => { await page.click(row(id)); await until(async () => await current() === id, `${id} open`) }
+    const dragged = () => page.evaluate(() => !!document.querySelector('[data-session-drag-overlay]') || document.documentElement.hasAttribute('data-fw-dragging'))
+    const unmoved = async label => assert.deepEqual([moves, await parentOf(second), await parentOf(third), await parentOf(viewer)], [[], null, null, null], label)
+    // The middle of the running preview.
+    const preview = async () => {
+      if (await current() !== viewer) await open(viewer)
+      if (!await page.$(FRAME + '[data-ready="true"]')) {
+        const run = await page.waitForSelector('.artifact-run-placeholder', { timeout: 30_000 })
+        await run.evaluate(element => element.scrollIntoView({ block: 'center' }))
+        await run.click()
+      }
+      const frame = await page.waitForSelector(FRAME + '[data-ready="true"]', { timeout: 30_000 })
+      await sleep(300)
+      const box = await frame.boundingBox()
+      const at = { x: box.x + box.width / 2, y: Math.min(box.y + box.height / 2, 600) }
+      assert.equal(await page.evaluate(({ x, y }, selector) => document.elementFromPoint(x, y)?.matches(selector), at, FRAME), true, 'the preview is in view')
+      return at
+    }
+
+    // Cancelled, then released in the preview: the next press counts, on a button too.
+    await page.waitForSelector(row(viewer))
+    let at = await preview()
+    await lift(third)
+    await page.mouse.move(at.x, at.y, { steps: 8 })
+    await page.keyboard.press('Escape')
+    await settled()
+    await page.mouse.up()
+    await page.hover(row(second))
+    await page.click(`${row(second)} .session-menu-trigger`)
+    await page.waitForSelector('[role="menu"]', { timeout: 3000 })
+    await page.keyboard.press('Escape')
+    await page.waitForSelector('[role="menu"]', { hidden: true })
+
+    // The release gets lost after all: the frame takes it in spite of the page. The first movement
+    // without the button ends the drag, and nothing is dropped.
+    at = await preview()
+    await lift(third)
+    await page.$eval(FRAME, frame => frame.style.setProperty('pointer-events', 'auto', 'important'))
+    await page.mouse.move(at.x, at.y, { steps: 8 })
+    await sleep(200)
+    await page.mouse.up()
+    assert.equal(await dragged(), true, 'the page did not get the release')
+    const target = await (await page.$(row(second))).boundingBox()
+    await page.mouse.move(target.x + target.width + 60, target.y + target.height / 2)
+    await page.mouse.move(target.x + target.width / 2, target.y + target.height / 2, { steps: 5 })
+    await page.waitForFunction(() => !document.querySelector('[data-session-drag-overlay]') && !document.documentElement.hasAttribute('data-fw-dragging'), { timeout: 3000 })
+    assert.equal(await current(), viewer, 'nothing dropped')
+    await open(second)
+    await sleep(500)
+    await unmoved('after a lost release')
+
+    // Ordinarily the page gets it: the Session opens in the pane, and the next click is a click.
+    at = await preview()
+    await lift(third)
+    await page.mouse.move(at.x, at.y, { steps: 8 })
+    await sleep(350)
+    await page.mouse.up()
+    await until(async () => await current() === third, 'dropped into the pane')
+    await settled()
+    assert.equal(await dragged(), false)
+    await open(second)
+    await sleep(500)
+    await unmoved('after a release over the preview')
+  } catch (error) {
+    await fixture.retainDiagnostics()
+    throw error
+  } finally {
+    await fixture.cleanup()
+    await new Promise(done => model.close(done))
   }
 })

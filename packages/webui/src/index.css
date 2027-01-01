@@ -3631,12 +3631,13 @@ html[data-foxwarm-frame-layer] .foxwarm-frame-strip { display: none; }
 @media (forced-colors: active) { .foxwarm-frame-strip { background: Canvas; } }
 
 /* While a dnd-kit drag is active (tab, pane or session) the cursor stays `grabbing` over every
- * element, including the overlay and drop targets, and the drag never selects page text. Only the
- * cursor and user-select properties are set, so window-frame app-region surfaces are unaffected,
- * and iframe contents keep their own cursor because the rule cannot cross the frame boundary. */
+ * element, including the overlay and drop targets, and the drag never selects page text. Frames
+ * ignore the pointer, or the release over one would never reach the page. No app-region is set, so
+ * window-frame surfaces are unaffected. */
 html[data-fw-dragging], html[data-fw-dragging] * {
   cursor: grabbing !important; user-select: none !important; -webkit-user-select: none !important;
 }
+html[data-fw-dragging] iframe { pointer-events: none !important; }
 
 /* Framed desktop layout ([D-window-frame], direction C): the window background is chrome;
  * the title row, the sidebar and the status row sit on it, and only the panes are cards
