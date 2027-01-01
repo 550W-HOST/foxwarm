@@ -181,9 +181,11 @@ public sealed partial class HostedAgentStoreTests
         Assert.DoesNotContain("approv", error, StringComparison.OrdinalIgnoreCase);
         Assert.False(fixture.Store.FileExists("main", "memory/x.md"));
         // Surrounding whitespace is the policy's, and a reduced key is what must be a store path.
-        foreach (var root in new[] { " ${agent.memoryDir}/notes ", "${agent.memoryDir}/C:/../notes", "${agent.memoryDir}/C:" })
+        foreach (
+            var (index, root) in new[] { " ${agent.memoryDir}/notes ", "${agent.memoryDir}/C:/../notes", "${agent.memoryDir}/C:" }.Index()
+        )
             await fixture.Manager.CreateAgentAsync(
-                "boxed" + Math.Abs(root.GetHashCode() % 1000),
+                $"boxed{index}",
                 createMainSession: false,
                 rules: new JsonArray(
                     new JsonObject
