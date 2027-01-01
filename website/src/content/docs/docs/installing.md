@@ -132,7 +132,7 @@ To choose directories or a release:
 curl -fsSL https://foxwarm.net/install-foxwarm.sh | bash -s -- \
   --dir "$PWD/foxwarm" \
   --data-dir "$PWD/foxwarm-data" \
-  --version 0.14.0
+  --version 0.15.0
 ```
 
 `--package FILE` installs an already downloaded package, and `--no-start` installs without starting. You can read the [installer](https://github.com/550W-HOST/foxwarm/blob/main/install-foxwarm.sh) before running it.

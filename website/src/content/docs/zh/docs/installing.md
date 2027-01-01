@@ -130,7 +130,7 @@ curl -fsSL https://foxwarm.net/install-foxwarm.sh | bash
 curl -fsSL https://foxwarm.net/install-foxwarm.sh | bash -s -- \
   --dir "$PWD/foxwarm" \
   --data-dir "$PWD/foxwarm-data" \
-  --version 0.14.0
+  --version 0.15.0
 ```
 
 `--package FILE` 安装已下载的安装包，`--no-start` 只安装不启动。运行前可以先阅读[安装脚本](https://github.com/550W-HOST/foxwarm/blob/main/install-foxwarm.sh)。
