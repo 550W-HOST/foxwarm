@@ -736,8 +736,30 @@ test('a drag ends where the button is released, also over a running preview', { 
     const FRAME = 'iframe.artifact-sandbox'
     const current = () => page.evaluate(() => document.querySelector('[data-session-current]')?.dataset.sessionId ?? null)
     const open = async id => { await page.click(row(id)); await until(async () => await current() === id, `${id} open`) }
-    const dragged = () => page.evaluate(() => !!document.querySelector('[data-session-drag-overlay]') || document.documentElement.hasAttribute('data-fw-dragging'))
+    const dragged = () => page.evaluate(() => document.documentElement.hasAttribute('data-fw-dragging'))
     const unmoved = async label => assert.deepEqual([moves, await parentOf(second), await parentOf(third), await parentOf(viewer)], [[], null, null, null], label)
+    // Whether the page or the preview has the pointer can take a moment to change. Both count what they
+    // get, and the button is released only once the pointer has reached the right one.
+    const count = target => target.evaluate(() => {
+      if (window.__pointer) return
+      window.__pointer = { pointermove: 0, pointerup: 0 }
+      for (const type of Object.keys(window.__pointer)) window.addEventListener(type, () => { window.__pointer[type]++ }, true)
+    })
+    let inPreview = []
+    const got = async (targets, type) => (await Promise.all(targets.map(target => target.evaluate(type => window.__pointer[type], type)))).reduce((sum, value) => sum + value, 0)
+    const reaches = async (targets, { x, y }, label) => {
+      const before = await got(targets, 'pointermove')
+      let step = 0
+      await until(async () => { await page.mouse.move(x + ++step % 2, y); return await got(targets, 'pointermove') > before }, label)
+    }
+    // Releases the button over the preview, which gets it in the page's place.
+    const releaseInPreview = async at => {
+      await reaches(inPreview, at, 'the preview has the pointer')
+      const before = [await got([page], 'pointerup'), await got(inPreview, 'pointerup')]
+      await page.mouse.up()
+      await until(async () => await got(inPreview, 'pointerup') > before[1], 'the preview got the release')
+      assert.equal(await got([page], 'pointerup'), before[0], 'the page did not get the release')
+    }
     // The middle of the running preview.
     const preview = async () => {
       if (await current() !== viewer) await open(viewer)
@@ -751,6 +773,9 @@ test('a drag ends where the button is released, also over a running preview', { 
       const box = await frame.boundingBox()
       const at = { x: box.x + box.width / 2, y: Math.min(box.y + box.height / 2, 600) }
       assert.equal(await page.evaluate(({ x, y }, selector) => document.elementFromPoint(x, y)?.matches(selector), at, FRAME), true, 'the preview is in view')
+      const outer = await frame.contentFrame()
+      inPreview = [outer, ...outer.childFrames()]
+      await Promise.all([page, ...inPreview].map(count))
       return at
     }
 
@@ -761,22 +786,23 @@ test('a drag ends where the button is released, also over a running preview', { 
     await page.mouse.move(at.x, at.y, { steps: 8 })
     await page.keyboard.press('Escape')
     await settled()
-    await page.mouse.up()
+    await releaseInPreview(at)
     await page.hover(row(second))
     await page.click(`${row(second)} .session-menu-trigger`)
     await page.waitForSelector('[role="menu"]', { timeout: 3000 })
     await page.keyboard.press('Escape')
     await page.waitForSelector('[role="menu"]', { hidden: true })
 
-    // The release gets lost after all: the frame takes it in spite of the page. The first movement
-    // without the button ends the drag, and nothing is dropped.
+    // The release gets lost after all: the frame takes it in spite of the page. The card must not be in
+    // its way: the page gets what happens over the card, which is under the pointer unless it lags
+    // behind. The first movement without the button ends the drag, and nothing is dropped.
     at = await preview()
     await lift(third)
+    await page.$eval('[data-session-drag-overlay]', card => card.parentElement.style.setProperty('pointer-events', 'none'))
     await page.$eval(FRAME, frame => frame.style.setProperty('pointer-events', 'auto', 'important'))
     await page.mouse.move(at.x, at.y, { steps: 8 })
-    await sleep(200)
-    await page.mouse.up()
-    assert.equal(await dragged(), true, 'the page did not get the release')
+    await releaseInPreview(at)
+    assert.equal(await dragged(), true, 'the drag goes on until the pointer moves')
     const target = await (await page.$(row(second))).boundingBox()
     await page.mouse.move(target.x + target.width + 60, target.y + target.height / 2)
     await page.mouse.move(target.x + target.width / 2, target.y + target.height / 2, { steps: 5 })
@@ -790,7 +816,7 @@ test('a drag ends where the button is released, also over a running preview', { 
     at = await preview()
     await lift(third)
     await page.mouse.move(at.x, at.y, { steps: 8 })
-    await sleep(350)
+    await reaches([page], at, 'the page has the pointer over the preview')
     await page.mouse.up()
     await until(async () => await current() === third, 'dropped into the pane')
     await settled()
