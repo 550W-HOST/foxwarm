@@ -1,5 +1,7 @@
+import type { MouseEvent } from 'react'
 import { API_BASE_PATH, makeApiUrl } from '../config'
 import { t } from '../i18n/core'
+import { isIosApp, shareDownload } from '../iosApp'
 
 export function buildPathDownloadUrl(filePath: string, options?: { fileName?: string; preview?: boolean }) {
   const params = new URLSearchParams({ path: filePath })
@@ -54,7 +56,9 @@ async function requestSignedDownload(endpoint: URL, resourceUrl: URL, body: Reco
   return new URL(result.url, resourceUrl).toString()
 }
 
+/** Downloads a file; in the iOS home-screen app, offers it in the share sheet. */
 export function triggerBrowserDownload(url: string, fileName?: string) {
+  if (isIosApp()) { void shareDownload(url, fileName); return }
   const link = document.createElement('a')
   link.href = url
   if (fileName) link.download = fileName
@@ -62,4 +66,20 @@ export function triggerBrowserDownload(url: string, fileName?: string) {
   document.body.appendChild(link)
   link.click()
   document.body.removeChild(link)
+}
+
+/** Downloads content made in this page. */
+export function downloadBlob(blob: Blob, fileName: string) {
+  if (isIosApp()) { void shareDownload(blob, fileName); return }
+  const url = URL.createObjectURL(blob)
+  triggerBrowserDownload(url, fileName)
+  // A desktop save dialog may still be open; the link stays valid while the user chooses.
+  window.setTimeout(() => URL.revokeObjectURL(url), 10 * 60 * 1000)
+}
+
+/** For a download link (`<a href download>`): the iOS app shares the file, other browsers follow the link. */
+export function onDownloadLinkClick(event: MouseEvent<HTMLAnchorElement>) {
+  if (!isIosApp()) return
+  event.preventDefault()
+  void shareDownload(event.currentTarget.href)
 }

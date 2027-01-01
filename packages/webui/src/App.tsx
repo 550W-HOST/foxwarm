@@ -1,3 +1,4 @@
+import { isIosApp, openPageWindow } from './iosApp'
 import { isMember, canWork, workAgents, memberAgents, personalKey } from './memberAccess'
 import { t } from './i18n'
 import { LiveCallPanel } from './components/LiveCalls'
@@ -1096,7 +1097,7 @@ function App({ initialSetupPending }: { initialSetupPending: boolean }) {
     }
     if (!nodeTargetAllowed(target.nodeId, masterState)) return
     if (codeOpenInNewWindow || forceNewWindow) {
-      window.open(makeVscodeWebUrl(API_BASE_PATH, window.location.origin, target).toString(), '_blank', 'noopener,noreferrer')
+      openPageWindow(makeVscodeWebUrl(API_BASE_PATH, window.location.origin, target).toString())
       return
     }
     void requestEmbeddedCode(target, { kind: 'addFolder', ...target }).catch((error) => {
@@ -1111,7 +1112,7 @@ function App({ initialSetupPending }: { initialSetupPending: boolean }) {
     const target: CodeFolderTarget = { ...request, path: cwd && (request.path === cwd || request.path.startsWith(cwd.replace(/\/$/, '') + '/')) ? cwd : request.path.slice(0, request.path.lastIndexOf('/')) || '/' }
     const openFile = { ...request, cwd }
     if (codeOpenInNewWindow) {
-      window.open(makeVscodeWebUrl(API_BASE_PATH, window.location.origin, target, { openFile }).toString(), '_blank', 'noopener,noreferrer')
+      openPageWindow(makeVscodeWebUrl(API_BASE_PATH, window.location.origin, target, { openFile }).toString())
       return
     }
     void requestEmbeddedCode(target, openFile).catch((error) => {
@@ -1123,8 +1124,10 @@ function App({ initialSetupPending }: { initialSetupPending: boolean }) {
   const openCodeCommit = async (target: CodeCommitTarget): Promise<void> => {
     if (!nodeTargetAllowed(target.nodeId, masterState)) throw new Error(t('chat.codeLaunch.chooseNode'))
     if (codeOpenInNewWindow) {
+      const url = makeVscodeWebUrl(API_BASE_PATH, window.location.origin, target, { openCommit: target }).toString()
+      if (isIosApp()) { openPageWindow(url); return }
       // With noopener, window.open returns null even when the window opens.
-      const opened = window.open(makeVscodeWebUrl(API_BASE_PATH, window.location.origin, target, { openCommit: target }).toString(), '_blank')
+      const opened = window.open(url, '_blank')
       if (!opened) throw new Error('The browser blocked the Code window.')
       try { opened.opener = null } catch {}
       return

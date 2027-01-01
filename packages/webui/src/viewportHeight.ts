@@ -1,3 +1,4 @@
+import { isIosApp } from './iosApp'
 /**
  * App shell height. `--foxwarm-app-height` defaults to `100dvh`, which is exactly the
  * layout viewport the document is laid out in. The visual viewport differs from it only
@@ -34,9 +35,8 @@ export function appViewportMetrics(
   return same ? { height: null, topOffset: 0 } : { height: Math.round(visual.height), topOffset: Math.round(visual.offsetTop) }
 }
 
-/** Installed iOS home-screen web app; ordinary Safari tabs and other platforms report no `navigator.standalone`. */
 export function markIosStandaloneViewport() {
-  document.documentElement.toggleAttribute('data-foxwarm-ios-standalone', 'standalone' in navigator && navigator.standalone === true)
+  document.documentElement.toggleAttribute('data-foxwarm-ios-standalone', isIosApp())
 }
 
 export function syncViewportHeight() {

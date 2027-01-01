@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useId, useMemo, useRef, useState, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
 import { Check, Code2, Copy, Download, ExternalLink, File as FileIcon, MessageSquarePlus, MoreHorizontal, Music, RefreshCw, WrapText, X } from 'lucide-react'
+import { isIosApp, openRawFile } from '../iosApp'
 import { isPrimaryPointerCoarse } from '../pointerQueries'
 import { copyTextToClipboard } from '../clipboard'
 import { ViewerCaption } from './FileCaption'
@@ -428,7 +429,7 @@ function TextViewer({ title, subtitle, copyPath, caption, content, onClose, onRe
     </button>
   ) : null
   const newTabLink = (primary: boolean) => openHref ? (
-    <a href={openHref} target="_blank" rel="noopener noreferrer" data-file-viewer-new-tab className={primary ? 'inline-flex items-center gap-1.5 rounded-md border border-fw-border px-3 py-1.5 text-xs text-fw-text hover:bg-fw-hover' : toolButton}
+    <a href={openHref} target="_blank" rel="noopener noreferrer" onClick={event => { if (isIosApp()) { event.preventDefault(); openRawFile(openHref, title) } }} data-file-viewer-new-tab className={primary ? 'inline-flex items-center gap-1.5 rounded-md border border-fw-border px-3 py-1.5 text-xs text-fw-text hover:bg-fw-hover' : toolButton}
       data-tooltip aria-label={t('fileViewer.link.newTab')}>
       <ExternalLink size={14} />{primary ? t('fileViewer.link.newTab') : null}
     </a>
@@ -574,7 +575,7 @@ function TextViewer({ title, subtitle, copyPath, caption, content, onClose, onRe
       ...(onOpenInCode ? [{ key: 'code', label: t('fileViewer.link.openInCode'), onSelect: onOpenInCode }] : []),
       ...(loaded.state === 'text' ? [{ key: 'copy', label: t('common.copy'), onSelect: () => void handleCopy() }] : []),
       ...(copyPath ? [{ key: 'path', label: t('fileViewer.link.copyPath'), onSelect: () => void copyTextToClipboard(copyPath).catch(() => {}) }] : []),
-      ...(openHref ? [{ key: 'tab', label: t('fileViewer.link.newTab'), onSelect: () => { window.open(openHref, '_blank', 'noopener,noreferrer') } }] : []),
+      ...(openHref ? [{ key: 'tab', label: t('fileViewer.link.newTab'), onSelect: () => openRawFile(openHref, title) }] : []),
       ...(onDownload && !downloadUnavailable ? [{ key: 'download', label: t('fileViewer.link.download'), onSelect: download }] : []),
     ]} /> : null}
     {overlays ? (

@@ -5,6 +5,7 @@ import FileViewerDialog, { fileMediaKind } from './FileViewerDialog'
 import { copyTextToClipboard } from '../clipboard'
 import { readCodeLink, type CodeLinkActivate, type CodeLinkData, type OpenCodeFileHandler } from './CodeFileLink'
 import { CODE_READ_LIMIT_BYTES, downloadNodeFile, fileBaseName, mainServerPreviewUrl, nativeFilePath, nodeDownloadOverLimit, nodeFileUrl, overReadLimit, rawFileViewAvailable, statNodeFile, type NodeFileRef, type NodeFileStat } from '../nodeFiles'
+import { openRawFile } from '../iosApp'
 import { formatCount } from '../i18n/format'
 import { normalizeCodePath } from '../vscodeWeb'
 import { useI18n } from '../i18n/react'
@@ -121,7 +122,7 @@ function CodeLinkMenu({ menu, onOpen, onView, onClose }: {
             },
           }]
         : !rawFileViewAvailable() ? []
-        : [{ key, label: withReason(t('fileViewer.link.newTab'), newTabBlocked), icon: <ExternalLink size={15} />, disabled: pending || !!newTabBlocked, onSelect: () => { window.open(nodeFileUrl(file, { inline: true }), '_blank', 'noopener,noreferrer') } }]
+        : [{ key, label: withReason(t('fileViewer.link.newTab'), newTabBlocked), icon: <ExternalLink size={15} />, disabled: pending || !!newTabBlocked, onSelect: () => openRawFile(nodeFileUrl(file, { inline: true }), fileBaseName(file.path)) }]
     return [
       ...fileEntries('view'),
       { key: 'code', label: t('fileViewer.link.openInCode'), icon: <Code2 size={15} />, disabled: !onOpen, onSelect: () => onOpen?.(link.label, link.lines, link.target) },

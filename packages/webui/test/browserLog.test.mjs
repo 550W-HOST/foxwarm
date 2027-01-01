@@ -7,7 +7,7 @@ import { fileURLToPath } from 'node:url'
 // The download helper pulls in the app; the tests only format lines.
 const noDownload = { name: 'no-download', setup: esbuild => {
   esbuild.onResolve({ filter: /downloadShared$/ }, () => ({ path: 'download', namespace: 'stub' }))
-  esbuild.onLoad({ filter: /.*/, namespace: 'stub' }, () => ({ contents: 'export function triggerBrowserDownload() {}' }))
+  esbuild.onLoad({ filter: /.*/, namespace: 'stub' }, () => ({ contents: 'export function downloadBlob() {}' }))
 } }
 
 async function load(entry) {

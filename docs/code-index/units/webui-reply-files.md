@@ -14,7 +14,7 @@ Projects delivered assistant files into visible, input-bounded reply grids indep
 - `FileCaption`, `ViewerCaption` — that caption in a card and under a viewer's title, clamped with Show more.
 - `ReplyFileGrid` — fixed-footprint, wrapping output file tiles, safe raster thumbnails/preview, and View for other files in the [shared file viewer](./webui-file-viewer.md) (reading the unsigned resource selected by `replyFileResource`; video and audio tiles show their own icon and play from the inline `preview=1` URL); every tile has a Download button.
 - `ReplyFileTile` — per-delivery thumbnail/error/download state; aborts pending signing requests on unmount and reports missing downloads without navigation.
-- `buildPathDownloadUrl` / `requestPathDownloadUrl` / `triggerBrowserDownload` — deployment-prefixed canonical resource URLs, action-time authenticated signature issuance, and native browser handoff.
+- `buildPathDownloadUrl` / `requestPathDownloadUrl` / `triggerBrowserDownload` — deployment-prefixed canonical resource URLs, action-time authenticated signature issuance, and native browser handoff (in the iOS home-screen app, [the share sheet](../threads/webui-mobile-shell.md#d-mobile-ios-app-files)). `downloadBlob` does the same for content made in the page.
 - `buildAgentFileDownloadUrl` / `requestAgentFileDownloadUrl` — the same for a version-2 store location: `/api/agents/{agent}/files?path=...` and issuance at its `/download` sibling. `replyFileResource` picks the pair from the receipt, so tiles, gallery entries and the expanded `send_file` download action render both receipt versions.
 - Image previews delegate to the shared [full-screen image viewer](./webui-image-preview.md), retaining the tile-owned download callback and pending/error state.
 

@@ -1,5 +1,5 @@
 // The app's side of the browser log: one time-ordered list of lines, and the file a user sends.
-import { triggerBrowserDownload } from '../components/downloadShared'
+import { downloadBlob } from '../components/downloadShared'
 import type { LogChunk, LogEntry } from './recorder'
 
 declare const __FOXWARM_VERSION__: string | undefined
@@ -62,8 +62,5 @@ export async function browserLogFile(now = new Date()): Promise<{ name: string; 
 
 export async function downloadBrowserLog(): Promise<void> {
   const file = await browserLogFile()
-  const url = URL.createObjectURL(new Blob([file.text], { type: 'text/plain;charset=utf-8' }))
-  triggerBrowserDownload(url, file.name)
-  // A desktop save dialog may still be open; the link stays valid while the user chooses.
-  window.setTimeout(() => URL.revokeObjectURL(url), 10 * 60 * 1000)
+  downloadBlob(new Blob([file.text], { type: 'text/plain;charset=utf-8' }), file.name)
 }

@@ -4,10 +4,12 @@ import { BootReadySignal } from './components/FoxLoaders'
 import { enableWebUiModeSwitch, loadWebUiMode, useWebUiMode } from './webUiMode'
 import { isMember } from './memberAccess'
 import { rememberBootRoot } from './bootRoot'
+import { isIosApp } from './iosApp'
 import { LiveCallProvider } from './components/LiveCalls'
 
 const App = lazy(() => import('./App'))
 const SimpleApp = lazy(() => import('./SimpleApp'))
+const FileShareDialog = lazy(() => import('./components/FileShareDialog'))
 const ModeChoiceScreen = lazy(() => import('./components/ModeChoiceScreen'))
 
 const Shell = () => <div className="foxwarm-fixed-viewport-shell h-full bg-fw-canvas" />
@@ -69,6 +71,7 @@ export default function WebUiModeRoot() {
       </Suspense>
       {/* Its own boundary: loading the screen must not hide the page under it. */}
       {mode.choicePending && <Suspense fallback={null}><ModeChoiceScreen /><Mounted onMount={choiceReady} /></Suspense>}
+      {isIosApp() && <Suspense fallback={null}><FileShareDialog /></Suspense>}
       {appMounted && (!mode.choicePending || choiceMounted) && <BootReadySignal />}
     </LiveCallProvider>
   )

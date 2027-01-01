@@ -4,6 +4,7 @@ import { useEffect, useState, type ReactNode } from 'react'
 import { Download } from 'lucide-react'
 import { contentUrl, describeError, describeFailure, formatBytes, isWorking, transfersApi, type TransferCapability, type TransferJob, type TransferState, type useUnfreezeAgent } from '../agentTransfers'
 import { useI18n } from '../i18n/react'
+import { onDownloadLinkClick } from './downloadShared'
 import { useConfirm } from './ConfirmDialog'
 import { formatEventTime } from '../i18n/format'
 import type { PlainMessageKey } from '../i18n/core'
@@ -158,7 +159,7 @@ export default function AgentTransferJob({ job, agents, capability, reconnecting
 
   const actions: ReactNode[] = []
   if (job.state === 'ready') actions.push(
-    <a key="download" href={contentUrl(job.id)} download data-transfer-download aria-label={t('agentTransfers.job.downloadLabel', { agent: name })} className={`${primaryButtonClass} gap-1.5`}>
+    <a key="download" href={contentUrl(job.id)} download onClick={onDownloadLinkClick} data-transfer-download aria-label={t('agentTransfers.job.downloadLabel', { agent: name })} className={`${primaryButtonClass} gap-1.5`}>
       <Download className="h-4 w-4" aria-hidden="true" />{t('agentTransfers.job.download')}
     </a>)
   if (job.retryable && terminal && admissions) actions.push(<button key="retry" type="button" data-transfer-retry disabled={busy} className={secondaryButtonClass} onClick={retry}>{t('agentTransfers.job.retry')}</button>)

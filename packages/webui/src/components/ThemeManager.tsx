@@ -4,6 +4,7 @@ import { Download, Trash2, Upload, Sun, Moon, Check, X, Expand } from 'lucide-re
 import { DEFAULT_THEME_ID } from '../theme/builtins'
 import { THEME_FILE_SUFFIX, themeVariantCssVariables, type ThemeManifest, type ThemeVariant } from '../theme/manifest'
 import { useTheme } from '../theme/useTheme'
+import { downloadBlob } from './downloadShared'
 import ThemeWorkbenchPreview from './ThemeWorkbenchPreview'
 import { useI18n } from '../i18n/react'
 import { useConfirm } from './ConfirmDialog'
@@ -12,12 +13,7 @@ import SegmentedControl from './SegmentedControl'
 
 function downloadTheme(serialized: string, name: string) {
   const safeName = name.trim().toLowerCase().replace(/[^a-z0-9._-]+/g, '-').replace(/^-+|-+$/g, '') || 'foxwarm-theme'
-  const url = URL.createObjectURL(new Blob([serialized], { type: 'application/json' }))
-  const anchor = document.createElement('a')
-  anchor.href = url
-  anchor.download = `${safeName}${THEME_FILE_SUFFIX}`
-  anchor.click()
-  window.setTimeout(() => URL.revokeObjectURL(url), 0)
+  downloadBlob(new Blob([serialized], { type: 'application/json' }), `${safeName}${THEME_FILE_SUFFIX}`)
 }
 
 function ThemePreview({ variant }: { variant: ThemeVariant }) {

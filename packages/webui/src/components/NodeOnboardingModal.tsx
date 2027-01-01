@@ -1,6 +1,7 @@
 import { createPortal } from 'react-dom'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { Check, ChevronDown, ChevronRight, Copy, Download, Link, Plus, RefreshCw, X } from 'lucide-react'
+import { onDownloadLinkClick } from './downloadShared'
 import AndroidPairingDetails from './AndroidPairingDetails'
 import NodeAppPairing from './NodeAppPairing'
 import { nodeAppPairingLink, openNodeAppPairingLink, uniqueNodeName } from '../nodeAppPairing'
@@ -450,7 +451,7 @@ export default function NodeOnboardingModal({ pending, onClose, onNodesChanged, 
     {elsewhere ? <NodeNetworkAccess listener={listener} network={network} disabled={busy || reconnectLocked} onOpenConfig={openConfig} /> : null}
     <div className="mt-5">{elsewhere ? appInstallElsewhere(t('nodeSetup.app.installOther')) : <div className="space-y-3" data-node-app-install="this">
       <h3 className={stepClass}>{t('nodeSetup.app.install')}</h3>
-      {appDownload ? <a href={appDownload} data-node-app-download className="fw-button"><Download className="h-4 w-4" />{appPlatform === 'macos' ? t('nodeSetup.app.downloadMacos') : t('nodeSetup.app.downloadWindows')}</a> : null}
+      {appDownload ? <a href={appDownload} onClick={onDownloadLinkClick} data-node-app-download className="fw-button"><Download className="h-4 w-4" />{appPlatform === 'macos' ? t('nodeSetup.app.downloadMacos') : t('nodeSetup.app.downloadWindows')}</a> : null}
       {appHelp}
     </div>}</div>
     <h3 className={`mt-6 ${stepClass}`}>{elsewhere ? t('nodeSetup.app.createCode') : t('nodeSetup.app.connect')}</h3>
@@ -515,7 +516,7 @@ export default function NodeOnboardingModal({ pending, onClose, onNodesChanged, 
         {method === 'browser' ? <div className="mt-4 space-y-3 text-sm">
           <label className="block text-xs font-medium">{t('nodeSetup.browser.label')}<Select aria-label={t('nodeSetup.browser.package')} value={browserKind} onChange={value => setBrowserKind(value as 'chrome' | 'firefox')} className={fieldClass} options={BROWSER_PACKAGES} /></label>
           <ol className="list-decimal space-y-2 pl-5">
-            <li>{rich('nodeSetup.browser.download', { link: <a className="text-fw-accent underline" href={`${API_BASE_PATH.slice(0, -4)}/node/browser-extension${browserKind === 'firefox' ? '-firefox' : ''}.zip`} download>{t('nodeSetup.browser.downloadLink')}</a> })}{onMainComputer() && baseUrl ? <div className="mt-2 space-y-1">
+            <li>{rich('nodeSetup.browser.download', { link: <a className="text-fw-accent underline" href={`${API_BASE_PATH.slice(0, -4)}/node/browser-extension${browserKind === 'firefox' ? '-firefox' : ''}.zip`} download onClick={onDownloadLinkClick}>{t('nodeSetup.browser.downloadLink')}</a> })}{onMainComputer() && baseUrl ? <div className="mt-2 space-y-1">
               <p className="text-fw-small text-fw-text-muted">{t('nodeSetup.browser.downloadElsewhere')}</p>
               <CopyLine value={`${baseUrl.replace(/\/+$/, '')}/node/browser-extension${browserKind === 'firefox' ? '-firefox' : ''}.zip`} label={t('nodeSetup.app.downloadAddress')} copyLabel={t('nodeSetup.app.copyDownload')} data-node-browser-download-address />
             </div> : null}</li>

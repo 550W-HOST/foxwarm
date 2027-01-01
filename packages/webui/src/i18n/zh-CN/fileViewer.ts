@@ -2,6 +2,10 @@ import type en from '../en/fileViewer'
 import type { Translation } from '../types'
 
 const zh: Translation<typeof en> = {
+  'fileViewer.share.loading': '正在获取文件…',
+  'fileViewer.share.open': '分享或存储',
+  'fileViewer.share.tooLarge': '文件太大，无法在这里存储。请用 Safari 打开 Foxwarm 下载。',
+  'fileViewer.share.unsupported': '无法在这里分享此文件。请用 Safari 打开 Foxwarm 下载。',
   'fileViewer.link.view': '查看',
   'fileViewer.link.openInCode': '在 Code 中打开',
   'fileViewer.link.download': '下载',

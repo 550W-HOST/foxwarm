@@ -42,6 +42,7 @@ import { hasComposerDraft } from './composerDraft'
 import { useTopicActivity, type TopicNotice } from './topicActivity'
 import { PlainPresentationContext } from './plainPresentation'
 import { useSessionIdleNotifications, type SessionIdleNotificationSession } from './sessionIdleNotifications'
+import { openPageWindow } from './iosApp'
 import { usePushNavigation } from './pushNavigation'
 import { useNewResults } from './sessionSeen'
 import { tooltip } from './tooltip'
@@ -50,7 +51,7 @@ import { AGENTS_CHANGED_EVENT, describeError, notifyAgentsChanged, publishFrozen
 const StandaloneManagement = lazy(() => import('./management/StandaloneManagement'))
 
 const openBriefFile: OpenCodeFileHandler = (_label, lines, target) => {
-  if (target) window.open(codeFileHref({ kind: 'openFile', nodeId: target.nodeId, path: target.resolvedPath, ...lines }), '_blank', 'noopener,noreferrer')
+  if (target) openPageWindow(codeFileHref({ kind: 'openFile', nodeId: target.nodeId, path: target.resolvedPath, ...lines }))
 }
 
 /** The Agent whose top-level Sessions are the topics. */

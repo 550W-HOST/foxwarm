@@ -1,5 +1,6 @@
 import { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { FileCode2, ListChecks } from 'lucide-react'
+import { openPageWindow } from '../iosApp'
 import { ManagementSectionActions, useManagementNavigator, type ManagementTarget } from '../management/ManagementRuntime'
 import type { TimelineScope } from './SessionTimeline'
 import type { ManagementSection, SystemSectionId } from '../management/sections'
@@ -482,7 +483,7 @@ export default function SystemView({
 
   const openAgentMemory: OpenInCode = (workspace, filePath) => {
     if (onOpenAgentMemory) { onOpenAgentMemory(workspace, filePath); return }
-    window.open(makeVscodeWebUrl(API_BASE_PATH, window.location.origin, workspace, filePath ? { openFile: { ...workspace, kind: 'openFile', cwd: workspace.agentFiles ? workspace.path : undefined, path: filePath } } : undefined).toString(), '_blank', 'noopener,noreferrer')
+    openPageWindow(makeVscodeWebUrl(API_BASE_PATH, window.location.origin, workspace, filePath ? { openFile: { ...workspace, kind: 'openFile', cwd: workspace.agentFiles ? workspace.path : undefined, path: filePath } } : undefined).toString())
   }
 
   const saveRegistryAgent = async (agentId: string, changes: AgentRegistryChanges) => {

@@ -1,4 +1,5 @@
 import * as Diff from 'diff'
+import { openPageWindow } from '../iosApp'
 import { t } from '../i18n/core'
 import { isAppWindow, linkOpenConfirmation } from '../appWindow'
 import type { CompactionTrigger } from '../sessionRuntimeState'
@@ -415,6 +416,8 @@ export interface SystemMessagePreviewDescriptor extends SystemMessageKind {
   lineCount?: number
 }
 
+const isSameOrigin = (href: string) => { try { return new URL(href, window.location.href).origin === window.location.origin } catch { return false } }
+
 /** Click handler for markdown containers: intercepts link clicks with a confirmation dialog */
 export const handleMarkdownLinkClick = (e: MouseEvent<HTMLDivElement>) => {
   const target = e.target as HTMLElement
@@ -428,7 +431,8 @@ export const handleMarkdownLinkClick = (e: MouseEvent<HTMLDivElement>) => {
   e.stopPropagation()
 
   if (window.confirm(linkOpenConfirmation(href, isAppWindow(), window.location.href))) {
-    window.open(href, '_blank', 'noopener,noreferrer')
+    if (isSameOrigin(href)) openPageWindow(href)
+    else window.open(href, '_blank', 'noopener,noreferrer')
   }
 }
 

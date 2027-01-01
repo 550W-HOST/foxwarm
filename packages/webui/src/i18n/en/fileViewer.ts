@@ -1,5 +1,9 @@
 // The shared file viewer (FileViewerDialog.tsx) and the file-link menu (CodeLinkMenu.tsx).
 export default {
+  'fileViewer.share.loading': 'Getting the file…',
+  'fileViewer.share.open': 'Share or save',
+  'fileViewer.share.tooLarge': 'This file is too large to save here. Open Foxwarm in Safari to download it.',
+  'fileViewer.share.unsupported': 'This file can’t be shared from here. Open Foxwarm in Safari to download it.',
   'fileViewer.link.view': 'View',
   'fileViewer.link.openInCode': 'Open in Code',
   'fileViewer.link.download': 'Download',
