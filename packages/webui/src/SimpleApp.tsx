@@ -62,6 +62,8 @@ const OVERLAY_STATE = 'simpleOverlay'
 // In `history.state`: the `TopicVisit`s open at this entry, oldest first. They live there, not in
 // the page, because iOS drops a page in the background and reloads it at the same entry.
 const VISIT_STATE = 'simpleVisits'
+/** The IDs of visits that are over, which entries below this one may still name. */
+const ENDED_STATE = 'simpleVisitsEnded'
 
 /** A topic a notification opened over another one, which Back returns to. */
 interface TopicVisit {
@@ -70,9 +72,10 @@ interface TopicVisit {
   from: { topicId: string; name: string; detail: { id: string; displayName: string | null } | 'brief' | null }
 }
 const readVisits = (): TopicVisit[] => window.history.state?.[VISIT_STATE] ?? []
-function writeVisits(list: TopicVisit[]) {
+const readEnded = () => new Set<string>(window.history.state?.[ENDED_STATE])
+function endVisits(ended: Set<string>) {
   const { [VISIT_STATE]: _, ...state } = window.history.state ?? {}
-  window.history.replaceState(list.length ? { ...state, [VISIT_STATE]: list } : state, '')
+  window.history.replaceState({ ...state, [ENDED_STATE]: [...ended] }, '')
 }
 
 /**
@@ -265,14 +268,15 @@ export default function SimpleApp() {
   // Topics opened by notifications, over one another.
   const [openedVisits] = useState(readVisits)
   const visits = useRef(openedVisits)
-  const endedVisits = useRef(new Set<string>())
+  const [openedEnded] = useState(readEnded)
+  const endedVisits = useRef(openedEnded)
   const [visiting, setVisiting] = useState(openedVisits.length > 0)
   // A topic the user chooses is a place of its own: there is nothing to return to from it.
   const openTopic = useCallback((sessionId: string) => {
     if (visits.current.length) {
       for (const visit of visits.current) endedVisits.current.add(visit.id)
       visits.current = []
-      writeVisits([])
+      endVisits(endedVisits.current)
     }
     setVisiting(false)
     showTopic(sessionId)
@@ -502,7 +506,7 @@ export default function SimpleApp() {
       const before = visits.current
       let now = readVisits()
       // Left below a topic the user has chosen since.
-      if (now.some(visit => endedVisits.current.has(visit.id))) { writeVisits([]); now = [] }
+      if (now.some(visit => endedVisits.current.has(visit.id))) { endVisits(endedVisits.current); now = [] }
       if (reclaiming.current) { reclaiming.current = false; return }
       if (now.length !== before.length) {
         visits.current = now

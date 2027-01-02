@@ -186,6 +186,7 @@ for (const [engine, phone, skip] of [['Chromium', phoneInChromium, false], ['Web
 }
 
 const BACK = { full: '[data-mobile-chat-header] .mobile-header-back', simple: '[data-simple-back]' }
+const NEW_TOPIC = '[data-simple-new-topic]'
 const DRAFT = '.foxwarm-chat-composer-form .cm-content', SUMMARY = '[data-composer-summary]', FORM = '.foxwarm-chat-composer-form', SEND = '.foxwarm-composer-send-button'
 /** Opens the message box as a finger does, and waits until it takes text. */
 const write = async (page, text) => {
@@ -548,6 +549,21 @@ for (const [engine, phone, skip] of [['Chromium', phoneInChromium, false], ['Web
     await systemBack(page); await returned('the paragraph, by the system Back after two')
     await reload(); await returned('the paragraph, after another reload')
     if (mode === 'simple') await page.waitForSelector(MENU, { visible: true })
+  }))
+
+  test(`${engine}, simple mode: a topic the user starts ends the visits below it, also after a reload`, { skip }, () => phone(async page => {
+    const settled = async what => { await sleep(400); assert.deepEqual([await shown(page, BACK.simple), await shown(page, MENU)], [0, 1], what); await showing(page, topic) }
+    let topic
+    await start(page, 'simple'); await readIn(page, 'simple', 'refunds')
+    await notification(page, { session: 'deploy' }); await showing(page, 'deploy')
+    await notification(page, { session: 'invoices' }); await showing(page, 'invoices')
+    await press(page, NEW_TOPIC); await page.waitForSelector(MENU, { visible: true })
+    topic = await until(() => page.evaluate(() => { const id = [...document.querySelectorAll('[data-chat-session-id]')].find(chat => chat.getClientRects().length)?.dataset.chatSessionId; return id !== 'invoices' && id }), 'the new topic')
+    await say(topic, 'A topic of my own.', `${engine} has its own.`); await sleep(50); await idle(topic)
+    for (const step of ['the second visit', 'the first visit']) {
+      await page.reload(); await waitForWebUiReady(page); await settled(`reloaded above ${step}`)
+      await systemBack(page); await settled(`Back to the entry of ${step}`)
+    }
   }))
 
   test(`${engine}: a question of the Session on screen shows over its own panel and file, and Back finds them again`, { skip }, () => phone(async page => {
