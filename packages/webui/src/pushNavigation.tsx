@@ -15,8 +15,11 @@ export function clearPushTarget(target: Arrival) {
   if (requested === target) { requested = null; listeners.forEach(listener => listener()) }
 }
 
-/** Either the worker focuses this window, or it opens a mount-relative URL with an opaque target. */
-export function usePushNavigation(open: (target: Arrival) => void, ready = true) {
+/**
+ * Either the worker focuses this window, or it opens a mount-relative URL with an opaque target.
+ * `launched` is the latter: the page began with the notification, so there is nothing to return to.
+ */
+export function usePushNavigation(open: (target: Arrival, launched: boolean) => void, ready = true) {
   const { t } = useI18n()
   const openRef = useRef(open)
   openRef.current = open
@@ -29,19 +32,19 @@ export function usePushNavigation(open: (target: Arrival) => void, ready = true)
   const latest = useRef('')
   useEffect(() => {
     if (!ready || window !== window.top) return
-    const navigate = async (target: string) => {
+    const navigate = async (target: string, launched = false) => {
       latest.current = target
       const arrival = await pushRequest<Arrival>('resolve', { target }).catch(() => null)
       if (latest.current !== target) return
       if (!arrival) { setNotice('missing'); return }
       setNotice(arrival.kind !== 'result' && !arrival.request ? 'handled' : null)
       requested = arrival.request ? arrival : null
-      openRef.current(arrival)
+      openRef.current(arrival, launched)
       listeners.forEach(listener => listener())
     }
-    const stop = listenForPush(navigate)
+    const stop = listenForPush(target => void navigate(target))
     const target = takePushArrival()
-    if (target) void navigate(target)
+    if (target) void navigate(target, true)
     return stop
   }, [ready])
   return notice && <NoticeToast over={notice === 'handled'} onClose={() => setNotice(null)}>{t(notice === 'handled' ? 'notifications.push.handled' : 'notifications.push.missing')}</NoticeToast>

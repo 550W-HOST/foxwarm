@@ -59,14 +59,20 @@ const TOPIC_AGENT = 'main'
 const SIDEBAR_COLLAPSED_KEY = 'foxwarm_simple_sidebar_collapsed_v1'
 /** Marks the history entry that an open phone overlay (drawer, background-work view, Settings) holds. */
 const OVERLAY_STATE = 'simpleOverlay'
-// In `history.state`: the ID of the `TopicVisit` this entry belongs to.
-const VISIT_STATE = 'simpleVisit'
+// In `history.state`: the `TopicVisit`s open at this entry, oldest first. They live there, not in
+// the page, because iOS drops a page in the background and reloads it at the same entry.
+const VISIT_STATE = 'simpleVisits'
 
 /** A topic a notification opened over another one, which Back returns to. */
 interface TopicVisit {
   id: string
   to: string
-  from: { topicId: string; name: string; detail: SubtreeSession | 'brief' | null }
+  from: { topicId: string; name: string; detail: { id: string; displayName: string | null } | 'brief' | null }
+}
+const readVisits = (): TopicVisit[] => window.history.state?.[VISIT_STATE] ?? []
+function writeVisits(list: TopicVisit[]) {
+  const { [VISIT_STATE]: _, ...state } = window.history.state ?? {}
+  window.history.replaceState(list.length ? { ...state, [VISIT_STATE]: list } : state, '')
 }
 
 /**
@@ -249,17 +255,25 @@ export default function SimpleApp() {
     if (state === 'failed' || state === 'stopped') updateCardMemory(memory => ({ ...memory, opened: { ...memory.opened, [session.id]: session.lastMessageTime ?? 0 } }))
   }, [updateCardMemory])
 
+  const shownTopic = useRef<string | null>(null)
   const showTopic = useCallback((sessionId: string) => {
+    shownTopic.current = sessionId
     setTopicId(sessionId)
     setDetail(null)
     storeTopic(sessionId)
   }, [])
-  // Topics opened by notifications, oldest first; the first `at` of them are open over one another.
-  const visits = useRef<{ list: TopicVisit[]; at: number }>({ list: [], at: 0 })
-  const [visiting, setVisiting] = useState(false)
+  // Topics opened by notifications, over one another.
+  const [openedVisits] = useState(readVisits)
+  const visits = useRef(openedVisits)
+  const endedVisits = useRef(new Set<string>())
+  const [visiting, setVisiting] = useState(openedVisits.length > 0)
   // A topic the user chooses is a place of its own: there is nothing to return to from it.
   const openTopic = useCallback((sessionId: string) => {
-    visits.current = { list: [], at: 0 }
+    if (visits.current.length) {
+      for (const visit of visits.current) endedVisits.current.add(visit.id)
+      visits.current = []
+      writeVisits([])
+    }
     setVisiting(false)
     showTopic(sessionId)
   }, [showTopic])
@@ -308,12 +322,15 @@ export default function SimpleApp() {
   // Open the remembered topic, otherwise the newest; an installation without one starts one.
   useEffect(() => {
     let active = true
-    // Back from an authorization, the topic it started in comes before the one another tab opened since.
-    const remembered = connectionFlowTopic() ?? loadStoredTopic()
+    // A reload stays on the topic a notification opened, with its way back. Back from an
+    // authorization, the topic it started in comes before the one another tab opened since.
+    const visited = visits.current.at(-1)?.to
+    const remembered = visited ?? connectionFlowTopic() ?? loadStoredTopic()
     fetchTopics(20, undefined, { empty: 'hide', current: remembered }).then(topics => {
-      if (!active) return
+      // Back can be quicker than this.
+      if (!active || shownTopic.current) return
       const chosen = chooseTopic(topics, remembered)
-      if (chosen) { openTopic(chosen); setTopicName(topics.find(topic => topic.id === chosen)?.displayName || null) }
+      if (chosen) { (chosen === visited ? showTopic : openTopic)(chosen); setTopicName(topics.find(topic => topic.id === chosen)?.displayName || null) }
       else { noTopicFound.current = true; void newTopic() }
     }).catch(() => { if (active) setStartError(t('simple.menu.topicsFailed')) })
     return () => { active = false }
@@ -333,19 +350,18 @@ export default function SimpleApp() {
   const visibleTopic = topicId && !setupNonce && !(isMobile && (drawerOpen || detail)) ? [topicId] : []
   const { closeNotification } = useSessionIdleNotifications(notified, { visibleSessionIds: visibleTopic, onOpenSession: openTopic })
   useNewResults(notified, { visibleSessionIds: visibleTopic, onSeen: closeNotification })
-  const pushNotice = usePushNavigation(({ topic, session, request }) => {
+  const pushNotice = usePushNavigation(({ topic, session, request }, launched) => {
     if (!leaveSettings()) return
     setDrawerOpen(false)
     closeSearch(false)
     setStartError(null)
-    if (isMobile && topicId && topic !== topicId) {
-      const visit = { id: String(Date.now() + Math.random()), to: topic, from: { topicId, name: rootName, detail } }
-      const { list, at } = visits.current
-      visits.current = { list: [...list.slice(0, at), visit], at: at + 1 }
+    if (isMobile && !launched && topicId && topic !== topicId) {
+      const from = { topicId, name: rootName, detail: detail && detail !== 'brief' ? { id: detail.id, displayName: detail.displayName ?? null } : detail }
+      visits.current = [...visits.current, { id: String(Date.now() + Math.random()), to: topic, from }]
       setVisiting(true)
       // An overlay that was open has an entry already, and closes now.
       const { [OVERLAY_STATE]: overlay, ...state } = window.history.state ?? {}
-      window.history[overlay ? 'replaceState' : 'pushState']({ ...state, [VISIT_STATE]: visit.id }, '')
+      window.history[overlay ? 'replaceState' : 'pushState']({ ...state, [VISIT_STATE]: visits.current }, '')
       showTopic(topic)
       // The view opened with it, if any, needs an entry above the new one.
       setHistoryTick(value => value + 1)
@@ -483,14 +499,16 @@ export default function SimpleApp() {
   useEffect(() => { overlays.current = { setup: setupNonce > 0, detail: !!detail, drawer: drawerOpen } }, [setupNonce, detail, drawerOpen])
   useEffect(() => {
     const onPop = () => {
+      const before = visits.current
+      let now = readVisits()
+      // Left below a topic the user has chosen since.
+      if (now.some(visit => endedVisits.current.has(visit.id))) { writeVisits([]); now = [] }
       if (reclaiming.current) { reclaiming.current = false; return }
-      const { list, at } = visits.current
-      const now = list.findIndex(visit => visit.id === window.history.state?.[VISIT_STATE]) + 1
-      if (now !== at) {
-        visits.current.at = now
-        setVisiting(now > 0)
-        const from = now < at ? list[now].from : null
-        showTopic(from ? from.topicId : list[now - 1].to)
+      if (now.length !== before.length) {
+        visits.current = now
+        setVisiting(now.length > 0)
+        const from = now.length < before.length ? before[now.length].from : null
+        showTopic(from ? from.topicId : now[now.length - 1].to)
         setTopicName(from?.name || null)
         setDetail(from?.detail ?? null)
         setDrawerOpen(false)

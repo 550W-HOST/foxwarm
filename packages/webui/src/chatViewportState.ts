@@ -86,7 +86,7 @@ function savePlaces() {
   const places = readPlaces().filter(place => !changedPlaces.has(place.session))
   for (const [session, mode] of changedPlaces) {
     const state = viewportStateBySession.get(`${session}\0${mode}`)
-    if (state?.kind === 'anchor') places.unshift({ session, mode, message: state.messageKey, offset: Math.round(state.offsetPx), seen: boundaries.get(session) })
+    if (state?.kind === 'anchor') places.unshift({ session, mode, message: state.messageKey, offset: state.offsetPx, seen: boundaries.get(session) })
   }
   changedPlaces.clear()
   try { localStorage.setItem(READING_PLACES_KEY, JSON.stringify(places.slice(0, READING_PLACES_LIMIT))) } catch { /* storage unavailable */ }

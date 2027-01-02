@@ -473,4 +473,37 @@ for (const [engine, phone, skip] of [['Chromium', phoneInChromium, false], ['Web
     await press(page, NEW_REPLY)
     await until(async () => { const y = await below(page, `${engine} plain begins here`); return y !== null && y >= 0 && y < 60 }, 'the first of them under the header')
   }))
+
+  for (const mode of ['full', 'simple']) test(`${engine}, ${mode} mode: a notification that starts the app has nothing to go back to`, { skip }, () => phone(async page => {
+    await start(page, mode); await readIn(page, mode, 'refunds')
+    await page.goto(host.origin + '/api/webui/settings')
+    await page.evaluateOnNewDocument(() => {
+      const request = window.fetch
+      window.fetch = (input, init) => String(input).endsWith('/push/resolve') ? Promise.resolve(Response.json({ session: 'deploy', topic: 'deploy', kind: 'result', request: null, seen: false })) : request(input, init)
+    })
+    await page.goto(`${host.origin}/#push=${'a'.repeat(32)}`); await waitForWebUiReady(page)
+    await showing(page, 'deploy')
+    if (mode === 'simple') { await page.waitForSelector(MENU, { visible: true }); assert.equal(await shown(page, BACK.simple), 0) }
+    else { await press(page, BACK.full); await gone(page, '[data-mobile-chat-header]') }
+  }))
+
+  for (const mode of ['full', 'simple']) test(`${engine}, ${mode} mode: a reload keeps the way back from a notification`, { skip }, () => phone(async page => {
+    const reload = async () => { await page.reload(); await waitForWebUiReady(page) }
+    await start(page, mode)
+    const returned = await readIn(page, mode, 'refunds')
+    await notification(page, { session: 'deploy' }); await showing(page, 'deploy')
+    await reload(); await showing(page, 'deploy')
+    await press(page, BACK[mode])
+    await returned('the paragraph, by the button after a reload')
+    if (mode === 'simple') await page.waitForSelector(MENU, { visible: true })
+
+    await notification(page, { session: 'deploy' }); await showing(page, 'deploy')
+    await notification(page, { session: 'invoices' }); await showing(page, 'invoices')
+    await reload(); await showing(page, 'invoices')
+    await systemBack(page); await showing(page, 'deploy')
+    await reload(); await showing(page, 'deploy')
+    await systemBack(page); await returned('the paragraph, by the system Back after two')
+    await reload(); await returned('the paragraph, after another reload')
+    if (mode === 'simple') await page.waitForSelector(MENU, { visible: true })
+  }))
 }
