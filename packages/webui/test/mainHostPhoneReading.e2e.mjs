@@ -573,6 +573,29 @@ for (const [engine, phone, skip] of [['Chromium', phoneInChromium, false], ['Web
     await systemBack(page); await gone(page, SHEET); await asked()
   }))
 
+  test(`${engine}: after a notification over a file opened from the panel's file, one Back is one step`, { skip }, () => phone(async page => {
+    const id = await stock()
+    await start(page); await open(page, id)
+    await press(page, TOGGLE); await press(page, FILE)
+    for (const [session, menu] of [[id, false], [id, true], ['deploy', false], ['deploy', true]]) {
+      const what = `${session === id ? 'this' : 'another'} Session${menu ? ', with a menu open' : ''}`
+      await viewed(page, 'Forty boxes')
+      await press(page, '[data-file-viewer-rendered] a'); await press(page, '[data-context-menu-key="view"]'); await viewed(page, 'Twelve of them')
+      if (menu) { await press(page, '[data-file-viewer-overlay] ~ [data-file-viewer-overlay] [data-file-viewer-more]'); await page.waitForSelector('[data-context-menu-sheet]', { visible: true }) }
+      await notification(page, { session })
+      await gone(page, VIEWER); await showing(page, session)
+      for (const reload of [false, true]) {
+        if (reload) { await notification(page, { session }); await gone(page, VIEWER); await showing(page, session); await page.reload(); await waitForWebUiReady(page); await showing(page, session) }
+        await page.evaluate(() => { if (window.pops === undefined) window.addEventListener('popstate', () => window.pops++); window.pops = 0 })
+        await press(page, BACK.full); await viewed(page, 'Forty boxes'); await sleep(400)
+        assert.equal(await page.evaluate(() => window.pops), 1, what)
+        assert.equal(await shown(page, VIEWER), 1, what)
+      }
+    }
+    await systemBack(page); await gone(page, VIEWER); await page.waitForSelector(SHEET, { visible: true })
+    await systemBack(page); await gone(page, SHEET); await showing(page, id)
+  }))
+
   test(`${engine}: what opens over the panel's file is the first thing Back closes`, { skip }, () => phone(async page => {
     const id = await stock(), MORE = '[data-file-viewer-more]', ACTIONS = '[data-context-menu-sheet]'
     const onFile = async what => { await gone(page, '[data-bottom-sheet]'); await sleep(300); assert.deepEqual([await shown(page, VIEWER), await shown(page, SHEET)], [1, 0], what) }

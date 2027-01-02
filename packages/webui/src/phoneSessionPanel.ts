@@ -69,6 +69,17 @@ export function usePhoneLayer(onClose: () => void, sheet = false) {
   }, [enabled])
 }
 
+/**
+ * Runs `open`, which leads away from the panel's file, once what is open over the file has closed and
+ * given its entries back. Back then finds the file in one step, and never an entry without its layer.
+ */
+export function leavingPhoneFile(open: () => void) {
+  const over = readOver().length
+  if (!leaving && !over) { open(); return }
+  window.addEventListener('popstate', () => leavingPhoneFile(open), { once: true })
+  if (!leaving) leave('over', over)
+}
+
 /** Shows the conversation itself while its panel is open, in an entry marked `mark`: Back finds the panel again. */
 export function coverPhonePanel(mark: string) {
   const { [STATE]: panel, [OVER_STATE]: _, ...state } = window.history.state ?? {}
