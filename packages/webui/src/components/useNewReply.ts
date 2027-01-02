@@ -54,13 +54,17 @@ export function useNewReply({ enabled, sessionId, requestId, latestSeq, loadedTo
 }): { reply: NewReply | null; finish: () => void; check: () => void } {
   const [state, setState] = useState<{ sessionId: string; boundary: ReadingBoundary } | null>(null)
   const boundary = enabled && state?.sessionId === sessionId ? state.boundary : null
-  /** What the server said: the first reply, if any, among the messages up to `through`. */
-  const [scanned, setScanned] = useState<{ boundary: ReadingBoundary; through: number; seq?: number } | null>(null)
+  /**
+   * What the server said: the first reply, if any, among the messages up to `through`. It couldn't be
+   * asked about those up to `failed`, so the loaded rows decide there until the next message.
+   */
+  const [scanned, setScanned] = useState<{ boundary: ReadingBoundary; through: number; failed?: number; seq?: number } | null>(null)
   const loaded = useMemo(() => boundary ? firstLoadedReply(messages, draft, boundary) : null, [boundary, draft, messages])
-  const { seq: found, through = 0 } = boundary && scanned?.boundary === boundary ? scanned : { seq: undefined }
+  const { seq: found, through = 0, failed = 0 } = boundary && scanned?.boundary === boundary ? scanned : { seq: undefined }
   // An earlier text that may be the first reply is settled before a later one is offered.
   const settled = !loaded || loaded.unsure <= through
-  const reply = useMemo<NewReply | null>(() => found !== undefined ? { seq: found } : settled ? loaded?.reply ?? null : null, [found, loaded, settled])
+  const local = loaded?.reply && (settled || loaded.reply.seq !== undefined && loaded.reply.seq <= failed) ? loaded.reply : null
+  const reply = useMemo<NewReply | null>(() => found !== undefined ? { seq: found } : local, [found, local])
 
   const current = (): ReadingBoundary => ({ seq: latestSeq, replyId: draft?.parts.some(hasConversationText) ? modelReplyId(draft) : undefined })
   const currentRef = useRef(current)
@@ -88,7 +92,7 @@ export function useNewReply({ enabled, sessionId, requestId, latestSeq, loadedTo
   })
 
   // What the loaded rows leave open: texts without a phase, and messages that aren't loaded.
-  const needsScan = !!boundary && !reply && latestSeq > boundary.seq && (!loadedToEnd || !settled)
+  const needsScan = !!boundary && found === undefined && latestSeq > boundary.seq && (!settled || !loadedToEnd && !loaded?.reply)
   const scanRef = useRef<{ boundary: ReadingBoundary; through: number; done: number; wanted: number; running: boolean } | null>(null)
   const requestIdRef = useRef(requestId)
   requestIdRef.current = requestId
@@ -104,30 +108,33 @@ export function useNewReply({ enabled, sessionId, requestId, latestSeq, loadedTo
         await new Promise(resolve => setTimeout(resolve, SCAN_DELAY_MS))
         if (scanRef.current !== scan) return
         const wanted = scan.wanted
+        scan.done = wanted
         const params = new URLSearchParams(conversationQuery(false, false, false))
         params.set('limit', SCAN_PAGE)
         params.set('aroundSeq', String(Math.max(1, scan.through)))
-        for (;;) {
-          const response = await fetch(conversationUrl(requestIdRef.current, params.toString()))
-          if (!response.ok) throw new Error('Conversation unavailable')
-          const page = await response.json() as ConversationPage & { next?: string }
+        try {
+          for (;;) {
+            const response = await fetch(conversationUrl(requestIdRef.current, params.toString()))
+            if (!response.ok) throw new Error('Conversation unavailable')
+            const page = await response.json() as ConversationPage & { next?: string }
+            if (scanRef.current !== scan) return
+            const first = page.rows.find(row => row.kind === 'text' && row.seq > boundary.seq
+              && !(boundary.replyId && row.message && modelReplyId(row.message) === boundary.replyId))
+            if (first) { setScanned({ boundary, through: first.seq, seq: first.seq }); return }
+            scan.through = Math.max(scan.through, page.rows.at(-1)?.seq ?? 0)
+            if (!page.hasLater || !page.next) break
+            params.delete('aroundSeq')
+            params.set('after', page.next)
+            params.set('version', String(page.historyVersion))
+          }
+          setScanned({ boundary, through: wanted })
+        } catch {
           if (scanRef.current !== scan) return
-          const first = page.rows.find(row => row.kind === 'text' && row.seq > boundary.seq
-            && !(boundary.replyId && row.message && modelReplyId(row.message) === boundary.replyId))
-          if (first) { setScanned({ boundary, through: first.seq, seq: first.seq }); return }
-          scan.through = Math.max(scan.through, page.rows.at(-1)?.seq ?? 0)
-          if (!page.hasLater || !page.next) break
-          params.delete('aroundSeq')
-          params.set('after', page.next)
-          params.set('version', String(page.historyVersion))
+          // What the loaded rows say is better than nothing. The next message asks again.
+          setScanned(known => ({ boundary, through: known?.boundary === boundary ? known.through : 0, failed: wanted }))
         }
-        scan.done = wanted
-        setScanned({ boundary, through: wanted })
       }
-    })().catch(() => {
-      // What the loaded rows say is better than nothing. The next message asks again.
-      if (scanRef.current === scan) setScanned({ boundary, through: scan.wanted })
-    }).finally(() => { scan.running = false })
+    })().finally(() => { scan.running = false })
   }, [boundary, latestSeq, needsScan])
   useEffect(() => () => { scanRef.current = null }, [sessionId])
 

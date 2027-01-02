@@ -487,6 +487,36 @@ for (const [engine, phone, skip] of [['Chromium', phoneInChromium, false], ['Web
     await until(async () => { const y = await below(page, `${engine} plain begins here`); return y !== null && y >= 0 && y < 60 }, 'the first of them under the header')
   }))
 
+  for (const both of [false, true]) test(`${engine}: a failed look for the first reply is made up for at the next message${both ? ', also when a later reply was offered' : ''}`, { skip }, () => phone(async page => {
+    const name = `${engine} ${both ? 'both' : 'one'}`
+    await start(page)
+    await readIn(page, 'full', 'refunds'); await open(page, 'deploy')
+    await page.evaluate(() => {
+      const request = window.fetch
+      window.looks = 0; window.offline = true
+      window.fetch = (input, init) => {
+        const url = String(input)
+        if (!url.includes('/history/conversation?') || !url.includes('commentary=0') || !url.includes('limit=20')) return request(input, init)
+        window.looks++
+        return window.offline ? Promise.resolve(new Response('', { status: 503 })) : request(input, init)
+      }
+    })
+    const final = async which => { await say('refunds', `${which}?`, { text: long(`${name} ${which}`), phase: 'final_answer' }); await sleep(50); await idle('refunds') }
+    await say('refunds', 'First?', long(`${name} plain`)); await sleep(50); await idle('refunds')
+    if (both) await final('second')
+    await open(page, 'refunds')
+    await until(() => page.evaluate(() => window.looks), 'the first look')
+    if (both) await page.waitForSelector(NEW_REPLY, { visible: true })
+    await sleep(1500)
+    assert.equal(await page.evaluate(() => window.looks), 1, 'no further look by itself')
+    assert.equal(await shown(page, NEW_REPLY), both ? 1 : 0)
+    await page.evaluate(() => { window.offline = false })
+    await final('third')
+    await until(() => page.evaluate(() => window.looks > 1), 'another look at the next message'); await sleep(300)
+    await press(page, NEW_REPLY)
+    await until(async () => { const y = await below(page, `${name} plain begins here`); return y !== null && y >= 0 && y < 60 }, 'the first of them under the header')
+  }))
+
   for (const mode of ['full', 'simple']) test(`${engine}, ${mode} mode: a notification that starts the app has nothing to go back to`, { skip }, () => phone(async page => {
     await start(page, mode); await readIn(page, mode, 'refunds')
     await page.goto(host.origin + '/api/webui/settings')
