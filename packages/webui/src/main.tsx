@@ -15,6 +15,7 @@ import { parseFoxwarmPopupTarget } from './popupWebUi'
 import { initializeThemeRuntime } from './theme/runtime'
 import BuildUpdateNotice from './components/BuildUpdateNotice'
 import { isStandaloneWebUi } from './updateReload'
+import { isIosApp } from './iosApp'
 import { initializeWindowFrame } from './windowFrame'
 import { installWindowShortcuts } from './workbenchShortcuts'
 import { installModalFocusTrap } from './modalFocus'
@@ -33,6 +34,7 @@ import { setConnectionFlowTopic } from './connectionReturn'
 const WebUiModeRoot = lazy(() => import('./WebUiModeRoot'))
 const WebUiIdentityApp = lazy(() => import('./WebUiIdentityApp'))
 const PopupWebUiApp = lazy(() => import('./PopupWebUiApp'))
+const FileShareDialog = lazy(() => import('./components/FileShareDialog'))
 const PreviewEnterApp = lazy(() => import('./PreviewEnterApp'))
 const ConnectionReturnDialog = lazy(() => import('./components/ConnectionReturnDialog'))
 const EmbeddedSidebarApp = lazy(() => import('./EmbeddedWebUiApp').then(module => ({ default: module.EmbeddedSidebarApp })))
@@ -157,6 +159,8 @@ function AuthenticatedWebUiRoot() {
     {previewEnter ? <PreviewEnterApp role={auth.role} /> : auth.role === 'member' ? <WebUiModeRoot /> : auth.role !== 'admin' ? <WebUiIdentityApp auth={auth} /> : content}
     {(previewEnter || auth.role !== 'member' && (auth.role !== 'admin' || !modeRoot)) && <BootReadySignal />}
     {isStandaloneWebUi() && <BuildUpdateNotice />}
+    {/* Every signed-in page can download. */}
+    {isIosApp() && <Suspense fallback={null}><FileShareDialog /></Suspense>}
     {modeRoot && !previewEnter && auth.role === 'member' && <PersonalNotifications />}
     {/* Its own boundary: it opens over the page the user started from. */}
     {connectionArrival && auth.role === 'admin' && !previewEnter && <Suspense fallback={null}><ConnectionReturnDialog arrival={connectionArrival} /></Suspense>}

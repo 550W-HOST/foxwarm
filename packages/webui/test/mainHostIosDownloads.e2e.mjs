@@ -31,7 +31,9 @@ model.listen(0, '127.0.0.1'); await once(model, 'listening')
 before(async () => {
   await writeFile(host.modelPath, JSON.stringify({ default: 'local/wire', providers: { local: { providerType: 'openai-responses', baseUrl: `http://127.0.0.1:${model.address().port}`, models: ['wire'] } } }))
   await mkdir(join(host.work, 'memory'), { recursive: true }); await writeFile(join(host.work, 'memory/ONBOOT.md'), ' \n')
+  await writeFile(join(host.data, 'state/config.yaml'), '\naccess:\n  identities:\n    reader:\n      token: synthetic-reader\n      surfaces:\n        webui:\n          sessions: [trip, spare]\n', { flag: 'a' })
   await host.start()
+  assert.equal((await host.api('POST', '/api/sessions', { agentId: 'main', sessionId: 'spare' })).status, 200)
   assert.equal((await host.api('POST', '/api/webui/settings', { mode: 'full' })).status, 200)
   assert.equal((await host.api('POST', '/api/sessions', { agentId: 'main', sessionId: 'trip' })).status, 200)
   assert.equal((await host.api('POST', '/api/sessions/trip/message', { text: 'Which files?' })).status, 202)
@@ -152,3 +154,21 @@ test('another browser downloads as before', () => phone(false, async page => {
   await until(async () => (await page.evaluate(() => window.links)).join() === 'packing list.txt', 'the download')
   assert.equal(await page.$(SHARE), null)
 }))
+
+test('a page limited to some Sessions offers the same when a download comes too late', async () => {
+  const context = await chromium.browser().createBrowserContext(), page = await context.newPage()
+  page.on('pageerror', error => errors.push(error.message))
+  try {
+    await page.setViewport(PHONE); await page.evaluateOnNewDocument(fakeIosApp)
+    await page.evaluateOnNewDocument(() => localStorage.setItem('foxwarm_token', 'synthetic-reader'))
+    await page.setCookie({ name: 'foxwarm_token', value: 'synthetic-reader', url: host.origin })
+    await page.goto(host.origin); await waitForWebUiReady(page)
+    await page.waitForSelector('[data-webui-role="webui"] [data-download-browser-log]', { visible: true })
+    await page.evaluate(() => { window.tapLasts = false })
+    await page.tap('[data-download-browser-log]')
+    await page.waitForSelector(OPEN, { visible: true }); await restingBox(page, OPEN)
+    await page.tap(OPEN)
+    await page.waitForFunction(() => window.shared.length === 1)
+    await page.waitForSelector(SHARE, { hidden: true })
+  } finally { await context.close() }
+})
