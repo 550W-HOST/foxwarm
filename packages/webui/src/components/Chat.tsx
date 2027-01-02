@@ -88,7 +88,7 @@ import SessionUiSettingsMenu from './SessionUiSettingsMenu'
 import SessionPanel, { type SessionPanelProps } from './SessionPanel'
 import SessionPanelLayout from './SessionPanelLayout'
 import SessionPanelSheet, { PanelTaskDetails } from './SessionPanelSheet'
-import { usePhoneSessionPanel } from '../phoneSessionPanel'
+import { PhoneFileLayers, usePhoneSessionPanel } from '../phoneSessionPanel'
 import { useSessionSubtree } from '../useSessionSubtree'
 import { sessionPanelMemory } from '../sessionPanelMemory'
 import { updateSessionPanelPreference, useSessionPanelOpen } from '../sessionPanel'
@@ -549,7 +549,7 @@ const Chat = memo(function Chat({ sessionId, searchShortcutActive = true, canoni
     updateSessionPanelPreference(current => ({ ...(panelDocks ? { open: true } : {}), collapsed: { ...current.collapsed, children: false } }))
     if (panelDocks === false) setPanelFloating(true)
     setPanelReveal({ section: 'children' })
-  }, [panelDocks])
+  }, [openPhonePanel, panelDocks, phonePanelEnabled])
   useEffect(() => { if (!panelMode) setPanelReveal(undefined) }, [panelMode])
   useEffect(() => {
     if (!panelEnabled || !searchShortcutActive) return
@@ -3210,8 +3210,8 @@ const Chat = memo(function Chat({ sessionId, searchShortcutActive = true, canoni
         onOpenCodeFile={briefActions?.onOpenCodeFile && ((...args) => { setBriefOpen(false); briefActions.onOpenCodeFile!(...args) })}
         onOpenCodeCommit={onOpenCodeCommit && (async target => { await onOpenCodeCommit(target); setBriefOpen(false) })} />}
       {phonePanel.layer && sessionPanel && briefActions && (phonePanel.layer.file
-        ? <NodeFileViewer key={phonePanel.layer.file.path} file={phonePanel.layer.file} onOpenCodeFile={briefActions.onOpenCodeFile} onClose={phonePanel.close}
-          onOpenInCode={briefActions.onOpenCodeFile && (file => () => briefActions.onOpenCodeFile!(file.path, undefined, { nodeId: file.nodeId, resolvedPath: file.path }))(phonePanel.layer.file)} />
+        ? <PhoneFileLayers.Provider value="file"><NodeFileViewer key={phonePanel.layer.file.path} file={phonePanel.layer.file} onOpenCodeFile={briefActions.onOpenCodeFile} onClose={phonePanel.close}
+          onOpenInCode={briefActions.onOpenCodeFile && (file => () => briefActions.onOpenCodeFile!(file.path, undefined, { nodeId: file.nodeId, resolvedPath: file.path }))(phonePanel.layer.file)} /></PhoneFileLayers.Provider>
         : <SessionPanelSheet key={phonePanel.layer.task ?? ''} title={phonePanel.layer.task ? t('sessionPanel.task.title') : t('sessionPanel.menuItem')} label={t('sessionPanel.menuItem')} inside={!!phonePanel.layer.task} still={phonePanelWasInside.current || phonePanelInside} onClose={phonePanel.close}>
           {phonePanel.layer.task
             ? <PanelTaskDetails taskId={phonePanel.layer.task} ownerName={id => sessionPanel.resolveSession(id)?.displayName || id} onOpenSession={sessionPanel.onOpenSession}

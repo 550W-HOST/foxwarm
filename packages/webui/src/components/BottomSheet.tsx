@@ -1,6 +1,7 @@
 import { useLayoutEffect, useRef, type HTMLAttributes, type ReactNode, type Ref } from 'react'
 import { createPortal } from 'react-dom'
 import { isPrimaryPointerCoarse } from '../pointerQueries'
+import { usePhoneLayer } from '../phoneSessionPanel'
 
 const FOCUSABLE = 'button:not(:disabled), [href], input:not(:disabled), select:not(:disabled), textarea:not(:disabled), [tabindex]:not([tabindex="-1"])'
 
@@ -23,6 +24,7 @@ export default function BottomSheet({ onClose, panelRef, backdropRef, heading, f
   container?: Element
   children: ReactNode
 } & HTMLAttributes<HTMLDivElement>) {
+  usePhoneLayer(onClose, true)
   const rootRef = useRef<HTMLDivElement>(null)
   useLayoutEffect(() => {
     const root = rootRef.current
@@ -50,7 +52,7 @@ export default function BottomSheet({ onClose, panelRef, backdropRef, heading, f
       >
         <div aria-hidden="true" className="flex shrink-0 justify-center pb-1 pt-2"><span className="h-1 w-9 rounded-full bg-fw-border-strong" /></div>
         {heading}
-        <div className="min-h-0 overflow-y-auto overscroll-contain">{children}</div>
+        <div data-bottom-sheet-content="" className="min-h-0 overflow-y-auto overscroll-contain">{children}</div>
       </div>
     </div>,
     container ?? document.body,

@@ -174,12 +174,18 @@ try {
   }
   await alone.close(); await page.bringToFront()
 
-  // A phone: no panel, one line, and touch areas past it.
+  // A phone: one line, touch areas past it, and the Sessions open the panel's sheet, unfolded.
   await page.setViewport({ width: 390, height: 844, isMobile: true, hasTouch: true, deviceScaleFactor: 2 }); await open()
   await reads('1 command · 1 child session running'); await aligned(page, 'phone')
-  assert.equal(await page.$('button[data-running-children]'), null)
-  const touch = await page.$eval('[data-running-commands-control] button', element => { const box = element.getBoundingClientRect(), x = box.left + box.width / 2; return { height: Math.round(box.height), hits: [box.top - 3, box.bottom + 14].map(y => element.contains(document.elementFromPoint(x, y))) } })
-  assert(touch.height <= 24); assert.deepEqual(touch.hits, [true, true])
+  for (const part of ['[data-running-commands-control] button', 'button[data-running-children]']) {
+    const touch = await page.$eval(part, element => { const box = element.getBoundingClientRect(), x = box.left + box.width / 2; return { height: Math.round(box.height), hits: [box.top - 3, box.bottom + 14].map(y => element.contains(document.elementFromPoint(x, y))) } })
+    assert(touch.height <= 24); assert.deepEqual(touch.hits, [true, true], part)
+  }
+  await page.evaluate(() => { localStorage.setItem('foxwarm_session_panel_v1', JSON.stringify({ open: false, width: 340, collapsed: { children: true } })); window.dispatchEvent(new Event('foxwarm-session-panel-change')) })
+  await page.tap('button[data-running-children]')
+  await page.waitForSelector('[data-session-panel-sheet] [data-session-panel-child="north"]', { visible: true })
+  await page.evaluate(() => history.back()); await page.waitForSelector('[data-session-panel-sheet]', { hidden: true })
+  await page.evaluate(() => { localStorage.removeItem('foxwarm_session_panel_v1'); window.dispatchEvent(new Event('foxwarm-session-panel-change')) })
   assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth))
 
   if (shots) {

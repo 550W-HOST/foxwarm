@@ -1,8 +1,9 @@
-import { useCallback, useEffect, useId, useMemo, useRef, useState, type ReactNode } from 'react'
+import { useCallback, useContext, useEffect, useId, useMemo, useRef, useState, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
 import { Check, Code2, Copy, Download, ExternalLink, File as FileIcon, MessageSquarePlus, MoreHorizontal, Music, RefreshCw, WrapText, X } from 'lucide-react'
 import { isIosApp, openRawFile } from '../iosApp'
 import { isPrimaryPointerCoarse } from '../pointerQueries'
+import { PhoneFileLayers, usePhoneLayer } from '../phoneSessionPanel'
 import { copyTextToClipboard } from '../clipboard'
 import { ViewerCaption } from './FileCaption'
 import ImagePreviewDialog, { isSafeImagePreviewMime } from './ImagePreviewDialog'
@@ -209,6 +210,7 @@ interface Props {
  * players, handing images to the full-screen image viewer and offering a download for anything else.
  */
 export default function FileViewerDialog(props: Props) {
+  usePhoneLayer(props.onClose)
   const { content, title } = props
   const image = content.kind === 'file' ? fileImageMime(title, content.mimeType) : null
   if (content.kind === 'file' && image && !content.overReadLimit) {
@@ -581,13 +583,19 @@ function TextViewer({ title, subtitle, copyPath, caption, content, onClose, onRe
     {overlays ? (
       // Keys in the layers above (the link menu, a further viewer) don't reach Chat either; Escape
       // goes on to the document, where the menu dismisses itself.
-      <span className="contents" onKeyDown={(event) => { if (event.key !== 'Escape') event.stopPropagation() }}>{overlays}</span>
+      <span className="contents" onKeyDown={(event) => { if (event.key !== 'Escape') event.stopPropagation() }}><OverFile>{overlays}</OverFile></span>
     ) : null}
   </>, document.body,
   )
 }
 
 const ignoreChange = () => {}
+
+/** In the phone's Session panel, a further viewer is a layer over the panel's file. */
+function OverFile({ children }: { children: ReactNode }) {
+  const where = useContext(PhoneFileLayers)
+  return <PhoneFileLayers.Provider value={where && 'over'}>{children}</PhoneFileLayers.Provider>
+}
 
 // The layers that can stack over a viewer, all portaled to the end of the body in the order they open.
 const LAYER_SELECTOR = '[data-file-viewer-overlay], [role="menu"], dialog[open]'

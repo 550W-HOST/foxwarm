@@ -463,6 +463,19 @@ const readIn = async (page, mode, id) => {
   }
 }
 
+let stocked = 0
+/** A Session with a child, nine Tasks and two files, the first naming the second; its panel is longer than a phone. */
+async function stock() {
+  const id = `stock-${++stocked}`
+  assert.equal((await host.api('POST', '/api/sessions', { agentId: 'main', sessionId: id })).status, 200)
+  await say(id, 'Count the stock.', { call: ['write', { filePath: 'shelves.md', content: '# Shelves\n\nTwelve of them.\n', overwrite: true }] }, { call: ['write', { filePath: 'stock.md', content: '# Stock\n\nForty boxes, on [the shelves](./shelves.md).\n', overwrite: true }] },
+    ...Array.from({ length: 9 }, (_, index) => ({ call: ['task', { action: 'create', title: `Count aisle ${index + 1}` }] })), 'Counted.')
+  await sleep(50); await idle(id)
+  assert.equal((await host.api('POST', '/api/sessions', { agentId: 'main', sessionId: id + '-child', parentSessionId: id })).status, 200)
+  await say(id + '-child', 'Ask me.', { call: ['ask_user', { questions: [{ question: 'Go on?', options: [{ label: 'Yes', description: '' }, { label: 'No', description: '' }] }] }] })
+  return id
+}
+
 for (const [engine, phone, skip] of [['Chromium', phoneInChromium, false], ['WebKit', phoneInWebKit, !process.env.FOXWARM_WEBKIT && 'FOXWARM_WEBKIT is not set']]) {
   test(`${engine}: two replies that came while away are offered from the first, whatever the model calls them`, { skip }, () => phone(async page => {
     await start(page)
@@ -505,5 +518,83 @@ for (const [engine, phone, skip] of [['Chromium', phoneInChromium, false], ['Web
     await systemBack(page); await returned('the paragraph, by the system Back after two')
     await reload(); await returned('the paragraph, after another reload')
     if (mode === 'simple') await page.waitForSelector(MENU, { visible: true })
+  }))
+
+  test(`${engine}: a question of the Session on screen shows over its own panel and file, and Back finds them again`, { skip }, () => phone(async page => {
+    const id = await stock()
+    await start(page); await open(page, id)
+    await say(id, 'Ask here.', { call: ['ask_user', { questions: [{ question: 'Order more boxes?', options: [{ label: 'Yes', description: '' }, { label: 'No', description: '' }] }] }] })
+    let request
+    await until(async () => { request = (await host.api('GET', `/api/sessions/${id}/questions`)).body.questions.find(question => question.status === 'open')?.id; return request }, 'the question')
+    const asked = () => page.waitForFunction(() => {
+      const box = document.querySelector('[data-question-dock-body]')?.getBoundingClientRect()
+      return box?.width && document.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2)?.closest('[data-question-dock]')
+    })
+    await press(page, TOGGLE); await page.waitForSelector(FILE, { visible: true })
+    await notification(page, { session: id, kind: 'question', request })
+    await gone(page, SHEET); await asked()
+    await press(page, BACK.full); await press(page, FILE); await viewed(page, 'Forty boxes')
+    await press(page, '[data-file-viewer-more]'); await page.waitForSelector('[data-context-menu-sheet]', { visible: true })
+    await notification(page, { session: id, kind: 'question', request })
+    await gone(page, VIEWER); await asked()
+    assert.equal(await shown(page, '[data-bottom-sheet]'), 0)
+    await systemBack(page); await viewed(page, 'Forty boxes')
+    await systemBack(page); await gone(page, VIEWER); await page.waitForSelector(SHEET, { visible: true })
+    await systemBack(page); await gone(page, SHEET); await asked()
+  }))
+
+  test(`${engine}: what opens over the panel's file is the first thing Back closes`, { skip }, () => phone(async page => {
+    const id = await stock(), MORE = '[data-file-viewer-more]', ACTIONS = '[data-context-menu-sheet]'
+    const onFile = async what => { await gone(page, '[data-bottom-sheet]'); await sleep(300); assert.deepEqual([await shown(page, VIEWER), await shown(page, SHEET)], [1, 0], what) }
+    const onPanel = async () => { await gone(page, VIEWER); await page.waitForSelector(FILE, { visible: true }) }
+    await start(page); await open(page, id)
+    await press(page, TOGGLE); await press(page, FILE); await viewed(page, 'Forty boxes')
+    await press(page, MORE); await page.waitForSelector(ACTIONS, { visible: true })
+    await systemBack(page); await onFile('only the menu closes')
+    await systemBack(page); await onPanel()
+
+    // Closed by other means, it leaves no step behind.
+    await press(page, FILE); await viewed(page, 'Forty boxes')
+    await press(page, MORE); await press(page, '[data-context-menu-key="wrap"], [data-context-menu-key="source"]'); await onFile('a choice closes the menu')
+    await press(page, MORE); await page.waitForSelector(ACTIONS, { visible: true }); await restingBox(page, ACTIONS)
+    await page.evaluate(() => document.querySelector('[data-bottom-sheet-backdrop]').click()); await onFile('so does a tap beside it')
+    await systemBack(page); await onPanel()
+
+    // A comment, and a file named in the file.
+    await press(page, FILE); await viewed(page, 'Forty boxes')
+    await press(page, '[data-file-viewer-rendered] a'); await press(page, '[data-context-menu-key="view"]'); await viewed(page, 'Twelve of them')
+    await press(page, `[data-file-viewer-overlay] ~ [data-file-viewer-overlay] ${MORE}`); await page.waitForSelector(ACTIONS, { visible: true })
+    await systemBack(page); await viewed(page, 'Twelve of them'); await sleep(300)
+    await systemBack(page); await viewed(page, 'Forty boxes'); await onFile('the file that named it')
+    await press(page, '[data-note-write]'); await press(page, '[data-file-viewer-rendered] p'); await page.waitForSelector('[data-note-editor]', { visible: true })
+    await systemBack(page); await onFile('a comment')
+    await press(page, '[data-file-viewer-rendered] a'); await press(page, '[data-context-menu-key="view"]'); await viewed(page, 'Twelve of them')
+    await press(page, '[data-file-viewer-overlay] ~ [data-file-viewer-overlay] button[aria-label="Close"]'); await viewed(page, 'Forty boxes'); await onFile('a file closed by its button')
+    await systemBack(page); await onPanel()
+
+    // After a reload the menu is gone, and so is its step.
+    await press(page, FILE); await viewed(page, 'Forty boxes')
+    await press(page, MORE); await page.waitForSelector(ACTIONS, { visible: true })
+    await page.reload(); await waitForWebUiReady(page); await viewed(page, 'Forty boxes'); await onFile('the file, after a reload')
+    await press(page, `${VIEWER} button[aria-label="Close"]`); await onPanel()
+    await systemBack(page); await gone(page, SHEET); await showing(page, id)
+  }))
+
+  test(`${engine}: a long panel is where it was after a file, a Task and a child Session`, { skip }, () => phone(async page => {
+    const id = await stock()
+    await page.setViewport({ ...PHONE, height: 667 })
+    await start(page); await open(page, id)
+    await press(page, TOGGLE)
+    await press(page, '[data-session-panel-section="tasks"] [data-session-panel-more]')
+    await page.waitForFunction(() => document.querySelectorAll('[data-session-panel-task]').length === 9 && document.querySelector('[data-session-panel-file] a')); await restingBox(page, SHEET)
+    const content = `${SHEET} [data-bottom-sheet-content]`
+    const place = await page.evaluate(async selector => { const element = document.querySelector(selector); element.scrollTop = 9999; await new Promise(done => setTimeout(done, 200)); return element.scrollTop }, content)
+    assert(place > 80, `the panel scrolls: ${place}`)
+    const still = async what => { await page.waitForSelector(FILE, { visible: true }); await until(async () => Math.abs(await page.$eval(content, element => element.scrollTop) - place) <= 1, what) }
+    await press(page, FILE); await page.waitForSelector(VIEWER, { visible: true }); await systemBack(page); await still('after a file')
+    await page.evaluate(() => [...document.querySelectorAll('[data-session-panel-task]')].at(-1).click())
+    await page.waitForSelector('[data-session-panel-task-details]', { visible: true }); await press(page, '[data-session-panel-back]'); await still('after a Task')
+    await page.evaluate(child => document.querySelector(`[data-session-panel-child="${child}"]`).click(), id + '-child')
+    await showing(page, id + '-child'); await press(page, BACK.full); await still('after a child Session')
   }))
 }

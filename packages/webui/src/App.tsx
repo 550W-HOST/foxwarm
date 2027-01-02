@@ -41,6 +41,7 @@ import { isSessionRuntimeActive, isSessionTurnActive } from './sessionRuntimeSta
 import { selectVisibleSessionIds } from './sessionIdleAttention'
 import { useNewResults } from './sessionSeen'
 import { usePushNavigation } from './pushNavigation'
+import { coverPhonePanel } from './phoneSessionPanel'
 import { useSessionIdleNotifications } from './sessionIdleNotifications'
 import { useBoundedSessionList } from './boundedSessionList'
 import { useWorkbenchStore } from './workbench/store'
@@ -1178,7 +1179,10 @@ function App({ initialSetupPending }: { initialSetupPending: boolean }) {
   const openReturning = (open: () => void) => {
     const before = window.location.hash
     open()
-    if (isMobile && window.location.hash !== before) window.history.replaceState({ ...window.history.state, [RETURN_STATE]: true }, '')
+    if (!isMobile) return
+    if (window.location.hash !== before) window.history.replaceState({ ...window.history.state, [RETURN_STATE]: true }, '')
+    // The conversation on screen, under its own panel.
+    else coverPhonePanel(RETURN_STATE)
   }
 
   const showChatTab = async (sessionId: string) => {

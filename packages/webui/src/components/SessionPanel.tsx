@@ -381,15 +381,42 @@ function SessionPanel({ sessionId, title, currentNode, agent, brief: currentBrie
   const brief = currentBrief === undefined ? remembered.briefStamp : currentBrief
   useEffect(() => { remembered.briefStamp = brief ?? undefined }, [remembered, brief])
   const bodyRef = useRef<HTMLDivElement>(null)
+  // In the phone's sheet the sheet's content scrolls. Lists that are read again may be shorter at
+  // first, so the position waits for them, until the user scrolls.
+  const inSheet = !!phone
+  useLayoutEffect(() => {
+    const body = bodyRef.current, scroller = inSheet ? body?.closest<HTMLElement>('[data-bottom-sheet-content]') : null
+    if (!body || !scroller) return
+    let wanted = remembered.scrollTop
+    const restore = () => {
+      if (!wanted) return
+      scroller.scrollTop = wanted
+      if (scroller.scrollTop >= wanted - 1) wanted = 0
+    }
+    const record = () => { if (!wanted) remembered.scrollTop = scroller.scrollTop }
+    const release = () => { wanted = 0 }
+    restore()
+    const grown = new ResizeObserver(restore)
+    grown.observe(body)
+    scroller.addEventListener('scroll', record)
+    scroller.addEventListener('pointerdown', release)
+    scroller.addEventListener('wheel', release, { passive: true })
+    return () => {
+      grown.disconnect()
+      scroller.removeEventListener('scroll', record)
+      scroller.removeEventListener('pointerdown', release)
+      scroller.removeEventListener('wheel', release)
+    }
+  }, [inSheet, remembered])
   useLayoutEffect(() => {
     const top = remembered.scrollTop
-    if (!top) return
+    if (!top || inSheet) return
     const restore = () => { if (bodyRef.current) bodyRef.current.scrollTop = top }
     restore()
     // Sections that measure themselves (a clipped brief) have settled by the first frame.
     const frame = window.requestAnimationFrame(restore)
     return () => window.cancelAnimationFrame(frame)
-  }, [remembered])
+  }, [inSheet, remembered])
   // After the scroll position above is back, and once more when the lists above it have loaded.
   const revealed = useRef<typeof reveal>()
   const loaded = !!subtree
@@ -453,7 +480,7 @@ function SessionPanel({ sessionId, title, currentNode, agent, brief: currentBrie
 
   return (
     <aside data-session-panel={sessionId} aria-label={t('sessionPanel.label', { name: title })} tabIndex={-1} className="h-full min-h-0 w-full bg-fw-surface focus:outline-none">
-      <div ref={bodyRef} className="h-full overflow-y-auto overscroll-contain py-1" data-session-panel-body onScroll={event => { remembered.scrollTop = event.currentTarget.scrollTop }}>
+      <div ref={bodyRef} className={`py-1 ${phone ? '' : 'h-full overflow-y-auto overscroll-contain'}`} data-session-panel-body onScroll={phone ? undefined : event => { remembered.scrollTop = event.currentTarget.scrollTop }}>
         {feedback.notice}
         {!phone && (items.length > 0 || ownCount > 0 || ruleOpen) && (
           <Section id="requests" title={t('sessionPanel.requests')} count={items.length + ownCount}>
