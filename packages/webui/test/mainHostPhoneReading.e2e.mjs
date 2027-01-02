@@ -597,4 +597,16 @@ for (const [engine, phone, skip] of [['Chromium', phoneInChromium, false], ['Web
     await page.evaluate(child => document.querySelector(`[data-session-panel-child="${child}"]`).click(), id + '-child')
     await showing(page, id + '-child'); await press(page, BACK.full); await still('after a child Session')
   }))
+
+  test(`${engine}: the command menu hides with the message box and returns with it`, { skip }, () => phone(async page => {
+    const COMMANDS = '[data-slash-command-overlay]'
+    await start(page); await open(page, 'deploy')
+    await write(page, '/session'); await page.waitForSelector(COMMANDS, { visible: true })
+    await page.evaluate(() => document.activeElement.blur())
+    await page.waitForSelector(SUMMARY, { visible: true }); await gone(page, COMMANDS)
+    await page.reload(); await waitForWebUiReady(page); await page.waitForSelector(SUMMARY, { visible: true }); await restingBox(page, FORM)
+    assert.equal(await shown(page, COMMANDS), 0)
+    await write(page); await page.waitForSelector(COMMANDS, { visible: true })
+    for (let left = 8; left; left--) await page.keyboard.press('Backspace')
+  }))
 }

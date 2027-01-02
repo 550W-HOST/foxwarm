@@ -1091,7 +1091,7 @@ const ChatComposer = memo(function ChatComposer({
           </div>
         )}
         <div className="foxwarm-chat-composer-form-anchor relative">
-          {showSlashCommandMenu && (
+          {showSlashCommandMenu && !collapsed && (
             <ComposerMenu data-slash-command-overlay="true" title={<span>{t('composer.commands.title')}</span>}
               keys={<span className="text-fw-caption" data-slash-command-keys={enterRunsCommand ? 'run' : 'apply'}>{t(enterRunsCommand ? 'composer.commands.keysRun' : 'composer.commands.keys')}</span>}>
             <div ref={slashMenuRef} className="min-h-0 flex-1 overflow-y-auto">
@@ -1148,7 +1148,7 @@ const ChatComposer = memo(function ChatComposer({
             </div>
             </ComposerMenu>
           )}
-          {mentionMenu.open && <ComposerMentionMenu menu={mentionMenu} />}
+          {mentionMenu.open && !collapsed && <ComposerMentionMenu menu={mentionMenu} />}
 
           <form
             onSubmit={handleSubmit}
