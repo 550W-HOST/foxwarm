@@ -2308,7 +2308,9 @@ const Chat = memo(function Chat({ sessionId, searchShortcutActive = true, canoni
     const fallbackState: ChatViewportState = { kind: 'bottom' }
     pendingViewportRestoreRef.current = null
     applyViewportState(fallbackState)
-  }, [applyViewportState, extendTimelineForAnchor, conversation, isFullHistoryLoaded, earlierHistoryError, isContentLayoutReady, messages, showFullTimeline, showTimelineAround, timelineMessages, timelineWindow, viewportSessionId, historyMode, archivePage.loaded, continuousHistoryReady, continuousWindowStart, visibleMessages, selecting])
+    // The rows around a message that is gone end before the latest one.
+    if (historyMode === 'continuous' && archivePage.hasLater) void loadArchivePage('latest', () => historyFollowing.current ? null : false)
+  }, [applyViewportState, archivePage.hasLater, historyFollowing, loadArchivePage, extendTimelineForAnchor, conversation, isFullHistoryLoaded, earlierHistoryError, isContentLayoutReady, messages, showFullTimeline, showTimelineAround, timelineMessages, timelineWindow, viewportSessionId, historyMode, archivePage.loaded, continuousHistoryReady, continuousWindowStart, visibleMessages, selecting])
 
   // A partial local tail may already be mounted outside the viewport while
   // the saved line waits for the prefix. Keep feedback outside virtual space.

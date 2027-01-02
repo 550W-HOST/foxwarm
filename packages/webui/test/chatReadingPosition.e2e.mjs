@@ -495,7 +495,8 @@ for (const [query, last, more] of [['/?folded-short', 300, 1000], ['/?short', 4,
   const reading = await place(page)
   await page.evaluate(count => window.commit(count), more)
   if (back) {
-    await page.waitForSelector(bottomButton, { timeout: 5000 })
+    // On a phone a new reply is offered in the button's place.
+    await page.waitForSelector(`${bottomButton}, [data-chat-new-reply] button`, { timeout: 5000 })
     await pause(400)
     assert.deepEqual(await place(page), reading, 'the reader stays')
     assert.ok((await position())[1] > 100, 'the new messages are below')

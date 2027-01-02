@@ -445,7 +445,8 @@ test('a page mounted during touch stays contiguous through commits and refreshes
       assert.ok(result.page.count <= LIMIT)
     } else {
       await page.waitForFunction(() => window.held.length > 0)
-      await page.evaluate(() => window.release())
+      // The reader is at the top, so the earlier page is read again next, and may have the row anew.
+      await page.evaluate(() => { window.release(); window.holdPages = 'before=' })
       await page.waitForFunction(() => window.loaded().whole && window.loaded().count <= 40)
       assert.equal(await page.$(row(result.cached)), null, `${action}: the old page edge did not survive replacement`)
     }

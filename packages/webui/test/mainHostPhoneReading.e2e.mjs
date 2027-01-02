@@ -609,4 +609,29 @@ for (const [engine, phone, skip] of [['Chromium', phoneInChromium, false], ['Web
     await write(page); await page.waitForSelector(COMMANDS, { visible: true })
     for (let left = 8; left; left--) await page.keyboard.press('Backspace')
   }))
+  test(`${engine}: a place whose message is gone opens at the latest message`, { skip }, () => phone(async page => {
+    const id = `ledger-${engine.toLowerCase()}`, KEY = 'foxwarm_reading_places_v1'
+    assert.equal((await host.api('POST', '/api/sessions', { agentId: 'main', sessionId: id })).status, 200)
+    for (let entry = 1; entry <= 50; entry++) { await say(id, `Entry ${entry}?`, `Entry ${entry} is booked.\n\nNothing else changed.`); await sleep(20); await idle(id) }
+    await start(page); await open(page, id); await scroll(page, -900)
+    const saved = await until(() => page.evaluate(([key, id]) => JSON.parse(localStorage.getItem(key) ?? '[]').find(place => place.session === id), [KEY, id]), 'the place')
+    const messages = (await host.api('GET', `/api/sessions/${id}/history?tail=200`)).body.messages, entry = number => messages.find(message => JSON.stringify(message.parts).includes(`Entry ${number} is booked`)).__meta.seq
+    /** Opens the page anew with the reader's place at message `seq`. */
+    const reopen = async seq => {
+      await page.goto(host.origin + '/api/webui/settings')
+      await page.evaluate(([key, place]) => localStorage.setItem(key, JSON.stringify([place])), [KEY, { ...saved, message: saved.message.replace(/\d+$/, seq), offset: 120, seen: undefined }])
+      await page.goto(host.origin); await waitForWebUiReady(page); await page.evaluate(id => window.foxwarmTest.switchToSession(id), id)
+      await page.waitForSelector(`[data-chat-session-id="${id}"] [data-conversation-body]`, { visible: true }); await restingBox(page, FORM)
+    }
+    const at = async (text, what) => { let now; await until(async () => { now = await below(page, text); return now !== null && now > -20 && now < 600 }, what).catch(error => { throw new Error(`${error.message}: at ${now}`) }) }
+    const atEnd = async (text, what) => { await at(text, what); await gone(page, ARROW) }
+    await reopen(entry(6)); await at('Entry 6 is booked', 'the place, while it is there')
+    const before = entry(6), { historyVersion } = (await host.api('GET', `/api/sessions/${id}/history?tail=1`)).body
+    assert.equal((await host.api('POST', `/api/sessions/${id}/history/delete`, { messages: [before], blocks: [], historyVersion })).status, 200)
+    await reopen(before); await atEnd('Entry 50 is booked', 'the end, after the message was deleted')
+    await reopen(999999); await atEnd('Entry 50 is booked', 'the end, for a message that never was')
+    assert.equal((await host.api('POST', `/api/sessions/${id}/message`, { text: '/session clear' })).status, 200)
+    await say(id, 'A new page?', 'The page is new.'); await sleep(50); await idle(id)
+    await reopen(before); await atEnd('The page is new', 'the end, after the history was cleared')
+  }))
 }

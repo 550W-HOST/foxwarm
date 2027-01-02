@@ -267,7 +267,7 @@ before(async () => {
   `
   const bundle = await build({ stdin: { contents: source, resolveDir: webui, sourcefile: 'chat-scroll-fixture.tsx', loader: 'tsx' }, bundle: true, format: 'iife', platform: 'browser', target: 'chrome120', write: false, define: { 'process.env.NODE_ENV': JSON.stringify('test') }, logLevel: 'silent' })
   // Without the browser's scroll anchoring, as in Safari before 27.
-  const html = `<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><style>${css}</style><style>html,body,#root{margin:0;height:100%;overflow:hidden}.foxwarm-chat-root{height:100%}.foxwarm-chat-messages{overflow-anchor:none!important}</style></head><body><div id="root"></div><script>${bundle.outputFiles[0].text}</script></body></html>`
+  const html = `<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><style>${css}</style><style>html,body,#root{margin:0;height:100%;overflow:hidden}.foxwarm-chat-root{height:100%}.foxwarm-chat-messages{overflow-anchor:none!important}</style></head><body><div id="root"></div><script>localStorage.clear()</script><script>${bundle.outputFiles[0].text}</script></body></html>`
   if (process.env.CHAT_SCROLL_PAGE) await writeFile(process.env.CHAT_SCROLL_PAGE, html)
   server = createServer((request, response) => {
     const image = /\/blobs\/image-(\d+)/.exec(request.url)

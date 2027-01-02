@@ -86,7 +86,7 @@ Lazy full-timeline expansion is part of that same user-intent contract: a regrou
 
 **User-approved design (2026-12-31, 2027-01-02): a phone keeps the reading position over a reload.** iOS drops pages in the background, and the in-page positions ended with them. `chatViewportState.ts` therefore also keeps, in `localStorage` (`foxwarm_reading_places_v1`), one message and offset for each of the 20 Sessions last left away from the end, with the [new reply](#d-chat-new-reply) boundary, so a reply that arrived meanwhile is still offered. A Session at its end has no entry and opens at the latest message. Saving waits half a second after a change and happens at once when the page is hidden.
 
-Only a viewport below 768px reads or writes it. Desktop still opens at the latest message after a reload. The restored position goes through the ordinary anchor restore, so a message that is gone falls back to the end.
+Only a viewport below 768px reads or writes it. Desktop still opens at the latest message after a reload. The restored position goes through the ordinary anchor restore, so a message that is gone (deleted, or cleared with the history) falls back to the latest message. The display page read around it may end before that, and then the latest page is loaded.
 
 ### D-chat-tall-card-follow
 
