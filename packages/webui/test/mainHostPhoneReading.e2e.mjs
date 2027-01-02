@@ -79,6 +79,8 @@ async function phoneInWebKit(run) {
     page.evaluate = (run, ...values) => values.length > 1 ? evaluate(`(${run})(...${JSON.stringify(values)})`) : evaluate(run, ...values)
     page.waitForSelector = (selector, { hidden, visible, ...options } = {}) => waitForSelector(selector, { ...options, state: hidden ? 'hidden' : visible ? 'visible' : 'attached' })
     page.waitForFunction = (check, options, argument) => waitForFunction(check, argument, options)
+    page.evaluateOnNewDocument = page.addInitScript.bind(page)
+    page.setViewport = ({ width, height }) => page.setViewportSize({ width, height })
     await page.goto(host.origin)
     await page.fill('input[type="password"]', host.token); await page.click('button[type="submit"]')
     await waitForWebUiReady(page)
@@ -439,3 +441,36 @@ for (const [engine, phone, skip] of [['Chromium', phoneInChromium, false], ['Web
     await reopen()
     assert.equal(await shown(page, ARROW), 0, 'at the latest message')
   }))
+
+const press = async (page, selector) => { await page.waitForSelector(selector, { visible: true }); await restingBox(page, selector); await page.tap(selector) }
+const systemBack = page => page.evaluate(() => history.back())
+const gone = (page, selector) => page.waitForSelector(selector, { hidden: true })
+const TOGGLE = '[data-session-panel-toggle]', SHEET = '[data-session-panel-sheet]', VIEWER = '[data-file-viewer]', FILE = '[data-session-panel-file] a'
+const MENU = '[data-simple-drawer-open]'
+const viewed = (page, text) => page.waitForFunction(text => { const viewers = [...document.querySelectorAll('[data-file-viewer]')]; return viewers.at(-1)?.textContent.includes(text) && !document.querySelector('[data-bottom-sheet]') }, {}, text)
+/** Shows a topic or Session at a place above its end, and returns a check for being back there. */
+const readIn = async (page, mode, id) => {
+  if (mode === 'full') await open(page, id)
+  else { await press(page, MENU); await press(page, `[data-simple-topic="${id}"]`); await showing(page, id) }
+  await page.waitForSelector(`[data-chat-session-id="${id}"] [data-conversation-body]`, { visible: true }); await restingBox(page, FORM)
+  await scroll(page, -1500)
+  const text = await reading(page), place = await below(page, text)
+  return async what => {
+    await showing(page, id)
+    let now
+    // WebKit scrolls by whole pixels, so each return may be one off.
+    await until(async () => { now = await below(page, text); return Math.abs((now ?? 9999) - place) <= 3 }, what).catch(error => { throw new Error(`${error.message}: ${text} at ${now}, not ${place}`) })
+  }
+}
+
+for (const [engine, phone, skip] of [['Chromium', phoneInChromium, false], ['WebKit', phoneInWebKit, !process.env.FOXWARM_WEBKIT && 'FOXWARM_WEBKIT is not set']]) {
+  test(`${engine}: two replies that came while away are offered from the first, whatever the model calls them`, { skip }, () => phone(async page => {
+    await start(page)
+    await readIn(page, 'full', 'refunds'); await open(page, 'deploy')
+    await say('refunds', 'First?', long(`${engine} plain`)); await sleep(50); await idle('refunds')
+    await say('refunds', 'Second?', { text: long(`${engine} final`), phase: 'final_answer' }); await sleep(50); await idle('refunds')
+    await open(page, 'refunds')
+    await press(page, NEW_REPLY)
+    await until(async () => { const y = await below(page, `${engine} plain begins here`); return y !== null && y >= 0 && y < 60 }, 'the first of them under the header')
+  }))
+}
